@@ -1298,9 +1298,11 @@ async def suggest_quote_items_wrapper(
                 owner = message_rooms(history, all_rooms)
                 round_ = last_round(history, owner)
                 general = [m for m in history if owner[id(m)] in (None, DEFAULT_ROOM_ID)]
+                # What a room reads beyond its chip's messages in Firestore: the ones that name it
+                # from another chip, and this turn's message, saved only after the stream.
                 named: dict[str | None, list[dict[str, Any]]] = {}
                 for m in history:
-                    if owner[id(m)] != m.get("room_id"):
+                    if owner[id(m)] != m.get("room_id") or m is turn_message:
                         named.setdefault(owner[id(m)], []).append(m)
                 order = {m["id"]: i for i, m in enumerate(history) if m.get("id")}
                 semaphore = asyncio.Semaphore(_ROOM_ANALYSIS_CONCURRENCY)

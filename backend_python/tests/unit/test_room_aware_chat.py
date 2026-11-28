@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from google.api_core.exceptions import RetryError, ServiceUnavailable
 from google.auth.exceptions import DefaultCredentialsError
+from google.genai import types
 from src.adk import adk_orchestrator, tools
 from src.adk.session_context import (
     ACTIVE_ROOM_STATE_KEY,
@@ -213,13 +214,15 @@ async def test_select_room_tool_failure_leaves_the_state_alone():
 
 # ── Card-recap PR B: the room SYD creates tags the message that described it ──
 
-async def _select_bath(state: dict) -> dict:
+async def _select_bath(state: dict, words: str = "Vorrei rifare il bagno, 6 mq") -> dict:
     ctx = MagicMock()
     ctx.session.id = PROJECT
+    ctx.session.events = []
+    ctx.user_content = types.Content(role="user", parts=[types.Part(text=f"###\n{words}\n###")])
     ctx.state = state
     ok = {"status": "success", "room_id": "r_bagno", "label": "Bagno", "room_type": "bagno", "created": True}
     with patch.object(tools, "_is_guest", new=AsyncMock(return_value=False)), \
-         patch.object(tools.room_tools, "select_room", new=AsyncMock(return_value=(ok, [BATH]))):
+         patch.object(tools.room_tools, "select_room", new=AsyncMock(return_value=(ok, [KITCHEN, BATH]))):
         await tools.select_room(name="Bagno", room_type="bagno", session_id=PROJECT, tool_context=ctx)
     return ctx.state
 
@@ -234,18 +237,43 @@ async def test_select_room_keeps_the_room_the_message_was_sent_with():
     assert state[TURN_MESSAGE_STATE_KEY] == turn_message_entry("m1", "r_cucina")
 
 
+@pytest.mark.parametrize("words", [
+    "Rifaccio il bagno e in cucina cambio il top",  # two rooms: the quote's one unit keeps both
+    "Rifaccio tutta la casa, bagno compreso",
+])
+async def test_a_message_not_naming_only_the_selected_room_stays_without_a_room(words):
+    state = await _select_bath({TURN_MESSAGE_STATE_KEY: turn_message_entry("m1", None)}, words)
+    assert state[TURN_MESSAGE_STATE_KEY] == turn_message_entry("m1", None)
+
+
 async def test_select_room_tags_a_turn_sent_without_a_room():
-    """/chat/stream saves the user message after the stream with `body.room_id`."""
+    """/chat/stream saves the user message after the stream with `body.room_id`: the room
+    the tool gave the turn's message (its state delta), the one the quote read."""
     repo = _repo(list_rooms=[BATH], find_file_by_storage_path=None)
     request = _request()
-    await _run_turn(request, [_select_room_result_event({"status": "success", "room_id": "r_bagno"})], repo)
+    event = _select_room_result_event(
+        {"status": "success", "room_id": "r_bagno"},
+        state_delta={TURN_MESSAGE_STATE_KEY: turn_message_entry("m1", "r_bagno")},
+    )
+    await _run_turn(request, [event], repo)
     assert request.room_id == "r_bagno"
+
+
+async def test_a_turn_the_tool_left_without_a_room_is_saved_without_one():
+    repo = _repo(list_rooms=[KITCHEN, BATH], find_file_by_storage_path=None)
+    request = _request()
+    await _run_turn(request, [_select_room_result_event({"status": "success", "room_id": "r_bagno"})], repo)
+    assert request.room_id is None
 
 
 async def test_select_room_keeps_the_chip_the_message_was_sent_with():
     repo = _repo(list_rooms=[KITCHEN, BATH], find_file_by_storage_path=None)
     request = _request(room_id="r_cucina")
-    await _run_turn(request, [_select_room_result_event({"status": "success", "room_id": "r_bagno"})], repo)
+    event = _select_room_result_event(
+        {"status": "success", "room_id": "r_bagno"},
+        state_delta={TURN_MESSAGE_STATE_KEY: turn_message_entry("m1", "r_bagno")},
+    )
+    await _run_turn(request, [event], repo)
     assert request.room_id == "r_cucina"
 
 
@@ -370,7 +398,7 @@ async def test_unreadable_rooms_keep_the_previous_index():
     assert ROOMS_STATE_KEY not in kwargs["state_delta"]
 
 
-def _select_room_result_event(response: dict) -> MagicMock:
+def _select_room_result_event(response: dict, state_delta: dict | None = None) -> MagicMock:
     fr = MagicMock()
     fr.name = "select_room"
     fr.response = response
@@ -380,6 +408,7 @@ def _select_room_result_event(response: dict) -> MagicMock:
     event.content.parts = [part]
     event.actions.render_ui_widgets = []
     event.actions.artifact_delta = {}
+    event.actions.state_delta = state_delta or {}
     return event
 
 

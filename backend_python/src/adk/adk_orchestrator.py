@@ -189,6 +189,15 @@ def _restore_context(session_id: str, rooms: list[RoomSchema] | None, room_id: s
     return _RestoreContext(session_id=session_id, rooms=rooms or [], active_room_id=room_id)
 
 
+def _turn_message_room(event: Any) -> str | None:
+    """The room a tool of this event gave the turn's message (`select_room` writes it
+    in its state delta), None when it gave none."""
+    delta = getattr(getattr(event, "actions", None), "state_delta", None)
+    entry = delta.get(TURN_MESSAGE_STATE_KEY) if isinstance(delta, dict) else None
+    room_id = entry.get("room_id") if isinstance(entry, dict) else None
+    return room_id if isinstance(room_id, str) else None
+
+
 async def _files_by_path(session_id: str) -> dict[str, dict[str, Any]]:
     """Project files by Storage path, for the attachment labels. Never raises:
     unreadable files only cost the labels, never the history."""
@@ -1040,9 +1049,9 @@ class ADKOrchestrator(BaseOrchestrator):
                                                 room_id = raw_response["room_id"]
                                                 # A message sent without a room is saved after the
                                                 # stream (/chat/stream reads body.room_id) with the
-                                                # first room picked for it; a chip's room stays.
+                                                # room select_room gave it, the one the quote read.
                                                 if not request.room_id:
-                                                    request.room_id = room_id
+                                                    request.room_id = _turn_message_room(event)
                                                 async for chunk in stream_active_room(room_id):
                                                     yield chunk
 

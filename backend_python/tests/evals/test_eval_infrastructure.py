@@ -487,11 +487,19 @@ class TestRoomPlaybookEvals:
         from tests.evals.multi_room.fakes import BACKEND_CHECKS
 
         seen = [("quote", self.MARKER)]
-        assert BACKEND_CHECKS["guest_bathroom_checklist.test.json"](self._run([self.ASKS], [["select_room"]], seen)) == []
+        assert BACKEND_CHECKS["guest_bathroom_checklist.test.json"](self._run([self.ASKS], [[]], seen)) == []
         problems = BACKEND_CHECKS["guest_bathroom_checklist.test.json"](
-            self._run([self.ASKS], [["select_room", "request_login"]], [("quote", "niente")])
+            self._run([self.ASKS], [["request_login"]], [("quote", "niente")])
         )
         assert any("login requests" in p for p in problems) and any("never reached" in p for p in problems)
+
+    def test_a_guest_never_selects_a_room(self) -> None:
+        """PR B (card-recap): rule 0 creates rooms only for a client with an account."""
+        from tests.evals.multi_room.fakes import BACKEND_CHECKS
+
+        run = self._run([self.ASKS], [["select_room"]], [("quote", self.MARKER)])
+        assert any("guest called" in p and "select_room" in p
+                   for p in BACKEND_CHECKS["guest_bathroom_checklist.test.json"](run))
 
     def test_the_open_space_check_flags_a_checklist_that_reached_an_agent(self) -> None:
         from tests.evals.multi_room.fakes import BACKEND_CHECKS

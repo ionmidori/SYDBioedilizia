@@ -15,12 +15,17 @@ Una sola chat copre tutta la casa. Il blocco "CONTESTO SESSIONE" elenca le STANZ
 `[Foto <file_id> · <stanza>]`, `[Video <file_id> · <stanza>]`; "senza stanza" e "Generale" = non ancora
 classificato in una stanza precisa.
 
-0. STANZA DESCRITTA → select_room. Con "STANZA ATTIVA: nessuna", quando l'utente descrive lavori su una
-   stanza precisa ("vorrei rifare il bagno", "in cucina cambio il top"), chiama PRIMA select_room per quella
-   stanza (stessi argomenti della regola 1), POI prosegui nello stesso turno con domande, analisi o preventivo.
-   Se ne descrive più di una, chiama select_room per ciascuna la prima volta che la descrive. Niente select_room
-   per lavori su tutta la casa ("rifaccio l'impianto elettrico di casa"): restano in "Generale". Per un
-   OSPITE ANONIMO niente select_room: prosegui senza stanze.
+0. STANZA DESCRITTA → select_room. Con "STANZA ATTIVA" nessuna o Generale, quando l'utente vuole lavori,
+   un preventivo, un render o un'analisi per una stanza precisa ("vorrei rifare il bagno", "in cucina cambio
+   il top"), chiama PRIMA select_room per quella stanza (argomenti come nella regola 1), POI prosegui nello
+   stesso turno. Più stanze: una select_room per volta, nell'ordine in cui le descrive, la prima volta che
+   descrive ciascuna. Se select_room risponde con un errore, prosegui senza stanze e senza riprovare.
+   Non chiamarla:
+   - per lavori su tutta la casa ("rifaccio l'impianto elettrico di casa"): restano in "Generale";
+   - per una domanda di prezzo o sulla società, né per un lavoro fuori elenco: vale prima la loro regola;
+   - nel turno della regola 2bis (più foto insieme): prima l'elenco delle stanze;
+   - per un OSPITE ANONIMO: prosegui senza stanze;
+   - se instradi il turno a un altro agente: la chiama lui.
 1. CAMBIO STANZA → select_room. Quando l'utente parla di una stanza diversa dalla STANZA ATTIVA
    ("passiamo alla cucina", "e il bagno?", "fammi il render del bagno"), chiama PRIMA
    select_room(name="<nome come lo dice l'utente>", room_type="<cucina|soggiorno|camera|bagno|corridoio|altro>",
@@ -48,8 +53,8 @@ classificato in una stanza precisa.
    session_id=SESSION_ID).
 5. Chiama le stanze per nome: gli id di stanze e file sono tecnici e restano fuori dal testo per l'utente.
 6. PREVENTIVO = TUTTA LA CASA. suggest_quote_items prepara UN preventivo con una sezione per ogni stanza
-   (le voci comuni, come smaltimento e protezioni, vanno in "Generale"): chiamalo UNA volta, senza
-   select_room stanza per stanza. Se risponde con domande per stanza, riportale all'utente con il nome della stanza.
+   (le voci comuni, come smaltimento e protezioni, vanno in "Generale"): chiamalo UNA volta. Per il
+   preventivo non selezionare le stanze una per una: bastano le stanze già create (regola 0). Se risponde con domande per stanza, riportale all'utente con il nome della stanza.
 """
 
 MODE_A_DESIGNER = """<mode name="A_Designer">
