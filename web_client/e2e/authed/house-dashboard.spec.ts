@@ -160,7 +160,11 @@ test.describe('the house', () => {
     await expect(sheet).toBeVisible();
     await expect(page).toHaveURL(/[?&]scheda=bagno/);
     await expect(sheet.getByText('Da completare')).toBeVisible();
+    // The works start closed (the summary comes first): one tap opens them.
+    await expect(sheet.getByText('Rimozione piastrelle')).toBeHidden();
+    await sheet.getByRole('heading', { name: 'Lavori' }).click();
     await expect(sheet.getByText('Rimozione piastrelle')).toBeVisible();
+    await expect(sheet.getByTestId('room-sheet-works').getByText('6 m²', { exact: true })).toBeVisible();
     await expect(sheet).not.toContainText('€');
     // Non-modal: the chat beside it still takes a message.
     await chat.getByRole('textbox', { name: 'Messaggio chat' }).fill('ciao');

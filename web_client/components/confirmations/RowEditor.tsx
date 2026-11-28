@@ -4,7 +4,7 @@ import type { ConfirmationUpdate, ElementAction, ElementChoiceState, MeasureStat
 import { PROBLEM_HINT, buildDraft } from './draft';
 import { ElementChoiceField } from './ElementChoiceField';
 import { MeasureField } from './MeasureField';
-import { capitalize } from './text';
+import { measureName } from './text';
 
 interface EditorFrameProps {
   children: ReactNode;
@@ -78,7 +78,7 @@ export function MeasureRowEditor({ voice: measure, saving, locked, onSave, onCan
 
   return (
     <EditorFrame
-      label={capitalize(measure.label)}
+      label={measureName(measure.label)}
       canSave={'update' in draft}
       saving={saving}
       locked={locked}

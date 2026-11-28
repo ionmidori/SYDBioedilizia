@@ -88,11 +88,13 @@ function RoomChipsComponent({
 
     return (
         <div
-            className="flex gap-2 overflow-x-auto scrollbar-hide snap-x px-4 pt-2 pb-1 flex-shrink-0"
+            className="flex items-center gap-2 px-4 pt-2 pb-1 flex-shrink-0"
             role="toolbar"
             aria-label="Stanze del progetto"
             onKeyDown={handleToolbarKeyDown}
         >
+            {/* The chips scroll; the room's "Scheda" stays outside, always in view (also at 390 px). */}
+            <div data-testid="room-chips-scroll" className="flex min-w-0 flex-1 gap-2 overflow-x-auto scrollbar-hide snap-x">
             {onSelectFilter && (
                 <motion.button
                     type="button"
@@ -166,6 +168,7 @@ function RoomChipsComponent({
                 <Plus className="w-4 h-4" aria-hidden="true" />
                 Nuova stanza
             </motion.button>
+            </div>
             {sheetRoom && onOpenRoom && (
                 <motion.button
                     type="button"

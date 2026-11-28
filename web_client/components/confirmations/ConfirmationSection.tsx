@@ -6,7 +6,7 @@ import { PROBLEM_HINT, buildDraft, reconcileDraft } from './draft';
 import { MeasureField } from './MeasureField';
 import { type SaveOrigin, choiceVoice, measurePending, measureVoice } from './pending';
 import { ChoiceRowEditor, MeasureRowEditor } from './RowEditor';
-import { NO_VALUE_LABEL, SOURCE_LABEL, capitalize, formatNumber } from './text';
+import { NO_VALUE_LABEL, SOURCE_LABEL, capitalize, formatMeasure, measureName, splitUnit } from './text';
 
 interface ConfirmationSectionProps {
   section: SectionState;
@@ -92,7 +92,8 @@ export function ConfirmationSection({
   const problem = 'problem' in draft ? PROBLEM_HINT[draft.problem] : null;
   // Not `disabled`: the button keeps the focus while it saves, and its hint is read with it.
   const unavailable = !('update' in draft) || locked || editingElsewhere;
-  const hintIds = [problem && `${hintId}-problem`, editingElsewhere && `${hintId}-open`].filter(Boolean).join(' ');
+  // One hint at a time: an open voice comes first (the fields cannot be confirmed anyway).
+  const hint = editingElsewhere ? OPEN_EDIT_HINT : problem;
   const rowProps = (voice: string) => ({
     canEdit: editable,
     disabled: locked || editingElsewhere,
@@ -129,21 +130,17 @@ export function ConfirmationSection({
               <Button
                 type="button"
                 size="sm"
-                className="h-11 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:bg-primary md:h-9"
+                // Unavailable: a tonal look, not a faded primary that reads as broken.
+                className="h-11 aria-disabled:cursor-not-allowed aria-disabled:bg-surface-muted aria-disabled:text-ink-muted aria-disabled:hover:bg-surface-muted md:h-9"
                 aria-disabled={unavailable || undefined}
-                aria-describedby={hintIds || undefined}
+                aria-describedby={hint ? hintId : undefined}
                 onClick={() => !unavailable && 'update' in draft && onConfirm(draft.update, null)}
               >
                 {saving?.voice === null ? 'Salvo…' : 'Conferma'}
               </Button>
-              {problem && (
-                <p id={`${hintId}-problem`} className="text-xs text-ink-muted">
-                  {problem}
-                </p>
-              )}
-              {editingElsewhere && (
-                <p id={`${hintId}-open`} className="text-xs text-ink-muted">
-                  {OPEN_EDIT_HINT}
+              {hint && (
+                <p id={hintId} className="text-xs text-ink-muted">
+                  {hint}
                 </p>
               )}
             </>
@@ -164,8 +161,8 @@ export function ConfirmationSection({
         ) : (
           <ConfirmedRow
             key={voice}
-            label={capitalize(measure.label)}
-            value={measure.value === null ? NO_VALUE_LABEL : formatNumber(measure.value)}
+            label={measureName(measure.label)}
+            value={measure.value === null ? NO_VALUE_LABEL : formatMeasure(measure.value, splitUnit(measure.label).unit)}
             // "confermata" says nothing more than the row itself: only the other sources are named.
             note={measure.source !== null && measure.source !== 'confirmed' ? SOURCE_LABEL[measure.source] : undefined}
             {...rowProps(voice)}

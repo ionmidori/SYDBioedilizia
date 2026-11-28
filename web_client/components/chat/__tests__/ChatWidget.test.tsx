@@ -522,14 +522,14 @@ describe('ChatWidget', () => {
             expect(new URLSearchParams(window.location.search).get('scheda')).toBe('r_bagno');
         });
 
-        test('desktop, chat closed: the sheet stays clear of the chat button', async () => {
+        test('desktop, chat closed: the sheet stays clear of the chat button and the page header', async () => {
             mockIsDesktop.current = true;
             window.history.replaceState(null, '', '/?scheda=r_bagno');
             try {
                 render(<ChatWidget />);
 
                 const panel = await screen.findByRole('dialog', { name: 'Scheda Bagno' });
-                expect(panel).toHaveClass('right-24');
+                expect(panel).toHaveClass('right-28', 'top-24', 'bottom-4');
                 expect(panel).not.toHaveClass('right-6');
             } finally {
                 mockIsDesktop.current = false;

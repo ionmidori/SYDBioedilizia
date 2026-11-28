@@ -15,11 +15,14 @@ export function RoomSheetHost({
   projectId,
   rooms,
   panelClassName,
+  bottomInset,
 }: {
   projectId: string | null;
   rooms: readonly RoomChip[];
   /** Desktop: where the panel stands (beside the floating chat). */
   panelClassName?: string;
+  /** Mobile, half height: px left free at the bottom (the chat composer). */
+  bottomInset?: number;
 }) {
   const roomId = useRoomSheetParam();
   const room = projectId ? rooms.find((r) => r.room_id === roomId) : undefined;
@@ -34,6 +37,7 @@ export function RoomSheetHost({
       onOpenChange={(open) => !open && closeRoomSheet()}
       title={shown ? `Scheda ${shown.label}` : undefined}
       panelClassName={panelClassName}
+      bottomInset={bottomInset}
     >
       {shown && projectId && <RoomSheet projectId={projectId} roomId={shown.room_id} />}
     </ResponsiveDrawer>

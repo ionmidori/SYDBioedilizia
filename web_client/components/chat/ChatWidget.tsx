@@ -9,6 +9,7 @@ import { ChatToggleButton } from '@/components/chat/ChatToggleButton';
 import { ClearChatDialog } from '@/components/chat/ClearChatDialog';
 import { ImageLightbox } from '@/components/chat/ImageLightbox';
 import { RoomSheetHost } from '@/components/rooms/RoomSheetHost';
+import { useSpaceBelow } from '@/hooks/use-space-below';
 import { ChatErrorBoundary } from '@/components/ui/ChatErrorBoundary';
 import { cn } from '@/lib/utils';
 
@@ -65,8 +66,9 @@ export interface ChatWidgetProps {
 const SHEET_BESIDE_CHAT =
     'bottom-4 right-[calc(2.5rem+450px)] h-[min(850px,calc(100vh-40px))] w-[min(400px,calc(100vw-450px-4rem))]';
 // With the chat closed (a shared link, or the chat closed after opening the sheet): left of the
-// round chat button (`md:right-6`, 56-64 px), which stays reachable.
-const SHEET_BESIDE_TOGGLE = 'bottom-4 right-24 h-[min(850px,calc(100vh-40px))] w-[400px]';
+// round chat button and its mascot (`md:right-6`), which stay reachable, and below the page header
+// row ("Parla con SYD").
+const SHEET_BESIDE_TOGGLE = 'top-24 bottom-4 right-28 w-[400px]';
 
 export default function ChatWidget({ variant = 'floating', showWelcomeBadge = true }: ChatWidgetProps) {
     return (
@@ -360,6 +362,7 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
     }, [sessionId, clearChat, roomFilter, activeRoomLabel, clearQueue, dismissNotice]);
     // 🔥 FIX: Enable keyboard tracking for both floating and inline variants
     const { isMobile, keyboardHeight } = useMobileViewport(isOpen, chatContainerRef, isInline);
+    const [composerRef, composerSpace, measureComposer] = useSpaceBelow<HTMLDivElement>();
 
     // 7. Handlers
 
@@ -534,6 +537,8 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
                     />
                 )}
 
+                {/* Measured: the room sheet at half height (mobile) rests above it. */}
+                <div ref={composerRef} className="shrink-0">
                 <ChatInput
                     inputValue={input}
                     setInputValue={setInput} // Context handler
@@ -548,6 +553,7 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
                     // Disabled until the chat id is known (the user's chat is being asked for)
                     authLoading={!sessionId}
                 />
+                </div>
             </>
         );
     }
@@ -616,6 +622,8 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
                                 dragConstraints={{ top: 0, bottom: 0 }}
                                 dragElastic={0.4}
                                 onDragEnd={handleDragEnd}
+                                // The window slid in: the composer moved without resizing.
+                                onAnimationComplete={measureComposer}
                                 initial={{ opacity: 0, y: "100%", scale: 1 }}
                                 animate={{ opacity: 1, y: 0, scale: 1 }}
                                 exit={{ opacity: 0, y: "100%", scale: 0.95 }}
@@ -657,6 +665,7 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
                     rooms={rooms}
                     // Desktop: left of the floating chat (450 px at right-6), as tall as it.
                     panelClassName={isInline ? undefined : isOpen ? SHEET_BESIDE_CHAT : SHEET_BESIDE_TOGGLE}
+                    bottomInset={composerSpace}
                 />
             )}
 

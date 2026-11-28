@@ -67,6 +67,64 @@ beforeEach(() => {
 });
 
 describe('RoomSheet', () => {
+  describe('clear facts (critique P1)', () => {
+    const MEASURED = { ...EMPTY_BRIEF, floor_mq: 6, height_m: 2.7, fixtures: 'Vasca e lavabo' };
+
+    it('does not repeat in the summary the measures the section already shows', async () => {
+      const withFloor = { ...SHEET.section!, measures: [...SHEET.section!.measures, { name: 'mq', label: 'pavimento della stanza (m²)', value: 6, source: 'confirmed' as const, proposed: null, candidates: [] }] };
+      getRoomSheet.mockResolvedValue({ ...SHEET, section: withFloor, room: { ...SHEET.room, brief: MEASURED } });
+      renderSheet();
+
+      const brief = await screen.findByTestId('room-sheet-brief');
+      expect(within(brief).queryByText('Pavimento')).not.toBeInTheDocument();
+      expect(within(brief).getByText('Altezza')).toBeInTheDocument();
+      expect(within(brief).getByText('Vasca e lavabo')).toBeInTheDocument();
+    });
+
+    it('keeps in the summary the measures the section does not show', async () => {
+      // The section has only walls (mq_pareti): floor, height and size stay in the summary.
+      getRoomSheet.mockResolvedValue({
+        ...SHEET,
+        room: { ...SHEET.room, brief: { ...EMPTY_BRIEF, floor_mq: 6, walls_mq: 18, height_m: 2.7, length_m: 3, width_m: 2 } },
+      });
+      renderSheet();
+
+      const brief = await screen.findByTestId('room-sheet-brief');
+      expect(within(brief).getByText('Pavimento')).toBeInTheDocument();
+      expect(within(brief).getByText('Altezza')).toBeInTheDocument();
+      expect(within(brief).getByText('Dimensioni')).toBeInTheDocument();
+      expect(within(brief).queryByText('Pareti')).not.toBeInTheDocument();
+    });
+
+    it('keeps the measures in the summary when there is no section', async () => {
+      getRoomSheet.mockResolvedValue({ ...SHEET, section: null, room: { ...SHEET.room, brief: MEASURED } });
+      renderSheet();
+
+      const brief = await screen.findByTestId('room-sheet-brief');
+      expect(within(brief).getByText('Pavimento')).toBeInTheDocument();
+      expect(within(brief).getByText('6 m²')).toBeInTheDocument();
+    });
+
+    it('counts with the word, outside the heading', async () => {
+      getRoomSheet.mockResolvedValue(SHEET);
+      renderSheet();
+
+      expect(await screen.findByRole('heading', { name: 'Riepilogo della stanza' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Lavori' })).toBeInTheDocument();
+      expect(within(screen.getByTestId('room-sheet-works')).getByText('2 lavori')).toBeInTheDocument();
+      expect(within(screen.getByTestId('room-sheet-brief')).getByText('3 voci')).toBeInTheDocument();
+    });
+
+    it('writes the works units as a homeowner reads them', async () => {
+      getRoomSheet.mockResolvedValue(SHEET);
+      renderSheet();
+
+      const works = await screen.findByTestId('room-sheet-works');
+      expect(within(works).getByText('6 m²')).toBeInTheDocument();
+      expect(within(works).getByText('1 pz')).toBeInTheDocument();
+    });
+  });
+
   it('shows a skeleton while loading, not a spinner', () => {
     getRoomSheet.mockReturnValue(new Promise(() => {}));
     renderSheet();
@@ -85,18 +143,18 @@ describe('RoomSheet', () => {
     expect(await screen.findByText('Bagno da rifare con doccia')).toBeInTheDocument();
   });
 
-  it('puts the blocks in task order: to complete, photos, summary, works, precision', async () => {
+  it('puts the blocks in task order: precision, to complete, photos, summary, works', async () => {
     getRoomSheet.mockResolvedValue(SHEET);
     mockFiles = { ...mockFiles, assets: [asset('f1', 'bagno1')] };
     renderSheet();
     await screen.findByText('Bagno da rifare con doccia');
 
     const order = [
+      screen.getByText('Stima precisa al 70 %'),
       screen.getByText('Da completare'),
       screen.getByRole('heading', { name: /Foto e render/ }),
       screen.getByText(/Riepilogo della stanza/),
       screen.getByText(/Lavori/),
-      screen.getByText('Stima precisa al 70 %'),
     ];
     for (let i = 1; i < order.length; i++) {
       expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -111,6 +169,83 @@ describe('RoomSheet', () => {
     expect(screen.queryByText('Archiviata')).not.toBeInTheDocument();
   });
 
+  describe('precision in the header (critique P2)', () => {
+    it('shows the meter in the header, with the invite while measures wait', async () => {
+      getRoomSheet.mockResolvedValue(SHEET);
+      renderSheet();
+
+      const meter = await screen.findByRole('meter', { name: 'Precisione della stima' });
+      expect(meter.closest('header')).not.toBeNull();
+      expect(screen.getByText('Conferma le misure per migliorarla.')).toBeInTheDocument();
+    });
+
+    it('has no invite for an archived room, which cannot be changed', async () => {
+      getRoomSheet.mockResolvedValue({ ...SHEET, editable: false, room: { ...SHEET.room, archived: true } });
+      renderSheet();
+
+      expect(await screen.findByRole('meter', { name: 'Precisione della stima' })).toBeInTheDocument();
+      expect(screen.queryByText('Conferma le misure per migliorarla.')).not.toBeInTheDocument();
+    });
+
+    it('has no invite when nothing waits', async () => {
+      getRoomSheet.mockResolvedValue({ ...SHEET, section: { ...SHEET.section!, pending: false } });
+      renderSheet();
+
+      expect(await screen.findByRole('meter', { name: 'Precisione della stima' })).toBeInTheDocument();
+      expect(screen.queryByText('Conferma le misure per migliorarla.')).not.toBeInTheDocument();
+    });
+
+    it('has no meter without a precision', async () => {
+      getRoomSheet.mockResolvedValue({ ...SHEET, precision: null });
+      renderSheet();
+
+      await screen.findByText('Bagno da rifare con doccia');
+      expect(screen.queryByRole('meter')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('less noise (critique P2)', () => {
+    const header = () => screen.getByText('Bagno da rifare con doccia').closest('header') as HTMLElement;
+
+    it('does not repeat the type when the name says it already', async () => {
+      getRoomSheet.mockResolvedValue(SHEET);
+      renderSheet();
+
+      await screen.findByText('Bagno da rifare con doccia');
+      expect(within(header()).queryByText('Bagno')).not.toBeInTheDocument();
+    });
+
+    it('shows the type when the name is another', async () => {
+      getRoomSheet.mockResolvedValue({ ...SHEET, room: { ...SHEET.room, label: 'Bagno ospiti' } });
+      renderSheet();
+
+      await screen.findByText('Bagno da rifare con doccia');
+      expect(within(header()).getByText('Bagno')).toBeInTheDocument();
+    });
+
+    it('opens the summary and keeps the works closed', async () => {
+      getRoomSheet.mockResolvedValue(SHEET);
+      renderSheet();
+
+      expect(await screen.findByTestId('room-sheet-brief')).toHaveAttribute('open');
+      expect(screen.getByTestId('room-sheet-works')).not.toHaveAttribute('open');
+    });
+
+    it('groups the items of one list under one voice', async () => {
+      getRoomSheet.mockResolvedValue({
+        ...SHEET,
+        room: { ...SHEET.room, brief: { ...EMPTY_BRIEF, decisions: ['Doccia al posto della vasca', 'Sanitari sospesi'] } },
+      });
+      renderSheet();
+
+      const brief = await screen.findByTestId('room-sheet-brief');
+      expect(within(brief).getAllByText('Decisione')).toHaveLength(1);
+      const items = within(brief).getAllByRole('listitem');
+      expect(items.map((item) => item.textContent)).toEqual(['Doccia al posto della vasca', 'Sanitari sospesi']);
+      expect(within(brief).getByText('1 voce')).toBeInTheDocument();
+    });
+  });
+
   it('marks an archived room', async () => {
     getRoomSheet.mockResolvedValue({ ...SHEET, room: { ...SHEET.room, archived: true } });
     renderSheet();
@@ -123,9 +258,9 @@ describe('RoomSheet', () => {
     renderSheet();
 
     const works = await screen.findByTestId('room-sheet-works');
-    expect(within(works).getByText(/Lavori/)).toHaveTextContent('2');
+    expect(within(works).getByText('2 lavori')).toBeInTheDocument();
     expect(within(works).getByText('Demolizione pavimento')).toBeInTheDocument();
-    expect(within(works).getByText('6 mq')).toBeInTheDocument();
+    expect(within(works).getByText('6 m²')).toBeInTheDocument();
     expect(works).not.toHaveTextContent('€');
   });
 
@@ -134,8 +269,8 @@ describe('RoomSheet', () => {
     renderSheet();
 
     const brief = await screen.findByTestId('room-sheet-brief');
-    // Floor, fixtures, one decision.
-    expect(within(brief).getByText(/Riepilogo della stanza/)).toHaveTextContent('3');
+    // Floor (the section shows only the walls), fixtures, one decision.
+    expect(within(brief).getByText('3 voci')).toBeInTheDocument();
     expect(within(brief).getByText('Doccia al posto della vasca')).toBeInTheDocument();
   });
 

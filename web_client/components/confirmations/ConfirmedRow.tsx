@@ -49,7 +49,8 @@ export function ConfirmedRow({
             type="button"
             variant="ghost"
             size="sm"
-            className="h-11 md:h-9"
+            // Unavailable while another voice is open: still readable, not faded.
+            className="h-11 disabled:text-ink-muted disabled:opacity-100 md:h-9"
             disabled={disabled}
             aria-label={`Modifica ${label}`}
             onClick={onEdit}

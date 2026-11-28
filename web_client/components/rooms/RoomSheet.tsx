@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { SectionEditor } from '@/components/confirmations/SectionEditor';
-import { formatNumber } from '@/components/confirmations/text';
+import { countLabel, displayUnit, formatMeasure, formatNumber } from '@/components/confirmations/text';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -14,32 +14,40 @@ import type { MediaAsset } from '@/lib/media-utils';
 import { cn } from '@/lib/utils';
 import type { RoomBrief } from '@/types/room';
 import type { RoomSheet as RoomSheetData } from '@/types/room-sheet';
+import { PrecisionMeter } from './PrecisionMeter';
 import { ROOM_TYPE_ICONS, ROOM_TYPE_LABELS } from './room-types';
 
+/** One voice of the summary; a list (decisions, criticalities…) is one voice with its items. */
 interface BriefVoice {
   label: string;
-  value: string;
+  values: string[];
 }
 
-/** The brief as summary voices: measures, surfaces, systems, fixed elements, then each list item. */
-function briefVoices(brief: RoomBrief): BriefVoice[] {
+/**
+ * The brief as summary voices: measures, surfaces, systems, fixed elements, then each list item.
+ * `inSection`: the measures the room's section already shows (and edits), by name; the summary
+ * does not repeat them in another format. Height and size are never in a section: always here.
+ */
+function briefVoices(brief: RoomBrief, inSection: ReadonlySet<string>): BriefVoice[] {
   const voices: BriefVoice[] = [];
   const measure = (label: string, value: number | null | undefined, unit: string) => {
-    if (value != null) voices.push({ label, value: `${formatNumber(value)} ${unit}` });
+    if (value != null) voices.push({ label, values: [formatMeasure(value, unit)] });
   };
-  measure('Pavimento', brief.floor_mq, 'm²');
-  measure('Pareti', brief.walls_mq, 'm²');
+  if (!inSection.has('mq')) measure('Pavimento', brief.floor_mq, 'm²');
+  if (!inSection.has('mq_pareti')) measure('Pareti', brief.walls_mq, 'm²');
   measure('Altezza', brief.height_m, 'm');
   if (brief.length_m != null && brief.width_m != null) {
-    voices.push({ label: 'Dimensioni', value: `${formatNumber(brief.length_m)} × ${formatNumber(brief.width_m)} m` });
+    voices.push({ label: 'Dimensioni', values: [`${formatNumber(brief.length_m)} × ${formatNumber(brief.width_m)} m`] });
   }
   const text = (label: string, value: string | null | undefined) => {
-    if (value) voices.push({ label, value });
+    if (value) voices.push({ label, values: [value] });
   };
   text('Superfici', brief.surfaces);
   text('Impianti', brief.systems);
   text('Elementi fissi', brief.fixtures);
-  const list = (label: string, items: readonly string[]) => items.forEach((value) => voices.push({ label, value }));
+  const list = (label: string, items: readonly string[]) => {
+    if (items.length > 0) voices.push({ label, values: [...items] });
+  };
   list('Criticità', brief.criticalities);
   list('Decisione', brief.decisions);
   list('Da chiarire', brief.open_questions);
@@ -49,19 +57,32 @@ function briefVoices(brief: RoomBrief): BriefVoice[] {
 const BLOCK_TITLE = 'font-serif text-base font-semibold text-ink';
 const EMPTY_LINE = 'text-sm text-ink-muted';
 
-/** A block that closes, with the number of its voices in the title. */
-function Collapsible({ title, count, testId, children }: { title: string; count: number; testId: string; children: ReactNode }) {
+/** A block that closes, with the number of its voices beside the title (not inside the heading). */
+function Collapsible({
+  title,
+  count,
+  testId,
+  defaultOpen = true,
+  children,
+}: {
+  title: string;
+  count: string;
+  testId: string;
+  defaultOpen?: boolean;
+  children: ReactNode;
+}) {
   return (
-    <details open data-testid={testId} className="group border-t border-line pt-4">
+    <details open={defaultOpen} data-testid={testId} className="group border-t border-line pt-4">
       <summary
         className={cn(
           'flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 rounded-lg md:min-h-9',
           'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden',
         )}
       >
-        <h3 className={BLOCK_TITLE}>
-          {title} <span className="ml-1 text-sm font-normal tabular-nums text-ink-muted">{count}</span>
-        </h3>
+        <span className="flex items-baseline gap-2">
+          <h3 className={BLOCK_TITLE}>{title}</h3>
+          <span className="text-sm tabular-nums text-ink-muted">{count}</span>
+        </span>
         <ChevronDown aria-hidden="true" className="size-5 text-ink-muted transition-transform group-open:rotate-180" />
       </summary>
       <div className="pt-3">{children}</div>
@@ -158,7 +179,7 @@ function RoomMedia({ label, assets }: { label: string; assets: readonly MediaAss
 function SheetContent({ projectId, sheet, assets }: { projectId: string; sheet: RoomSheetData; assets: readonly MediaAsset[] }) {
   const { room, section, works, precision, editable } = sheet;
   const Icon = ROOM_TYPE_ICONS[room.room_type];
-  const voices = briefVoices(room.brief);
+  const voices = briefVoices(room.brief, new Set(section?.measures.map((m) => m.name)));
 
   return (
     <div className="space-y-4">
@@ -168,10 +189,18 @@ function SheetContent({ projectId, sheet, assets }: { projectId: string; sheet: 
         </span>
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            <p className="text-sm font-medium text-ink-muted">{ROOM_TYPE_LABELS[room.room_type]}</p>
+            {/* The title already says "Scheda Bagno": the type only when the name is another. */}
+            {ROOM_TYPE_LABELS[room.room_type] !== room.label && (
+              <p className="text-sm font-medium text-ink-muted">{ROOM_TYPE_LABELS[room.room_type]}</p>
+            )}
             {room.archived && <StatusBadge tone="warning">Archiviata</StatusBadge>}
           </div>
           {room.summary && <p className="text-sm text-ink">{room.summary}</p>}
+          {precision !== null && (
+            <div className="pt-2">
+              <PrecisionMeter precision={precision} canImprove={editable && section?.pending === true} />
+            </div>
+          )}
         </div>
       </header>
 
@@ -179,7 +208,7 @@ function SheetContent({ projectId, sheet, assets }: { projectId: string; sheet: 
 
       <RoomMedia label={room.label} assets={assets} />
 
-      <Collapsible title="Riepilogo della stanza" count={voices.length} testId="room-sheet-brief">
+      <Collapsible title="Riepilogo della stanza" count={countLabel(voices.length, 'voce', 'voci')} testId="room-sheet-brief">
         {voices.length === 0 ? (
           <p className={EMPTY_LINE}>Quando racconti a SYD com&apos;è il {room.label}, misure e scelte compaiono qui.</p>
         ) : (
@@ -187,14 +216,24 @@ function SheetContent({ projectId, sheet, assets }: { projectId: string; sheet: 
             {voices.map((voice, index) => (
               <div key={index} className="grid grid-cols-[7rem_1fr] gap-2 text-sm">
                 <dt className="text-ink-muted">{voice.label}</dt>
-                <dd className="text-ink">{voice.value}</dd>
+                <dd className="text-ink">
+                  {voice.values.length === 1 ? (
+                    voice.values[0]
+                  ) : (
+                    <ul className="list-disc space-y-1 pl-4">
+                      {voice.values.map((value, i) => (
+                        <li key={i}>{value}</li>
+                      ))}
+                    </ul>
+                  )}
+                </dd>
               </div>
             ))}
           </dl>
         )}
       </Collapsible>
 
-      <Collapsible title="Lavori" count={works.length} testId="room-sheet-works">
+      <Collapsible title="Lavori" count={countLabel(works.length, 'lavoro', 'lavori')} testId="room-sheet-works" defaultOpen={false}>
         {works.length === 0 ? (
           <p className={EMPTY_LINE}>I lavori compaiono qui quando SYD prepara la richiesta.</p>
         ) : (
@@ -203,7 +242,7 @@ function SheetContent({ projectId, sheet, assets }: { projectId: string; sheet: 
               <li key={index} className="flex items-baseline justify-between gap-3 py-2 text-sm">
                 <span className="text-ink">{work.description}</span>
                 <span className="shrink-0 tabular-nums text-ink-muted">
-                  {formatNumber(work.qty)} {work.unit}
+                  {formatMeasure(work.qty, displayUnit(work.unit))}
                 </span>
               </li>
             ))}
@@ -211,9 +250,6 @@ function SheetContent({ projectId, sheet, assets }: { projectId: string; sheet: 
         )}
       </Collapsible>
 
-      {precision !== null && (
-        <p className="border-t border-line pt-4 text-sm font-medium text-success-ink">Stima precisa al {precision} %</p>
-      )}
     </div>
   );
 }
@@ -222,7 +258,7 @@ function SheetContent({ projectId, sheet, assets }: { projectId: string; sheet: 
  * The sheet of one room (card-recap flow, PR C), with no tie to the chat: the chat opens it in its
  * side panel or drawer, the client area can draw it too. In task order: what is still to complete
  * (and each voice with "Modifica"), photos and renders, the summary of the brief, the works without
- * any price, the precision of the estimate. Never an amount.
+ * any price; the precision of the estimate sits in the header. Never an amount.
  */
 export function RoomSheet({ projectId, roomId }: { projectId: string; roomId: string }) {
   const { data, isError, refetch, isFetching } = useRoomSheet(projectId, roomId);
