@@ -1,7 +1,7 @@
 {
   "eval_set_id": "syd_measures_on_card_v1",
   "name": "SYD Measures on the card (PR 1 · C)",
-  "description": "A bathroom without measures: the agent registers the request at once, without asking the measures in words; the tool saves the spec and the reply points to the confirmation card. Nothing is sent.",
+  "description": "A bathroom without measures: the agent registers the request at once, without asking the measures in words; the tool saves the spec and the reply points to the confirmation card. Nothing is sent. PR B (card-recap): the bathroom is described with no active room, so the agent first selects it with select_room.",
   "eval_cases": [
     {
       "eval_id": "bathroom_without_measures",
@@ -38,6 +38,11 @@
           },
           "intermediate_data": {
             "tool_uses": [
+              {
+                "name": "select_room",
+                "args": {},
+                "id": "call_inv_card_001_room"
+              },
               {
                 "name": "suggest_quote_items",
                 "args": {},

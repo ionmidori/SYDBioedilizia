@@ -10,6 +10,7 @@ Pydantic validation is enforced via the function's argument types.
 import asyncio
 import logging
 import re
+from collections.abc import Sequence
 from typing import Any
 
 from google.adk.events.ui_widget import UiWidget
@@ -23,6 +24,7 @@ from src.adk.session_context import (
     ROOMS_STATE_KEY,
     TURN_MESSAGE_STATE_KEY,
     room_index_entry,
+    turn_message_entry,
 )
 from src.adk.turn_reading import client_words
 from src.auth.user_lookup import is_anonymous_user
@@ -31,8 +33,9 @@ from src.core.money import line_total, to_json_number
 from src.core.telemetry import instrumented_tool
 from src.db.projects.media import latest_uploaded_photo_url
 from src.repositories.room_repository import get_room_repository
-from src.schemas.room import ROOM_ID_PATTERN
+from src.schemas.room import ROOM_ID_PATTERN, RoomSchema
 from src.services.company_info_service import CompanyInfoService
+from src.services.room_mentions import room_named_by
 from src.services.room_photo_vision import schedule_room_vision
 from src.tools import gallery, project_files, room_tools
 from src.tools.company_tools import company_section, service_area
@@ -494,11 +497,35 @@ async def select_room(name: str, room_type: str, session_id: str, tool_context) 
     if result["status"] == "success":
         tool_context.state[ACTIVE_ROOM_STATE_KEY] = result["room_id"]
         tool_context.state[ROOMS_STATE_KEY] = _room_index(rooms)
+        _tag_turn_message(tool_context, rooms)
         # The room the client works on now: its photos are measured meanwhile
         # (a room just created has none yet: rule 2bis files them afterwards).
         if not result.get("created"):
             schedule_room_vision(project_id, result["room_id"])
     return result
+
+
+# Invocation-scoped: the turn's message arrived without a room, so select_room tags it.
+_TURN_TAGGED_BY_ROOMS_KEY = "temp:turn_message_tagged_by_rooms"
+
+
+def _tag_turn_message(tool_context: Any, rooms: Sequence[RoomSchema]) -> None:
+    """A message sent without a room that names only one room of the project ("rifare il
+    bagno" → Bagno) becomes that room's: a quote later in the turn reads it as the room's
+    talk, and the orchestrator saves it with the room (it reads this state delta). Worked
+    out again after every select_room of the turn, on the rooms as they are now: a room
+    created later that the message also names ("bagno e cucina") drops the tag, and the
+    quote's one unit keeps it all. A chip's message keeps its room. Replaced, not
+    mutated: ADK records a delta only on assignment."""
+    state = tool_context.state
+    entry = state.get(TURN_MESSAGE_STATE_KEY)
+    if not isinstance(entry, dict) or (entry.get("room_id") and not state.get(_TURN_TAGGED_BY_ROOMS_KEY)):
+        return
+    state[_TURN_TAGGED_BY_ROOMS_KEY] = True
+    message = _turn_message(tool_context)
+    room_id = room_named_by(message["content"], rooms) if message is not None else None
+    if room_id != entry.get("room_id"):
+        state[TURN_MESSAGE_STATE_KEY] = turn_message_entry(entry.get("id"), room_id)
 
 
 def _room_index(rooms) -> list[dict[str, str]]:

@@ -14,16 +14,19 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from google.api_core.exceptions import RetryError, ServiceUnavailable
 from google.auth.exceptions import DefaultCredentialsError
+from google.genai import types
 from src.adk import adk_orchestrator, tools
 from src.adk.session_context import (
     ACTIVE_ROOM_STATE_KEY,
     CARD_PENDING_STATE_KEY,
     HOUSE_QUOTE_STATE_KEY,
     ROOMS_STATE_KEY,
+    TURN_MESSAGE_STATE_KEY,
     house_quote_entry,
     room_index_entry,
     rooms_block,
     session_context_block,
+    turn_message_entry,
 )
 from src.core.exceptions import ProjectFileNotFoundError, RoomLimitError, RoomNotFoundError
 from src.schemas.confirmation import ConfirmationState, SectionState
@@ -209,6 +212,86 @@ async def test_select_room_tool_failure_leaves_the_state_alone():
     assert ctx.state == {ACTIVE_ROOM_STATE_KEY: "r_cucina"}
 
 
+# ── Card-recap PR B: the room SYD creates tags the message that described it ──
+
+async def _select_bath(
+    state: dict, words: str = "Vorrei rifare il bagno, 6 mq", room: RoomSchema = BATH, rooms: tuple = (KITCHEN, BATH)
+) -> dict:
+    ctx = MagicMock()
+    ctx.session.id = PROJECT
+    ctx.session.events = []
+    ctx.user_content = types.Content(role="user", parts=[types.Part(text=f"###\n{words}\n###")])
+    ctx.state = state
+    ok = {"status": "success", "room_id": room.room_id, "label": room.label, "room_type": room.room_type, "created": True}
+    with patch.object(tools, "_is_guest", new=AsyncMock(return_value=False)), \
+         patch.object(tools.room_tools, "select_room", new=AsyncMock(return_value=(ok, list(rooms)))):
+        await tools.select_room(name=room.label, room_type=room.room_type, session_id=PROJECT, tool_context=ctx)
+    return ctx.state
+
+
+async def test_two_rooms_created_one_after_the_other_leave_the_message_without_a_room():
+    """The first call sees only the bathroom, so the message names one room; the second
+    creates the kitchen it also names: the tag is worked out again, and dropped."""
+    words = "Rifaccio il bagno e in cucina cambio il top"
+    state = await _select_bath({TURN_MESSAGE_STATE_KEY: turn_message_entry("m1", None)}, words, BATH, (BATH,))
+    assert state[TURN_MESSAGE_STATE_KEY] == turn_message_entry("m1", "r_bagno")
+    state = await _select_bath(state, words, KITCHEN, (BATH, KITCHEN))
+    assert state[TURN_MESSAGE_STATE_KEY] == turn_message_entry("m1", None)
+
+
+async def test_select_room_tags_the_turn_message_sent_without_a_room():
+    state = await _select_bath({TURN_MESSAGE_STATE_KEY: turn_message_entry("m1", None)})
+    assert state[TURN_MESSAGE_STATE_KEY] == turn_message_entry("m1", "r_bagno")
+
+
+async def test_select_room_keeps_the_room_the_message_was_sent_with():
+    state = await _select_bath({TURN_MESSAGE_STATE_KEY: turn_message_entry("m1", "r_cucina")})
+    assert state[TURN_MESSAGE_STATE_KEY] == turn_message_entry("m1", "r_cucina")
+
+
+@pytest.mark.parametrize("words", [
+    "Rifaccio il bagno e in cucina cambio il top",  # two rooms: the quote's one unit keeps both
+    "Rifaccio tutta la casa, bagno compreso",
+])
+async def test_a_message_not_naming_only_the_selected_room_stays_without_a_room(words):
+    state = await _select_bath({TURN_MESSAGE_STATE_KEY: turn_message_entry("m1", None)}, words)
+    assert state[TURN_MESSAGE_STATE_KEY] == turn_message_entry("m1", None)
+
+
+_SELECTED_BATH = {"status": "success", "room_id": "r_bagno"}
+
+
+async def test_select_room_tags_a_turn_sent_without_a_room():
+    """/chat/stream saves the user message after the stream with `body.room_id`: the room
+    select_room left on the turn's message in the session state, the one the quote read."""
+    repo = _repo(list_rooms=[BATH], find_file_by_storage_path=None)
+    request = _request()
+    state = {TURN_MESSAGE_STATE_KEY: turn_message_entry("m1", "r_bagno")}
+    await _run_turn(request, [_select_room_result_event(_SELECTED_BATH)], repo, session_state=state)
+    assert request.room_id == "r_bagno"
+
+
+async def test_the_final_state_decides_not_an_earlier_tag():
+    """Parallel calls merge their deltas in call order but finish in any order: the
+    session state holds the last word (here a later call dropped the tag)."""
+    repo = _repo(list_rooms=[KITCHEN, BATH], find_file_by_storage_path=None)
+    request = _request()
+    event = _select_room_result_event(
+        _SELECTED_BATH, state_delta={TURN_MESSAGE_STATE_KEY: turn_message_entry("m1", "r_bagno")}
+    )
+    state = {TURN_MESSAGE_STATE_KEY: turn_message_entry("m1", None)}
+    await _run_turn(request, [event], repo, session_state=state)
+    assert request.room_id is None
+
+
+async def test_select_room_keeps_the_chip_the_message_was_sent_with():
+    repo = _repo(list_rooms=[KITCHEN, BATH], find_file_by_storage_path=None)
+    request = _request(room_id="r_cucina")
+    state = {TURN_MESSAGE_STATE_KEY: turn_message_entry("m1", "r_cucina")}
+    await _run_turn(request, [_select_room_result_event(_SELECTED_BATH)], repo, session_state=state)
+    assert request.room_id == "r_cucina"
+
+
 # ── Render source: the active room's photo ───────────────────────────────────
 
 async def test_render_uses_the_active_room_photo_not_the_latest_project_photo():
@@ -252,14 +335,19 @@ async def _iter(items):
         yield item
 
 
-async def _run_turn(request, events, room_repo, *, quote=None, is_guest=False, user_message_saved=None):
+async def _run_turn(
+    request, events, room_repo, *, quote=None, is_guest=False, user_message_saved=None, session_state=None
+):
     orch = adk_orchestrator.ADKOrchestrator.__new__(adk_orchestrator.ADKOrchestrator)
     orch.runner = MagicMock()
     orch.runner.run_async = MagicMock(return_value=_iter(events))
     conv_repo = AsyncMock()
     conv_repo.save_message = AsyncMock(return_value=True)
     session_svc = AsyncMock()
-    session_svc.get_session = AsyncMock(return_value=MagicMock())
+    session = MagicMock()
+    if session_state is not None:
+        session.state = session_state
+    session_svc.get_session = AsyncMock(return_value=session)
     user = MagicMock(uid="uid-1", is_guest=is_guest)
     read_quote = quote if isinstance(quote, AsyncMock) else AsyncMock(return_value=quote)
     with patch.object(adk_orchestrator, "read_quote_status", new=read_quote), \
@@ -330,7 +418,7 @@ async def test_unreadable_rooms_keep_the_previous_index():
     assert ROOMS_STATE_KEY not in kwargs["state_delta"]
 
 
-def _select_room_result_event(response: dict) -> MagicMock:
+def _select_room_result_event(response: dict, state_delta: dict | None = None) -> MagicMock:
     fr = MagicMock()
     fr.name = "select_room"
     fr.response = response
@@ -340,6 +428,7 @@ def _select_room_result_event(response: dict) -> MagicMock:
     event.content.parts = [part]
     event.actions.render_ui_widgets = []
     event.actions.artifact_delta = {}
+    event.actions.state_delta = state_delta or {}
     return event
 
 

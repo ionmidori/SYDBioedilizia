@@ -78,3 +78,56 @@ def test_the_guest_message_fits_every_room_tool():
     from src.adk.tools import _ROOMS_LOGIN_REQUIRED
 
     assert "select_room" not in _ROOMS_LOGIN_REQUIRED["message"]
+
+
+# ── Card-recap PR B: SYD creates the room the client describes ──────────────
+
+def _described_rule() -> str:
+    return ROOMS_PROTOCOL.split("0. STANZA DESCRITTA")[1].split("\n1. ")[0]
+
+
+def test_a_described_room_is_selected_before_anything_else():
+    rule = _described_rule()
+    assert '"STANZA ATTIVA" nessuna o Generale' in rule
+    assert "PRIMA select_room" in rule
+
+
+def test_the_room_rule_comes_before_the_room_change_rule():
+    assert ROOMS_PROTOCOL.index("0. STANZA DESCRITTA") < ROOMS_PROTOCOL.index("1. CAMBIO STANZA")
+
+
+def test_several_rooms_are_selected_one_at_a_time_in_order():
+    rule = _described_rule()
+    assert "una select_room per volta, nell'ordine" in rule
+    assert "la prima volta che" in rule
+
+
+def test_a_failed_select_room_is_not_retried():
+    assert "senza riprovare" in _described_rule()
+
+
+def test_whole_home_talk_and_guests_get_no_room():
+    rule = _described_rule()
+    assert "tutta la casa" in rule and "Generale" in rule
+    assert "OSPITE ANONIMO" in rule
+
+
+def test_price_company_and_out_of_list_turns_get_no_room():
+    """Their own rules come first: "quanto costa un bagno?" creates no room."""
+    rule = _described_rule()
+    assert "domanda di prezzo o sulla società" in rule and "lavoro fuori elenco" in rule
+
+
+def test_the_several_photos_turn_lists_the_rooms_first():
+    assert "regola 2bis" in _described_rule()
+
+
+def test_the_router_leaves_the_room_to_the_agent_it_routes_to():
+    assert "se instradi il turno a un altro agente" in _described_rule()
+
+
+def test_the_quote_rule_still_asks_for_one_quote_without_contradicting_rule_0():
+    rule = ROOMS_PROTOCOL.split("6. PREVENTIVO = TUTTA LA CASA")[1]
+    assert "chiamalo UNA volta" in rule
+    assert "senza select_room stanza per stanza" not in rule
+    assert "bastano le stanze già create (regola 0)" in rule

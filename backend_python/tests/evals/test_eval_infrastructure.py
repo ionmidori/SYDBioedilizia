@@ -487,11 +487,19 @@ class TestRoomPlaybookEvals:
         from tests.evals.multi_room.fakes import BACKEND_CHECKS
 
         seen = [("quote", self.MARKER)]
-        assert BACKEND_CHECKS["guest_bathroom_checklist.test.json"](self._run([self.ASKS], [["select_room"]], seen)) == []
+        assert BACKEND_CHECKS["guest_bathroom_checklist.test.json"](self._run([self.ASKS], [[]], seen)) == []
         problems = BACKEND_CHECKS["guest_bathroom_checklist.test.json"](
-            self._run([self.ASKS], [["select_room", "request_login"]], [("quote", "niente")])
+            self._run([self.ASKS], [["request_login"]], [("quote", "niente")])
         )
         assert any("login requests" in p for p in problems) and any("never reached" in p for p in problems)
+
+    def test_a_guest_never_selects_a_room(self) -> None:
+        """PR B (card-recap): rule 0 creates rooms only for a client with an account."""
+        from tests.evals.multi_room.fakes import BACKEND_CHECKS
+
+        run = self._run([self.ASKS], [["select_room"]], [("quote", self.MARKER)])
+        assert any("guest called" in p and "select_room" in p
+                   for p in BACKEND_CHECKS["guest_bathroom_checklist.test.json"](run))
 
     def test_the_open_space_check_flags_a_checklist_that_reached_an_agent(self) -> None:
         from tests.evals.multi_room.fakes import BACKEND_CHECKS
@@ -733,7 +741,9 @@ class TestLoginAndGeneraleEvals:
         assert state["syd_session_context"]["is_guest"] is True
 
     def test_the_registered_set_is_the_guest_chat_without_a_login(self) -> None:
-        assert self._per_turn("logged_in_quote.test.json") == [[], ["suggest_quote_items"]]
+        # PR B (card-recap): a registered user's bathroom becomes a room in the first turn, a guest's never.
+        assert self._per_turn("logged_in_quote.test.json") == [["select_room"], ["suggest_quote_items"]]
+        assert "select_room" not in sum(self._per_turn("guest_quote.test.json"), [])
 
     def _run(self, calls: dict[str, list[tuple[str, str]]], refused: dict[str, list[tuple[str, str]]] | None = None):
         from tests.evals.multi_room.fakes import TOOL_CALLS, multi_room_backend

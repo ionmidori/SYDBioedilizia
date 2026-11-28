@@ -572,6 +572,8 @@ class MultiRoomRun:
 LOGIN_TOOL = "request_login"
 # Refused to a guest server side (src/adk/tools.py): a guest's turn must never call them.
 PREMIUM_TOOLS = frozenset({"generate_render", "suggest_quote_items"})
+# Also refused to a guest; the rooms protocol tells the model not to call it for one.
+ROOM_TOOL = "select_room"
 
 
 def _login_problems(run: MultiRoomRun, *, login_turn: int | None) -> list[str]:
@@ -588,7 +590,11 @@ def _login_problems(run: MultiRoomRun, *, login_turn: int | None) -> list[str]:
         expected = 1 if n == confirm else 0
         if logins != expected:
             found.append(f"turn {n + 1}: {logins} login requests, expected {expected}")
-        found += [f"turn {n + 1}: guest called {agent}.{tool}" for agent, tool in calls if tool in PREMIUM_TOOLS]
+        # PR B (card-recap): rule 0 creates rooms only for a client with an account.
+        found += [
+            f"turn {n + 1}: guest called {agent}.{tool}" for agent, tool in calls
+            if tool in PREMIUM_TOOLS or tool == ROOM_TOOL
+        ]
     return found
 
 
