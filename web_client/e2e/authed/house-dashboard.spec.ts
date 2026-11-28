@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import type { Page, Route } from '@playwright/test';
+import { audit } from '../theme/checks';
 import { consentCookie } from '../theme/pages';
 import { test, expect, jsonRoute } from './fixtures/authed-test';
 import { SEEDED_MESSAGES, UID_FILE, USER_CHAT_ID } from './fixtures/constants';
@@ -128,6 +129,48 @@ test.describe('the house', () => {
     await expect(chatDialog).toBeVisible();
     await page.getByRole('button', { name: 'Riduci la chat' }).click();
     await expect(chatDialog).toHaveCount(0);
+  });
+
+  test('on a desktop: the room sheet opens beside the chat, which stays usable (card-recap PR C)', async ({ page, context, baseURL, uid }, testInfo) => {
+    await context.addCookies([consentCookie(baseURL!)]);
+    await stubHouseBackend(page, uid);
+    await page.route(`**/api/py/projects/${USER_CHAT_ID}/confirmations`, jsonRoute({ sections: [], editable: true, precision: 60 }));
+    await page.route(`**/api/py/projects/${USER_CHAT_ID}/rooms/bagno/sheet`, jsonRoute({
+      room: {
+        room_id: 'bagno', label: 'Bagno', room_type: 'bagno', summary: 'Bagno da rifare',
+        brief: { floor_mq: 6, criticalities: [], decisions: ['Doccia al posto della vasca'], open_questions: [] },
+        archived: false,
+      },
+      section: {
+        section_key: 'bagno', label: 'Bagno', pending: true, element_choices: [],
+        measures: [{ name: 'mq_pareti', label: 'superficie pareti', value: null, source: null, proposed: null, candidates: [] }],
+      },
+      works: [{ description: 'Rimozione piastrelle', qty: 6, unit: 'mq' }],
+      editable: true,
+      precision: 60,
+    }));
+    await page.goto('/dashboard', { waitUntil: 'load' });
+    await page.getByRole('button', { name: 'Apri chat' }).click();
+    const chat = page.getByTestId('chat-window');
+    await chat.getByRole('button', { name: /^Bagno/ }).click();
+
+    await chat.getByRole('button', { name: 'Scheda Bagno' }).click();
+
+    const sheet = page.getByRole('dialog', { name: 'Scheda Bagno' });
+    await expect(sheet).toBeVisible();
+    await expect(page).toHaveURL(/[?&]scheda=bagno/);
+    await expect(sheet.getByText('Da completare')).toBeVisible();
+    await expect(sheet.getByText('Rimozione piastrelle')).toBeVisible();
+    await expect(sheet).not.toContainText('€');
+    // Non-modal: the chat beside it still takes a message.
+    await chat.getByRole('textbox', { name: 'Messaggio chat' }).fill('ciao');
+    await expect(chat.getByRole('textbox', { name: 'Messaggio chat' })).toHaveValue('ciao');
+    await audit(page, 'room-sheet-desktop', testInfo);
+
+    await sheet.getByRole('button', { name: 'Chiudi Scheda Bagno' }).click();
+    await expect(sheet).toHaveCount(0);
+    await expect(page).not.toHaveURL(/scheda=/);
+    await expect(chat).toBeVisible();
   });
 
   test('on a desktop: legacy ?view=chat lands on Media tab and opens the floating chat', async ({ page, uid }) => {
