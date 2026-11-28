@@ -63,4 +63,35 @@ describe('room sheet in the URL (?scheda=)', () => {
     expect(result.current).toBe('cucina1');
     expect(window.history.length).toBe(before);
   });
+
+  it('after Back then Forward, closing still goes back (no dead Back press)', async () => {
+    const { result } = renderHook(() => useRoomSheetParam());
+    act(() => openRoomSheet('bagno1'));
+    act(() => closeRoomSheet());
+    await waitFor(() => expect(result.current).toBeNull());
+    act(() => window.history.forward());
+    await waitFor(() => expect(result.current).toBe('bagno1'));
+
+    act(() => closeRoomSheet());
+    await waitFor(() => expect(result.current).toBeNull());
+
+    // Back over the sheet's entry, not a copy of it: Forward still reopens the sheet.
+    act(() => window.history.forward());
+    await waitFor(() => expect(result.current).toBe('bagno1'));
+  });
+
+  it('never hands the Next router its own history state back (it would skip syncing the URL)', () => {
+    window.history.replaceState({ __NA: true, __PRIVATE_NEXTJS_INTERNALS_TREE: {} }, '', '/dashboard');
+    const push = jest.spyOn(window.history, 'pushState');
+    const replace = jest.spyOn(window.history, 'replaceState');
+
+    act(() => openRoomSheet('bagno1'));
+    act(() => openRoomSheet('cucina1'));
+
+    for (const [state] of [...push.mock.calls, ...replace.mock.calls]) {
+      expect(state).not.toHaveProperty('__NA');
+    }
+    push.mockRestore();
+    replace.mockRestore();
+  });
 });
