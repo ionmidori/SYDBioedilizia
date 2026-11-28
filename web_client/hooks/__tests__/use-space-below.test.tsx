@@ -15,11 +15,14 @@ beforeAll(() => {
 });
 
 function Probe({ top, shown = true }: { top: number; shown?: boolean }) {
-  const [ref, space] = useSpaceBelow<HTMLDivElement>();
+  const [ref, space, measure] = useSpaceBelow<HTMLDivElement>();
   return (
     <>
       {shown && <div ref={ref} data-top={top} />}
       <output>{space}</output>
+      <button type="button" onClick={measure}>
+        Misura
+      </button>
     </>
   );
 }
@@ -48,6 +51,15 @@ describe('useSpaceBelow', () => {
     expect(screen.getByRole('status')).toHaveTextContent('130');
     rerender(<Probe top={714} shown={false} />);
     expect(screen.getByRole('status')).toHaveTextContent('0');
+  });
+
+  it('measures again on demand: a slide-in animation moves it without resizing it', () => {
+    placeAt(900); // still below the screen, sliding in
+    render(<Probe top={900} />);
+    expect(screen.getByRole('status')).toHaveTextContent('0');
+    placeAt(714);
+    act(() => screen.getByRole('button', { name: 'Misura' }).click());
+    expect(screen.getByRole('status')).toHaveTextContent('130');
   });
 
   it('measures again when the element changes size', () => {

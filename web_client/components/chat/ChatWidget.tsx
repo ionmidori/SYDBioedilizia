@@ -362,7 +362,7 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
     }, [sessionId, clearChat, roomFilter, activeRoomLabel, clearQueue, dismissNotice]);
     // 🔥 FIX: Enable keyboard tracking for both floating and inline variants
     const { isMobile, keyboardHeight } = useMobileViewport(isOpen, chatContainerRef, isInline);
-    const [composerRef, composerSpace] = useSpaceBelow<HTMLDivElement>();
+    const [composerRef, composerSpace, measureComposer] = useSpaceBelow<HTMLDivElement>();
 
     // 7. Handlers
 
@@ -622,6 +622,8 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
                                 dragConstraints={{ top: 0, bottom: 0 }}
                                 dragElastic={0.4}
                                 onDragEnd={handleDragEnd}
+                                // The window slid in: the composer moved without resizing.
+                                onAnimationComplete={measureComposer}
                                 initial={{ opacity: 0, y: "100%", scale: 1 }}
                                 animate={{ opacity: 1, y: 0, scale: 1 }}
                                 exit={{ opacity: 0, y: "100%", scale: 0.95 }}
