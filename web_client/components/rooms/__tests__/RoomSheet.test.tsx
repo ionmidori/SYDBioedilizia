@@ -67,6 +67,48 @@ beforeEach(() => {
 });
 
 describe('RoomSheet', () => {
+  describe('clear facts (critique P1)', () => {
+    const MEASURED = { ...EMPTY_BRIEF, floor_mq: 6, height_m: 2.7, fixtures: 'Vasca e lavabo' };
+
+    it('does not repeat in the summary the measures the section already shows', async () => {
+      getRoomSheet.mockResolvedValue({ ...SHEET, room: { ...SHEET.room, brief: MEASURED } });
+      renderSheet();
+
+      const brief = await screen.findByTestId('room-sheet-brief');
+      expect(within(brief).queryByText('Pavimento')).not.toBeInTheDocument();
+      expect(within(brief).queryByText('Altezza')).not.toBeInTheDocument();
+      expect(within(brief).getByText('Vasca e lavabo')).toBeInTheDocument();
+    });
+
+    it('keeps the measures in the summary when there is no section', async () => {
+      getRoomSheet.mockResolvedValue({ ...SHEET, section: null, room: { ...SHEET.room, brief: MEASURED } });
+      renderSheet();
+
+      const brief = await screen.findByTestId('room-sheet-brief');
+      expect(within(brief).getByText('Pavimento')).toBeInTheDocument();
+      expect(within(brief).getByText('6 m²')).toBeInTheDocument();
+    });
+
+    it('counts with the word, outside the heading', async () => {
+      getRoomSheet.mockResolvedValue(SHEET);
+      renderSheet();
+
+      expect(await screen.findByRole('heading', { name: 'Riepilogo della stanza' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Lavori' })).toBeInTheDocument();
+      expect(within(screen.getByTestId('room-sheet-works')).getByText('2 lavori')).toBeInTheDocument();
+      expect(within(screen.getByTestId('room-sheet-brief')).getByText('2 voci')).toBeInTheDocument();
+    });
+
+    it('writes the works units as a homeowner reads them', async () => {
+      getRoomSheet.mockResolvedValue(SHEET);
+      renderSheet();
+
+      const works = await screen.findByTestId('room-sheet-works');
+      expect(within(works).getByText('6 m²')).toBeInTheDocument();
+      expect(within(works).getByText('1 pz')).toBeInTheDocument();
+    });
+  });
+
   it('shows a skeleton while loading, not a spinner', () => {
     getRoomSheet.mockReturnValue(new Promise(() => {}));
     renderSheet();
@@ -123,9 +165,9 @@ describe('RoomSheet', () => {
     renderSheet();
 
     const works = await screen.findByTestId('room-sheet-works');
-    expect(within(works).getByText(/Lavori/)).toHaveTextContent('2');
+    expect(within(works).getByText('2 lavori')).toBeInTheDocument();
     expect(within(works).getByText('Demolizione pavimento')).toBeInTheDocument();
-    expect(within(works).getByText('6 mq')).toBeInTheDocument();
+    expect(within(works).getByText('6 m²')).toBeInTheDocument();
     expect(works).not.toHaveTextContent('€');
   });
 
@@ -134,8 +176,8 @@ describe('RoomSheet', () => {
     renderSheet();
 
     const brief = await screen.findByTestId('room-sheet-brief');
-    // Floor, fixtures, one decision.
-    expect(within(brief).getByText(/Riepilogo della stanza/)).toHaveTextContent('3');
+    // Fixtures and one decision: the floor is in the section, not repeated here.
+    expect(within(brief).getByText('2 voci')).toBeInTheDocument();
     expect(within(brief).getByText('Doccia al posto della vasca')).toBeInTheDocument();
   });
 

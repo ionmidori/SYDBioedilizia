@@ -6,7 +6,7 @@ import { PROBLEM_HINT, buildDraft, reconcileDraft } from './draft';
 import { MeasureField } from './MeasureField';
 import { type SaveOrigin, choiceVoice, measurePending, measureVoice } from './pending';
 import { ChoiceRowEditor, MeasureRowEditor } from './RowEditor';
-import { NO_VALUE_LABEL, SOURCE_LABEL, capitalize, formatNumber } from './text';
+import { NO_VALUE_LABEL, SOURCE_LABEL, capitalize, formatMeasure, measureName, splitUnit } from './text';
 
 interface ConfirmationSectionProps {
   section: SectionState;
@@ -164,8 +164,8 @@ export function ConfirmationSection({
         ) : (
           <ConfirmedRow
             key={voice}
-            label={capitalize(measure.label)}
-            value={measure.value === null ? NO_VALUE_LABEL : formatNumber(measure.value)}
+            label={measureName(measure.label)}
+            value={measure.value === null ? NO_VALUE_LABEL : formatMeasure(measure.value, splitUnit(measure.label).unit)}
             // "confermata" says nothing more than the row itself: only the other sources are named.
             note={measure.source !== null && measure.source !== 'confirmed' ? SOURCE_LABEL[measure.source] : undefined}
             {...rowProps(voice)}

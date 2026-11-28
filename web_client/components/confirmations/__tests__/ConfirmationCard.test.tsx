@@ -110,6 +110,29 @@ beforeEach(() => {
 });
 
 describe('ConfirmationCard — what the client confirms', () => {
+  it('shows the unit beside each measure, never inside its name', async () => {
+    getState.mockResolvedValue(
+      state({
+        sections: [
+          bagno({
+            measures: [
+              { name: 'mq_pareti', label: 'superficie delle pareti da trattare (m²)', value: null, source: null, proposed: null, candidates: [] },
+              { name: 'mq', label: 'pavimento della stanza (m²)', value: 6, source: 'confirmed', proposed: null, candidates: [] },
+            ],
+            element_choices: [],
+          }),
+        ],
+      }),
+    );
+    renderCard();
+
+    const field = await screen.findByLabelText('Superficie delle pareti da trattare');
+    expect(field).toHaveAccessibleDescription(/m²/);
+    expect(screen.getByText('Pavimento della stanza')).toBeInTheDocument();
+    expect(screen.getByText('6 m²')).toBeInTheDocument();
+    expect(screen.queryByText(/\(m²\)/)).not.toBeInTheDocument();
+  });
+
   it('shows each measure to complete with where its value comes from, and the element choices as a summary', async () => {
     renderCard();
 

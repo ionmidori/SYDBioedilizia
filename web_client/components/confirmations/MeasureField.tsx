@@ -1,6 +1,12 @@
-import { useId } from 'react';
-import { MEASURE_MAX, type MeasureState } from '@/types/confirmation';
-import { NO_VALUE_LABEL, SOURCE_LABEL, capitalize, formatNumber } from './text';
+import { useId } from "react";
+import { MEASURE_MAX, type MeasureState } from "@/types/confirmation";
+import {
+  NO_VALUE_LABEL,
+  SOURCE_LABEL,
+  formatNumber,
+  measureName,
+  splitUnit,
+} from "./text";
 
 interface MeasureFieldProps {
   measure: MeasureState;
@@ -11,39 +17,60 @@ interface MeasureFieldProps {
 }
 
 /** One measure of a section: the value to confirm, where it comes from, quick picks for other values. */
-export function MeasureField({ measure, value, disabled, onChange }: MeasureFieldProps) {
+export function MeasureField({
+  measure,
+  value,
+  disabled,
+  onChange,
+}: MeasureFieldProps) {
   const inputId = useId();
   const noteId = `${inputId}-note`;
+  const unitId = `${inputId}-unit`;
+  const { unit } = splitUnit(measure.label);
   const { proposed, candidates } = measure;
   // The values the chat gave besides the one in the input: one tap to take them.
-  const picks = [...new Set([...(proposed === null ? [] : [proposed]), ...candidates])].filter(
-    (pick) => String(pick) !== value,
-  );
+  const picks = [
+    ...new Set([...(proposed === null ? [] : [proposed]), ...candidates]),
+  ].filter((pick) => String(pick) !== value);
 
   return (
     <div className="space-y-1.5">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <label htmlFor={inputId} className="min-w-0 text-sm font-medium text-ink">
-          {capitalize(measure.label)}
+        <label
+          htmlFor={inputId}
+          className="min-w-0 text-sm font-medium text-ink"
+        >
+          {measureName(measure.label)}
         </label>
-        <input
-          id={inputId}
-          type="number"
-          inputMode="decimal"
-          step="any"
-          min={0}
-          max={MEASURE_MAX}
-          aria-describedby={noteId}
-          value={value}
-          disabled={disabled}
-          onChange={(event) => onChange(event.target.value)}
-          className="w-28 rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-right text-base tabular-nums text-ink focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 md:text-sm"
-        />
+        <span className="flex items-center gap-1.5">
+          <input
+            id={inputId}
+            type="number"
+            inputMode="decimal"
+            step="any"
+            min={0}
+            max={MEASURE_MAX}
+            aria-describedby={unit ? `${unitId} ${noteId}` : noteId}
+            value={value}
+            disabled={disabled}
+            onChange={(event) => onChange(event.target.value)}
+            className="w-28 rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-right text-base tabular-nums text-ink focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 md:text-sm"
+          />
+          {unit && (
+            <span id={unitId} className="text-sm text-ink-muted">
+              {unit}
+            </span>
+          )}
+        </span>
       </div>
       <p id={noteId} className="text-xs text-ink-muted">
-        {measure.source === null ? NO_VALUE_LABEL : SOURCE_LABEL[measure.source]}
+        {measure.source === null
+          ? NO_VALUE_LABEL
+          : SOURCE_LABEL[measure.source]}
         {proposed !== null && (
-          <span className="block text-warning-ink">Nuova indicazione dalla chat: {formatNumber(proposed)}</span>
+          <span className="block text-warning-ink">
+            Nuova indicazione dalla chat: {formatNumber(proposed)}
+          </span>
         )}
       </p>
       {!disabled && picks.length > 0 && (
