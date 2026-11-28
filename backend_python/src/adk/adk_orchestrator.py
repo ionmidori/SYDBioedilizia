@@ -189,11 +189,12 @@ def _restore_context(session_id: str, rooms: list[RoomSchema] | None, room_id: s
     return _RestoreContext(session_id=session_id, rooms=rooms or [], active_room_id=room_id)
 
 
-def _turn_message_room(event: Any) -> str | None:
-    """The room a tool of this event gave the turn's message (`select_room` writes it
-    in its state delta), None when it gave none."""
-    delta = getattr(getattr(event, "actions", None), "state_delta", None)
-    entry = delta.get(TURN_MESSAGE_STATE_KEY) if isinstance(delta, dict) else None
+async def _turn_message_room(user_id: str, session_id: str) -> str | None:
+    """The room `select_room` left on the turn's message in the session state (it tags
+    and untags it as rooms are picked), None for none. Read once after the run: parallel
+    calls finish in any order, and the state holds the last word."""
+    session = await _get_session(get_session_service(), user_id, session_id)
+    entry = session.state.get(TURN_MESSAGE_STATE_KEY) if session is not None else None
     room_id = entry.get("room_id") if isinstance(entry, dict) else None
     return room_id if isinstance(room_id, str) else None
 
@@ -591,6 +592,8 @@ class ADKOrchestrator(BaseOrchestrator):
         # Room of this turn, already checked against the project by /chat/stream:
         # tool results and the reply are tagged with it, like the user message.
         room_id = getattr(request, "room_id", None)
+        sent_room_id = room_id  # the chip the message was sent with: select_room never changes it
+        room_selected = False
 
         # 0. Stream status immediately to unlock UI
         async for chunk in stream_status("Syd sta analizzando la tua richiesta..."):
@@ -1047,11 +1050,7 @@ class ADKOrchestrator(BaseOrchestrator):
                                                 and isinstance(raw_response.get("room_id"), str)
                                             ):
                                                 room_id = raw_response["room_id"]
-                                                # A message sent without a room is saved after the
-                                                # stream (/chat/stream reads body.room_id) with the
-                                                # room select_room gave it, the one the quote read.
-                                                if not request.room_id:
-                                                    request.room_id = _turn_message_room(event)
+                                                room_selected = True
                                                 async for chunk in stream_active_room(room_id):
                                                     yield chunk
 
@@ -1154,6 +1153,11 @@ class ADKOrchestrator(BaseOrchestrator):
                     logger.error("[ADK] run_async timed out after 180s")
                     async for chunk in stream_error("Syd ha impiegato troppo tempo a rispondere. Riprova tra poco."):
                         yield chunk
+
+                # A message sent without a room is saved after the stream (/chat/stream reads
+                # body.room_id) with the room select_room left on it, the one the quote read.
+                if room_selected and not sent_room_id:
+                    request.room_id = await _turn_message_room(user_id, session_id)
 
                 # --- LOCAL PERSISTENCE BRIDGE (Save Assistant) ---
                 # Tool results first, so they sort before the assistant message.
