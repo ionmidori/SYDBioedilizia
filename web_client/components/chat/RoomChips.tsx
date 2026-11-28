@@ -2,7 +2,7 @@
 
 import React, { useState, type FormEvent, type KeyboardEvent } from 'react';
 import { motion } from 'framer-motion';
-import { Bath, BedDouble, CookingPot, DoorOpen, House, LayoutGrid, Loader2, Plus, Sofa, type LucideIcon } from 'lucide-react';
+import { LayoutGrid, Loader2, Plus } from 'lucide-react';
 import { ResponsiveDrawer } from '@/components/ui/responsive-drawer';
 import { Button } from '@/components/ui/button';
 import { roomsApi } from '@/lib/rooms-api';
@@ -11,24 +11,7 @@ import { cn } from '@/lib/utils';
 import type { RoomChip } from '@/hooks/useProjectRooms';
 import type { RoomViewFilter } from '@/lib/chat/room-filter';
 import { ROOM_TYPES, type RoomType } from '@/types/room';
-
-export const ROOM_TYPE_LABELS: Record<RoomType, string> = {
-    cucina: 'Cucina',
-    soggiorno: 'Soggiorno',
-    camera: 'Camera',
-    bagno: 'Bagno',
-    corridoio: 'Corridoio',
-    altro: 'Altro',
-};
-
-const ROOM_TYPE_ICONS: Record<RoomType, LucideIcon> = {
-    cucina: CookingPot,
-    soggiorno: Sofa,
-    camera: BedDouble,
-    bagno: Bath,
-    corridoio: DoorOpen,
-    altro: House,
-};
+import { ROOM_TYPE_ICONS, ROOM_TYPE_LABELS } from '@/components/rooms/room-types';
 
 const CHIP_CLASS = cn(
     'inline-flex items-center gap-1.5 shrink-0 snap-start scroll-mx-4 rounded-full border px-3',

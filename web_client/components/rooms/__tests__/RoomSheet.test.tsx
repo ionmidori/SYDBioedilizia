@@ -1,0 +1,183 @@
+import React from 'react';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { RoomSheet } from '../RoomSheet';
+import { roomsApi } from '@/lib/rooms-api';
+import { confirmationsApi } from '@/lib/confirmations-api';
+import type { MediaAsset } from '@/lib/media-utils';
+import type { RoomSheet as RoomSheetData } from '@/types/room-sheet';
+
+jest.mock('@/lib/rooms-api', () => ({ roomsApi: { getRoomSheet: jest.fn() } }));
+jest.mock('@/lib/confirmations-api', () => ({ confirmationsApi: { getState: jest.fn(), confirm: jest.fn() } }));
+let mockFiles: { assets: MediaAsset[]; loaded: boolean; error: string | null } = { assets: [], loaded: true, error: null };
+jest.mock('@/hooks/useHouseFiles', () => ({ useHouseFiles: () => mockFiles }));
+
+const getRoomSheet = roomsApi.getRoomSheet as jest.Mock;
+const confirm = confirmationsApi.confirm as jest.Mock;
+
+const EMPTY_BRIEF = { criticalities: [], decisions: [], open_questions: [] };
+const SHEET: RoomSheetData = {
+  room: {
+    room_id: 'bagno1',
+    label: 'Bagno',
+    room_type: 'bagno',
+    summary: 'Bagno da rifare con doccia',
+    brief: { ...EMPTY_BRIEF, floor_mq: 6, fixtures: 'Vasca e lavabo', decisions: ['Doccia al posto della vasca'] },
+    archived: false,
+  },
+  section: {
+    section_key: 'bagno1',
+    label: 'Bagno',
+    pending: true,
+    measures: [{ name: 'mq_pareti', label: 'superficie pareti', value: null, source: null, proposed: null, candidates: [] }],
+    element_choices: [],
+  },
+  works: [
+    { description: 'Demolizione pavimento', qty: 6, unit: 'mq' },
+    { description: 'Posa piatto doccia', qty: 1, unit: 'cad' },
+  ],
+  editable: true,
+  precision: 70,
+};
+
+const asset = (id: string, roomId: string | null, type: MediaAsset['type'] = 'image'): MediaAsset => ({
+  id,
+  type,
+  url: `https://example.test/${id}.jpg`,
+  thumbnail: `https://example.test/${id}.jpg`,
+  title: id,
+  timestamp: new Date(0),
+  metadata: { roomId },
+});
+
+function renderSheet() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <RoomSheet projectId="chat-1" roomId="bagno1" />
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  getRoomSheet.mockReset();
+  confirm.mockReset();
+  mockFiles = { assets: [], loaded: true, error: null };
+});
+
+describe('RoomSheet', () => {
+  it('shows a skeleton while loading, not a spinner', () => {
+    getRoomSheet.mockReturnValue(new Promise(() => {}));
+    renderSheet();
+
+    expect(screen.getByTestId('room-sheet-skeleton')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Carico la scheda');
+  });
+
+  it('shows the error in the sheet with "Riprova"', async () => {
+    getRoomSheet.mockRejectedValueOnce(new Error('boom')).mockResolvedValueOnce(SHEET);
+    renderSheet();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Non riusciamo a leggere la scheda');
+    await userEvent.click(screen.getByRole('button', { name: 'Riprova' }));
+
+    expect(await screen.findByText('Bagno da rifare con doccia')).toBeInTheDocument();
+  });
+
+  it('puts the blocks in task order: to complete, photos, summary, works, precision', async () => {
+    getRoomSheet.mockResolvedValue(SHEET);
+    mockFiles = { ...mockFiles, assets: [asset('f1', 'bagno1')] };
+    renderSheet();
+    await screen.findByText('Bagno da rifare con doccia');
+
+    const order = [
+      screen.getByText('Da completare'),
+      screen.getByRole('heading', { name: /Foto e render/ }),
+      screen.getByText(/Riepilogo della stanza/),
+      screen.getByText(/Lavori/),
+      screen.getByText('Stima precisa al 70 %'),
+    ];
+    for (let i = 1; i < order.length; i++) {
+      expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+  });
+
+  it('shows the room type and no "Archiviata" badge for a live room', async () => {
+    getRoomSheet.mockResolvedValue(SHEET);
+    renderSheet();
+
+    expect(await screen.findByText('Bagno da rifare con doccia')).toBeInTheDocument();
+    expect(screen.queryByText('Archiviata')).not.toBeInTheDocument();
+  });
+
+  it('marks an archived room', async () => {
+    getRoomSheet.mockResolvedValue({ ...SHEET, room: { ...SHEET.room, archived: true } });
+    renderSheet();
+
+    expect(await screen.findByText('Archiviata')).toBeInTheDocument();
+  });
+
+  it('lists the works with quantity and unit, never a price, with their count', async () => {
+    getRoomSheet.mockResolvedValue(SHEET);
+    renderSheet();
+
+    const works = await screen.findByTestId('room-sheet-works');
+    expect(within(works).getByText(/Lavori/)).toHaveTextContent('2');
+    expect(within(works).getByText('Demolizione pavimento')).toBeInTheDocument();
+    expect(within(works).getByText('6 mq')).toBeInTheDocument();
+    expect(works).not.toHaveTextContent('€');
+  });
+
+  it('counts the summary voices of the brief', async () => {
+    getRoomSheet.mockResolvedValue(SHEET);
+    renderSheet();
+
+    const brief = await screen.findByTestId('room-sheet-brief');
+    // Floor, fixtures, one decision.
+    expect(within(brief).getByText(/Riepilogo della stanza/)).toHaveTextContent('3');
+    expect(within(brief).getByText('Doccia al posto della vasca')).toBeInTheDocument();
+  });
+
+  it('shows only the photos and renders of this room, and opens one large', async () => {
+    getRoomSheet.mockResolvedValue(SHEET);
+    mockFiles = {
+      ...mockFiles,
+      assets: [asset('mine', 'bagno1'), asset('render', 'bagno1', 'render'), asset('other', 'cucina1'), asset('video', 'bagno1', 'video')],
+    };
+    renderSheet();
+
+    const photos = await screen.findByRole('list', { name: 'Foto e render del Bagno' });
+    const buttons = within(photos).getAllByRole('button');
+    expect(buttons).toHaveLength(2);
+    expect(within(photos).getAllByRole('img')[0]).toHaveAttribute('loading', 'lazy');
+
+    await userEvent.click(buttons[0]);
+
+    const viewer = await screen.findByRole('dialog', { name: 'Foto 1 del Bagno' });
+    expect(within(viewer).getByRole('img')).toHaveAttribute('src', 'https://example.test/mine.jpg');
+  });
+
+  it('explains each empty block with one line', async () => {
+    getRoomSheet.mockResolvedValue({ ...SHEET, room: { ...SHEET.room, brief: EMPTY_BRIEF }, section: null, works: [], precision: null });
+    renderSheet();
+
+    expect(await screen.findByText('Le foto che invii in chat per il Bagno compaiono qui.')).toBeInTheDocument();
+    expect(screen.getByText(/Quando racconti a SYD com'è il Bagno/)).toBeInTheDocument();
+    expect(screen.getByText(/I lavori compaiono qui/)).toBeInTheDocument();
+    expect(screen.queryByText('Da completare')).not.toBeInTheDocument();
+  });
+
+  it('confirms what is missing from the sheet', async () => {
+    getRoomSheet.mockResolvedValue(SHEET);
+    confirm.mockResolvedValue({ recalculated: true, blocked_sections: [], state: { sections: [], editable: true, precision: 70 } });
+    renderSheet();
+
+    await userEvent.type(await screen.findByLabelText('Superficie pareti'), '18');
+    await userEvent.click(screen.getByRole('button', { name: 'Conferma' }));
+
+    await waitFor(() =>
+      expect(confirm).toHaveBeenCalledWith('chat-1', 'bagno1', { measures: [{ name: 'mq_pareti', value: 18 }], element_choices: [] }),
+    );
+  });
+});

@@ -72,6 +72,7 @@ async def test_sheet_of_a_room(fake_db):
     assert sheet.room.archived is False
     assert sheet.section == _SECTION
     assert sheet.precision == 70
+    assert sheet.editable is True
     assert [(w.description, w.qty, w.unit) for w in sheet.works] == [("Demolizione pavimento", 6, "mq")]
 
 
@@ -155,7 +156,7 @@ async def _get(url: str):
 _SHEET = RoomSheet.model_validate({
     "room": {"room_id": "bagno1", "label": "Bagno", "room_type": "bagno", "summary": None,
              "brief": RoomBrief().model_dump(), "archived": False},
-    "section": None, "works": [], "precision": None,
+    "section": None, "works": [], "editable": True, "precision": None,
 })
 
 

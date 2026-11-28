@@ -30,6 +30,7 @@ const SHEET = {
     element_choices: [],
   },
   works: [{ description: 'Demolizione pavimento', qty: 6, unit: 'mq' }],
+  editable: true,
   precision: 70,
 };
 

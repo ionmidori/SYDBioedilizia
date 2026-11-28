@@ -49,5 +49,6 @@ async def room_sheet(project_id: str, room_id: str) -> RoomSheet:
             for item in items
             if item.get("room_id") == room_id
         ],
+        editable=state.editable,
         precision=state.precision,
     )

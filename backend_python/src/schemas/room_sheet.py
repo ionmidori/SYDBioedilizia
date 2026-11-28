@@ -42,5 +42,7 @@ class RoomSheet(BaseModel):
     # The room's section of the summary (`ConfirmationState`); None when it has no spec yet.
     section: SectionState | None
     works: list[RoomWork]
+    # The client can still change the quote (none yet, or a draft): the section can be edited.
+    editable: bool
     # Precision of the estimate (0-100); None without a draft or a range.
     precision: int | None

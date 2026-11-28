@@ -33,6 +33,8 @@ export const roomSheetSchema = z.strictObject({
   // The room's section of the summary; null while it has no spec.
   section: sectionStateSchema.nullable(),
   works: z.array(roomWorkSchema),
+  // The client can still change the quote (none yet, or a draft): the section can be edited.
+  editable: z.boolean(),
   // Precision of the estimate (0-100); null without a draft or a range.
   precision: z.number().int().min(0).max(100).nullable(),
 });
