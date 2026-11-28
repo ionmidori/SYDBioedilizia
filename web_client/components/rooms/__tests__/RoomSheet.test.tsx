@@ -188,6 +188,48 @@ describe('RoomSheet', () => {
     });
   });
 
+  describe('less noise (critique P2)', () => {
+    const header = () => screen.getByText('Bagno da rifare con doccia').closest('header') as HTMLElement;
+
+    it('does not repeat the type when the name says it already', async () => {
+      getRoomSheet.mockResolvedValue(SHEET);
+      renderSheet();
+
+      await screen.findByText('Bagno da rifare con doccia');
+      expect(within(header()).queryByText('Bagno')).not.toBeInTheDocument();
+    });
+
+    it('shows the type when the name is another', async () => {
+      getRoomSheet.mockResolvedValue({ ...SHEET, room: { ...SHEET.room, label: 'Bagno ospiti' } });
+      renderSheet();
+
+      await screen.findByText('Bagno da rifare con doccia');
+      expect(within(header()).getByText('Bagno')).toBeInTheDocument();
+    });
+
+    it('opens the summary and keeps the works closed', async () => {
+      getRoomSheet.mockResolvedValue(SHEET);
+      renderSheet();
+
+      expect(await screen.findByTestId('room-sheet-brief')).toHaveAttribute('open');
+      expect(screen.getByTestId('room-sheet-works')).not.toHaveAttribute('open');
+    });
+
+    it('groups the items of one list under one voice', async () => {
+      getRoomSheet.mockResolvedValue({
+        ...SHEET,
+        room: { ...SHEET.room, brief: { ...EMPTY_BRIEF, decisions: ['Doccia al posto della vasca', 'Sanitari sospesi'] } },
+      });
+      renderSheet();
+
+      const brief = await screen.findByTestId('room-sheet-brief');
+      expect(within(brief).getAllByText('Decisione')).toHaveLength(1);
+      const items = within(brief).getAllByRole('listitem');
+      expect(items.map((item) => item.textContent)).toEqual(['Doccia al posto della vasca', 'Sanitari sospesi']);
+      expect(within(brief).getByText('1 voce')).toBeInTheDocument();
+    });
+  });
+
   it('marks an archived room', async () => {
     getRoomSheet.mockResolvedValue({ ...SHEET, room: { ...SHEET.room, archived: true } });
     renderSheet();

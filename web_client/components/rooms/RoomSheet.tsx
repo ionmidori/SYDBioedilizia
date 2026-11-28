@@ -17,9 +17,10 @@ import type { RoomSheet as RoomSheetData } from '@/types/room-sheet';
 import { PrecisionMeter } from './PrecisionMeter';
 import { ROOM_TYPE_ICONS, ROOM_TYPE_LABELS } from './room-types';
 
+/** One voice of the summary; a list (decisions, criticalities…) is one voice with its items. */
 interface BriefVoice {
   label: string;
-  value: string;
+  values: string[];
 }
 
 /**
@@ -30,23 +31,25 @@ interface BriefVoice {
 function briefVoices(brief: RoomBrief, withMeasures: boolean): BriefVoice[] {
   const voices: BriefVoice[] = [];
   const measure = (label: string, value: number | null | undefined, unit: string) => {
-    if (value != null) voices.push({ label, value: formatMeasure(value, unit) });
+    if (value != null) voices.push({ label, values: [formatMeasure(value, unit)] });
   };
   if (withMeasures) {
     measure('Pavimento', brief.floor_mq, 'm²');
     measure('Pareti', brief.walls_mq, 'm²');
     measure('Altezza', brief.height_m, 'm');
     if (brief.length_m != null && brief.width_m != null) {
-      voices.push({ label: 'Dimensioni', value: `${formatNumber(brief.length_m)} × ${formatNumber(brief.width_m)} m` });
+      voices.push({ label: 'Dimensioni', values: [`${formatNumber(brief.length_m)} × ${formatNumber(brief.width_m)} m`] });
     }
   }
   const text = (label: string, value: string | null | undefined) => {
-    if (value) voices.push({ label, value });
+    if (value) voices.push({ label, values: [value] });
   };
   text('Superfici', brief.surfaces);
   text('Impianti', brief.systems);
   text('Elementi fissi', brief.fixtures);
-  const list = (label: string, items: readonly string[]) => items.forEach((value) => voices.push({ label, value }));
+  const list = (label: string, items: readonly string[]) => {
+    if (items.length > 0) voices.push({ label, values: [...items] });
+  };
   list('Criticità', brief.criticalities);
   list('Decisione', brief.decisions);
   list('Da chiarire', brief.open_questions);
@@ -57,9 +60,21 @@ const BLOCK_TITLE = 'font-serif text-base font-semibold text-ink';
 const EMPTY_LINE = 'text-sm text-ink-muted';
 
 /** A block that closes, with the number of its voices beside the title (not inside the heading). */
-function Collapsible({ title, count, testId, children }: { title: string; count: string; testId: string; children: ReactNode }) {
+function Collapsible({
+  title,
+  count,
+  testId,
+  defaultOpen = true,
+  children,
+}: {
+  title: string;
+  count: string;
+  testId: string;
+  defaultOpen?: boolean;
+  children: ReactNode;
+}) {
   return (
-    <details open data-testid={testId} className="group border-t border-line pt-4">
+    <details open={defaultOpen} data-testid={testId} className="group border-t border-line pt-4">
       <summary
         className={cn(
           'flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 rounded-lg md:min-h-9',
@@ -176,7 +191,10 @@ function SheetContent({ projectId, sheet, assets }: { projectId: string; sheet: 
         </span>
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            <p className="text-sm font-medium text-ink-muted">{ROOM_TYPE_LABELS[room.room_type]}</p>
+            {/* The title already says "Scheda Bagno": the type only when the name is another. */}
+            {ROOM_TYPE_LABELS[room.room_type] !== room.label && (
+              <p className="text-sm font-medium text-ink-muted">{ROOM_TYPE_LABELS[room.room_type]}</p>
+            )}
             {room.archived && <StatusBadge tone="warning">Archiviata</StatusBadge>}
           </div>
           {room.summary && <p className="text-sm text-ink">{room.summary}</p>}
@@ -200,14 +218,24 @@ function SheetContent({ projectId, sheet, assets }: { projectId: string; sheet: 
             {voices.map((voice, index) => (
               <div key={index} className="grid grid-cols-[7rem_1fr] gap-2 text-sm">
                 <dt className="text-ink-muted">{voice.label}</dt>
-                <dd className="text-ink">{voice.value}</dd>
+                <dd className="text-ink">
+                  {voice.values.length === 1 ? (
+                    voice.values[0]
+                  ) : (
+                    <ul className="list-disc space-y-1 pl-4">
+                      {voice.values.map((value, i) => (
+                        <li key={i}>{value}</li>
+                      ))}
+                    </ul>
+                  )}
+                </dd>
               </div>
             ))}
           </dl>
         )}
       </Collapsible>
 
-      <Collapsible title="Lavori" count={countLabel(works.length, 'lavoro', 'lavori')} testId="room-sheet-works">
+      <Collapsible title="Lavori" count={countLabel(works.length, 'lavoro', 'lavori')} testId="room-sheet-works" defaultOpen={false}>
         {works.length === 0 ? (
           <p className={EMPTY_LINE}>I lavori compaiono qui quando SYD prepara la richiesta.</p>
         ) : (
