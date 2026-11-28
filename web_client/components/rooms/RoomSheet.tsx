@@ -25,21 +25,19 @@ interface BriefVoice {
 
 /**
  * The brief as summary voices: measures, surfaces, systems, fixed elements, then each list item.
- * `withMeasures` false: the room has a section, which already shows (and edits) its measures; the
- * summary does not repeat them in another format.
+ * `inSection`: the measures the room's section already shows (and edits), by name; the summary
+ * does not repeat them in another format. Height and size are never in a section: always here.
  */
-function briefVoices(brief: RoomBrief, withMeasures: boolean): BriefVoice[] {
+function briefVoices(brief: RoomBrief, inSection: ReadonlySet<string>): BriefVoice[] {
   const voices: BriefVoice[] = [];
   const measure = (label: string, value: number | null | undefined, unit: string) => {
     if (value != null) voices.push({ label, values: [formatMeasure(value, unit)] });
   };
-  if (withMeasures) {
-    measure('Pavimento', brief.floor_mq, 'm²');
-    measure('Pareti', brief.walls_mq, 'm²');
-    measure('Altezza', brief.height_m, 'm');
-    if (brief.length_m != null && brief.width_m != null) {
-      voices.push({ label: 'Dimensioni', values: [`${formatNumber(brief.length_m)} × ${formatNumber(brief.width_m)} m`] });
-    }
+  if (!inSection.has('mq')) measure('Pavimento', brief.floor_mq, 'm²');
+  if (!inSection.has('mq_pareti')) measure('Pareti', brief.walls_mq, 'm²');
+  measure('Altezza', brief.height_m, 'm');
+  if (brief.length_m != null && brief.width_m != null) {
+    voices.push({ label: 'Dimensioni', values: [`${formatNumber(brief.length_m)} × ${formatNumber(brief.width_m)} m`] });
   }
   const text = (label: string, value: string | null | undefined) => {
     if (value) voices.push({ label, values: [value] });
@@ -181,7 +179,7 @@ function RoomMedia({ label, assets }: { label: string; assets: readonly MediaAss
 function SheetContent({ projectId, sheet, assets }: { projectId: string; sheet: RoomSheetData; assets: readonly MediaAsset[] }) {
   const { room, section, works, precision, editable } = sheet;
   const Icon = ROOM_TYPE_ICONS[room.room_type];
-  const voices = briefVoices(room.brief, section === null);
+  const voices = briefVoices(room.brief, new Set(section?.measures.map((m) => m.name)));
 
   return (
     <div className="space-y-4">
