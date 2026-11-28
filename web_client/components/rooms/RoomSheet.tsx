@@ -94,6 +94,8 @@ function SheetSkeleton() {
 /** Photos and renders of the room: square thumbnails, each opens large. */
 function RoomMedia({ label, assets }: { label: string; assets: readonly MediaAsset[] }) {
   const [shown, setShown] = useState<MediaAsset | null>(null);
+  // The thumbnail that opened the viewer: the focus goes back to it (no Radix trigger to return to).
+  const [opener, setOpener] = useState<HTMLButtonElement | null>(null);
   const name = (asset: MediaAsset, index: number) => `${asset.type === 'render' ? 'Render' : 'Foto'} ${index + 1} del ${label}`;
   const shownName = shown ? name(shown, assets.indexOf(shown)) : `Foto del ${label}`;
 
@@ -110,7 +112,10 @@ function RoomMedia({ label, assets }: { label: string; assets: readonly MediaAss
             <li key={asset.id}>
               <button
                 type="button"
-                onClick={() => setShown(asset)}
+                onClick={(event) => {
+                  setOpener(event.currentTarget);
+                  setShown(asset);
+                }}
                 className={cn(
                   'group block aspect-square w-full overflow-hidden rounded-xl border border-line bg-surface-muted',
                   'transition-transform active:scale-95',
@@ -131,7 +136,13 @@ function RoomMedia({ label, assets }: { label: string; assets: readonly MediaAss
       )}
       {/* A Radix dialog, not the chat lightbox: stacked over the sheet's own layer, Esc closes only it. */}
       <Dialog open={shown !== null} onOpenChange={(open) => !open && setShown(null)}>
-        <DialogContent className="max-w-3xl p-3">
+        <DialogContent
+          className="max-w-3xl p-3"
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            if (opener?.isConnected) opener.focus();
+          }}
+        >
           <DialogTitle className="sr-only">{shownName}</DialogTitle>
           <DialogDescription className="sr-only">Immagine a grandezza piena</DialogDescription>
           {shown && (

@@ -64,6 +64,9 @@ export interface ChatWidgetProps {
 // The room sheet beside the floating chat window (`md:right-6 md:bottom-4 md:w-[450px] md:h-[850px]`).
 const SHEET_BESIDE_CHAT =
     'bottom-4 right-[calc(2.5rem+450px)] h-[min(850px,calc(100vh-40px))] w-[min(400px,calc(100vw-450px-4rem))]';
+// With the chat closed (a shared link, or the chat closed after opening the sheet): left of the
+// round chat button (`md:right-6`, 56-64 px), which stays reachable.
+const SHEET_BESIDE_TOGGLE = 'bottom-4 right-24 h-[min(850px,calc(100vh-40px))] w-[400px]';
 
 export default function ChatWidget({ variant = 'floating', showWelcomeBadge = true }: ChatWidgetProps) {
     return (
@@ -653,7 +656,7 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
                     projectId={userChatId ?? null}
                     rooms={rooms}
                     // Desktop: left of the floating chat (450 px at right-6), as tall as it.
-                    panelClassName={isOpen && !isInline ? SHEET_BESIDE_CHAT : undefined}
+                    panelClassName={isInline ? undefined : isOpen ? SHEET_BESIDE_CHAT : SHEET_BESIDE_TOGGLE}
                 />
             )}
 

@@ -158,6 +158,21 @@ describe('RoomSheet', () => {
     expect(within(viewer).getByRole('img')).toHaveAttribute('src', 'https://example.test/mine.jpg');
   });
 
+  it('closing the photo gives the focus back to its thumbnail', async () => {
+    getRoomSheet.mockResolvedValue(SHEET);
+    mockFiles = { ...mockFiles, assets: [asset('mine', 'bagno1'), asset('second', 'bagno1')] };
+    renderSheet();
+    const photos = await screen.findByRole('list', { name: 'Foto e render del Bagno' });
+    const second = within(photos).getAllByRole('button')[1];
+
+    await userEvent.click(second);
+    await screen.findByRole('dialog', { name: 'Foto 2 del Bagno' });
+    await userEvent.keyboard('{Escape}');
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(second).toHaveFocus();
+  });
+
   it('explains each empty block with one line', async () => {
     getRoomSheet.mockResolvedValue({ ...SHEET, room: { ...SHEET.room, brief: EMPTY_BRIEF }, section: null, works: [], precision: null });
     renderSheet();

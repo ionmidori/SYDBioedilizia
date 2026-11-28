@@ -24,6 +24,10 @@ jest.mock('@/components/rooms/RoomSheet', () => ({
     RoomSheet: ({ roomId }: { roomId: string }) => <p>Scheda di {roomId}</p>,
 }));
 
+// Desktop or mobile only matters to the room sheet's container here (ChatWidget reads no media query).
+const mockIsDesktop = { current: false };
+jest.mock('@/hooks/use-media-query', () => ({ useMediaQuery: () => mockIsDesktop.current }));
+
 const mockUseAuth = jest.fn();
 jest.mock('@/hooks/useAuth', () => ({
     useAuth: () => mockUseAuth(),
@@ -516,6 +520,20 @@ describe('ChatWidget', () => {
 
             expect(await screen.findByText('Scheda di r_bagno')).toBeInTheDocument();
             expect(new URLSearchParams(window.location.search).get('scheda')).toBe('r_bagno');
+        });
+
+        test('desktop, chat closed: the sheet stays clear of the chat button', async () => {
+            mockIsDesktop.current = true;
+            window.history.replaceState(null, '', '/?scheda=r_bagno');
+            try {
+                render(<ChatWidget />);
+
+                const panel = await screen.findByRole('dialog', { name: 'Scheda Bagno' });
+                expect(panel).toHaveClass('right-24');
+                expect(panel).not.toHaveClass('right-6');
+            } finally {
+                mockIsDesktop.current = false;
+            }
         });
 
         test('a guest gets no sheet button (the backend refuses guests)', async () => {
