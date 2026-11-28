@@ -6,6 +6,7 @@ per user, chosen by the backend; it is not created, renamed or deleted here):
 - Get project details, construction details, files
 - Rooms of a project and the room of each file (Phase 138)
 - The confirmation card: measures and works the client confirms (Phase 140 step 3)
+- The sheet of one room: brief, section of the card, works without prices (card-recap PR C)
 """
 import logging
 from typing import Any
@@ -28,8 +29,10 @@ from src.repositories.room_repository import get_room_repository
 from src.schemas.confirmation import ConfirmationResult, ConfirmationState, ConfirmationUpdate
 from src.schemas.internal import UserSession
 from src.schemas.room import ROOM_ID_PATTERN, FileRoomUpdate, RoomCreate, RoomSchema, RoomUpdate
+from src.schemas.room_sheet import RoomSheet
 from src.services.audit import AuditAction, AuditResourceType, emit_audit_event
 from src.services.confirmation_service import confirm_section, confirmation_state
+from src.services.room_sheet_service import room_sheet
 
 logger = logging.getLogger(__name__)
 
@@ -281,3 +284,16 @@ async def put_confirmation(
     no section misses a measure. 404 unknown section, 409 quote with the team."""
     await _require_registered_owner(session_id, user_session)
     return await confirm_section(session_id, user_session.uid, section_key, update)
+
+
+@router.get("/{session_id}/rooms/{room_id}/sheet", response_model=RoomSheet)
+async def get_room_sheet(
+    session_id: str,
+    room_id: str = Path(pattern=ROOM_ID_PATTERN),
+    user_session: UserSession = Depends(verify_token),
+) -> RoomSheet:
+    """The sheet of one room: its brief, its section of the card, its works without
+    any price, the precision of the estimate. Never the spec nor the photo estimate.
+    Registered owners only, like the card (404 if it is not a room of the project)."""
+    await _require_registered_owner(session_id, user_session)
+    return await room_sheet(session_id, room_id)

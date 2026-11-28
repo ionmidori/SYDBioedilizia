@@ -257,16 +257,23 @@ def _state(
     )
 
 
-async def confirmation_state(project_id: str) -> ConfirmationState:
-    """What the card shows: every section, whether the client can still change the quote, its precision."""
+async def confirmation_view(project_id: str) -> tuple[ConfirmationState, list[RoomSchema]]:
+    """The card's state and the rooms it was built from (the room sheet reads both)."""
     units, status = await asyncio.gather(
         _units(project_id), read_quote_status(get_async_firestore_client(), project_id)
     )
     library = _library()
-    return _state(
+    state = _state(
         _computed(units.sections, library, price_book_units()), library,
         editable=_editable(status), precision=status.precision if status else None,
     )
+    return state, units.rooms
+
+
+async def confirmation_state(project_id: str) -> ConfirmationState:
+    """What the card shows: every section, whether the client can still change the quote, its precision."""
+    state, _rooms = await confirmation_view(project_id)
+    return state
 
 
 def _request(built: BuiltDraft, status: QuoteStatusView | None, project_id: str) -> QuoteRequest:

@@ -18,6 +18,7 @@ import { Message } from '@/types/chat';
 import { getVisibleText, stripDuplicateImages } from '@/lib/chat/message-text';
 import { resolveToolInvocations } from '@/lib/chat/tool-invocations';
 import { ConfirmationCard } from '@/components/confirmations/ConfirmationCard';
+import { openRoomSheet } from '@/lib/room-sheet-url';
 import { CARD_CONFIRMED_EVENT, QUOTE_SENT_EVENT, type ChatEvent } from '@/lib/chat/hidden-message';
 import { useSmoothText } from '@/hooks/useSmoothText';
 import { MemoizedMarkdown, safeUrlTransform, type UrlTransform } from '@/components/chat/MemoizedMarkdown';
@@ -465,6 +466,7 @@ export const MessageItem = React.memo<MessageItemProps>(({ message, sessionId, o
                         projectId={sessionId}
                         onAllConfirmed={onCardSignal && (() => onCardSignal(CARD_CONFIRMED_EVENT))}
                         onQuoteSent={onCardSignal && (() => onCardSignal(QUOTE_SENT_EVENT))}
+                        onOpenRoom={openRoomSheet}
                     />
                 )}
 

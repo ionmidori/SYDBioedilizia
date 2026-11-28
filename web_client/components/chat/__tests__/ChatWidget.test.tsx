@@ -19,6 +19,15 @@ jest.mock('next/navigation', () => ({
     useSearchParams: () => ({ get: jest.fn().mockReturnValue(null) }),
 }));
 
+// The room sheet reads the backend and the house files: only its opening is under test here.
+jest.mock('@/components/rooms/RoomSheet', () => ({
+    RoomSheet: ({ roomId }: { roomId: string }) => <p>Scheda di {roomId}</p>,
+}));
+
+// Desktop or mobile only matters to the room sheet's container here (ChatWidget reads no media query).
+const mockIsDesktop = { current: false };
+jest.mock('@/hooks/use-media-query', () => ({ useMediaQuery: () => mockIsDesktop.current }));
+
 const mockUseAuth = jest.fn();
 jest.mock('@/hooks/useAuth', () => ({
     useAuth: () => mockUseAuth(),
@@ -489,6 +498,53 @@ describe('ChatWidget', () => {
         await user.click(screen.getByRole('button', { name: 'Tutte' }));
         expect(MockChatMessages.mock.calls.at(-1)?.[0].messages?.map((m) => m.id)).toEqual(['m1', 'm2', 'm3']);
         expect(MockChatMessages.mock.calls.at(-1)?.[0].activeRoomLabel).toBeNull();
+    });
+
+    describe('room sheet (card-recap PR C)', () => {
+        beforeEach(() => {
+            window.history.replaceState(null, '', '/');
+            mockUserChatId.current = 'proj-1';
+            mockRooms.current = [
+                { room_id: 'r_bagno', label: 'Bagno', room_type: 'bagno' },
+                { room_id: 'r_cucina', label: 'Cucina', room_type: 'cucina' },
+            ];
+            mockActiveRoomId.current = 'r_bagno';
+        });
+
+        test('"Scheda Bagno" opens the sheet of the selected room and writes ?scheda=', async () => {
+            const user = userEvent.setup();
+            render(<ChatWidget variant="inline" />);
+
+            await user.click(screen.getByRole('button', { name: /^Bagno/ }));
+            await user.click(screen.getByRole('button', { name: 'Scheda Bagno' }));
+
+            expect(await screen.findByText('Scheda di r_bagno')).toBeInTheDocument();
+            expect(new URLSearchParams(window.location.search).get('scheda')).toBe('r_bagno');
+        });
+
+        test('desktop, chat closed: the sheet stays clear of the chat button', async () => {
+            mockIsDesktop.current = true;
+            window.history.replaceState(null, '', '/?scheda=r_bagno');
+            try {
+                render(<ChatWidget />);
+
+                const panel = await screen.findByRole('dialog', { name: 'Scheda Bagno' });
+                expect(panel).toHaveClass('right-24');
+                expect(panel).not.toHaveClass('right-6');
+            } finally {
+                mockIsDesktop.current = false;
+            }
+        });
+
+        test('a guest gets no sheet button (the backend refuses guests)', async () => {
+            const user = userEvent.setup();
+            mockUseAuth.mockReturnValue({ isInitialized: true, user: { uid: 'g1', isAnonymous: true }, refreshToken: jest.fn() });
+            render(<ChatWidget variant="inline" />);
+
+            await user.click(screen.getByRole('button', { name: /^Bagno/ }));
+
+            expect(screen.queryByRole('button', { name: 'Scheda Bagno' })).not.toBeInTheDocument();
+        });
     });
 
     describe('clear and restart chat wiring', () => {

@@ -88,7 +88,7 @@ const state = (patch: Partial<ConfirmationState> = {}): ConfirmationState => ({
   ...patch,
 });
 
-function renderCard(props: { onAllConfirmed?: () => void } = {}) {
+function renderCard(props: { onAllConfirmed?: () => void; onOpenRoom?: (roomId: string) => void } = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -895,5 +895,37 @@ describe('ConfirmationCard — the last confirmation restarts the agent', () => 
 
     await waitFor(() => expect(confirm).toHaveBeenCalled());
     expect(onAllConfirmed).not.toHaveBeenCalled();
+  });
+});
+
+describe('ConfirmationCard — opening the room sheet (card-recap PR C)', () => {
+  it('each room section opens its sheet from a light button beside its name', async () => {
+    getState.mockResolvedValue(state({ sections: [bagno(), cucina()] }));
+    const onOpenRoom = jest.fn();
+    renderCard({ onOpenRoom });
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Apri scheda Bagno' }));
+
+    expect(onOpenRoom).toHaveBeenCalledWith('bagno1');
+    expect(screen.getByRole('button', { name: 'Apri scheda Cucina' })).toBeInTheDocument();
+    // The card's main action stays "Invia al team".
+    expect(screen.getByRole('button', { name: 'Invia al team' })).toBeInTheDocument();
+  });
+
+  it('no sheet for "Generale" nor for a project without rooms', async () => {
+    getState.mockResolvedValue(
+      state({ sections: [bagno({ section_key: 'generale', label: 'Generale' }), bagno({ section_key: 'chat', label: null })] }),
+    );
+    renderCard({ onOpenRoom: jest.fn() });
+
+    await screen.findAllByText('Da completare');
+    expect(screen.queryByRole('button', { name: /^Apri scheda/ })).not.toBeInTheDocument();
+  });
+
+  it('no button where nothing can open the sheet', async () => {
+    renderCard();
+
+    await screen.findByText('Da completare');
+    expect(screen.queryByRole('button', { name: /^Apri scheda/ })).not.toBeInTheDocument();
   });
 });

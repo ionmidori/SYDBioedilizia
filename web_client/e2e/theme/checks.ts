@@ -23,7 +23,7 @@ async function screenshot(page: Page, name: string, mask: readonly string[]) {
   });
 }
 
-async function audit(page: Page, name: string, testInfo: TestInfo) {
+export async function audit(page: Page, name: string, testInfo: TestInfo) {
   // axe-core injected directly (no @axe-core/playwright: its playwright-core peer
   // pulls a second Playwright version whose Page type clashes with ours).
   await page.addScriptTag({ path: AXE_SOURCE });

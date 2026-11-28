@@ -1,12 +1,11 @@
-/* eslint-disable @next/next/no-img-element */
 'use client';
 
 import React, { useState, useCallback, useMemo } from 'react';
 import { AdvancedLightbox } from './AdvancedLightbox';
+import { GalleryTile } from './GalleryTile';
 import { VirtualizedGalleryGrid } from './VirtualizedGalleryGrid';
 import { motion } from 'framer-motion';
 import { M3Spring } from '@/lib/m3-motion';
-import { Trash2 } from 'lucide-react';
 
 export interface GalleryImage {
     id: string;
@@ -132,62 +131,13 @@ export function OptimizedGalleryViewer({
                     ) : (
                         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
                             {galleryImages.map((image, index) => (
-                                <motion.div
+                                <GalleryTile
                                     key={image.id}
-                                    initial={{ opacity: 0, scale: 0.9 }}
-                                    whileInView={{ opacity: 1, scale: 1 }}
-                                    transition={M3Spring.standard}
-                                    whileHover={{ scale: 1.05 }}
-                                    whileTap={{ scale: 0.95 }}
-                                    onClick={() => handleImageClick(image, index)}
-                                    className="relative aspect-square rounded-2xl overflow-hidden cursor-pointer group bg-canvas/30 border border-line hover:border-line transition-all"
-                                    role="button"
-                                    tabIndex={0}
-                                    aria-label={`Apri ${image.title || 'immagine'}`}
-                                    onKeyDown={(e) => {
-                                        if (e.key === 'Enter') handleImageClick(image, index);
-                                    }}
-                                >
-                                    {(image.type === 'image' || image.type === 'render') ? (
-                                        <img
-                                            src={image.thumbnail || image.url}
-                                            alt={image.title || ''}
-                                            className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500"
-                                            loading="lazy"
-                                            decoding="async"
-                                        />
-                                    ) : (
-                                        <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-canvas via-canvas/80 to-canvas/60">
-                                            <span className="text-accent-ink text-xs font-bold uppercase tracking-widest">
-                                                {image.type === 'quote' ? 'PDF' : image.type.toUpperCase()}
-                                            </span>
-                                        </div>
-                                    )}
-
-                                    <div className="absolute inset-0 bg-gradient-to-t from-shade/70 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-end p-3">
-                                        <div className="text-on-scrim text-xs font-bold truncate pr-8">
-                                            {image.title || `${image.type} ${index + 1}`}
-                                        </div>
-                                    </div>
-
-                                    {/* Delete Button (Hover) */}
-                                    {onDeleteClick && (
-                                        <button
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                onDeleteClick(image);
-                                            }}
-                                            className="absolute top-2 left-2 z-20 p-2 bg-danger hover:bg-danger text-on-scrim rounded-full opacity-0 group-hover:opacity-100 transition-opacity backdrop-blur-md"
-                                            title="Elimina"
-                                        >
-                                            <Trash2 className="w-3.5 h-3.5" />
-                                        </button>
-                                    )}
-
-                                    <div className="absolute top-2 right-2 px-2 py-1 bg-accent-subtle text-accent-ink text-[8px] font-bold uppercase tracking-wider rounded-full backdrop-blur-sm border border-line z-10">
-                                        {image.type === 'quote' ? 'PDF' : image.type.substring(0, 3).toUpperCase()}
-                                    </div>
-                                </motion.div>
+                                    item={image}
+                                    index={index}
+                                    onOpen={() => handleImageClick(image, index)}
+                                    onDelete={onDeleteClick && (() => onDeleteClick(image))}
+                                />
                             ))}
                         </div>
                     )}

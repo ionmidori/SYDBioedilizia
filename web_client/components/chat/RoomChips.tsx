@@ -2,7 +2,7 @@
 
 import React, { useState, type FormEvent, type KeyboardEvent } from 'react';
 import { motion } from 'framer-motion';
-import { Bath, BedDouble, CookingPot, DoorOpen, House, LayoutGrid, Loader2, Plus, Sofa, type LucideIcon } from 'lucide-react';
+import { ClipboardList, LayoutGrid, Loader2, Plus } from 'lucide-react';
 import { ResponsiveDrawer } from '@/components/ui/responsive-drawer';
 import { Button } from '@/components/ui/button';
 import { roomsApi } from '@/lib/rooms-api';
@@ -10,25 +10,9 @@ import { logger } from '@/lib/logger';
 import { cn } from '@/lib/utils';
 import type { RoomChip } from '@/hooks/useProjectRooms';
 import type { RoomViewFilter } from '@/lib/chat/room-filter';
+import { GENERAL_ROOM_ID } from '@/types/quote';
 import { ROOM_TYPES, type RoomType } from '@/types/room';
-
-export const ROOM_TYPE_LABELS: Record<RoomType, string> = {
-    cucina: 'Cucina',
-    soggiorno: 'Soggiorno',
-    camera: 'Camera',
-    bagno: 'Bagno',
-    corridoio: 'Corridoio',
-    altro: 'Altro',
-};
-
-const ROOM_TYPE_ICONS: Record<RoomType, LucideIcon> = {
-    cucina: CookingPot,
-    soggiorno: Sofa,
-    camera: BedDouble,
-    bagno: Bath,
-    corridoio: DoorOpen,
-    altro: House,
-};
+import { ROOM_TYPE_ICONS, ROOM_TYPE_LABELS } from '@/components/rooms/room-types';
 
 const CHIP_CLASS = cn(
     'inline-flex items-center gap-1.5 shrink-0 snap-start scroll-mx-4 rounded-full border px-3',
@@ -47,6 +31,11 @@ interface RoomChipsProps {
     onSelect: (roomId: string) => void;
     /** Optional view-filter callback; if provided, renders the leading "Tutte" chip. */
     onSelectFilter?: (filter: RoomViewFilter) => void;
+    /**
+     * Opens the sheet of a room (card-recap PR C, decision D2): one "Scheda <stanza>" button for the
+     * selected room, at the end of the toolbar; none with "Tutte" or "Generale" selected.
+     */
+    onOpenRoom?: (roomId: string) => void;
 }
 
 /**
@@ -65,9 +54,13 @@ function RoomChipsComponent({
     roomMessageCounts,
     onSelect,
     onSelectFilter,
+    onOpenRoom,
 }: RoomChipsProps) {
     const [isCreating, setIsCreating] = useState(false);
     const effectiveFilter: RoomViewFilter = viewFilter ?? activeRoomId ?? 'all';
+    const sheetRoom = onOpenRoom && effectiveFilter !== GENERAL_ROOM_ID
+        ? rooms.find((room) => room.room_id === effectiveFilter)
+        : undefined;
 
     const handleRoomClick = (roomId: string) => {
         if (onSelectFilter) {
@@ -173,6 +166,17 @@ function RoomChipsComponent({
                 <Plus className="w-4 h-4" aria-hidden="true" />
                 Nuova stanza
             </motion.button>
+            {sheetRoom && onOpenRoom && (
+                <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.95 }}
+                    onClick={() => onOpenRoom(sheetRoom.room_id)}
+                    className={cn(CHIP_CLASS, 'border-line-strong bg-surface text-primary-ink hover:bg-primary-subtle')}
+                >
+                    <ClipboardList className="w-4 h-4" aria-hidden="true" />
+                    <span className="max-w-[10rem] truncate">Scheda {sheetRoom.label}</span>
+                </motion.button>
+            )}
 
             <ResponsiveDrawer
                 open={isCreating}
