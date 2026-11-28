@@ -76,6 +76,13 @@ describe('ResponsiveDrawer kind="side-panel" on desktop', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Bagno' })).not.toBeInTheDocument());
     expect(opener).toHaveFocus();
   });
+  it('fades its content at the bottom edge', async () => {
+    render(<Page kind="side-panel" />);
+    await userEvent.click(screen.getByRole('button', { name: 'Scheda Bagno' }));
+    const panel = await screen.findByRole('dialog', { name: 'Bagno' });
+
+    expect(panel).toContainElement(screen.getByTestId('scroll-fade'));
+  });
 });
 
 describe('ResponsiveDrawer kind="side-panel" on mobile', () => {
@@ -139,6 +146,15 @@ describe('ResponsiveDrawer kind="side-panel" on mobile', () => {
     await screen.findByRole('dialog', { name: 'Bagno' });
 
     expect(screen.getByTestId('snap-drawer-body')).toHaveClass('overflow-y-auto');
+  });
+
+  it('fades its content at the bottom edge', async () => {
+    render(<Page kind="side-panel" />);
+    await userEvent.click(screen.getByRole('button', { name: 'Scheda Bagno' }));
+    await screen.findByRole('dialog', { name: 'Bagno' });
+
+    expect(screen.getByTestId('snap-drawer-body')).toContainElement(screen.getByTestId('scroll-fade'));
+    expect(screen.getByTestId('scroll-fade')).toHaveAttribute('aria-hidden', 'true');
   });
 
   it('closes with its X', async () => {

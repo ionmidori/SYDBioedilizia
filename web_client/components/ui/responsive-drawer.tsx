@@ -105,6 +105,20 @@ const CLOSE_BUTTON_CLASS = cn(
 );
 
 /**
+ * The last child of a scrolling body: sticks to its bottom edge and fades what scrolls under it, so
+ * a cut row reads as "more below". At the end of the scroll it sits in the bottom padding.
+ */
+function ScrollFade({ className }: { className: string }) {
+    return (
+        <div
+            data-testid="scroll-fade"
+            aria-hidden="true"
+            className={cn('pointer-events-none sticky bottom-0 h-6 bg-linear-to-t from-canvas', className)}
+        />
+    );
+}
+
+/**
  * Non-modal shapes have no Radix trigger to return to (they may open from the URL): the element
  * that had the focus when the shape opened gets it back on close. Read during the render that
  * opens it, while the opener still has the focus.
@@ -180,7 +194,10 @@ function SidePanel({
                                         <X aria-hidden="true" className="size-5" />
                                     </DialogPrimitive.Close>
                                 </div>
-                                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">{children}</div>
+                                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">
+                                    {children}
+                                    <ScrollFade className="-mx-5 -mb-4" />
+                                </div>
                             </motion.div>
                         </DialogPrimitive.Content>
                     </DialogPrimitive.Portal>
@@ -299,6 +316,7 @@ function MobileSheet({ children, open = false, onOpenChange, title, description,
                                     className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))]"
                                 >
                                     {children}
+                                    <ScrollFade className="-mx-4 -mb-[calc(1rem+env(safe-area-inset-bottom))]" />
                                 </div>
                             </motion.div>
                         </DialogPrimitive.Content>

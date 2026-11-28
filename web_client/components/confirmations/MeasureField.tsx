@@ -54,7 +54,8 @@ export function MeasureField({
             value={value}
             disabled={disabled}
             onChange={(event) => onChange(event.target.value)}
-            className="w-28 rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-right text-base tabular-nums text-ink focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 md:text-sm"
+            // Touch height; no spinner arrows (typing is faster than clicking 0.1 steps).
+            className="h-11 w-28 rounded-lg border border-line-strong bg-surface px-2.5 text-right text-base tabular-nums text-ink [appearance:textfield] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:bg-surface-muted disabled:text-ink-muted md:h-9 md:text-sm [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
           />
           {unit && (
             <span id={unitId} className="text-sm text-ink-muted">

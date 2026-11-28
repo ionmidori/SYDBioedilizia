@@ -678,6 +678,56 @@ describe('ConfirmationCard — when the card is read again while the client is c
     expect(groupButton).toHaveAccessibleDescription('Chiudi prima la modifica aperta.');
   });
 
+  it('gives one hint at a time under "Conferma", and a tonal unavailable look', async () => {
+    const empty = bagno({
+      measures: [
+        { name: 'mq', label: 'Superficie pavimento', value: 8, source: 'confirmed', proposed: null, candidates: [] },
+        { name: 'mq_pareti', label: 'Superficie pareti', value: null, source: null, proposed: null, candidates: [] },
+      ],
+      element_choices: [],
+    });
+    getState.mockResolvedValue(state({ sections: [empty] }));
+    const user = userEvent.setup();
+    renderCard();
+
+    const [groupButton] = await screen.findAllByRole('button', { name: 'Conferma' });
+    expect(groupButton).toHaveAccessibleDescription('Indica tutte le misure per confermare.');
+    expect(groupButton).toHaveClass('aria-disabled:bg-surface-muted');
+    expect(groupButton).not.toHaveClass('aria-disabled:opacity-50');
+
+    await edit(user, 'Superficie pavimento');
+
+    const [stillGroup] = screen.getAllByRole('button', { name: 'Conferma' });
+    expect(stillGroup).toHaveAccessibleDescription('Chiudi prima la modifica aperta.');
+    expect(screen.queryByText('Indica tutte le misure per confermare.')).not.toBeInTheDocument();
+  });
+
+  it('keeps an unavailable "Modifica" readable, not faded', async () => {
+    const half = bagno({
+      measures: [
+        { name: 'mq', label: 'Superficie pavimento', value: 8, source: 'confirmed', proposed: null, candidates: [] },
+        { name: 'mq_pareti', label: 'Superficie pareti', value: 18, source: 'confirmed', proposed: null, candidates: [] },
+      ],
+      element_choices: [],
+    });
+    getState.mockResolvedValue(state({ sections: [half] }));
+    const user = userEvent.setup();
+    renderCard();
+
+    await edit(user, 'Superficie pavimento');
+
+    const other = screen.getByRole('button', { name: 'Modifica Superficie pareti' });
+    expect(other).toBeDisabled();
+    expect(other).toHaveClass('disabled:opacity-100', 'disabled:text-ink-muted');
+  });
+
+  it('draws measure inputs at touch height, without spinner arrows', async () => {
+    renderCard();
+
+    const input = await screen.findByLabelText('Superficie pavimento');
+    expect(input).toHaveClass('h-11', 'md:h-9', '[appearance:textfield]');
+  });
+
   it('names the voice being changed, so two "Conferma" can be told apart', async () => {
     getState.mockResolvedValue(state({ sections: [cucina()] }));
     const user = userEvent.setup();
