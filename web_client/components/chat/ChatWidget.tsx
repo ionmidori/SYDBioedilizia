@@ -9,6 +9,7 @@ import { ChatToggleButton } from '@/components/chat/ChatToggleButton';
 import { ClearChatDialog } from '@/components/chat/ClearChatDialog';
 import { ImageLightbox } from '@/components/chat/ImageLightbox';
 import { RoomSheetHost } from '@/components/rooms/RoomSheetHost';
+import { useSpaceBelow } from '@/hooks/use-space-below';
 import { ChatErrorBoundary } from '@/components/ui/ChatErrorBoundary';
 import { cn } from '@/lib/utils';
 
@@ -361,6 +362,7 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
     }, [sessionId, clearChat, roomFilter, activeRoomLabel, clearQueue, dismissNotice]);
     // 🔥 FIX: Enable keyboard tracking for both floating and inline variants
     const { isMobile, keyboardHeight } = useMobileViewport(isOpen, chatContainerRef, isInline);
+    const [composerRef, composerSpace] = useSpaceBelow<HTMLDivElement>();
 
     // 7. Handlers
 
@@ -535,6 +537,8 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
                     />
                 )}
 
+                {/* Measured: the room sheet at half height (mobile) rests above it. */}
+                <div ref={composerRef} className="shrink-0">
                 <ChatInput
                     inputValue={input}
                     setInputValue={setInput} // Context handler
@@ -549,6 +553,7 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
                     // Disabled until the chat id is known (the user's chat is being asked for)
                     authLoading={!sessionId}
                 />
+                </div>
             </>
         );
     }
@@ -658,6 +663,7 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
                     rooms={rooms}
                     // Desktop: left of the floating chat (450 px at right-6), as tall as it.
                     panelClassName={isInline ? undefined : isOpen ? SHEET_BESIDE_CHAT : SHEET_BESIDE_TOGGLE}
+                    bottomInset={composerSpace}
                 />
             )}
 

@@ -140,6 +140,29 @@ describe('ResponsiveDrawer kind="side-panel" on mobile', () => {
     expect(opener).toHaveFocus();
   });
 
+  it('at half height rests above the chat composer, at full height covers it', async () => {
+    function Lifted() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>
+            Scheda Bagno
+          </button>
+          <ResponsiveDrawer kind="side-panel" open={open} onOpenChange={setOpen} title="Bagno" bottomInset={130}>
+            <p>Contenuto della scheda</p>
+          </ResponsiveDrawer>
+        </>
+      );
+    }
+    render(<Lifted />);
+    await userEvent.click(screen.getByRole('button', { name: 'Scheda Bagno' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Bagno' });
+
+    expect(sheet).toHaveStyle({ bottom: '130px' });
+    await userEvent.click(screen.getByRole('button', { name: 'Schermo intero' }));
+    expect(sheet).toHaveStyle({ bottom: '0px' });
+  });
+
   it('at half height its content scrolls', async () => {
     render(<Page kind="side-panel" />);
     await userEvent.click(screen.getByRole('button', { name: 'Scheda Bagno' }));

@@ -46,18 +46,23 @@ interface ResponsiveDrawerProps {
     kind?: ResponsiveDrawerKind;
     /** `side-panel` on desktop: where the panel sits (the caller knows what it stands beside). */
     panelClassName?: string;
+    /**
+     * `side-panel` on mobile: px kept free at the bottom at half height (the chat composer, so the
+     * client can still write); at full height the sheet covers it.
+     */
+    bottomInset?: number;
 }
 
 /** One container, three shapes: picked by the kind and the screen. */
-export function ResponsiveDrawer({ kind = 'dialog', panelClassName, ...props }: ResponsiveDrawerProps) {
+export function ResponsiveDrawer({ kind = 'dialog', panelClassName, bottomInset = 0, ...props }: ResponsiveDrawerProps) {
     const isDesktop = useMediaQuery('(min-width: 768px)');
     if (kind === 'side-panel') {
-        return isDesktop ? <SidePanel {...props} placement={panelClassName} /> : <MobileSheet {...props} />;
+        return isDesktop ? <SidePanel {...props} placement={panelClassName} /> : <MobileSheet {...props} bottomInset={bottomInset} />;
     }
     return isDesktop ? <ModalDialog {...props} /> : <FormDrawer {...props} />;
 }
 
-type ShapeProps = Omit<ResponsiveDrawerProps, 'kind' | 'panelClassName'>;
+type ShapeProps = Omit<ResponsiveDrawerProps, 'kind' | 'panelClassName' | 'bottomInset'>;
 
 function ModalDialog({ children, open, onOpenChange, trigger, title, description, className }: ShapeProps) {
     return (
@@ -211,14 +216,23 @@ const DRAG_THRESHOLD = 60;
 
 /**
  * Mobile, non-modal (decision E2): a sheet from the bottom with two heights, half and full screen.
- * At half height the chat above stays readable and usable: no scrim, no focus trap, a tap elsewhere
+ * At half height the chat stays readable and usable (the sheet rests above its composer,
+ * `bottomInset`): no scrim, no focus trap, a tap elsewhere
  * does not close it. Not vaul: its `modal={false}` still leaves the Radix dialog modal (the page is
  * hidden from screen readers and the focus is pulled back into the drawer).
  * The handle switches height on tap or drag (drag down at half height closes); the title and the X
  * stay on top while the body scrolls, at both heights; Esc and the X close it, the focus goes back
  * to the opener. The bottom margin clears the home indicator.
  */
-function MobileSheet({ children, open = false, onOpenChange, title, description, className }: ShapeProps) {
+function MobileSheet({
+    children,
+    open = false,
+    onOpenChange,
+    title,
+    description,
+    className,
+    bottomInset,
+}: ShapeProps & { bottomInset: number }) {
     const reduceMotion = useReducedMotion();
     const restoreFocus = useOpenerFocus(open);
     const dragControls = useDragControls();
@@ -275,6 +289,7 @@ function MobileSheet({ children, open = false, onOpenChange, title, description,
                                     full ? 'h-[97dvh]' : 'h-[50dvh]',
                                     className,
                                 )}
+                                style={{ bottom: full ? 0 : bottomInset }}
                             >
                                 <button
                                     type="button"
