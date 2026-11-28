@@ -127,18 +127,18 @@ describe('RoomSheet', () => {
     expect(await screen.findByText('Bagno da rifare con doccia')).toBeInTheDocument();
   });
 
-  it('puts the blocks in task order: to complete, photos, summary, works, precision', async () => {
+  it('puts the blocks in task order: precision, to complete, photos, summary, works', async () => {
     getRoomSheet.mockResolvedValue(SHEET);
     mockFiles = { ...mockFiles, assets: [asset('f1', 'bagno1')] };
     renderSheet();
     await screen.findByText('Bagno da rifare con doccia');
 
     const order = [
+      screen.getByText('Stima precisa al 70 %'),
       screen.getByText('Da completare'),
       screen.getByRole('heading', { name: /Foto e render/ }),
       screen.getByText(/Riepilogo della stanza/),
       screen.getByText(/Lavori/),
-      screen.getByText('Stima precisa al 70 %'),
     ];
     for (let i = 1; i < order.length; i++) {
       expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -151,6 +151,41 @@ describe('RoomSheet', () => {
 
     expect(await screen.findByText('Bagno da rifare con doccia')).toBeInTheDocument();
     expect(screen.queryByText('Archiviata')).not.toBeInTheDocument();
+  });
+
+  describe('precision in the header (critique P2)', () => {
+    it('shows the meter in the header, with the invite while measures wait', async () => {
+      getRoomSheet.mockResolvedValue(SHEET);
+      renderSheet();
+
+      const meter = await screen.findByRole('meter', { name: 'Precisione della stima' });
+      expect(meter.closest('header')).not.toBeNull();
+      expect(screen.getByText('Conferma le misure per migliorarla.')).toBeInTheDocument();
+    });
+
+    it('has no invite for an archived room, which cannot be changed', async () => {
+      getRoomSheet.mockResolvedValue({ ...SHEET, editable: false, room: { ...SHEET.room, archived: true } });
+      renderSheet();
+
+      expect(await screen.findByRole('meter', { name: 'Precisione della stima' })).toBeInTheDocument();
+      expect(screen.queryByText('Conferma le misure per migliorarla.')).not.toBeInTheDocument();
+    });
+
+    it('has no invite when nothing waits', async () => {
+      getRoomSheet.mockResolvedValue({ ...SHEET, section: { ...SHEET.section!, pending: false } });
+      renderSheet();
+
+      expect(await screen.findByRole('meter', { name: 'Precisione della stima' })).toBeInTheDocument();
+      expect(screen.queryByText('Conferma le misure per migliorarla.')).not.toBeInTheDocument();
+    });
+
+    it('has no meter without a precision', async () => {
+      getRoomSheet.mockResolvedValue({ ...SHEET, precision: null });
+      renderSheet();
+
+      await screen.findByText('Bagno da rifare con doccia');
+      expect(screen.queryByRole('meter')).not.toBeInTheDocument();
+    });
   });
 
   it('marks an archived room', async () => {

@@ -14,6 +14,7 @@ import type { MediaAsset } from '@/lib/media-utils';
 import { cn } from '@/lib/utils';
 import type { RoomBrief } from '@/types/room';
 import type { RoomSheet as RoomSheetData } from '@/types/room-sheet';
+import { PrecisionMeter } from './PrecisionMeter';
 import { ROOM_TYPE_ICONS, ROOM_TYPE_LABELS } from './room-types';
 
 interface BriefVoice {
@@ -179,6 +180,11 @@ function SheetContent({ projectId, sheet, assets }: { projectId: string; sheet: 
             {room.archived && <StatusBadge tone="warning">Archiviata</StatusBadge>}
           </div>
           {room.summary && <p className="text-sm text-ink">{room.summary}</p>}
+          {precision !== null && (
+            <div className="pt-2">
+              <PrecisionMeter precision={precision} canImprove={editable && section?.pending === true} />
+            </div>
+          )}
         </div>
       </header>
 
@@ -218,9 +224,6 @@ function SheetContent({ projectId, sheet, assets }: { projectId: string; sheet: 
         )}
       </Collapsible>
 
-      {precision !== null && (
-        <p className="border-t border-line pt-4 text-sm font-medium text-success-ink">Stima precisa al {precision} %</p>
-      )}
     </div>
   );
 }
@@ -229,7 +232,7 @@ function SheetContent({ projectId, sheet, assets }: { projectId: string; sheet: 
  * The sheet of one room (card-recap flow, PR C), with no tie to the chat: the chat opens it in its
  * side panel or drawer, the client area can draw it too. In task order: what is still to complete
  * (and each voice with "Modifica"), photos and renders, the summary of the brief, the works without
- * any price, the precision of the estimate. Never an amount.
+ * any price; the precision of the estimate sits in the header. Never an amount.
  */
 export function RoomSheet({ projectId, roomId }: { projectId: string; roomId: string }) {
   const { data, isError, refetch, isFetching } = useRoomSheet(projectId, roomId);
