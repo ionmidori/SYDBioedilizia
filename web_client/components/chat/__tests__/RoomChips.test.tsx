@@ -185,6 +185,13 @@ describe('RoomChips', () => {
             expect(screen.queryByRole('button', { name: /^Scheda / })).not.toBeInTheDocument();
         });
 
+        it('stays outside the scrolling chips row, always in view', () => {
+            renderWithSheet('r_bagno');
+            const action = screen.getByRole('button', { name: 'Scheda Bagno' });
+            expect(screen.getByTestId('room-chips-scroll')).not.toContainElement(action);
+            expect(screen.getByRole('toolbar', { name: 'Stanze del progetto' })).toContainElement(action);
+        });
+
         it('is the last stop of the toolbar arrows', () => {
             renderWithSheet('r_bagno');
             const toolbar = screen.getByRole('toolbar', { name: 'Stanze del progetto' });

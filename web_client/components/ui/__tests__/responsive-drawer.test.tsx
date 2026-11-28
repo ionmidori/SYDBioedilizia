@@ -96,6 +96,51 @@ describe('ResponsiveDrawer kind="side-panel" on mobile', () => {
     expect(screen.getByText('Contenuto della scheda')).toBeInTheDocument();
   });
 
+  it('at half height has no scrim and leaves the chat behind usable', async () => {
+    render(<Page kind="side-panel" />);
+    await userEvent.click(screen.getByRole('button', { name: 'Scheda Bagno' }));
+    await screen.findByRole('dialog', { name: 'Bagno' });
+
+    expect(document.querySelector('[data-vaul-overlay]')).toBeNull();
+    const composer = screen.getByRole('textbox', { name: 'Messaggio' });
+    expect(composer.closest('[aria-hidden="true"]')).toBeNull();
+    await userEvent.type(composer, 'ciao');
+    expect(composer).toHaveValue('ciao');
+  });
+
+  it('grows to full screen and back from its handle', async () => {
+    render(<Page kind="side-panel" />);
+    await userEvent.click(screen.getByRole('button', { name: 'Scheda Bagno' }));
+    await screen.findByRole('dialog', { name: 'Bagno' });
+
+    const handle = screen.getByRole('button', { name: 'Schermo intero' });
+    expect(handle).toHaveAttribute('aria-expanded', 'false');
+    await userEvent.click(handle);
+    expect(handle).toHaveAttribute('aria-expanded', 'true');
+    expect(handle).toHaveAccessibleName('Metà schermo');
+    expect(screen.getByTestId('snap-drawer-body')).toHaveClass('overflow-y-auto');
+  });
+
+  it('closes with Esc and gives the focus back to the opener', async () => {
+    render(<Page kind="side-panel" />);
+    const opener = screen.getByRole('button', { name: 'Scheda Bagno' });
+    await userEvent.click(opener);
+    await screen.findByRole('dialog', { name: 'Bagno' });
+
+    await userEvent.keyboard('{Escape}');
+
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Bagno' })).not.toBeInTheDocument());
+    expect(opener).toHaveFocus();
+  });
+
+  it('at half height its content scrolls', async () => {
+    render(<Page kind="side-panel" />);
+    await userEvent.click(screen.getByRole('button', { name: 'Scheda Bagno' }));
+    await screen.findByRole('dialog', { name: 'Bagno' });
+
+    expect(screen.getByTestId('snap-drawer-body')).toHaveClass('overflow-y-auto');
+  });
+
   it('closes with its X', async () => {
     render(<Page kind="side-panel" />);
     await userEvent.click(screen.getByRole('button', { name: 'Scheda Bagno' }));
