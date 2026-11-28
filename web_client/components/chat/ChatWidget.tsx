@@ -8,6 +8,7 @@ import { RoomChips } from '@/components/chat/RoomChips';
 import { ChatToggleButton } from '@/components/chat/ChatToggleButton';
 import { ClearChatDialog } from '@/components/chat/ClearChatDialog';
 import { ImageLightbox } from '@/components/chat/ImageLightbox';
+import { RoomSheetHost } from '@/components/rooms/RoomSheetHost';
 import { ChatErrorBoundary } from '@/components/ui/ChatErrorBoundary';
 import { cn } from '@/lib/utils';
 
@@ -33,6 +34,7 @@ import { buildMediaPayload } from '@/lib/chat/message-media';
 import { countMessagesByRoom, filterMessagesByRoom, type RoomViewFilter } from '@/lib/chat/room-filter';
 import { useOpenChatEvents } from '@/hooks/useOpenChatEvents';
 import { setChatWindowOpen } from '@/lib/chat/chat-window-state';
+import { openRoomSheet } from '@/lib/room-sheet-url';
 
 /**
  * ChatWidget Component
@@ -58,6 +60,10 @@ export interface ChatWidgetProps {
     variant?: 'floating' | 'inline';
     showWelcomeBadge?: boolean;
 }
+
+// The room sheet beside the floating chat window (`md:right-6 md:bottom-4 md:w-[450px] md:h-[850px]`).
+const SHEET_BESIDE_CHAT =
+    'bottom-4 right-[calc(2.5rem+450px)] h-[min(850px,calc(100vh-40px))] w-[min(400px,calc(100vw-450px-4rem))]';
 
 export default function ChatWidget({ variant = 'floating', showWelcomeBadge = true }: ChatWidgetProps) {
     return (
@@ -192,7 +198,9 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
     // Uploads and feedback use the chat's own sessionId (from the provider). A
     // locally derived id ("global-guest" for every guest) put guest files under
     // a shared prefix and made the backend drop attached videos as foreign.
-    const { isInitialized } = useAuth();
+    const { isInitialized, user } = useAuth();
+    // The room sheet is read through the backend, which refuses guests (their project id is an access token).
+    const isSignedIn = !!user && !user.isAnonymous;
 
     const chatContainerRef = useRef<HTMLDivElement>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
@@ -519,6 +527,7 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
                         roomMessageCounts={roomMessageCounts}
                         onSelect={setActiveRoomId}
                         onSelectFilter={handleSelectFilter}
+                        onOpenRoom={isSignedIn ? openRoomSheet : undefined}
                     />
                 )}
 
@@ -638,6 +647,15 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
             </AnimatePresence>
 
             <ImageLightbox imageUrl={selectedImage} onClose={() => setSelectedImage(null)} />
+
+            {isSignedIn && (
+                <RoomSheetHost
+                    projectId={userChatId ?? null}
+                    rooms={rooms}
+                    // Desktop: left of the floating chat (450 px at right-6), as tall as it.
+                    panelClassName={isOpen && !isInline ? SHEET_BESIDE_CHAT : undefined}
+                />
+            )}
 
             <ClearChatDialog
                 open={clearDialogOpen}

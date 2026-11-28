@@ -146,4 +146,55 @@ describe('RoomChips', () => {
         fireEvent.keyDown(toolbar, { key: 'Home' });
         expect(document.activeElement).toBe(tutte);
     });
+
+    describe('"Scheda <stanza>" button (decision D2)', () => {
+        const ROOMS_WITH_GENERAL: RoomChip[] = [...ROOMS, { room_id: 'generale', label: 'Generale', room_type: 'altro' }];
+
+        function renderWithSheet(viewFilter: string) {
+            const onOpenRoom = jest.fn();
+            render(
+                <RoomChips
+                    projectId="p1"
+                    rooms={ROOMS_WITH_GENERAL}
+                    activeRoomId="r_bagno"
+                    viewFilter={viewFilter}
+                    onSelect={jest.fn()}
+                    onSelectFilter={jest.fn()}
+                    onOpenRoom={onOpenRoom}
+                />,
+            );
+            return onOpenRoom;
+        }
+
+        it('is one button for the selected room only, not one per chip', () => {
+            const onOpenRoom = renderWithSheet('r_bagno');
+
+            const buttons = screen.getAllByRole('button', { name: /^Scheda / });
+            expect(buttons).toHaveLength(1);
+            fireEvent.click(screen.getByRole('button', { name: 'Scheda Bagno' }));
+            expect(onOpenRoom).toHaveBeenCalledWith('r_bagno');
+        });
+
+        it.each(['all', 'generale'])('is not shown with "%s" selected', (filter) => {
+            renderWithSheet(filter);
+            expect(screen.queryByRole('button', { name: /^Scheda / })).not.toBeInTheDocument();
+        });
+
+        it('is not shown without onOpenRoom', () => {
+            renderChips('r_bagno');
+            expect(screen.queryByRole('button', { name: /^Scheda / })).not.toBeInTheDocument();
+        });
+
+        it('is the last stop of the toolbar arrows', () => {
+            renderWithSheet('r_bagno');
+            const toolbar = screen.getByRole('toolbar', { name: 'Stanze del progetto' });
+            const tutte = screen.getByRole('button', { name: 'Tutte' });
+            tutte.focus();
+
+            fireEvent.keyDown(toolbar, { key: 'End' });
+            expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Scheda Bagno' }));
+            fireEvent.keyDown(toolbar, { key: 'ArrowRight' });
+            expect(document.activeElement).toBe(tutte);
+        });
+    });
 });

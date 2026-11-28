@@ -1,13 +1,14 @@
 'use client';
 
 import { useId, useState } from 'react';
-import { Send } from 'lucide-react';
+import { ArrowRight, Send } from 'lucide-react';
 import { SubmitQuoteDialog } from '@/components/dashboard/SubmitQuoteDialog';
 import { Button } from '@/components/ui/button';
 import { useConfirmationMutation, useConfirmations } from '@/hooks/use-confirmations';
 import { useHouseQuote } from '@/hooks/use-house-quote';
 import { describeApiError } from '@/lib/api-client';
 import type { ConfirmationResult, ConfirmationUpdate, SectionState } from '@/types/confirmation';
+import { GENERAL_ROOM_ID } from '@/types/quote';
 import { ConfirmationSection } from './ConfirmationSection';
 import { type SaveOrigin, voiceConfirmed } from './pending';
 
@@ -15,6 +16,9 @@ import { type SaveOrigin, voiceConfirmed } from './pending';
 const hasContent = (section: SectionState) => section.measures.length + section.element_choices.length > 0;
 
 const ROOMS = new Intl.ListFormat('it', { type: 'conjunction' });
+
+/** A section that is a room of its own: "Generale" and the chat of a project without rooms have no sheet. */
+const isRoomSection = (section: SectionState) => section.label !== null && section.section_key !== GENERAL_ROOM_ID;
 
 /**
  * Why the estimate was not updated: the rooms still missing a measure. Named only when every one
@@ -64,6 +68,7 @@ export function ConfirmationCard({
   projectId,
   onAllConfirmed,
   onQuoteSent,
+  onOpenRoom,
 }: {
   projectId: string;
   /**
@@ -73,6 +78,8 @@ export function ConfirmationCard({
   onAllConfirmed?: () => void;
   /** Called once the "Invia al team" button sent the request (not when it was already with the team). */
   onQuoteSent?: () => void;
+  /** Opens the sheet of a room (card-recap PR C): each room section gets a light "Apri scheda <stanza>". */
+  onOpenRoom?: (roomId: string) => void;
 }) {
   const sendHintId = useId();
   const { data } = useConfirmations(projectId);
@@ -237,6 +244,20 @@ export function ConfirmationCard({
               setEditing({ section: section.section_key, voice });
             }}
             onCancelEdit={cancel}
+            headerAction={
+              onOpenRoom && isRoomSection(section) ? (
+                <Button
+                  type="button"
+                  variant="link"
+                  size="sm"
+                  className="h-11 gap-1 px-1 md:h-9"
+                  onClick={() => onOpenRoom(section.section_key)}
+                >
+                  Apri scheda {section.label}
+                  <ArrowRight aria-hidden="true" className="size-4" />
+                </Button>
+              ) : undefined
+            }
           />
         ))}
         {!data.editable && shown.length > 0 && (

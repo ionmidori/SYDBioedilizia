@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import type { ConfirmationUpdate, SectionState } from '@/types/confirmation';
 import { ConfirmedRow } from './ConfirmedRow';
@@ -26,6 +26,8 @@ interface ConfirmationSectionProps {
   onRestored: () => void;
   onEdit: (voice: string) => void;
   onCancelEdit: () => void;
+  /** Beside the section's name: a secondary action (the card's "Apri scheda <stanza>"). */
+  headerAction?: ReactNode;
 }
 
 /** The fields still to complete, as the client left them, and the server values they were reconciled with. */
@@ -57,6 +59,7 @@ export function ConfirmationSection({
   onRestored,
   onEdit,
   onCancelEdit,
+  headerAction,
 }: ConfirmationSectionProps) {
   const hintId = useId();
   const pendingId = useId();
@@ -101,7 +104,10 @@ export function ConfirmationSection({
   return (
     <div className="space-y-3">
       {section.label !== null && (
-        <h3 className="text-xs font-bold uppercase tracking-widest text-accent-ink">{section.label}</h3>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-xs font-bold uppercase tracking-widest text-accent-ink">{section.label}</h3>
+          {headerAction}
+        </div>
       )}
       {hasPending && (
         <div role="group" aria-labelledby={pendingId} className="space-y-3">
