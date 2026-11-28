@@ -64,63 +64,63 @@ function GalleryCell({
 
     return (
         <div style={style} className="flex items-center justify-center p-[8px]" {...ariaAttributes}>
+            {/* Two sibling buttons, open and delete: never one inside the other (axe nested-interactive). */}
             <motion.div
                 initial={{ opacity: 0, scale: 0.9 }}
                 whileInView={{ opacity: 1, scale: 1 }}
                 transition={M3Spring.standard}
                 whileHover={{ scale: 1.05 }}
                 whileTap={{ scale: 0.95 }}
-                onClick={() => onItemClick(item, itemIndex)}
                 onMouseEnter={() => setHoveredId(item.id)}
                 onMouseLeave={() => setHoveredId(null)}
-                className="relative w-full aspect-square rounded-2xl overflow-hidden cursor-pointer group bg-canvas/30 border border-line hover:border-line transition-all duration-300"
-                role="button"
-                tabIndex={0}
-                aria-label={`Apri ${item.title || 'immagine'}`}
-                onKeyDown={(e) => {
-                    if (e.key === 'Enter') onItemClick(item, itemIndex);
-                }}
+                className="relative w-full aspect-square rounded-2xl overflow-hidden group bg-canvas/30 border border-line hover:border-line transition-all duration-300"
             >
-                {/* Image or Placeholder */}
-                {(item.type === 'image' || item.type === 'render') ? (
-                    <img
-                        src={item.thumbnail || item.url}
-                        alt={item.title || ''}
-                        className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500 select-none"
-                        loading="lazy"
-                        decoding="async"
-                    />
-                ) : (
-                    <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-canvas via-canvas/80 to-canvas/60">
-                        <span className="text-accent-ink text-xs font-bold uppercase tracking-widest">
-                            {item.type === 'quote' ? 'PDF' : item.type.toUpperCase()}
+                <button
+                    type="button"
+                    onClick={() => onItemClick(item, itemIndex)}
+                    aria-label={`Apri ${item.title || 'immagine'}`}
+                    className="absolute inset-0 block w-full h-full cursor-pointer rounded-2xl focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                >
+                    {/* Image or Placeholder */}
+                    {(item.type === 'image' || item.type === 'render') ? (
+                        <img
+                            src={item.thumbnail || item.url}
+                            alt=""
+                            className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500 select-none"
+                            loading="lazy"
+                            decoding="async"
+                        />
+                    ) : (
+                        <span className="w-full h-full flex items-center justify-center bg-gradient-to-br from-canvas via-canvas/80 to-canvas/60">
+                            <span className="text-accent-ink text-xs font-bold uppercase tracking-widest">
+                                {item.type === 'quote' ? 'PDF' : item.type.toUpperCase()}
+                            </span>
                         </span>
-                    </div>
-                )}
+                    )}
 
-                {/* Hover Overlay */}
-                <div className="absolute inset-0 bg-gradient-to-t from-shade/70 via-shade/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-end p-3">
-                    <div className="text-on-scrim text-xs font-bold truncate pr-8">
-                        {item.title || `${item.type} ${itemIndex + 1}`}
-                    </div>
-                </div>
+                    {/* Hover Overlay */}
+                    <span aria-hidden="true" className="absolute inset-0 bg-gradient-to-t from-shade/70 via-shade/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-end p-3">
+                        <span className="text-on-scrim text-xs font-bold truncate pr-8">
+                            {item.title || `${item.type} ${itemIndex + 1}`}
+                        </span>
+                    </span>
+                </button>
 
-                {/* Delete Button (Hover) */}
+                {/* Delete Button (Hover, or keyboard focus) */}
                 {onDeleteClick && (
                     <button
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            onDeleteClick(item);
-                        }}
-                        className="absolute top-2 left-2 z-20 p-2 bg-danger hover:bg-danger text-on-scrim rounded-full opacity-0 group-hover:opacity-100 transition-opacity backdrop-blur-md"
+                        type="button"
+                        onClick={() => onDeleteClick(item)}
+                        aria-label={`Elimina ${item.title || 'file'}`}
+                        className="absolute top-2 left-2 z-20 p-2 bg-danger hover:bg-danger text-on-scrim rounded-full opacity-0 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring transition-opacity backdrop-blur-md"
                         title="Elimina"
                     >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Trash2 aria-hidden="true" className="w-3.5 h-3.5" />
                     </button>
                 )}
 
                 {/* Type Badge */}
-                <div className="absolute top-2 right-2 px-2 py-1 bg-accent-subtle text-accent-ink text-[8px] font-bold uppercase tracking-wider rounded-full backdrop-blur-sm border border-line z-10">
+                <div aria-hidden="true" className="pointer-events-none absolute top-2 right-2 px-2 py-1 bg-accent-subtle text-accent-ink text-[8px] font-bold uppercase tracking-wider rounded-full backdrop-blur-sm border border-line z-10">
                     {item.type === 'quote' ? 'PDF' : item.type.substring(0, 3).toUpperCase()}
                 </div>
 
