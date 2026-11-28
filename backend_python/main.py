@@ -852,6 +852,8 @@ async def chat_stream(
                 metadata={"user_id": user_session.uid, "source": "chat_stream_route"},
                 attachments=attachments,
                 timestamp=anchor_timestamp,
+                # The chip's room, or the first room select_room picked in a turn sent
+                # without one (the orchestrator sets it during the stream).
                 room_id=body.room_id,
                 message_id=user_msg_id,
                 is_guest=user_session.is_guest,

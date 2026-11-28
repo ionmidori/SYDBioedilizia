@@ -105,3 +105,17 @@ async def test_a_photo_without_words_passes_no_turn_message():
          patch("src.tools.quote_tools.suggest_quote_items_wrapper", new=AsyncMock(return_value="ok")) as w:
         await tools.suggest_quote_items(session_id="s1", tool_context=ctx)
     assert w.await_args.kwargs["turn_message"] is None
+
+
+async def test_a_room_created_this_turn_reaches_the_quote_with_the_turn_words():
+    """Card-recap PR B: "rifare il bagno" with no chip → select_room, then the quote in
+    the same turn. The turn's message carries the new room, so the quote has a section."""
+    content = types.Content(role="user", parts=[types.Part(text="###\nrifaccio il bagno, 6 mq\n###")])
+    ctx = _context(content, {TURN_MESSAGE_STATE_KEY: turn_message_entry("m2", None)})
+    ok = {"status": "success", "room_id": "bagno1", "label": "Bagno", "room_type": "bagno", "created": True}
+    with patch.object(tools, "is_anonymous_user", new=AsyncMock(return_value=False)), \
+         patch.object(tools.room_tools, "select_room", new=AsyncMock(return_value=(ok, []))), \
+         patch("src.tools.quote_tools.suggest_quote_items_wrapper", new=AsyncMock(return_value="ok")) as w:
+        await tools.select_room(name="Bagno", room_type="bagno", session_id="s1", tool_context=ctx)
+        await tools.suggest_quote_items(session_id="s1", tool_context=ctx)
+    assert w.await_args.kwargs["turn_message"]["room_id"] == "bagno1"

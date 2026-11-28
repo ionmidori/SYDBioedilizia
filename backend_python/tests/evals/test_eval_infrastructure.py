@@ -733,7 +733,9 @@ class TestLoginAndGeneraleEvals:
         assert state["syd_session_context"]["is_guest"] is True
 
     def test_the_registered_set_is_the_guest_chat_without_a_login(self) -> None:
-        assert self._per_turn("logged_in_quote.test.json") == [[], ["suggest_quote_items"]]
+        # PR B (card-recap): a registered user's bathroom becomes a room in the first turn, a guest's never.
+        assert self._per_turn("logged_in_quote.test.json") == [["select_room"], ["suggest_quote_items"]]
+        assert "select_room" not in sum(self._per_turn("guest_quote.test.json"), [])
 
     def _run(self, calls: dict[str, list[tuple[str, str]]], refused: dict[str, list[tuple[str, str]]] | None = None):
         from tests.evals.multi_room.fakes import TOOL_CALLS, multi_room_backend

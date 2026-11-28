@@ -20,10 +20,12 @@ from src.adk.session_context import (
     CARD_PENDING_STATE_KEY,
     HOUSE_QUOTE_STATE_KEY,
     ROOMS_STATE_KEY,
+    TURN_MESSAGE_STATE_KEY,
     house_quote_entry,
     room_index_entry,
     rooms_block,
     session_context_block,
+    turn_message_entry,
 )
 from src.core.exceptions import ProjectFileNotFoundError, RoomLimitError, RoomNotFoundError
 from src.schemas.confirmation import ConfirmationState, SectionState
@@ -207,6 +209,44 @@ async def test_select_room_tool_failure_leaves_the_state_alone():
     with patch.object(tools, "_is_guest", new=AsyncMock(return_value=False)),          patch.object(tools.room_tools, "select_room", new=AsyncMock(return_value=({"status": "error"}, []))):
         await tools.select_room(name="x", room_type="altro", session_id=PROJECT, tool_context=ctx)
     assert ctx.state == {ACTIVE_ROOM_STATE_KEY: "r_cucina"}
+
+
+# ── Card-recap PR B: the room SYD creates tags the message that described it ──
+
+async def _select_bath(state: dict) -> dict:
+    ctx = MagicMock()
+    ctx.session.id = PROJECT
+    ctx.state = state
+    ok = {"status": "success", "room_id": "r_bagno", "label": "Bagno", "room_type": "bagno", "created": True}
+    with patch.object(tools, "_is_guest", new=AsyncMock(return_value=False)), \
+         patch.object(tools.room_tools, "select_room", new=AsyncMock(return_value=(ok, [BATH]))):
+        await tools.select_room(name="Bagno", room_type="bagno", session_id=PROJECT, tool_context=ctx)
+    return ctx.state
+
+
+async def test_select_room_tags_the_turn_message_sent_without_a_room():
+    state = await _select_bath({TURN_MESSAGE_STATE_KEY: turn_message_entry("m1", None)})
+    assert state[TURN_MESSAGE_STATE_KEY] == turn_message_entry("m1", "r_bagno")
+
+
+async def test_select_room_keeps_the_room_the_message_was_sent_with():
+    state = await _select_bath({TURN_MESSAGE_STATE_KEY: turn_message_entry("m1", "r_cucina")})
+    assert state[TURN_MESSAGE_STATE_KEY] == turn_message_entry("m1", "r_cucina")
+
+
+async def test_select_room_tags_a_turn_sent_without_a_room():
+    """/chat/stream saves the user message after the stream with `body.room_id`."""
+    repo = _repo(list_rooms=[BATH], find_file_by_storage_path=None)
+    request = _request()
+    await _run_turn(request, [_select_room_result_event({"status": "success", "room_id": "r_bagno"})], repo)
+    assert request.room_id == "r_bagno"
+
+
+async def test_select_room_keeps_the_chip_the_message_was_sent_with():
+    repo = _repo(list_rooms=[KITCHEN, BATH], find_file_by_storage_path=None)
+    request = _request(room_id="r_cucina")
+    await _run_turn(request, [_select_room_result_event({"status": "success", "room_id": "r_bagno"})], repo)
+    assert request.room_id == "r_cucina"
 
 
 # ── Render source: the active room's photo ───────────────────────────────────

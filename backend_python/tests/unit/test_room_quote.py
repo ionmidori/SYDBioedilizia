@@ -342,6 +342,18 @@ async def test_a_chat_from_before_rooms_stays_one_quote_even_with_a_filed_photo(
     assert mocks["saved"].await_args.args[2].rooms == []
 
 
+async def test_a_room_created_in_the_turn_of_the_quote_gets_its_section():
+    """Card-recap PR B: the first message ("rifaccio il bagno") is not saved yet and
+    select_room has just created the room: the turn's message, tagged with it, makes
+    the quote go room by room instead of one unit without sections."""
+    turn = {"id": "m1", "role": "user", "content": "Rifaccio il bagno, 6 mq, con la doccia", "room_id": "bagno1"}
+    with _project(rooms=[ROOMS[1]], files=[], history=[], analyses={"Bagno": ANALYSES["Bagno"]}) as mocks:
+        await suggest_quote_items_wrapper(session_id=PID, project_id=PID, user_id="u1", turn_message=turn)
+
+    assert set(_calls_by_room(mocks["analyze"])) == {"Bagno"}
+    assert mocks["saved"].await_args.args[2].rooms[0].room_label == "Bagno"
+
+
 # ── "Generale": the rest of the home (Phase 138 PR-6) ─────────────────────────
 
 CORRIDOR = "Rifate anche il corridoio: parquet, circa 8 mq."

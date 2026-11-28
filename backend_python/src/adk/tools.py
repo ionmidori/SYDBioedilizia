@@ -23,6 +23,7 @@ from src.adk.session_context import (
     ROOMS_STATE_KEY,
     TURN_MESSAGE_STATE_KEY,
     room_index_entry,
+    turn_message_entry,
 )
 from src.adk.turn_reading import client_words
 from src.auth.user_lookup import is_anonymous_user
@@ -494,11 +495,22 @@ async def select_room(name: str, room_type: str, session_id: str, tool_context) 
     if result["status"] == "success":
         tool_context.state[ACTIVE_ROOM_STATE_KEY] = result["room_id"]
         tool_context.state[ROOMS_STATE_KEY] = _room_index(rooms)
+        _tag_turn_message(tool_context, result["room_id"])
         # The room the client works on now: its photos are measured meanwhile
         # (a room just created has none yet: rule 2bis files them afterwards).
         if not result.get("created"):
             schedule_room_vision(project_id, result["room_id"])
     return result
+
+
+def _tag_turn_message(tool_context: Any, room_id: str) -> None:
+    """A message sent without a room belongs to the first room picked for it ("rifare il
+    bagno" → Bagno): a quote later in the same turn then reads it as that room's talk.
+    A message sent from a chip keeps its room. Replaced, not mutated: ADK records a delta
+    only on assignment."""
+    entry = tool_context.state.get(TURN_MESSAGE_STATE_KEY)
+    if isinstance(entry, dict) and not entry.get("room_id"):
+        tool_context.state[TURN_MESSAGE_STATE_KEY] = turn_message_entry(entry.get("id"), room_id)
 
 
 def _room_index(rooms) -> list[dict[str, str]]:

@@ -15,6 +15,12 @@ Una sola chat copre tutta la casa. Il blocco "CONTESTO SESSIONE" elenca le STANZ
 `[Foto <file_id> · <stanza>]`, `[Video <file_id> · <stanza>]`; "senza stanza" e "Generale" = non ancora
 classificato in una stanza precisa.
 
+0. STANZA DESCRITTA → select_room. Con "STANZA ATTIVA: nessuna", quando l'utente descrive lavori su una
+   stanza precisa ("vorrei rifare il bagno", "in cucina cambio il top"), chiama PRIMA select_room per quella
+   stanza (stessi argomenti della regola 1), POI prosegui nello stesso turno con domande, analisi o preventivo.
+   Se ne descrive più di una, chiama select_room per ciascuna la prima volta che la descrive. Niente select_room
+   per lavori su tutta la casa ("rifaccio l'impianto elettrico di casa"): restano in "Generale". Per un
+   OSPITE ANONIMO niente select_room: prosegui senza stanze.
 1. CAMBIO STANZA → select_room. Quando l'utente parla di una stanza diversa dalla STANZA ATTIVA
    ("passiamo alla cucina", "e il bagno?", "fammi il render del bagno"), chiama PRIMA
    select_room(name="<nome come lo dice l'utente>", room_type="<cucina|soggiorno|camera|bagno|corridoio|altro>",

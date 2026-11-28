@@ -814,7 +814,8 @@ class ADKOrchestrator(BaseOrchestrator):
                                 try:
                                     session = await _open_restored_session(
                                         session_service, user_id, session_id,
-                                        # The room the turn started in: room_id moves with select_room.
+                                        # The turn's room (its chip, or the first room select_room
+                                        # gave a turn without one); room_id moves with every select_room.
                                         context=_restore_context(session_id, rooms, getattr(request, "room_id", None)),
                                     )
                                 except Exception as recovery_err:  # noqa: BLE001
@@ -1037,6 +1038,11 @@ class ADKOrchestrator(BaseOrchestrator):
                                                 and isinstance(raw_response.get("room_id"), str)
                                             ):
                                                 room_id = raw_response["room_id"]
+                                                # A message sent without a room is saved after the
+                                                # stream (/chat/stream reads body.room_id) with the
+                                                # first room picked for it; a chip's room stays.
+                                                if not request.room_id:
+                                                    request.room_id = room_id
                                                 async for chunk in stream_active_room(room_id):
                                                     yield chunk
 

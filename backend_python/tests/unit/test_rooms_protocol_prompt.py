@@ -78,3 +78,33 @@ def test_the_guest_message_fits_every_room_tool():
     from src.adk.tools import _ROOMS_LOGIN_REQUIRED
 
     assert "select_room" not in _ROOMS_LOGIN_REQUIRED["message"]
+
+
+# ── Card-recap PR B: SYD creates the room the client describes ──────────────
+
+def _described_rule() -> str:
+    return ROOMS_PROTOCOL.split("0. STANZA DESCRITTA")[1].split("\n1. ")[0]
+
+
+def test_a_described_room_is_selected_before_anything_else():
+    rule = _described_rule()
+    assert "STANZA ATTIVA: nessuna" in rule
+    assert "PRIMA select_room" in rule
+
+
+def test_the_room_rule_comes_before_the_room_change_rule():
+    assert ROOMS_PROTOCOL.index("0. STANZA DESCRITTA") < ROOMS_PROTOCOL.index("1. CAMBIO STANZA")
+
+
+def test_each_room_is_selected_the_first_time_it_is_described():
+    assert "la prima volta che" in _described_rule()
+
+
+def test_whole_home_talk_and_guests_get_no_room():
+    rule = _described_rule()
+    assert "tutta la casa" in rule and "Generale" in rule
+    assert "OSPITE ANONIMO" in rule
+
+
+def test_the_quote_rule_still_asks_for_one_quote():
+    assert "chiamalo UNA volta" in ROOMS_PROTOCOL.split("6. PREVENTIVO = TUTTA LA CASA")[1]

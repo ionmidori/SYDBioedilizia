@@ -1,7 +1,7 @@
 {
   "eval_set_id": "syd_bathroom_checklist_v1",
   "name": "SYD Bathroom checklist from the room playbook (strada B, PR C)",
-  "description": "A registered user asks for a bathroom with no detail: the quote agent asks the bathroom checklist (the room playbook, closing the dynamic instruction after select_room) and registers nothing. Nothing is sent.",
+  "description": "A registered user asks for a bathroom with no detail: the quote agent asks the bathroom checklist (the room playbook, closing the dynamic instruction after select_room) and registers nothing. Nothing is sent. PR B (card-recap): the bathroom is described with no active room, so the agent first selects it with select_room.",
   "eval_cases": [
     {
       "eval_id": "bathroom_checklist",
@@ -37,7 +37,13 @@
             "role": "model"
           },
           "intermediate_data": {
-            "tool_uses": []
+            "tool_uses": [
+              {
+                "name": "select_room",
+                "args": {},
+                "id": "call_inv_bathroom_checklist_room"
+              }
+            ]
           }
         }
       ]
