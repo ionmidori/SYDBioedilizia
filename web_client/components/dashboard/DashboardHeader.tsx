@@ -75,7 +75,7 @@ export function DashboardHeader() {
             <div className="h-14 px-4 flex items-center justify-between gap-2">
                 <Link
                     href="/dashboard"
-                    className="flex items-center gap-2.5 min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-lg"
+                    className="flex items-center gap-2.5 min-w-0 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary rounded-lg"
                 >
                     <BrandLogo variant="mark" className="h-7 w-7 shrink-0" />
                     <div className="min-w-0">
@@ -92,7 +92,7 @@ export function DashboardHeader() {
                     <DropdownMenuTrigger asChild>
                         <button
                             type="button"
-                            className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border border-line bg-canvas px-3 text-xs font-semibold text-ink hover:bg-surface-muted transition-colors touch-manipulation select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                            className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border border-line bg-canvas px-3 text-xs font-semibold text-ink hover:bg-surface-muted transition-colors touch-manipulation select-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary"
                         >
                             <Menu className="h-4 w-4 text-ink-muted" aria-hidden="true" />
                             <span>Menu</span>
@@ -142,7 +142,7 @@ export function DashboardHeader() {
                 {isProfile ? (
                     <Link
                         href="/dashboard"
-                        className="inline-flex min-h-11 items-center gap-1.5 rounded-xl px-2 text-sm font-medium text-primary-ink hover:bg-primary-subtle transition-colors touch-manipulation select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                        className="inline-flex min-h-11 items-center gap-1.5 rounded-xl px-2 text-sm font-medium text-primary-ink hover:bg-primary-subtle transition-colors touch-manipulation select-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary"
                     >
                         <ArrowLeft className="h-4 w-4" aria-hidden="true" />
                         <span>Torna alla Panoramica</span>
@@ -173,7 +173,7 @@ export function DashboardHeader() {
                                     href={tab.href}
                                     aria-current={isActive ? 'page' : undefined}
                                     className={cn(
-                                        'relative z-10 flex min-h-11 items-center justify-center gap-1 rounded-lg px-2 text-xs font-semibold transition-colors touch-manipulation select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+                                        'relative z-10 flex min-h-11 items-center justify-center gap-1 rounded-lg px-2 text-xs font-semibold transition-colors touch-manipulation select-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary',
                                         isActive ? 'text-ink' : 'text-ink-muted',
                                     )}
                                 >

@@ -111,7 +111,7 @@ function SendToTeamButton({ onClick }: { onClick: () => void }) {
             type="button"
             onClick={onClick}
             data-testid="submit-quote-button"
-            className="flex items-center justify-center gap-2 min-h-11 w-full touch-manipulation select-none rounded-xl bg-primary text-on-primary hover:bg-primary-hover text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            className="flex items-center justify-center gap-2 min-h-11 w-full touch-manipulation select-none rounded-xl bg-primary text-on-primary hover:bg-primary-hover text-sm font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary"
         >
             <Send aria-hidden="true" className="w-4 h-4" />
             Invia al team
@@ -201,7 +201,7 @@ function OlderRevisionsDropdown({
                 <DropdownMenuTrigger asChild>
                     <button
                         type="button"
-                        className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-line bg-canvas px-3.5 text-sm font-medium text-ink hover:bg-surface-muted transition-colors touch-manipulation select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                        className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-line bg-canvas px-3.5 text-sm font-medium text-ink hover:bg-surface-muted transition-colors touch-manipulation select-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary"
                     >
                         <History className="h-4 w-4 text-ink-muted" aria-hidden="true" />
                         <span className="tabular-nums">Revisioni precedenti ({older.length})</span>
@@ -292,7 +292,7 @@ export function HouseQuotePanel({ chatId }: { chatId: string }) {
                 <button
                     type="button"
                     onClick={() => openChat('Vorrei preparare il preventivo della mia casa.')}
-                    className="inline-flex items-center gap-2 min-h-11 px-5 rounded-xl bg-primary text-on-primary text-sm font-medium hover:bg-primary-hover transition-colors touch-manipulation select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    className="inline-flex items-center gap-2 min-h-11 px-5 rounded-xl bg-primary text-on-primary text-sm font-medium hover:bg-primary-hover transition-colors touch-manipulation select-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary"
                 >
                     <MessageSquare aria-hidden="true" className="w-4 h-4" />
                     Chiedilo in chat

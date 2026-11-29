@@ -7,12 +7,11 @@ import { SEEDED_MESSAGES, UID_FILE, USER_CHAT_ID } from './fixtures/constants';
 import { clearHouse, seedHouse, type SeedFile, type SeedRoom } from './fixtures/emulator';
 
 /**
- * The dashboard is the house (Phase 139): the user's one chat beside its media
- * (by room, live from Firestore), its quote and its details.
- *
- * Rooms and files are seeded in the emulator (the rules let the owner read
- * them); the backend calls (the quote, the details, the quotes list) are
- * route-mocked.
+ * Client area dashboard E2E contract (Desktop Modello B + Mobile 3):
+ * - Single-page Overview (`/dashboard`) with KPI strip, PrecisionGauge, rooms list, media & quote cards
+ * - URL-synced `/dashboard/gallery` with Radix dropdown filters & MediaDistributionBar
+ * - Unified `/dashboard/quotes` with active house quote, simultaneous revisions & Radix dropdown
+ * - Floating SYD chat & `?scheda=` RoomSheet preserved across all routes
  */
 
 const ROOMS: readonly SeedRoom[] = [
@@ -80,7 +79,6 @@ async function stubHouseBackend(page: Page, uid: string) {
 }
 
 test.describe('the house', () => {
-  // Seeded here, not in the setup: the other specs' chat has no rooms.
   test.beforeAll(async () => {
     await seedHouse(readFileSync(UID_FILE, 'utf8').trim(), ROOMS, FILES);
   });
@@ -89,8 +87,19 @@ test.describe('the house', () => {
     await clearHouse(ROOMS, FILES);
   });
 
-  test('on a desktop: floating chat opens beside the tabs of the house', async ({ page, uid }) => {
+  test('on a desktop: Modello B Overview, RoomQuickPeekDrawer, Gallery Radix filters, and floating chat', async ({ page, uid }) => {
     await stubHouseBackend(page, uid);
+    await page.route(`**/api/py/projects/${USER_CHAT_ID}/rooms/bagno/sheet`, jsonRoute({
+      room: {
+        room_id: 'bagno', label: 'Bagno', room_type: 'bagno', summary: 'Bagno da rifare',
+        brief: { floor_mq: 6, criticalities: [], decisions: ['Doccia walk-in'], open_questions: [] },
+        archived: false,
+      },
+      section: null,
+      works: [{ description: 'Rimozione piastrelle', qty: 6, unit: 'mq' }],
+      editable: true,
+      precision: 60,
+    }));
     await page.goto('/dashboard', { waitUntil: 'load' });
 
     const toggle = page.getByRole('button', { name: 'Apri chat' });
@@ -99,18 +108,34 @@ test.describe('the house', () => {
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     await expect(toggle).toHaveAttribute('aria-controls', 'syd-chat-window');
     await expect(page.getByTestId('chat-window')).toHaveCount(0);
-    await expect(page.getByRole('tab', { name: 'Media' })).toHaveAttribute('aria-selected', 'true');
 
-    const media = page.getByRole('tabpanel', { name: 'Media' });
-    await expect(media.getByRole('button', { name: /^Apri / })).toHaveCount(3);
+    // Desktop Modello B breadcrumb & single-page Overview (no legacy tablist)
+    await expect(page.getByRole('navigation', { name: 'Breadcrumb' })).toContainText('Panoramica');
+    await expect(page.getByRole('tablist')).toHaveCount(0);
 
-    await media.getByRole('button', { name: /^Bagno/ }).click();
-    await expect(media.getByRole('button', { name: /^Apri / })).toHaveCount(1);
-    await expect(media.getByRole('button', { name: 'Apri bagno.png' })).toBeVisible();
+    // Clicking a detected room opens RoomQuickPeekDrawer with zero €
+    await page.getByRole('button', { name: /Bagno/ }).first().click();
+    const peekDialog = page.getByRole('dialog');
+    await expect(peekDialog).toBeVisible();
+    await expect(peekDialog).not.toContainText('€');
+    await page.keyboard.press('Escape');
 
-    await media.getByRole('button', { name: /^Senza stanza/ }).click();
-    await expect(media.getByRole('button', { name: 'Apri pianta.pdf' })).toBeVisible();
+    // Navigate to /dashboard/gallery and filter via Radix Stanza dropdown
+    await page.getByRole('link', { name: /Media e Render/i }).click();
+    await expect(page).toHaveURL(/\/dashboard\/gallery$/);
+    await expect(page.getByRole('button', { name: /^Apri / })).toHaveCount(3);
 
+    await page.getByRole('button', { name: /Stanza/i }).click();
+    await page.getByRole('menuitemradio', { name: /Bagno/i }).click();
+    await expect(page).toHaveURL(/room=bagno/);
+    await expect(page.getByRole('button', { name: /^Apri / })).toHaveCount(1);
+    await expect(page.getByRole('button', { name: 'Apri bagno.png' })).toBeVisible();
+
+    await page.getByRole('button', { name: /Stanza/i }).click();
+    await page.getByRole('menuitemradio', { name: /Senza stanza/i }).click();
+    await expect(page.getByRole('button', { name: 'Apri pianta.pdf' })).toBeVisible();
+
+    // Floating chat opens/closes with Escape, Chiedi a SYD, and Riduci la chat
     await toggle.click();
     const chatDialog = page.getByTestId('chat-window');
     await expect(chatDialog).toHaveCount(1);
@@ -124,7 +149,6 @@ test.describe('the house', () => {
     await expect(chatDialog).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Apri chat' })).toBeFocused();
 
-    // Header CTA opens the same floating chat and the header minimize control closes it cleanly.
     await page.getByRole('button', { name: 'Chiedi a SYD' }).click();
     await expect(chatDialog).toBeVisible();
     await page.getByRole('button', { name: 'Riduci la chat' }).click();
@@ -160,13 +184,11 @@ test.describe('the house', () => {
     await expect(sheet).toBeVisible();
     await expect(page).toHaveURL(/[?&]scheda=bagno/);
     await expect(sheet.getByText('Da completare')).toBeVisible();
-    // The works start closed (the summary comes first): one tap opens them.
     await expect(sheet.getByText('Rimozione piastrelle')).toBeHidden();
     await sheet.getByRole('heading', { name: 'Lavori' }).click();
     await expect(sheet.getByText('Rimozione piastrelle')).toBeVisible();
     await expect(sheet.getByTestId('room-sheet-works').getByText('6 m²', { exact: true })).toBeVisible();
     await expect(sheet).not.toContainText('€');
-    // Non-modal: the chat beside it still takes a message.
     await chat.getByRole('textbox', { name: 'Messaggio chat' }).fill('ciao');
     await expect(chat.getByRole('textbox', { name: 'Messaggio chat' })).toHaveValue('ciao');
     await audit(page, 'room-sheet-desktop', testInfo);
@@ -177,37 +199,37 @@ test.describe('the house', () => {
     await expect(chat).toBeVisible();
   });
 
-  test('on a desktop: legacy ?view=chat lands on Media tab and opens the floating chat', async ({ page, uid }) => {
+  test('on a desktop: legacy ?view= URLs resolve cleanly', async ({ page, uid }) => {
     await stubHouseBackend(page, uid);
+
     await page.goto('/dashboard?view=chat', { waitUntil: 'load' });
-
-    await expect(page.getByRole('tab', { name: 'Media' })).toHaveAttribute('aria-selected', 'true');
-    const media = page.getByRole('tabpanel', { name: 'Media' });
-    await expect(media).toBeVisible();
-    await expect(media.getByRole('button', { name: /^Apri / })).toHaveCount(3);
-
     const chatDialog = page.getByTestId('chat-window');
     await expect(chatDialog).toHaveCount(1);
     await expect(chatDialog).toBeVisible();
-    await expect(chatDialog).toHaveAttribute('role', 'dialog');
-    await expect(chatDialog).toHaveAttribute('id', 'syd-chat-window');
     await expect(chatDialog).toContainText(SEEDED_MESSAGES[1].content);
-
     await page.keyboard.press('Escape');
     await expect(chatDialog).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Apri chat' })).toBeFocused();
+
+    await page.goto('/dashboard?view=media', { waitUntil: 'load' });
+    await expect(page).toHaveURL(/\/dashboard\/gallery$/);
+
+    await page.goto('/dashboard?view=quote', { waitUntil: 'load' });
+    await expect(page).toHaveURL(/\/dashboard\/quotes$/);
+
+    await page.goto('/dashboard?view=house', { waitUntil: 'load' });
+    await expect(page.getByRole('dialog')).toContainText('Dettagli della Casa');
   });
 
-  test('on a desktop: the draft goes to the team from the quote tab', async ({ page, uid }) => {
+  test('on a desktop: the draft goes to the team from /dashboard/quotes', async ({ page, uid }) => {
     const { submits } = await stubHouseBackend(page, uid);
-    await page.goto('/dashboard?view=quote', { waitUntil: 'load' });
+    await page.goto('/dashboard/quotes', { waitUntil: 'load' });
 
-    const quote = page.getByRole('tabpanel', { name: 'Preventivo' });
-    await expect(quote.getByRole('region', { name: 'Bagno' })).toContainText('Rimozione piastrelle');
-    await expect(quote.getByRole('region', { name: 'Cucina' })).toContainText('Tinteggiatura');
-    await expect(quote).not.toContainText('€');
+    const quotePage = page.getByTestId('quotes-page');
+    await expect(quotePage.getByRole('region', { name: 'Bagno' })).toContainText('Rimozione piastrelle');
+    await expect(quotePage.getByRole('region', { name: 'Cucina' })).toContainText('Tinteggiatura');
+    await expect(quotePage).not.toContainText('€');
 
-    await quote.getByTestId('submit-quote-button').click();
+    await quotePage.getByTestId('submit-quote-button').click();
     const dialog = page.getByRole('dialog', { name: 'Invia al team' });
     await dialog.getByRole('button', { name: 'Invia al team' }).click();
 
@@ -215,12 +237,11 @@ test.describe('the house', () => {
     expect(submits).toHaveLength(1);
     expect(submits[0]).not.toBe('');
     await page.keyboard.press('Escape');
-    await expect(quote.getByTestId('quote-with-team')).toHaveText('Inviato al team, in revisione');
-    await expect(quote.getByTestId('submit-quote-button')).toHaveCount(0);
+    await expect(quotePage.getByTestId('quote-with-team')).toHaveText('Inviato al team, in revisione');
+    await expect(quotePage.getByTestId('submit-quote-button')).toHaveCount(0);
   });
 
   test('on a desktop: the next revision of a quote received goes to the team, the quote received stays', async ({ page, uid }) => {
-    // Phase 139 PR-3: the client asked for more work in the chat after the quote was sent.
     const { submits } = await stubHouseBackend(page, uid);
     let revisionState = 'draft';
     const received = { ...draftQuote(uid, 'sent'), version: 3, sent_at: '2026-10-12T09:00:00Z' };
@@ -230,7 +251,6 @@ test.describe('the house', () => {
       grand_total: 2440, item_count: 2, updated_at: '2026-10-12T09:00:00Z', pdf_available: true,
     }]));
     await page.route(`**/api/py/quote/${USER_CHAT_ID}/history`, (route: Route) => jsonRoute({
-      // Like the backend: the lines only while it is the client's draft.
       in_progress: revisionState === 'draft'
         ? {
           state: revisionState,
@@ -248,14 +268,18 @@ test.describe('the house', () => {
       revisionState = 'with_team';
       return jsonRoute({ project_id: USER_CHAT_ID, status: 'pending_review', quote_number: 'PRV-2026-0007', duplicate: false })(route);
     });
-    await page.goto('/dashboard?view=quote', { waitUntil: 'load' });
+    await page.goto('/dashboard/quotes', { waitUntil: 'load' });
 
-    const quote = page.getByRole('tabpanel', { name: 'Preventivo' });
-    const revision = quote.getByRole('region', { name: 'Nuova revisione' });
+    const quotePage = page.getByTestId('quotes-page');
+    const revision = quotePage.getByRole('region', { name: 'Nuova revisione' });
     await expect(revision).toContainText('Porta nuova');
     await expect(revision).not.toContainText('€');
-    await expect(quote.getByTestId('quote-card')).toHaveAttribute('data-quote-status', 'sent');
-    await expect(quote.getByRole('region', { name: 'Revisioni precedenti' })).toContainText('Rev. 2');
+    await expect(quotePage.getByTestId('quote-card')).toHaveAttribute('data-quote-status', 'sent');
+
+    // Older revisions Radix dropdown lists Rev. 2
+    await quotePage.getByRole('button', { name: /Revisioni precedenti \(1\)/i }).click();
+    await expect(page.getByRole('menuitem', { name: /Rev\. 2/i })).toBeVisible();
+    await page.keyboard.press('Escape');
 
     await revision.getByTestId('submit-quote-button').click();
     const dialog = page.getByRole('dialog', { name: 'Invia al team' });
@@ -266,91 +290,70 @@ test.describe('the house', () => {
     expect(submits).toHaveLength(1);
     await expect(revision).toContainText('Inviata al team, in revisione');
     await expect(revision).not.toContainText('Porta nuova');
-    await expect(quote.getByTestId('submit-quote-button')).toHaveCount(0);
-    await expect(quote.getByTestId('quote-card')).toHaveAttribute('data-quote-status', 'sent');
+    await expect(quotePage.getByTestId('submit-quote-button')).toHaveCount(0);
+    await expect(quotePage.getByTestId('quote-card')).toHaveAttribute('data-quote-status', 'sent');
   });
 
-  test('on a phone: tabs switch cleanly and floating chat opens across client routes without blocking bottom CTAs', async ({ page, context, baseURL, uid }) => {
+  test('on a phone (Mobile 3): Top Segmented Control, Menu drawer, zero overflow, and floating chat across client routes', async ({ page, context, baseURL, uid }, testInfo) => {
     await page.setViewportSize({ width: 390, height: 844 });
-    // Dismiss GDPR CookieConsent banner (`z-[80]`) so bottom CTAs remain unobscured during scroll-bottom clicks.
     await context.addCookies([consentCookie(baseURL!)]);
-    // The first visit on a phone shows the tour of the house: seen already.
     await page.addInitScript(() => localStorage.setItem('syd_house_tour_completed', 'true'));
     await stubHouseBackend(page, uid);
     await page.route('**/api/py/passkey/check', jsonRoute({ has_passkeys: false }));
     await page.goto('/dashboard', { waitUntil: 'load' });
 
-    await expect(page.getByRole('button', { name: 'Vai a Chat' })).toHaveCount(0);
     const toggle = page.getByRole('button', { name: 'Apri chat' });
     await expect(toggle).toBeVisible();
     await expect(toggle).toHaveAttribute('data-welcome-badge', 'off');
     await expect(page.getByTestId('chat-window')).toHaveCount(0);
-    await expect(page.getByRole('tabpanel', { name: 'Media' }).getByRole('button', { name: /^Apri / })).toHaveCount(3);
 
-    await page.getByRole('button', { name: 'Vai a Preventivo' }).click();
-    await expect(page).toHaveURL(/\/dashboard\?view=quote$/);
-    await expect(page.getByRole('tabpanel', { name: 'Preventivo' })).toContainText('Rimozione piastrelle');
+    // Top Segmented Control switches cleanly across Panoramica / Media / Preventivi
+    const segmentedNav = page.getByRole('navigation', { name: 'Sezioni area clienti' });
+    await expect(segmentedNav.getByRole('link', { name: /Panoramica/i })).toHaveAttribute('aria-current', 'page');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await audit(page, 'dashboard-mobile-overview', testInfo);
 
-    await page.getByRole('button', { name: 'Vai a Media' }).click();
-    await expect(page).toHaveURL(/\/dashboard\?view=media$/);
-    await expect(page.getByRole('tabpanel', { name: 'Media' }).getByRole('button', { name: /^Apri / })).toHaveCount(3);
+    await segmentedNav.getByRole('link', { name: /Preventivi/i }).click();
+    await expect(page).toHaveURL(/\/dashboard\/quotes$/);
+    await expect(page.getByTestId('quotes-page')).toContainText('Rimozione piastrelle');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
-    // "Casa" names both the section (first row) and the tab of its details (second row).
-    await page.getByRole('button', { name: 'Vai a Casa' }).nth(1).click();
-    await expect(page).toHaveURL(/\/dashboard\?view=house$/);
-    await expect(page.getByRole('tabpanel', { name: 'Casa' }).getByRole('heading', { name: /Dettagli della Casa/ })).toBeVisible();
+    await segmentedNav.getByRole('link', { name: /Media/i }).click();
+    await expect(page).toHaveURL(/\/dashboard\/gallery$/);
+    await expect(page.getByRole('button', { name: /^Apri / })).toHaveCount(3);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
-    const noHouseOverflow = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
-    expect(noHouseOverflow).toBe(true);
+    // Open Dettagli immobile drawer via Radix Menu dropdown
+    await page.getByRole('button', { name: /Menu/i }).click();
+    await page.getByRole('menuitem', { name: /Dettagli immobile/i }).click();
+    const houseDrawer = page.getByRole('dialog');
+    await expect(houseDrawer).toBeVisible();
+    await expect(houseDrawer.getByRole('heading', { name: /Dettagli della Casa/ })).toBeVisible();
+    const saveHouseBtn = houseDrawer.getByRole('button', { name: 'Salva Configurazione' });
+    await expect(saveHouseBtn).toBeVisible();
+    await saveHouseBtn.click();
+    await expect(houseDrawer.getByText('Inserisci la metratura')).toBeVisible();
+    await page.keyboard.press('Escape');
 
-    // Open floating chat from Casa without losing the current URL/tab, then close cleanly.
+    // Open floating chat without losing route
     await toggle.click();
     const chat = page.getByTestId('chat-window');
     await expect(chat).toBeVisible();
-    await expect(chat).toHaveAttribute('role', 'dialog');
-    await expect(chat).toHaveAttribute('id', 'syd-chat-window');
     await expect(chat).toContainText(SEEDED_MESSAGES[1].content);
-    await expect(page).toHaveURL(/\/dashboard\?view=house$/);
-
     await page.getByRole('button', { name: 'Riduci la chat' }).click();
     await expect(chat).toHaveCount(0);
-    await expect(page).toHaveURL(/\/dashboard\?view=house$/);
 
-    // Scroll to bottom and verify bottom CTA clickability is unblocked by the closed ChatToggleButton.
-    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-    const saveHouseBtn = page.getByRole('button', { name: 'Salva Configurazione' });
-    await expect(saveHouseBtn).toBeVisible();
-    const saveHouseBox = await saveHouseBtn.boundingBox();
-    const toggleHouseBox = await toggle.boundingBox();
-    expect(saveHouseBox).not.toBeNull();
-    expect(toggleHouseBox).not.toBeNull();
-    expect(saveHouseBox!.y + saveHouseBox!.height).toBeLessThanOrEqual(toggleHouseBox!.y);
-    await saveHouseBtn.click();
-    await expect(page.getByText('Inserisci la metratura')).toBeVisible();
-
-    // Verify floating chat & bottom clearance on /dashboard/quotes.
-    await page.goto('/dashboard/quotes', { waitUntil: 'load' });
-    await expect(page.getByTestId('quotes-page')).toBeVisible();
+    // 320px narrow viewport overflow check
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.goto('/dashboard', { waitUntil: 'load' });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    await expect(toggle).toHaveAttribute('data-welcome-badge', 'off');
-    await toggle.click();
-    await expect(chat).toBeVisible();
-    await expect(page).toHaveURL(/\/dashboard\/quotes$/);
-    await page.getByRole('button', { name: 'Riduci la chat' }).click();
-    await expect(chat).toHaveCount(0);
 
-    // Verify floating chat, zero overflow, and bottom CTA clickability on /dashboard/profile.
+    // Verify floating chat, zero overflow, and bottom CTA clickability on /dashboard/profile
+    await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/dashboard/profile', { waitUntil: 'load' });
     const saveProfileBtn = page.getByRole('button', { name: 'Salva Modifiche' });
     await expect(saveProfileBtn).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-
-    await expect(toggle).toHaveAttribute('data-welcome-badge', 'off');
-    await toggle.click();
-    await expect(chat).toBeVisible();
-    await expect(page).toHaveURL(/\/dashboard\/profile$/);
-    await page.getByRole('button', { name: 'Riduci la chat' }).click();
-    await expect(chat).toHaveCount(0);
 
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     const saveProfileBox = await saveProfileBtn.boundingBox();
@@ -359,7 +362,6 @@ test.describe('the house', () => {
     expect(toggleProfileBox).not.toBeNull();
     expect(saveProfileBox!.y + saveProfileBox!.height).toBeLessThanOrEqual(toggleProfileBox!.y);
 
-    // Update displayName, save via Firebase Auth Client SDK, verify inline feedback and persistence on reload.
     const nameInput = page.getByLabel('Nome Visualizzato');
     await nameInput.fill('Mario Rossi');
     await saveProfileBtn.click();

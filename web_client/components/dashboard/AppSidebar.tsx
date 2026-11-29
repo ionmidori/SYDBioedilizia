@@ -145,7 +145,7 @@ export function AppSidebar({ className, ...props }: React.ComponentProps<'aside'
                 {!collapsed && (
                     <Link
                         href="/dashboard"
-                        className="flex items-center gap-2.5 min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-lg"
+                        className="flex items-center gap-2.5 min-w-0 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary rounded-lg"
                     >
                         <BrandLogo variant="mark" className="h-7 w-7 shrink-0" />
                         <div className="min-w-0">
@@ -164,7 +164,7 @@ export function AppSidebar({ className, ...props }: React.ComponentProps<'aside'
                     onClick={toggleSidebar}
                     aria-label={collapsed ? 'Espandi barra laterale' : 'Comprimi barra laterale'}
                     title={collapsed ? 'Espandi barra laterale' : 'Comprimi barra laterale'}
-                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-ink-muted hover:text-ink hover:bg-surface-muted transition-colors select-none touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-ink-muted hover:text-ink hover:bg-surface-muted transition-colors select-none touch-manipulation focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary"
                 >
                     {collapsed ? (
                         <PanelLeftOpen className="h-4 w-4" aria-hidden="true" />
@@ -184,8 +184,8 @@ export function AppSidebar({ className, ...props }: React.ComponentProps<'aside'
                             item.id === 'gallery'
                                 ? assets.length
                                 : item.id === 'quotes'
-                                  ? visibleQuotesCount
-                                  : null;
+                                    ? visibleQuotesCount
+                                    : null;
                         const showDraftDot = item.id === 'quotes' && draftPending;
 
                         return (
@@ -195,7 +195,7 @@ export function AppSidebar({ className, ...props }: React.ComponentProps<'aside'
                                 aria-current={isActive ? 'page' : undefined}
                                 title={collapsed ? item.label : undefined}
                                 className={cn(
-                                    'relative flex items-center gap-2.5 rounded-xl px-2.5 min-h-10 text-sm font-medium transition-colors select-none touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+                                    'relative flex items-center gap-2.5 rounded-xl px-2.5 min-h-10 text-sm font-medium transition-colors select-none touch-manipulation focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary',
                                     collapsed ? 'justify-center px-0' : 'justify-between',
                                     isActive
                                         ? 'bg-primary-subtle text-primary-ink'
@@ -240,7 +240,7 @@ export function AppSidebar({ className, ...props }: React.ComponentProps<'aside'
                         onClick={openHouseDetails}
                         title={collapsed ? 'Dettagli immobile' : undefined}
                         className={cn(
-                            'w-full flex items-center gap-2.5 rounded-xl px-2.5 min-h-10 text-sm font-medium text-ink-muted hover:text-ink hover:bg-surface-muted transition-colors select-none touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+                            'w-full flex items-center gap-2.5 rounded-xl px-2.5 min-h-10 text-sm font-medium text-ink-muted hover:text-ink hover:bg-surface-muted transition-colors select-none touch-manipulation focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary',
                             collapsed ? 'justify-center px-0' : 'justify-start',
                         )}
                     >
@@ -261,17 +261,17 @@ export function AppSidebar({ className, ...props }: React.ComponentProps<'aside'
                                     <button
                                         type="button"
                                         onClick={() => handleRoomClick(room.room_id)}
-                                        className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 min-h-9 text-left text-sm text-ink-muted hover:text-ink hover:bg-surface-muted transition-colors select-none touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                                        className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 min-h-9 text-left text-sm text-ink-muted hover:text-ink hover:bg-surface-muted transition-colors select-none touch-manipulation focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary"
                                     >
                                         <span className="truncate">{room.label}</span>
                                         <span
                                             className={cn(
                                                 'h-2 w-2 shrink-0 rounded-full',
-                                                room.readiness === 'ready'
+                                                room.readinessPercent >= 75
                                                     ? 'bg-success'
-                                                    : room.readiness === 'in_progress'
-                                                      ? 'bg-warning'
-                                                      : 'bg-line',
+                                                    : room.readinessPercent >= 50
+                                                        ? 'bg-warning'
+                                                        : 'bg-line',
                                             )}
                                             aria-hidden="true"
                                         />
@@ -290,7 +290,7 @@ export function AppSidebar({ className, ...props }: React.ComponentProps<'aside'
                         <button
                             type="button"
                             className={cn(
-                                'w-full flex items-center gap-2.5 rounded-xl p-2 text-left hover:bg-surface-muted transition-colors select-none touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+                                'w-full flex items-center gap-2.5 rounded-xl p-2 text-left hover:bg-surface-muted transition-colors select-none touch-manipulation focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary',
                                 collapsed ? 'justify-center' : 'justify-between',
                             )}
                             aria-label={user.displayName || user.email || 'Account'}

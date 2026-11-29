@@ -310,7 +310,7 @@ export function OverviewQuoteCard({ chatId, quote, history }: OverviewQuoteCardP
             <div className="border-t border-line pt-3">
                 <Link
                     href="/dashboard/quotes"
-                    className="inline-flex min-h-10 select-none items-center gap-1.5 text-xs font-semibold text-primary-ink transition-colors hover:text-primary-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring rounded-lg"
+                    className="inline-flex min-h-10 select-none items-center gap-1.5 text-xs font-semibold text-primary-ink transition-colors hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring rounded-lg"
                 >
                     Vai a tutti i preventivi
                     <ArrowRight aria-hidden="true" className="size-3.5" />

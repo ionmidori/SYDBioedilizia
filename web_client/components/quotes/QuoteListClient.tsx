@@ -92,7 +92,7 @@ export function QuoteCard({ quote }: { quote: QuoteListItem }) {
                             onClick={handleDownload}
                             disabled={downloading}
                             data-testid="quote-download-pdf"
-                            className="inline-flex min-h-11 items-center gap-2 px-4 rounded-xl bg-primary text-on-primary hover:bg-primary-hover text-sm font-medium transition-colors disabled:opacity-50 touch-manipulation select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                            className="inline-flex min-h-11 items-center gap-2 px-4 rounded-xl bg-primary text-on-primary hover:bg-primary-hover text-sm font-medium transition-colors disabled:opacity-50 touch-manipulation select-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary"
                         >
                             {downloading ? (
                                 <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />

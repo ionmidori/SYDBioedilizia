@@ -60,7 +60,7 @@ export function DashboardDesktopHeader() {
                 <button
                     type="button"
                     onClick={() => openUpload()}
-                    className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-line bg-canvas px-3.5 text-sm font-medium text-ink hover:bg-surface-muted transition-colors select-none touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-line bg-canvas px-3.5 text-sm font-medium text-ink hover:bg-surface-muted transition-colors select-none touch-manipulation focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary"
                 >
                     <Upload className="h-4 w-4 text-ink-muted" aria-hidden="true" />
                     <span>Carica media</span>
@@ -68,7 +68,7 @@ export function DashboardDesktopHeader() {
                 <button
                     type="button"
                     onClick={() => openChat()}
-                    className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-primary px-3.5 text-sm font-medium text-on-primary hover:bg-primary-hover transition-colors select-none touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-primary px-3.5 text-sm font-medium text-on-primary hover:bg-primary-hover transition-colors select-none touch-manipulation focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary"
                 >
                     <MessageSquare className="h-4 w-4" aria-hidden="true" />
                     <span>Chiedi a SYD</span>
