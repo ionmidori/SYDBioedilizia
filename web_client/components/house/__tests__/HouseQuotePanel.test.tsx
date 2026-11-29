@@ -1,5 +1,6 @@
 import React from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { HouseQuotePanel } from '../HouseQuotePanel';
@@ -243,18 +244,21 @@ describe('HouseQuotePanel — a quote the client received, and its next revision
         expect(screen.queryByRole('button', { name: 'Invia al team' })).not.toBeInTheDocument();
     });
 
-    it('lists the older revisions received, with their PDF', async () => {
+    it('lists the older revisions received in a Radix dropdown, with their PDF', async () => {
+        const user = userEvent.setup();
         getQuoteHistory.mockResolvedValue({ in_progress: null, sent: SENT });
         getQuotePdfUrl.mockResolvedValue({ pdf_url: 'https://signed/r2.pdf' });
         const open = jest.spyOn(window, 'open').mockImplementation(() => null);
         renderPanel();
 
-        const older = await screen.findByRole('region', { name: 'Revisioni precedenti' });
-        const rows = within(older).getAllByRole('listitem');
-        expect(rows).toHaveLength(1); // rev. 3 is the card above
-        expect(rows[0]).toHaveTextContent('Rev. 2');
-        expect(rows[0]).toHaveTextContent('05 ott 2026');
-        fireEvent.click(within(rows[0]).getByRole('button', { name: 'Scarica il PDF della revisione 2' }));
+        const trigger = await screen.findByRole('button', { name: /Revisioni precedenti \(1\)/i });
+        await user.click(trigger);
+
+        const items = await screen.findAllByRole('menuitem');
+        expect(items).toHaveLength(1); // rev. 3 is the card above
+        expect(items[0]).toHaveTextContent('Rev. 2');
+        expect(items[0]).toHaveTextContent('05 ott 2026');
+        await user.click(items[0]);
 
         await waitFor(() => expect(getQuotePdfUrl).toHaveBeenCalledWith('chat-1', 2));
         expect(open).toHaveBeenCalledWith('https://signed/r2.pdf', '_blank', 'noopener,noreferrer');
@@ -262,14 +266,19 @@ describe('HouseQuotePanel — a quote the client received, and its next revision
     });
 
     it('lists every other revision received, whichever one the card shows', async () => {
+        const user = userEvent.setup();
         // The card shows rev. 5 (accepted, then bounced): the history lists the delivered ones only.
         getQuote.mockResolvedValue({ ...RECEIVED, version: 5 });
         getQuoteHistory.mockResolvedValue({ in_progress: null, sent: SENT });
         renderPanel();
 
-        const older = await screen.findByRole('region', { name: 'Revisioni precedenti' });
-        expect(within(older).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
-            expect.stringContaining('Rev. 3'), expect.stringContaining('Rev. 2'),
+        const trigger = await screen.findByRole('button', { name: /Revisioni precedenti \(2\)/i });
+        await user.click(trigger);
+
+        const items = await screen.findAllByRole('menuitem');
+        expect(items.map((item) => item.textContent)).toEqual([
+            expect.stringContaining('Rev. 3'),
+            expect.stringContaining('Rev. 2'),
         ]);
     });
 
@@ -278,6 +287,6 @@ describe('HouseQuotePanel — a quote the client received, and its next revision
         renderPanel();
 
         expect(await screen.findByTestId('quote-card')).toBeInTheDocument();
-        expect(screen.queryByRole('region', { name: 'Revisioni precedenti' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Revisioni precedenti/i })).not.toBeInTheDocument();
     });
 });
