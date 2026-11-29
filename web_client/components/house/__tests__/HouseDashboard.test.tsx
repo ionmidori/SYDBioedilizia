@@ -8,11 +8,16 @@ import { openChat } from '@/lib/chat-events';
 
 const mockReplace = jest.fn();
 const mockPush = jest.fn();
+const mockOpenHouseDetails = jest.fn();
+const mockOpenRoom = jest.fn();
+const mockOpenUpload = jest.fn();
 let mockView: string | null = null;
+
 jest.mock('next/navigation', () => ({
     useRouter: () => ({ replace: mockReplace, push: mockPush }),
     useSearchParams: () => ({ get: (key: string) => (key === 'view' ? mockView : null) }),
 }));
+
 jest.mock('@/lib/chat-events', () => {
     const actual = jest.requireActual<typeof import('@/lib/chat-events')>('@/lib/chat-events');
     return {
@@ -21,157 +26,174 @@ jest.mock('@/lib/chat-events', () => {
     };
 });
 
+jest.mock('@/components/dashboard/DashboardDrawerContext', () => ({
+    useDashboardDrawers: () => ({
+        activeRoomId: null,
+        houseDetailsOpen: false,
+        uploadOpen: false,
+        uploadRoomId: undefined,
+        openRoom: mockOpenRoom,
+        openHouseDetails: mockOpenHouseDetails,
+        openUpload: mockOpenUpload,
+        closeAll: jest.fn(),
+    }),
+}));
+
 let mockUserChatId: string | null = 'chat-1';
 let mockError: Error | undefined;
+let mockRooms: Array<{ room_id: string; label: string; room_type: 'bagno' | 'cucina'; floor_mq?: number }> = [
+    { room_id: 'bagno', label: 'Bagno', room_type: 'bagno', floor_mq: 6 },
+];
 const mockReload = jest.fn();
+
 jest.mock('@/hooks/useChatContext', () => ({
-    useChatContext: () => ({ userChatId: mockUserChatId, error: mockError, reload: mockReload }),
+    useChatContext: () => ({
+        userChatId: mockUserChatId,
+        error: mockError,
+        reload: mockReload,
+        rooms: mockRooms,
+        activeRoomId: null,
+    }),
 }));
-jest.mock('@/components/chat/ChatWidget', () => ({ __esModule: true, default: () => <div data-testid="chat" /> }));
-jest.mock('../HouseMediaView', () => ({ HouseMediaView: ({ chatId }: { chatId: string }) => <div>media of {chatId}</div> }));
-jest.mock('../HouseQuotePanel', () => ({ HouseQuotePanel: ({ chatId }: { chatId: string }) => <div>quote of {chatId}</div> }));
-jest.mock('../HouseSettingsView', () => ({ HouseSettingsView: ({ chatId }: { chatId: string }) => <div>details of {chatId}</div> }));
-jest.mock('@/components/ui/ScallopedPageTransition', () => ({ ScallopedInlineLoader: () => <div data-testid="loader" /> }));
+
+let mockAssets: Array<{ id: string; type: 'image' | 'render'; url: string; title: string; timestamp: string; metadata: { roomId: string } }> = [
+    { id: 'f1', type: 'image', url: 'https://example.com/1.jpg', title: 'Foto Bagno', timestamp: '2026-11-28', metadata: { roomId: 'bagno' } },
+];
+jest.mock('@/hooks/useHouseFiles', () => ({
+    useHouseFiles: () => ({ assets: mockAssets, loaded: true, error: null }),
+}));
+
+let mockQuote: unknown = {
+    doc_type: 'quote',
+    project_id: 'chat-1',
+    user_id: 'u1',
+    quote_number: 'PRV-2026-0042',
+    status: 'draft',
+    delivery_status: 'none',
+    items: [{ sku: 'B1', description: 'Piastrelle', unit: 'mq', qty: 6, unit_price: 0, total: 0, manual_override: false, room_id: 'bagno' }],
+    rooms: [{ room_id: 'bagno', room_label: 'Bagno', room_type: 'bagno', floor_mq: 6, room_subtotal: 0 }],
+    estimate: { precision: 82 },
+    financials: { subtotal: 0, vat_rate: 0.22, vat_amount: 0, grand_total: 0 },
+    media: [],
+    search_keys: [],
+    version: 1,
+};
+
+jest.mock('@/hooks/use-house-quote', () => ({
+    useHouseQuote: () => ({ data: mockQuote, isLoading: false, error: null }),
+    useQuoteHistory: () => ({ data: null, isLoading: false }),
+}));
+
+let mockProject: unknown = {
+    session_id: 'chat-1',
+    construction_details: {
+        id: 'chat-1',
+        footage_sqm: 85,
+        property_type: 'apartment',
+        address: { street: 'Via Appia Nuova 10', city: 'Roma', zip: '00183' },
+        budget_cap: 45000,
+    },
+};
+jest.mock('@/hooks/use-project', () => ({
+    useProject: () => ({ data: mockProject, isLoading: false, error: null }),
+}));
+
+jest.mock('@/components/dashboard/SubmitQuoteDialog', () => ({
+    SubmitQuoteDialog: () => null,
+}));
+jest.mock('@/components/ui/ScallopedPageTransition', () => ({
+    ScallopedInlineLoader: () => <div data-testid="loader" />,
+}));
 
 beforeEach(() => {
     jest.clearAllMocks();
     mockView = null;
     mockUserChatId = 'chat-1';
     mockError = undefined;
+    mockRooms = [{ room_id: 'bagno', label: 'Bagno', room_type: 'bagno', floor_mq: 6 }];
+    mockAssets = [
+        { id: 'f1', type: 'image', url: 'https://example.com/1.jpg', title: 'Foto Bagno', timestamp: '2026-11-28', metadata: { roomId: 'bagno' } },
+    ];
+    mockQuote = {
+        doc_type: 'quote',
+        project_id: 'chat-1',
+        user_id: 'u1',
+        quote_number: 'PRV-2026-0042',
+        status: 'draft',
+        delivery_status: 'none',
+        items: [{ sku: 'B1', description: 'Piastrelle', unit: 'mq', qty: 6, unit_price: 0, total: 0, manual_override: false, room_id: 'bagno' }],
+        rooms: [{ room_id: 'bagno', room_label: 'Bagno', room_type: 'bagno', floor_mq: 6, room_subtotal: 0 }],
+        estimate: { precision: 82 },
+        financials: { subtotal: 0, vat_rate: 0.22, vat_amount: 0, grand_total: 0 },
+        media: [],
+        search_keys: [],
+        version: 1,
+    };
+    mockProject = {
+        session_id: 'chat-1',
+        construction_details: {
+            id: 'chat-1',
+            footage_sqm: 85,
+            property_type: 'apartment',
+            address: { street: 'Via Appia Nuova 10', city: 'Roma', zip: '00183' },
+            budget_cap: 45000,
+        },
+    };
 });
 
-describe('HouseDashboard — the dashboard is the house (Phase 139)', () => {
-    it('renders the uniform workspace without inline chat, shows Media by default, and keeps other panels mounted with hidden', () => {
+describe('HouseDashboard — single-page Overview', () => {
+    it('renders single-page Overview without duplicate Media/Preventivo/Casa tablist', () => {
         render(<HouseDashboard />);
 
-        expect(screen.queryByTestId('chat')).not.toBeInTheDocument();
-        expect(screen.getByRole('heading', { level: 1, name: 'La tua casa' })).toBeInTheDocument();
-        expect(screen.getByRole('tab', { name: 'Media' })).toHaveAttribute('aria-selected', 'true');
-        expect(screen.getByRole('tabpanel', { name: 'Media' })).toHaveTextContent('media of chat-1');
-        expect(screen.getByText('quote of chat-1').closest('[role="tabpanel"]')).toHaveAttribute('hidden');
-        expect(screen.getByText('quote of chat-1').closest('[role="tabpanel"]')).toHaveAttribute('aria-labelledby', 'house-tab-quote');
-        expect(screen.getByText('details of chat-1').closest('[role="tabpanel"]')).toHaveAttribute('hidden');
-        expect(screen.getByText('details of chat-1').closest('[role="tabpanel"]')).toHaveAttribute('aria-labelledby', 'house-tab-house');
-        expect(screen.getByText('quote of chat-1')).not.toBeVisible();
-        expect(screen.getByText('details of chat-1')).not.toBeVisible();
+        expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
+        expect(screen.getByRole('heading', { level: 1, name: 'Panoramica' })).toBeInTheDocument();
+        expect(screen.getByRole('img', { name: 'Precisione della stima: 82%' })).toBeInTheDocument();
+        expect(screen.getByText('Stanze e completezza')).toBeInTheDocument();
+        expect(screen.getByText('Preventivo attivo')).toBeInTheDocument();
+        expect(screen.getByText('Media della casa')).toBeInTheDocument();
+        expect(screen.getByText('Dettagli immobile')).toBeInTheDocument();
     });
 
-    it('opens the tab ?view= names, and keeps the others mounted', () => {
-        mockView = 'quote';
-        render(<HouseDashboard />);
+    it('renders brand-new empty account safely with zero NaN and actionable CTAs', () => {
+        mockRooms = [];
+        mockAssets = [];
+        mockQuote = null;
+        mockProject = { session_id: 'chat-1', construction_details: undefined };
 
-        expect(screen.getByRole('tab', { name: 'Preventivo' })).toHaveAttribute('aria-selected', 'true');
-        expect(screen.getByRole('tabpanel', { name: 'Preventivo' })).toHaveTextContent('quote of chat-1');
-        expect(screen.getByText('media of chat-1')).not.toBeVisible();
-        expect(screen.getByText('details of chat-1')).not.toBeVisible();
+        const { container } = render(<HouseDashboard />);
+
+        expect(container.textContent).not.toContain('NaN');
+        expect(screen.getByText('Precisione in calcolo')).toBeInTheDocument();
+        expect(screen.getByText(/Racconta a SYD la prima stanza/i)).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /Chiedilo in chat/i })).toBeInTheDocument();
     });
 
-    it('switches tab through the address, so a reload lands on the same tab', async () => {
-        render(<HouseDashboard />);
-
-        await userEvent.click(screen.getByRole('tab', { name: 'Casa' }));
-
-        expect(mockReplace).toHaveBeenCalledWith('/dashboard?view=house', { scroll: false });
-    });
-
-    it('supports keyboard ArrowRight/ArrowLeft/Home/End navigation across house tabs', async () => {
-        render(<HouseDashboard />);
-
-        const mediaTab = screen.getByRole('tab', { name: 'Media' });
-        mediaTab.focus();
-        await userEvent.keyboard('{ArrowRight}');
-        expect(mockReplace).toHaveBeenLastCalledWith('/dashboard?view=quote', { scroll: false });
-        expect(screen.getByRole('tab', { name: 'Preventivo' })).toHaveFocus();
-
-        await userEvent.keyboard('{ArrowLeft}');
-        expect(mockReplace).toHaveBeenLastCalledWith('/dashboard?view=media', { scroll: false });
-        expect(mediaTab).toHaveFocus();
-
-        await userEvent.keyboard('{End}');
-        expect(mockReplace).toHaveBeenLastCalledWith('/dashboard?view=house', { scroll: false });
-        expect(screen.getByRole('tab', { name: 'Casa' })).toHaveFocus();
-
-        await userEvent.keyboard('{Home}');
-        expect(mockReplace).toHaveBeenLastCalledWith('/dashboard?view=media', { scroll: false });
-        expect(mediaTab).toHaveFocus();
-    });
-
-    it('opens the floating chat when clicking Chiedi a SYD', async () => {
-        render(<HouseDashboard />);
-
-        await userEvent.click(screen.getByRole('button', { name: 'Chiedi a SYD' }));
-
-        expect(openChat).toHaveBeenCalledTimes(1);
-        expect(openChat).toHaveBeenCalledWith();
-    });
-
-    it('rescues legacy ?view=chat by falling back to Media and calling openChat() once per ?view=chat entry', async () => {
-        mockView = 'chat';
+    it('redirects legacy ?view=media and ?view=quote to canonical routes', async () => {
+        mockView = 'media';
         const { rerender } = render(<HouseDashboard />);
+        await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/dashboard/gallery'));
 
-        expect(screen.queryByTestId('chat')).not.toBeInTheDocument();
-        expect(screen.getByRole('tab', { name: 'Media' })).toHaveAttribute('aria-selected', 'true');
-        expect(screen.getByRole('tabpanel', { name: 'Media' })).toHaveTextContent('media of chat-1');
-        await waitFor(() => expect(openChat).toHaveBeenCalledTimes(1));
-
-        // Unrelated rerenders while staying on ?view=chat must not spam openChat().
-        rerender(<HouseDashboard />);
-        await Promise.resolve();
-        expect(openChat).toHaveBeenCalledTimes(1);
-
-        // Switching to another view resets the guard so returning to ?view=chat rescues again once.
         mockView = 'quote';
         rerender(<HouseDashboard />);
-        await Promise.resolve();
-        expect(openChat).toHaveBeenCalledTimes(1);
-
-        mockView = 'chat';
-        rerender(<HouseDashboard />);
-        await waitFor(() => expect(openChat).toHaveBeenCalledTimes(2));
+        await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/dashboard/quotes'));
     });
 
-    it('delivers ?view=chat OPEN_CHAT to a later-sibling listener (ChatWidget) on cold load', async () => {
-        mockView = 'chat';
-        const onOpen = jest.fn();
-        const setIsOpen = (open: boolean) => {
-            if (open) onOpen();
-        };
-        const setInput = jest.fn();
-        function LateChatListener() {
-            useOpenChatEvents({ setIsOpen, setInput });
-            return null;
-        }
+    it('opens HouseDetailsDrawer on legacy ?view=house and ignores unknown ?view= values', async () => {
+        mockView = 'house';
+        const { rerender } = render(<HouseDashboard />);
+        await waitFor(() => expect(mockOpenHouseDetails).toHaveBeenCalledTimes(1));
 
-        const { rerender } = render(
-            <>
-                <HouseDashboard />
-                <LateChatListener />
-            </>,
-        );
-
-        await waitFor(() => expect(onOpen).toHaveBeenCalledTimes(1));
-        expect(openChat).toHaveBeenCalledTimes(1);
-
-        // Unrelated rerender must not emit a duplicate OPEN_CHAT event.
-        rerender(
-            <>
-                <HouseDashboard />
-                <LateChatListener />
-            </>,
-        );
-        await Promise.resolve();
-        expect(onOpen).toHaveBeenCalledTimes(1);
+        mockView = 'unknown';
+        rerender(<HouseDashboard />);
+        expect(mockReplace).not.toHaveBeenCalled();
+        expect(screen.getByRole('heading', { level: 1, name: 'Panoramica' })).toBeInTheDocument();
     });
 
     it('delivers ?view=chat OPEN_CHAT exactly once under React.StrictMode with a later-sibling listener', async () => {
         mockView = 'chat';
         const onOpen = jest.fn();
-        const setIsOpen = (open: boolean) => {
-            if (open) onOpen();
-        };
-        const setInput = jest.fn();
         function LateChatListener() {
-            useOpenChatEvents({ setIsOpen, setInput });
+            useOpenChatEvents({ setIsOpen: (open) => { if (open) onOpen(); }, setInput: jest.fn() });
             return null;
         }
 
@@ -195,22 +217,15 @@ describe('HouseDashboard — the dashboard is the house (Phase 139)', () => {
         expect(openChat).not.toHaveBeenCalled();
     });
 
-    it('waits for the user’s chat', () => {
+    it('waits for the user’s chat and shows retry on error', async () => {
         mockUserChatId = null;
-        render(<HouseDashboard />);
-
+        const { rerender } = render(<HouseDashboard />);
         expect(screen.getByTestId('loader')).toBeInTheDocument();
-        expect(screen.queryByTestId('chat')).not.toBeInTheDocument();
-    });
 
-    it('says so, with a retry, when the user’s chat cannot be had', async () => {
-        mockUserChatId = null;
         mockError = new Error('Non riusciamo ad aprire la tua chat. Riprova.');
-        render(<HouseDashboard />);
-
+        rerender(<HouseDashboard />);
         expect(screen.getByRole('alert')).toHaveTextContent('Non riusciamo ad aprire la tua chat');
         await userEvent.click(screen.getByRole('button', { name: 'Riprova' }));
         expect(mockReload).toHaveBeenCalledTimes(1);
-        expect(screen.queryByTestId('loader')).not.toBeInTheDocument();
     });
 });

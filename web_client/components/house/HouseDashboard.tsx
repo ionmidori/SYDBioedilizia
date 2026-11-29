@@ -1,142 +1,142 @@
 'use client';
 
-import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { MessageSquare } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { useDashboardDrawers } from '@/components/dashboard/DashboardDrawerContext';
+import { OverviewHouseDetailsCard } from '@/components/house/OverviewHouseDetailsCard';
+import { OverviewKpiStrip } from '@/components/house/OverviewKpiStrip';
+import { OverviewMediaCard } from '@/components/house/OverviewMediaCard';
+import { OverviewQuoteCard } from '@/components/house/OverviewQuoteCard';
+import { RoomProgressList } from '@/components/house/RoomProgressList';
+import { WithHouseChat } from '@/components/house/WithHouseChat';
+import { Skeleton } from '@/components/ui/skeleton';
+import { useChatContext } from '@/hooks/useChatContext';
+import { useHouseFiles } from '@/hooks/useHouseFiles';
+import { useHouseQuote, useQuoteHistory } from '@/hooks/use-house-quote';
+import { useProject } from '@/hooks/use-project';
 import { openChat } from '@/lib/chat-events';
-import { HOUSE_TABS, houseTabFromView, houseTabHref, type HouseTab } from '@/lib/house-tabs';
-import { cn } from '@/lib/utils';
-import { HouseMediaView } from './HouseMediaView';
-import { HouseQuotePanel } from './HouseQuotePanel';
-import { HouseSettingsView } from './HouseSettingsView';
-import { WithHouseChat } from './WithHouseChat';
+import { computeRoomReadiness } from '@/lib/house-readiness';
 
-const PANELS: Record<HouseTab, (props: { chatId: string }) => ReactNode> = {
-    media: HouseMediaView,
-    quote: HouseQuotePanel,
-    house: HouseSettingsView,
-};
+function OverviewSkeleton() {
+    return (
+        <div className="space-y-6" aria-busy="true" aria-label="Caricamento panoramica">
+            <div className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
+                {Array.from({ length: 4 }).map((_, i) => (
+                    <Skeleton key={i} className="h-24 w-full rounded-2xl" />
+                ))}
+            </div>
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+                <div className="space-y-5 lg:col-span-7">
+                    <Skeleton className="h-72 w-full rounded-2xl" />
+                    <Skeleton className="h-56 w-full rounded-2xl" />
+                </div>
+                <div className="space-y-5 lg:col-span-5">
+                    <Skeleton className="h-72 w-full rounded-2xl" />
+                    <Skeleton className="h-44 w-full rounded-2xl" />
+                </div>
+            </div>
+        </div>
+    );
+}
+
+function HouseOverviewContent({ chatId }: { chatId: string }) {
+    const { rooms } = useChatContext();
+    const { assets, loaded: filesLoaded } = useHouseFiles(chatId);
+    const { data: quote, isLoading: quoteLoading } = useHouseQuote(chatId);
+    const { data: history } = useQuoteHistory(chatId, Boolean(quote?.sent_at));
+    const { data: project, isLoading: projectLoading } = useProject(chatId);
+
+    const readinessList = useMemo(
+        () => computeRoomReadiness(rooms, assets, quote),
+        [rooms, assets, quote],
+    );
+
+    if (!filesLoaded && quoteLoading && projectLoading) {
+        return <OverviewSkeleton />;
+    }
+
+    return (
+        <div className="space-y-6">
+            <OverviewKpiStrip
+                precision={quote?.estimate?.precision}
+                readinessList={readinessList}
+                assets={assets}
+                quote={quote}
+            />
+
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+                <div className="space-y-5 lg:col-span-7">
+                    <RoomProgressList
+                        precision={quote?.estimate?.precision}
+                        readinessList={readinessList}
+                    />
+                    <OverviewMediaCard assets={assets} rooms={rooms} />
+                </div>
+
+                <div className="space-y-5 lg:col-span-5">
+                    <OverviewQuoteCard chatId={chatId} quote={quote} history={history} />
+                    <OverviewHouseDetailsCard details={project?.construction_details} />
+                </div>
+            </div>
+        </div>
+    );
+}
 
 /**
- * The dashboard is the house (Phase 139): a full-width Operate workspace with
- * three URL-synced tabs (Media, Preventivo, Casa) and direct access to the
- * persistent floating SYD assistant. All three tab panels stay mounted so
- * room filters, quote state, and unsaved form fields survive tab switching.
+ * Single-page client area Overview (`/dashboard`), preserving legacy `?view=` deep links:
+ * - `?view=chat` -> opens floating SYD chat once per entry
+ * - `?view=media` -> redirects to `/dashboard/gallery`
+ * - `?view=quote` -> redirects to `/dashboard/quotes`
+ * - `?view=house` -> opens `HouseDetailsDrawer`
  */
 export function HouseDashboard() {
     const router = useRouter();
     const view = useSearchParams().get('view');
-    const activeTab = houseTabFromView(view);
-    const rescuedChatViewRef = useRef(false);
-    const tabButtonsRef = useRef<(HTMLButtonElement | null)[]>([]);
+    const { openHouseDetails } = useDashboardDrawers();
+    const handledViewRef = useRef<string | null>(null);
 
     useEffect(() => {
-        if (view !== 'chat') {
-            rescuedChatViewRef.current = false;
+        if (!view) {
+            handledViewRef.current = null;
             return;
         }
-        if (rescuedChatViewRef.current) return;
-        rescuedChatViewRef.current = true;
-        let cancelled = false;
-        // Defer past React's passive-effect commit pass so later siblings
-        // (e.g. ChatWidget's useOpenChatEvents in DashboardClientLayout) register
-        // their window OPEN_CHAT listener before openChat() dispatches.
-        queueMicrotask(() => {
-            if (!cancelled) openChat();
-        });
-        return () => {
-            cancelled = true;
-            rescuedChatViewRef.current = false;
-        };
-    }, [view]);
+        if (handledViewRef.current === view) return;
+        handledViewRef.current = view;
 
-    const selectTab = (tab: HouseTab) => {
-        router.replace(houseTabHref(tab), { scroll: false });
-    };
-
-    const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
-        const last = HOUSE_TABS.length - 1;
-        const target =
-            event.key === 'ArrowRight' ? (index === last ? 0 : index + 1)
-            : event.key === 'ArrowLeft' ? (index === 0 ? last : index - 1)
-            : event.key === 'Home' ? 0
-            : event.key === 'End' ? last
-            : null;
-        if (target === null) return;
-        event.preventDefault();
-        selectTab(HOUSE_TABS[target].id);
-        tabButtonsRef.current[target]?.focus();
-    };
+        if (view === 'media') {
+            router.replace('/dashboard/gallery');
+            return;
+        }
+        if (view === 'quote') {
+            router.replace('/dashboard/quotes');
+            return;
+        }
+        if (view === 'house') {
+            openHouseDetails();
+            return;
+        }
+        if (view === 'chat') {
+            let cancelled = false;
+            queueMicrotask(() => {
+                if (!cancelled) openChat();
+            });
+            return () => {
+                cancelled = true;
+                handledViewRef.current = null;
+            };
+        }
+    }, [view, router, openHouseDetails]);
 
     return (
-        <div className="w-full max-w-6xl mx-auto px-4 md:px-8 py-6 space-y-6">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-                <h1 className="text-3xl font-serif font-bold text-ink">La tua casa</h1>
-                <Button
-                    type="button"
-                    variant="secondary"
-                    onClick={() => openChat()}
-                    className="gap-2 min-h-11 rounded-xl border-line bg-surface text-ink hover:bg-surface-muted touch-manipulation"
-                >
-                    <MessageSquare aria-hidden="true" className="w-4 h-4 text-accent-ink" />
-                    Chiedi a SYD
-                </Button>
+        <div className="mx-auto w-full max-w-7xl space-y-6 px-4 py-6 md:px-8">
+            <div>
+                <h1 className="font-serif text-2xl font-bold text-ink md:text-3xl">Panoramica</h1>
+                <p className="mt-1 text-sm text-ink-muted">
+                    Stato della tua casa, completezza delle stanze, media e preventivo attivo.
+                </p>
             </div>
 
-            <WithHouseChat>
-                {(chatId) => (
-                    <>
-                        {/* On mobile the house tabs sit in DashboardHeader's second row. */}
-                        <div role="tablist" aria-label="Sezioni della casa" className="hidden md:flex items-center gap-2 border-b border-line pb-3">
-                            {HOUSE_TABS.map((tab, index) => {
-                                const selected = tab.id === activeTab;
-                                return (
-                                    <button
-                                        key={tab.id}
-                                        ref={(node) => {
-                                            tabButtonsRef.current[index] = node;
-                                        }}
-                                        type="button"
-                                        role="tab"
-                                        id={`house-tab-${tab.id}`}
-                                        aria-selected={selected}
-                                        aria-controls={`house-panel-${tab.id}`}
-                                        tabIndex={selected ? 0 : -1}
-                                        onClick={() => selectTab(tab.id)}
-                                        onKeyDown={(event) => handleTabKeyDown(event, index)}
-                                        className={cn(
-                                            'min-h-11 px-5 rounded-xl border text-xs font-bold uppercase tracking-widest transition-colors touch-manipulation cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ring-offset-canvas',
-                                            selected
-                                                ? 'bg-accent text-on-accent border-accent'
-                                                : 'glass border-line text-ink-muted hover:text-ink',
-                                        )}
-                                    >
-                                        {tab.label}
-                                    </button>
-                                );
-                            })}
-                        </div>
-
-                        <div className="min-w-0">
-                            {HOUSE_TABS.map((tab) => {
-                                const Panel = PANELS[tab.id];
-                                return (
-                                    <div
-                                        key={tab.id}
-                                        role="tabpanel"
-                                        id={`house-panel-${tab.id}`}
-                                        aria-labelledby={`house-tab-${tab.id}`}
-                                        hidden={tab.id !== activeTab}
-                                    >
-                                        <Panel chatId={chatId} />
-                                    </div>
-                                );
-                            })}
-                        </div>
-                    </>
-                )}
-            </WithHouseChat>
+            <WithHouseChat>{(chatId) => <HouseOverviewContent chatId={chatId} />}</WithHouseChat>
         </div>
     );
 }
