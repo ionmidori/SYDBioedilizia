@@ -120,6 +120,13 @@ beforeEach(() => {
 });
 
 describe('AppSidebar — Desktop Modello B', () => {
+    it('links the enlarged brand mark to the main site (/)', () => {
+        render(<AppSidebar />);
+
+        const brandLink = screen.getByRole('link', { name: /Torna al sito principale/i });
+        expect(brandLink).toHaveAttribute('href', '/');
+    });
+
     it('renders Panoramica, Media e Render with badge, Preventivi with deduplicated badge & draft indicator, and Dettagli immobile', async () => {
         const user = userEvent.setup();
         render(<AppSidebar />);

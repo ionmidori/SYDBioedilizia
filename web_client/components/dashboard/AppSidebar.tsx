@@ -138,24 +138,21 @@ export function AppSidebar({ className, ...props }: React.ComponentProps<'aside'
             {/* Brand + House context + Collapse button */}
             <div
                 className={cn(
-                    'flex items-center border-b border-line h-[60px] shrink-0',
+                    'flex items-center border-b border-line min-h-[68px] py-2.5 shrink-0',
                     collapsed ? 'justify-center px-2' : 'justify-between px-4 gap-2',
                 )}
             >
                 {!collapsed && (
                     <Link
-                        href="/dashboard"
-                        className="flex items-center gap-2.5 min-w-0 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary rounded-lg"
+                        href="/"
+                        title="Torna al sito principale"
+                        aria-label="SYD Bioedilizia — Torna al sito principale"
+                        className="flex flex-col items-start min-w-0 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary rounded-lg"
                     >
-                        <BrandLogo variant="mark" className="h-7 w-7 shrink-0" />
-                        <div className="min-w-0">
-                            <p className="text-sm font-semibold text-ink truncate leading-tight">
-                                Area Clienti
-                            </p>
-                            <p className="text-xs text-ink-muted truncate leading-tight">
-                                {houseSubtitle}
-                            </p>
-                        </div>
+                        <BrandLogo variant="mark" className="h-9 w-auto shrink-0" decorative />
+                        <span className="mt-1 text-xs text-ink-muted truncate max-w-full leading-tight">
+                            {houseSubtitle}
+                        </span>
                     </Link>
                 )}
 
