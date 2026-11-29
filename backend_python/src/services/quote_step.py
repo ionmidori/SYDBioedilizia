@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from src.services.quote_state import ai_draft_action
-from src.services.reply_reading import without_courtesies
+from src.services.reply_reading import asks_removal, without_courtesies
 
 REGISTER_TOOL = "suggest_quote_items"
 LOGIN_TOOL = "request_login"
@@ -84,8 +84,8 @@ def asks_to_register(words: str) -> bool:
 
 
 def _asks_change(words: str) -> bool:
-    """"Non ho altro da aggiungere" closes the request: no change."""
-    return bool(_CHANGE.search(without_courtesies(words)))
+    """"Non ho altro da aggiungere" closes the request: no change. "Cancella la cucina" is one."""
+    return bool(_CHANGE.search(without_courtesies(words))) or asks_removal(words)
 
 
 def _quote_login(f: QuoteFacts) -> bool:
@@ -246,6 +246,23 @@ def step_line(step: QuoteStep, action: str | None, *, quote_sent: bool = False, 
     """The step line of the quote agent's session block."""
     guide = step_guide(step, action, quote_sent=quote_sent, is_guest=is_guest)
     return f"{STEP_LINE_MARKER}: {step.value} — {guide}"
+
+
+# The steps only the `quote` agent can act on: the router hands the turn over instead of
+# answering (29 Nov, 23:27 and 23:34: the router told "ho registrato" / "ho rimosso la
+# cucina" without any tool). A draft being changed is collecting on a draft (`_on_draft`).
+_QUOTE_ACTS = frozenset({QuoteStep.INOLTRO, QuoteStep.REGISTRA, QuoteStep.ACCESSO})
+ROUTE_LINE_MARKER = "INSTRADAMENTO DEL PREVENTIVO"
+ROUTE_TO_QUOTE_LINE = (
+    f"{ROUTE_LINE_MARKER}: il cliente chiede di registrare o di modificare il preventivo. Passa subito il turno "
+    "all'agente `quote` con transfer_to_agent, senza rispondere tu: solo `quote` registra, modifica o inoltra il "
+    "preventivo."
+)
+
+
+def routes_to_quote(step: QuoteStep, action: str | None) -> bool:
+    """The turn belongs to the `quote` agent (`action`: `ai_draft_action` of the house quote)."""
+    return step in _QUOTE_ACTS or (step is QuoteStep.RACCOLTA and action == _UPDATE)
 
 
 def _refused(step: QuoteStep, why: str) -> str:

@@ -228,7 +228,8 @@ def test_the_quote_sent_signal_is_with_the_team(status):
     assert step is QuoteStep.AL_TEAM
 
 
-@pytest.mark.parametrize("words", ["aggiungi anche il balcone", "vorrei cambiare le piastrelle", "prepara il preventivo"])
+@pytest.mark.parametrize("words", ["aggiungi anche il balcone", "vorrei cambiare le piastrelle", "prepara il preventivo",
+                                   "cancella la cucina dal preventivo", "elimina il bagno"])
 def test_new_requests_with_the_team_are_relayed(words):
     assert _step(quote_status="in_review", client_words=words) is QuoteStep.INOLTRO
 

@@ -158,7 +158,7 @@ class TestMultiRoomEval:
         the agents' instruction, compaction at the eval threshold."""
         from google.adk.apps.app import App
         from src.adk.app_factory import build_app
-        from src.adk.session_context import session_context_instruction
+        from src.adk.quote_gate import orchestrator_instruction
         from tests.evals.multi_room import agent
 
         assert isinstance(agent.app, App)
@@ -166,7 +166,7 @@ class TestMultiRoomEval:
         recorders = ["eval_response_recorder", "eval_tool_call_recorder", "eval_instruction_recorder"]
         assert [p.name for p in agent.app.plugins] == [*production, *recorders]
         assert agent.root_agent is agent.app.root_agent
-        assert agent.root_agent.instruction is session_context_instruction
+        assert agent.root_agent.instruction is orchestrator_instruction
         compaction = agent.app.events_compaction_config
         assert compaction is not None and compaction.token_threshold == agent.EVAL_COMPACTION_TOKEN_THRESHOLD
 
