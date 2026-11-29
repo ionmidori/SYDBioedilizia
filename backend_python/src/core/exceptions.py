@@ -226,6 +226,26 @@ class ProposalNotFoundError(ResourceNotFound):
         super().__init__(message="No AI revision proposal for this quote.", detail={"project_id": project_id})
 
 
+class RevisionNotFoundError(ResourceNotFound):
+    """The quote has no revision with that version."""
+    error_code = "REVISION_NOT_FOUND"
+
+    def __init__(self, version: int) -> None:
+        super().__init__(message="Revision not found.", detail={"version": version})
+
+
+class RevisionNotRestorableError(AppException):
+    """Only a revision older than the current version can be restored."""
+    status_code = 409
+    error_code = "REVISION_NOT_RESTORABLE"
+
+    def __init__(self, project_id: str, version: int, current_version: int) -> None:
+        super().__init__(
+            message="Only an earlier revision can be restored.",
+            detail={"project_id": project_id, "version": version, "current_version": current_version},
+        )
+
+
 class ProposalOutdatedError(AppException):
     """The AI revision proposal was made on an older version, or is already applied."""
     status_code = 409

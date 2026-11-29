@@ -38,10 +38,12 @@ from src.core.exceptions import (
     QuoteLockedError,
     QuoteNotFoundError,
     QuoteVersionConflictError,
+    RevisionNotFoundError,
+    RevisionNotRestorableError,
 )
 from src.core.money import line_total, to_cents
 from src.schemas.admin_quote import ArchivedRoom
-from src.schemas.quote import QuoteFinancials, QuoteItem, QuoteRoom
+from src.schemas.quote import QuoteFinancials, QuoteItem, QuoteRevision, QuoteRoom
 from src.services import learning_ledger
 from src.services.pdf_service import quote_pdf_blob_path
 from src.services.pricing_service import PricingService
@@ -259,8 +261,9 @@ async def apply_proposal_tx(
     status = transition(quote.get("status", ""), QuoteEvent.EDIT)
 
     previous_items: list[dict[str, Any]] = list(quote.get("items") or [])
-    items = [item.model_copy(update={"total": line_total(item.qty, item.unit_price), "manual_override": False})
-             for item in proposal.items]
+    # AI lines are not the admin's; a line carried from the current quote keeps
+    # the team's edit flag (src/services/quote_carry_over.py).
+    items = [item.model_copy(update={"total": line_total(item.qty, item.unit_price)}) for item in proposal.items]
     # Like an edit: every line in a section of the proposal, subtotals recomputed.
     sections = proposal.rooms
     if sections:
@@ -295,6 +298,80 @@ async def apply_proposal_tx(
     transaction.set(revision_ref(ref, version), revision)
     transaction.update(proposal_ref(db, project_id), {"applied_at": now})
     return _result(project_id, quote, status.value, version)
+
+
+RESTORED_REASON = "Ripristinata la revisione {version}"
+
+
+async def restore_revision_tx(
+    transaction: Any,
+    db: Any,
+    project_id: str,
+    admin_uid: str,
+    expected_version: int,
+    now: datetime,
+    *,
+    version: int,
+) -> WriteResult:
+    """Write the lines and sections of an earlier revision as a new revision.
+
+    Same checks as an edit (If-Match, review lock, state machine). The lines keep
+    their prices and edit flags (totals recomputed); a revision without sections
+    gives a quote without sections. The quote's VAT rate and admin notes stay as
+    they are; the price range comes back with the revision (removed if it had none).
+    The AI checks and the work quoted by hand stay only when project-wide or about
+    a section the revision has (the revision does not store them)."""
+    ref, quote = await _read(transaction, db, project_id)
+    _check_version(project_id, quote, expected_version)
+    _check_lock(project_id, quote, admin_uid, now)
+    if version >= expected_version:
+        raise RevisionNotRestorableError(project_id, version, expected_version)
+    snap = await revision_ref(ref, version).get(transaction=transaction)
+    if not snap.exists:
+        raise RevisionNotFoundError(version)
+    # The specs stay with the revision they were made for: not parsed (like get_revision).
+    old = QuoteRevision(**{k: v for k, v in (snap.to_dict() or {}).items() if k != "specs"})
+    status = transition(quote.get("status", ""), QuoteEvent.EDIT)
+
+    previous_items: list[dict[str, Any]] = list(quote.get("items") or [])
+    items = [item.model_copy(update={"total": line_total(item.qty, item.unit_price)}) for item in old.items]
+    sections = old.rooms
+    if sections:
+        items = assign_sections(items, sections)
+        sections = with_subtotals(sections, items)
+    rate = float((quote.get("financials") or {}).get("vat_rate", old.financials.vat_rate))
+    financials = PricingService.calculate_financials(items, vat_rate=rate)
+    notes = quote.get("admin_notes")
+    new_version = expected_version + 1
+    items_dump = [i.model_dump() for i in items]
+    section_ids = {s.room_id for s in sections}
+    request = quote.get("request") or {}
+
+    def still_there(entries: Any) -> list[dict[str, Any]]:
+        return [e for e in entries or [] if isinstance(e, dict) and e.get("room_id") in (None, *section_ids)]
+
+    transaction.update(
+        ref,
+        {
+            "items": items_dump,
+            "rooms": [s.model_dump(exclude_none=True) for s in sections],
+            "financials": financials.model_dump(),
+            "estimate": old.estimate.model_dump() if old.estimate is not None else DELETE_FIELD,
+            "request.ai_warnings": still_there(request.get("ai_warnings")),
+            "request.manual_work": still_there(request.get("manual_work")),
+            "version": new_version,
+            "status": status.value,
+            "updated_at": now,
+            **_lock_fields(admin_uid, now),
+        },
+    )
+    revision = build_revision(
+        new_version, items, financials, notes, "admin", admin_uid, now,
+        reason=RESTORED_REASON.format(version=version), rooms=sections, estimate=old.estimate,
+    )
+    revision["diff"] = [c.model_dump(exclude_none=True) for c in diff_items(previous_items, items_dump)]
+    transaction.set(revision_ref(ref, new_version), revision)
+    return _result(project_id, quote, status.value, new_version)
 
 
 async def approve_tx(

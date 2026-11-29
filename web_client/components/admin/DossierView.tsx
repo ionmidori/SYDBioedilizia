@@ -24,6 +24,7 @@ import {
   useAdminDossier,
   useAdminMe,
   useApplyProposal,
+  useRestoreRevision,
   useApproveQuote,
   useClaimQuote,
   useEditQuote,
@@ -85,6 +86,7 @@ export function DossierView({ projectId }: { projectId: string }) {
   const reopen = useReopenQuote(projectId);
   const regenerate = useRegeneratePdf(projectId);
   const applyProposal = useApplyProposal(projectId);
+  const restoreRevision = useRestoreRevision(projectId);
 
   const [draft, setDraft] = useState<Draft | null>(null);
   const [showErrors, setShowErrors] = useState(false);
@@ -176,6 +178,7 @@ export function DossierView({ projectId }: { projectId: string }) {
     release.isPending ||
     edit.isPending ||
     applyProposal.isPending ||
+    restoreRevision.isPending ||
     approve.isPending ||
     reject.isPending ||
     reopen.isPending;
@@ -213,7 +216,8 @@ export function DossierView({ projectId }: { projectId: string }) {
     });
 
   const resetErrors = () => {
-    for (const mutation of [claim, release, edit, applyProposal, approve, reject, reopen, regenerate]) mutation.reset();
+    for (const mutation of [claim, release, edit, applyProposal, restoreRevision, approve, reject, reopen, regenerate])
+      mutation.reset();
   };
 
   const reload = () => {
@@ -248,7 +252,7 @@ export function DossierView({ projectId }: { projectId: string }) {
     );
   };
 
-  // The proposal replaces the draft: unsaved edits must be saved or dropped first.
+  // The proposal (or a restored revision) replaces the draft: unsaved edits must be saved or dropped first.
   const proposalBlocker = !reviewable
     ? 'Riapri il preventivo per modificarlo'
     : lockedByOther
@@ -262,6 +266,14 @@ export function DossierView({ projectId }: { projectId: string }) {
     setNotice(null);
     applyProposal.mutate({ etag, proposalCreatedAt }, {
       onSuccess: (result) => setNotice(`Proposta AI applicata alla bozza: nuova revisione ${result.version}.`),
+    });
+  };
+
+  const restore = (version: number) => {
+    if (busy || proposalBlocker) return;
+    setNotice(null);
+    restoreRevision.mutate({ etag, version }, {
+      onSuccess: (result) => setNotice(`Revisione ${version} ripristinata: nuova revisione ${result.version}.`),
     });
   };
 
@@ -387,7 +399,10 @@ export function DossierView({ projectId }: { projectId: string }) {
           Ultimo motivo registrato: {review.reason}
         </p>
       )}
-      <ErrorBanner error={claim.error ?? release.error ?? edit.error ?? applyProposal.error ?? regenerate.error} onReload={reload} />
+      <ErrorBanner
+        error={claim.error ?? release.error ?? edit.error ?? applyProposal.error ?? restoreRevision.error ?? regenerate.error}
+        onReload={reload}
+      />
 
       {/* ── Actions ─────────────────────────────────────────────────────────── */}
       <div className="flex flex-wrap items-center gap-2" role="toolbar" aria-label="Azioni sul preventivo">
@@ -546,6 +561,11 @@ export function DossierView({ projectId }: { projectId: string }) {
             revisions={dossier.data.revisions}
             approvedRevision={approvedRevision}
             rooms={quote.rooms}
+            currentVersion={quote.version}
+            canRestore={!busy && proposalBlocker === undefined}
+            restoreDisabledReason={proposalBlocker}
+            restoringVersion={restoreRevision.isPending ? (restoreRevision.variables?.version ?? null) : null}
+            onRestore={restore}
           />
           <DeliveryLog deliveries={dossier.data.deliveries} />
         </div>

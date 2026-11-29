@@ -26,6 +26,9 @@ interface Props {
   onApply: (proposalCreatedAt: string) => void;
 }
 
+/** Where the backend carries the lines of a quote made before the rooms (quote_carry_over.py). */
+const LEGACY_SECTION_ID = 'richiesta_precedente';
+
 /** The lines of each room, as a comparable key (sku + qty, order-free). */
 function linesByRoom(items: QuoteItem[]): Map<string, string> {
   const rooms = new Map<string, string[]>();
@@ -67,6 +70,16 @@ export function DossierProposal({
   // The apply replaces the sections: a room of the quote missing here loses its section.
   const kept = new Set(proposal.rooms.map((room) => room.room_id));
   const removed = quoteRooms.filter((room) => !kept.has(room.room_id));
+  // The lines the apply drops: those of a section the proposal does not have. With
+  // sections in the proposal, a line of the quote without one is dropped too, unless
+  // the proposal carries those lines in "Richiesta precedente" (backend quote_carry_over).
+  const sectionLabels = new Map(quoteRooms.map((room) => [room.room_id, room.room_label]));
+  const dropped = quoteItems.filter((line) =>
+    line.room_id ? !kept.has(line.room_id) : proposal.rooms.length > 0 && !kept.has(LEGACY_SECTION_ID),
+  );
+  const droppedSections = [
+    ...new Set(dropped.map((line) => (line.room_id ? (sectionLabels.get(line.room_id) ?? line.room_id) : 'senza stanza'))),
+  ];
   const total = computeTotals(proposal.items, vatRate).grandTotal;
 
   return (
@@ -105,6 +118,14 @@ export function DossierProposal({
             <dd data-testid="proposal-rooms-removed">{removed.map((room) => room.room_label).join(', ')}</dd>
           </>
         )}
+        {dropped.length > 0 && (
+          <>
+            <dt className="text-ink-muted">Voci tolte</dt>
+            <dd className="text-danger-ink" data-testid="proposal-lines-removed">
+              {dropped.length} ({droppedSections.join(', ')})
+            </dd>
+          </>
+        )}
       </dl>
       <EstimateRange estimate={proposal.estimate} />
 
@@ -119,6 +140,12 @@ export function DossierProposal({
             Le voci e le stanze della bozza vengono sostituite da quelle della proposta (nuova revisione). IVA e note
             restano come sono.
           </p>
+          {dropped.length > 0 && (
+            <p role="alert" className="text-sm font-medium text-danger-ink" data-testid="proposal-drop-warning">
+              La proposta toglie {dropped.length} voci della bozza attuale. Potrai ripristinarle dalla cronologia delle
+              revisioni.
+            </p>
+          )}
           <div className="flex gap-2">
             <Button
               size="sm"

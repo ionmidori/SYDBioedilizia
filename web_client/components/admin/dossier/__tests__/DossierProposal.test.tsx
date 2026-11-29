@@ -128,4 +128,48 @@ describe('DossierProposal', () => {
     );
     expect(applied.container).toBeEmptyDOMElement();
   });
+
+  it('shows the lines a proposal drops from an unsectioned quote', () => {
+    const generale: QuoteRoom = { room_id: 'generale', room_label: 'Generale', room_type: 'altro', room_subtotal: 0 };
+    const unsectioned = Array.from({ length: 12 }, (_, n) => ({ ...item(`BAG-${n}`, 'x'), room_id: null }));
+    renderPanel({
+      quoteRooms: [],
+      quoteItems: unsectioned,
+      proposal: proposal({ items: [item('CUC-TOP-002', 'cucina1'), item('SMAL-001', 'generale')], rooms: [CUCINA, generale] }),
+    });
+    expect(screen.getByTestId('proposal-lines-removed')).toHaveTextContent('12 (senza stanza)');
+    expect(screen.queryByTestId('proposal-drop-warning')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Applica alla bozza' }));
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'La proposta toglie 12 voci della bozza attuale. Potrai ripristinarle dalla cronologia delle revisioni.',
+    );
+  });
+
+  it('names the sections of the dropped lines', () => {
+    renderPanel({ quoteRooms: [BAGNO, CUCINA], proposal: proposal({ items: [item('CUC-TOP-002', 'cucina1')], rooms: [CUCINA] }) });
+    expect(screen.getByTestId('proposal-lines-removed')).toHaveTextContent('1 (Bagno)');
+  });
+
+  it('no drop warning when every section is kept', () => {
+    renderPanel();
+    expect(screen.queryByTestId('proposal-lines-removed')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Applica alla bozza' }));
+    expect(screen.queryByTestId('proposal-drop-warning')).not.toBeInTheDocument();
+  });
+
+  it('no drop warning when the proposal carries the unsectioned lines into Richiesta precedente', () => {
+    const legacy: QuoteRoom = {
+      room_id: 'richiesta_precedente', room_label: 'Richiesta precedente', room_type: 'altro', room_subtotal: 0,
+    };
+    const unsectioned = Array.from({ length: 12 }, (_, n) => ({ ...item(`BAG-${n}`, 'x'), room_id: null }));
+    renderPanel({
+      quoteRooms: [],
+      quoteItems: unsectioned,
+      proposal: proposal({
+        items: [item('CUC-TOP-002', 'cucina1'), ...unsectioned.map((line) => ({ ...line, room_id: 'richiesta_precedente' }))],
+        rooms: [CUCINA, legacy],
+      }),
+    });
+    expect(screen.queryByTestId('proposal-lines-removed')).not.toBeInTheDocument();
+  });
 });

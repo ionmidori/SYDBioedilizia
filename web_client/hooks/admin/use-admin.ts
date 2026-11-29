@@ -146,6 +146,12 @@ export function useApplyProposal(projectId: string) {
   );
 }
 
+export function useRestoreRevision(projectId: string) {
+  return useQuoteWrite(projectId, (v: { etag: string; version: number }) =>
+    adminApi.restoreRevision(projectId, v.version, v.etag),
+  );
+}
+
 export function useRegeneratePdf(projectId: string) {
   return useQuoteWrite<void, QuoteWriteResponse>(projectId, () => adminApi.regeneratePdf(projectId));
 }

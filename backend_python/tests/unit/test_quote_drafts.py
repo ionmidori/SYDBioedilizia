@@ -6,6 +6,7 @@ replaced admin-edited items and even reset approved quotes to `draft`.
 from datetime import UTC, datetime
 
 import pytest
+from google.api_core.exceptions import ServiceUnavailable
 from src.schemas.intervention_spec import RoomInterventionSpec, StoredMeasure, StoredPackage
 from src.schemas.price_range import PriceEstimate
 from src.schemas.quote import (
@@ -18,7 +19,14 @@ from src.schemas.quote import (
     QuoteSchema,
     RevisionRoomSpec,
 )
-from src.services.quote_drafts import DraftSaveOutcome, QuoteStatusView, apply_ai_draft, read_quote_status
+from src.services.quote_carry_over import CurrentQuote
+from src.services.quote_drafts import (
+    DraftSaveOutcome,
+    QuoteStatusView,
+    apply_ai_draft,
+    read_current_quote,
+    read_quote_status,
+)
 from tests.unit.firestore_fakes import FakeDb, FakeTransaction
 
 PID = "proj-123"
@@ -420,3 +428,56 @@ async def test_the_estimate_is_stored_on_the_draft_and_its_revision():
 
     await _save(db, _ai_quote(qty=40.0))  # no range (no library): the old one goes
     assert "estimate" not in db.get_data(*QUOTE_PATH)
+
+
+# ── The current quote, for the sections a new draft keeps ────────────────────
+
+
+def _item_dict(sku: str, room_id: str | None) -> dict:
+    return {"sku": sku, "description": "Voce", "unit": "cad", "qty": 1, "unit_price": 10, "total": 10,
+            "room_id": room_id}
+
+
+async def test_read_current_quote_returns_items_rooms_and_manual_work():
+    db = FakeDb()
+    db.docs[QUOTE_PATH] = {
+        "status": "pending_review",
+        "items": [_item_dict("A", "bagno1"), _item_dict("B", None)],
+        "rooms": [{"room_id": "bagno1", "room_label": "Bagno", "room_type": "bagno", "room_subtotal": 10}],
+        "request": {"summary": "x", "manual_work": [{"work": "Cappa", "room_id": None, "origin": "client_request"}]},
+    }
+
+    current = await read_current_quote(db, PID)
+
+    assert isinstance(current, CurrentQuote)
+    assert [(i.sku, i.room_id) for i in current.items] == [("A", "bagno1"), ("B", None)]
+    assert [r.room_id for r in current.rooms] == ["bagno1"]
+    assert [m.work for m in current.manual_work] == ["Cappa"]
+    assert current.version == 1
+
+
+async def test_read_current_quote_none_when_deleted():
+    db = FakeDb()
+    assert await read_current_quote(db, PID) is None
+    db.docs[QUOTE_PATH] = {"status": "deleted", "items": [_item_dict("A", None)]}
+    assert await read_current_quote(db, PID) is None
+
+
+async def test_read_current_quote_none_when_a_line_is_invalid(caplog: pytest.LogCaptureFixture):
+    """Better no carry-over than a wrong one; the project id is never logged."""
+    db = FakeDb()
+    db.docs[QUOTE_PATH] = {"status": "draft", "items": [{"sku": "A"}]}
+
+    assert await read_current_quote(db, PID) is None
+    assert PID not in caplog.text
+
+
+async def test_read_current_quote_none_when_firestore_fails(monkeypatch):
+    """A failed read means no carry-over, never a failed quote."""
+    db = FakeDb()
+
+    def broken(*_a, **_k):
+        raise ServiceUnavailable("down")
+
+    monkeypatch.setattr("src.services.quote_drafts.quote_doc_ref", broken)
+    assert await read_current_quote(db, PID) is None

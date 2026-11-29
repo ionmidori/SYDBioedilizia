@@ -211,3 +211,23 @@ def test_the_proposal_doc_is_not_an_inbox_quote():
 
     assert payload.get("doc_type") != "quote"
     assert payload["specs"]  # stored explicitly, like QuoteRevision
+
+
+async def test_a_proposal_read_on_an_older_version_is_stored_as_outdated():
+    """The team edited the quote during the analysis: the proposal (with lines carried
+    from the version it read) keeps that version, so "Applica" refuses it."""
+    db = FakeDb()
+    _seed(db, version=4)
+
+    await _relay(db, quote_proposal.ProposalDraft(built=_built(), summary="x", based_on_version=3))
+
+    assert db.get_data("projects", PID, "private_data", "quote_proposal")["based_on_version"] == 3
+
+
+async def test_a_proposal_without_a_read_version_takes_the_current_one():
+    db = FakeDb()
+    _seed(db, version=4)
+
+    await _relay(db, _draft())
+
+    assert db.get_data("projects", PID, "private_data", "quote_proposal")["based_on_version"] == 4

@@ -6,10 +6,17 @@ from decimal import Decimal
 import pytest
 from src.core.money import to_cents
 from src.schemas.intervention_spec import RoomInterventionSpec, StoredMeasure, StoredMeasureSource
-from src.schemas.quote import ManualWorkItem, QuoteAiWarning, RevisionRoomSpec
+from src.schemas.quote import ManualWorkItem, QuoteAiWarning, QuoteItem, QuoteRoom, RevisionRoomSpec
 from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, RoomSchema
 from src.services.intervention_expansion import ExpandedLine, Expansion, ExpansionWarning, LineOrigin, ManualWork
-from src.services.quote_build import UnitBuild, build_draft
+from src.services.quote_build import UnitBuild, build_draft, build_draft_keeping
+from src.services.quote_carry_over import (
+    LEGACY_CHECK,
+    LEGACY_SECTION_ID,
+    LEGACY_SECTION_LABEL,
+    CarriedSections,
+    CurrentQuote,
+)
 from src.utils.datetime_utils import utc_now
 
 # A guest's project id is an access token: never in the logs.
@@ -121,3 +128,96 @@ def test_a_suspicious_total_is_logged_without_the_project_id(caplog: pytest.LogC
                 ROOMS, to_quote=False)
     assert "Suspicious grand total" in caplog.text
     assert PID not in caplog.text
+
+
+# ── Sections carried over from the current quote ─────────────────────────────
+
+
+def _carried() -> CarriedSections:
+    return CarriedSections(
+        items=[QuoteItem(sku="OLD-001", description="Voce precedente", unit="cad", qty=1, unit_price=100,
+                         total=Decimal("100.00"), manual_override=True, room_id=LEGACY_SECTION_ID)],
+        rooms=[QuoteRoom(room_id=LEGACY_SECTION_ID, room_label=LEGACY_SECTION_LABEL, room_type="altro")],
+        manual_work=[ManualWorkItem(work="Rimozione sanitari", room_id=LEGACY_SECTION_ID,
+                                    room_label=LEGACY_SECTION_LABEL, origin="client_request")],
+        warnings=[QuoteAiWarning(kind="admin_check", message=LEGACY_CHECK, room_id=LEGACY_SECTION_ID,
+                                 room_label=LEGACY_SECTION_LABEL)],
+    )
+
+
+def test_carried_sections_join_the_draft_with_recomputed_totals() -> None:
+    built = build_draft(PID, UID, [_unit("cucina1", "Cucina", _line("CUC-TOP-002", "3", origin="extra"))], ROOMS,
+                        to_quote=True, carried=_carried())
+
+    quote = built.quote
+    assert {r.room_id for r in quote.rooms} == {"cucina1", LEGACY_SECTION_ID}
+    assert {r.room_id: r.room_subtotal for r in quote.rooms}[LEGACY_SECTION_ID] == Decimal("100.00")
+    assert quote.financials.subtotal == sum(i.total for i in quote.items)
+    old = next(i for i in quote.items if i.sku == "OLD-001")
+    assert (old.unit_price, old.manual_override) == (100, True)
+    assert quote.estimate is not None
+
+
+def test_carried_warnings_and_manual_work_are_appended() -> None:
+    built = build_draft(PID, UID, [_unit("cucina1", "Cucina", _line("CUC-TOP-002", "3", origin="extra"))], ROOMS,
+                        to_quote=True, carried=_carried())
+
+    assert built.ai_warnings[-1].message == LEGACY_CHECK
+    assert [m.work for m in built.manual_work][-1] == "Rimozione sanitari"
+    assert [s.room_id for s in built.specs] == []
+
+
+def test_default_carried_keeps_the_old_behaviour() -> None:
+    units = [_unit("cucina1", "Cucina", _line("CUC-TOP-002", "3", origin="extra"))]
+    built = build_draft(PID, UID, units, ROOMS, to_quote=True)
+
+    assert [r.room_id for r in built.quote.rooms] == ["cucina1"]
+    assert [i.sku for i in built.quote.items] == ["CUC-TOP-002"]
+    assert built.ai_warnings == []
+
+
+
+def _old(sku: str, room_id: str | None, override: bool = False) -> QuoteItem:
+    return QuoteItem(sku=sku, description=sku, unit="cad", qty=1, unit_price=10, total=Decimal("10.00"),
+                     room_id=room_id, manual_override=override)
+
+
+def test_build_draft_keeping_carries_untouched_sections_with_live_labels_in_room_order() -> None:
+    """The bathroom, renamed since, keeps its lines under its current name, before the kitchen
+    (project order); "Richiesta precedente" before "Generale", which stays last."""
+    current = CurrentQuote(
+        items=[_old("OLD-BAG", "bagno1"), _old("OLD-1", None)],
+        rooms=[QuoteRoom(room_id="bagno1", room_label="Bagno vecchio", room_type="bagno")],
+        manual_work=[],
+    )
+    built, carried = build_draft_keeping(
+        PID, UID,
+        [_unit("cucina1", "Cucina", _line("CUC-TOP-002", "3", origin="extra"), _line("SMAL-001", "0.5", origin="extra"))],
+        ROOMS, to_quote=True, current=current, archived_room_ids=set(), keep_archived=False,
+        rest_of_home_quoted=False,
+    )
+
+    assert [(r.room_id, r.room_label) for r in built.quote.rooms] == [
+        ("bagno1", "Bagno"), ("cucina1", "Cucina"), (LEGACY_SECTION_ID, LEGACY_SECTION_LABEL),
+        (DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL),
+    ]
+    assert {i.sku for i in carried.items} == {"OLD-BAG", "OLD-1"}
+
+
+def test_build_draft_keeping_drops_an_archived_room_for_the_client() -> None:
+    current = CurrentQuote(items=[_old("OLD-BAG", "bagno1")],
+                           rooms=[QuoteRoom(room_id="bagno1", room_label="Bagno", room_type="bagno")], manual_work=[])
+    built, carried = build_draft_keeping(
+        PID, UID, [_unit("cucina1", "Cucina", _line("CUC-TOP-002", "3", origin="extra"))], ROOMS, to_quote=True,
+        current=current, archived_room_ids={"bagno1"}, keep_archived=False, rest_of_home_quoted=False,
+    )
+    assert carried.empty and "OLD-BAG" not in {i.sku for i in built.quote.items}
+
+
+def test_build_draft_keeping_without_rooms_carries_nothing() -> None:
+    current = CurrentQuote(items=[_old("OLD-1", None)], rooms=[], manual_work=[])
+    built, carried = build_draft_keeping(
+        PID, UID, [_unit(None, None, _line("BAG-RIV-001", "13.86", "mq"))], ROOMS, to_quote=False,
+        current=current, archived_room_ids=set(), keep_archived=False, rest_of_home_quoted=False,
+    )
+    assert carried.empty and [i.sku for i in built.quote.items] == ["BAG-RIV-001"]

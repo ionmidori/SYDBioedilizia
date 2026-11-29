@@ -522,3 +522,51 @@ def test_dossier_without_cleared_rooms(db):
         body = _client().get(f"/api/admin/quotes/{PID}").json()
 
     assert body["archived_rooms"] == []
+
+
+# ── Restore an earlier revision (29 Nov 2026) ─────────────────────────────────
+
+def _seed_revision_1(db: FakeDb) -> None:
+    db.put(*QUOTE, "revisions", "1", {
+        "version": 1, "actor_kind": "ai", "created_at": T0,
+        "items": [{"sku": "BAG-001", "description": "Bagno", "unit": "cad", "qty": 1.0,
+                   "unit_price": 300.0, "total": 300.0, "manual_override": False}],
+        "financials": {"subtotal": 300.0, "vat_rate": 0.22, "vat_amount": 66.0, "grand_total": 366.0},
+    })
+
+
+def test_restore_route_requires_if_match(db):
+    _seed(db)
+    _seed_revision_1(db)
+    resp = _client().post(f"/api/admin/quotes/{PID}/revisions/1/restore")
+    assert resp.status_code == 428
+    assert db.get_data(*QUOTE)["version"] == 2
+
+
+def test_restore_route_audits_and_returns_etag(db, monkeypatch):
+    _seed(db)
+    _seed_revision_1(db)
+    audits = []
+    monkeypatch.setattr(routes, "emit_audit_event", lambda *a, **k: audits.append((a, k)))
+
+    resp = _client().post(f"/api/admin/quotes/{PID}/revisions/1/restore", headers={"If-Match": '"v2"'})
+
+    assert resp.status_code == 200 and resp.headers["ETag"] == '"v3"' and resp.json()["version"] == 3
+    assert db.get_data(*QUOTE)["items"][0]["sku"] == "BAG-001"
+    [(args, kwargs)] = audits
+    assert args[0] == routes.AuditAction.QUOTE_RESTORE_REVISION == "quote.restore_revision"
+    assert kwargs["metadata"] == {"quote_number": "PRV-2026-0001", "version": 3, "restored_version": 1}
+
+
+def test_restore_route_refuses_the_current_revision(db):
+    _seed(db)
+    resp = _client().post(f"/api/admin/quotes/{PID}/revisions/2/restore", headers={"If-Match": '"v2"'})
+    assert resp.status_code == 409 and resp.json()["error_code"] == "REVISION_NOT_RESTORABLE"
+
+
+def test_restore_route_requires_admin(db):
+    _seed(db)
+    _seed_revision_1(db)
+    resp = _client(role=None).post(f"/api/admin/quotes/{PID}/revisions/1/restore", headers={"If-Match": '"v2"'})
+    assert resp.status_code == 403
+    assert db.get_data(*QUOTE)["version"] == 2

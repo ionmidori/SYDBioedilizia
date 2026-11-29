@@ -3,6 +3,7 @@ recalculates the draft, without the model."""
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
+from decimal import Decimal
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -19,12 +20,13 @@ from src.schemas.intervention_spec import (
     StoredMeasure,
     StoredPackage,
 )
-from src.schemas.quote import RevisionRoomSpec
+from src.schemas.quote import QuoteItem, QuoteRoom, RevisionRoomSpec
 from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, RoomSchema
 from src.services import confirmation_service
 from src.services.confirmation_service import confirm_section, confirmation_state
 from src.services.intervention_expansion import ACTION_LABELS
 from src.services.pricing_service import PricingService
+from src.services.quote_carry_over import LEGACY_SECTION_ID, CurrentQuote
 from src.services.quote_drafts import DraftSaveOutcome, DraftSaveResult, QuoteStatusView
 from src.utils.datetime_utils import utc_now
 
@@ -62,7 +64,8 @@ def _draft(status: str = "draft", precision: int | None = None) -> QuoteStatusVi
 
 @contextmanager
 def _project(specs: dict[str, RoomInterventionSpec], status: QuoteStatusView | None = None,
-             outcome: DraftSaveOutcome = DraftSaveOutcome.UPDATED) -> Iterator[dict[str, Any]]:
+             outcome: DraftSaveOutcome = DraftSaveOutcome.UPDATED, current: CurrentQuote | None = None,
+             rooms: list[RoomSchema] | None = None) -> Iterator[dict[str, Any]]:
     """A project whose writers run their guards in a fake transaction: `status_in_transaction`
     is the quote the guards read (the team may take it after the first read), and each
     `meanwhile` hook runs just before a draft save (another writer's spec)."""
@@ -96,13 +99,14 @@ def _project(specs: dict[str, RoomInterventionSpec], status: QuoteStatusView | N
 
     store.update = AsyncMock(side_effect=update)
     repo = MagicMock()
-    repo.list_rooms = AsyncMock(return_value=ROOMS)
+    repo.list_rooms = AsyncMock(return_value=rooms or ROOMS)
     saved = AsyncMock(side_effect=save)
     model = AssertionError("the model must not be called by a confirmation")
     with patch.object(confirmation_service, "get_spec_store", return_value=store), \
          patch.object(confirmation_service, "get_room_repository", return_value=repo), \
          patch.object(confirmation_service, "read_quote_status", AsyncMock(side_effect=read_status)), \
          patch.object(confirmation_service, "save_ai_draft", saved), \
+         patch.object(confirmation_service, "read_current_quote", AsyncMock(return_value=current)), \
          patch.object(confirmation_service, "gather_dossier_inputs", AsyncMock(return_value=None)), \
          patch.object(confirmation_service, "get_async_firestore_client"), \
          patch.object(PricingService, "ensure_fresh", AsyncMock()), \
@@ -507,3 +511,40 @@ async def test_after_a_clear_a_quote_that_is_not_an_editable_draft_is_not_touche
 async def test_after_a_clear_a_quote_the_team_took_meanwhile_is_left_alone() -> None:
     with _project({"bagno1": BAGNO}, _draft(), outcome=DraftSaveOutcome.NOT_EDITABLE):
         assert await confirmation_service.recalculate_after_clear(PID, UID) is False
+
+
+# ── The card recomputes only the sections with a spec: the others stay ───────
+
+
+def _old_line(sku: str, room_id: str | None) -> QuoteItem:
+    return QuoteItem(sku=sku, description=sku, unit="cad", qty=1, unit_price=10, total=Decimal("10.00"),
+                     room_id=room_id)
+
+
+async def test_the_card_recalculation_keeps_the_sections_without_a_spec() -> None:
+    current = CurrentQuote(
+        items=[_old_line("OLD-1", None), _old_line("OLD-BAG", "bagno1"), _old_line("OLD-CUC", "cucina1")],
+        rooms=[QuoteRoom(room_id="bagno1", room_label="Bagno", room_type="bagno"),
+               QuoteRoom(room_id="cucina1", room_label="Cucina", room_type="cucina")],
+        manual_work=[],
+    )
+    with _project({"bagno1": BAGNO}, _draft(), current=current) as mocks:
+        await confirm_section(PID, UID, "bagno1", _measure("mq", 8))
+
+    quote = _saved_quote(mocks["saved"])
+    skus = {i.sku: i.room_id for i in quote.items}
+    assert skus["OLD-1"] == LEGACY_SECTION_ID and skus["OLD-CUC"] == "cucina1"
+    assert "OLD-BAG" not in skus  # the bathroom is recomputed from its spec
+    request = mocks["saved"].await_args.args[3]
+    assert any(w.room_id == LEGACY_SECTION_ID for w in request.ai_warnings)
+
+
+async def test_the_card_recalculation_drops_a_room_the_client_cleared() -> None:
+    cleared = ROOMS[2].model_copy(update={"cleared_at": utc_now()})
+    current = CurrentQuote(items=[_old_line("OLD-CUC", "cucina1")],
+                           rooms=[QuoteRoom(room_id="cucina1", room_label="Cucina", room_type="cucina")],
+                           manual_work=[])
+    with _project({"bagno1": BAGNO}, _draft(), current=current, rooms=[ROOMS[0], ROOMS[1], cleared]) as mocks:
+        await confirm_section(PID, UID, "bagno1", _measure("mq", 8))
+
+    assert "OLD-CUC" not in {i.sku for i in _saved_quote(mocks["saved"]).items}
