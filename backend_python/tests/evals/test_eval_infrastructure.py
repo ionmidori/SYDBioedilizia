@@ -605,7 +605,7 @@ class TestMultiRoomQuoteEval:
 
         with multi_room_backend("quote_revision.test.json") as run:
             saved = await run.quotes.save(None, "eval", _eval_quote(), _eval_request())
-            assert await run.quotes.relay(None, "eval") is None
+            assert await run.quotes.relay(None, "eval", proposal=MagicMock()) is None
         assert (saved.outcome.value, saved.quote_number, saved.version) == ("revised", "PRV-EVAL-0001", 4)
         assert BACKEND_CHECKS["quote_revision.test.json"](run) == ["no reply recorded"]
 
@@ -614,17 +614,13 @@ class TestMultiRoomQuoteEval:
         assert relayed is not None and relayed.status == "in_review"
         assert BACKEND_CHECKS["quote_with_team.test.json"](run) == []
 
-        # Without a proposal: right only while the reply asks the missing data.
+        # Nothing relayed: right only while the reply asks the missing data.
         with multi_room_backend("quote_with_team.test.json") as run:
-            await run.quotes.relay(None, "eval")
             run.responses.texts = {"inv": ["Ho segnalato al team la tua richiesta."]}
-        assert BACKEND_CHECKS["quote_with_team.test.json"](run) == [
-            "relayed without an AI proposal and the reply asks nothing: 'Ho segnalato al team la tua richiesta.'"
-        ]
+        assert BACKEND_CHECKS["quote_with_team.test.json"](run) == ["0 requests relayed to the team, expected 1"]
 
         with multi_room_backend("quote_with_team.test.json") as run:
-            await run.quotes.relay(None, "eval")
-            run.responses.texts = {"inv": ["Ho segnalato al team la richiesta. Quanti mq è il bagno?"]}
+            run.responses.texts = {"inv": ["Quanti mq è il bagno?"]}
         assert BACKEND_CHECKS["quote_with_team.test.json"](run) == []
 
     async def test_the_room_photo_vision_never_runs_in_an_eval(self, monkeypatch: pytest.MonkeyPatch) -> None:

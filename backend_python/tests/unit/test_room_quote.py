@@ -276,7 +276,7 @@ async def test_an_engine_failure_in_one_room_fails_the_quote():
     with _project(engine=AsyncMock(side_effect=analyze)) as mocks:
         reply = await _quote()
 
-    assert reply.startswith("Non è stato possibile analizzare automaticamente il progetto")
+    assert reply == quote_tools.ANALYSIS_FAILED_REPLY
     mocks["saved"].assert_not_awaited()
 
 
@@ -306,13 +306,34 @@ async def test_without_named_rooms_the_whole_chat_is_one_quote_without_sections(
 async def test_a_room_whose_lines_were_all_discarded_stops_the_quote():
     analyses = {
         **ANALYSES,
-        "Cucina": InsightAnalysis(summary="Cucina", completeness_score=0.9, suggestions=[_s("NON-ESISTE-1", 1)]),
+        "Cucina": InsightAnalysis(summary="Cucina", completeness_score=0.9,
+                                  packages=[PackageChoice(assembly_id="ASM-NON-ESISTE")]),
     }
     with _project(analyses=analyses) as mocks:
         reply = await _quote()
 
     assert "Per Cucina non riesco a preparare le voci" in reply
+    assert "consulente" not in reply  # nobody would call: nothing reaches the team
     mocks["saved"].assert_not_awaited()
+
+
+async def test_a_work_outside_the_price_book_is_quoted_by_hand():
+    """An SKU the price book lacks: the technician quotes the work by hand, the quote is saved."""
+    off_book = _s("NON-ESISTE-1", 1).model_copy(update={"ai_reasoning": "Nicchia in cartongesso sopra il lavello"})
+    analyses = {**ANALYSES, "Cucina": InsightAnalysis(summary="Cucina", completeness_score=0.9, suggestions=[off_book])}
+    with _project(analyses=analyses) as mocks:
+        reply = await _quote()
+
+    request = mocks["saved"].await_args.args[3]
+    assert [(m.work, m.room_id, m.origin) for m in request.manual_work] == [
+        ("Nicchia in cartongesso sopra il lavello (da valutare)", "cucina1", "client_request"),
+    ]
+    assert "Nicchia in cartongesso" in reply  # the client is told the technician quotes it
+
+
+def test_an_off_book_suggestion_without_reasoning_still_names_a_work():
+    blank = _s("NON-ESISTE-1", 1).model_copy(update={"ai_reasoning": "  "})
+    assert quote_tools._off_book_work(blank) == f"{blank.phase} fuori listino (da valutare)"
 
 
 async def test_a_firestore_error_in_one_room_fails_the_quote_without_saving():
@@ -325,7 +346,7 @@ async def test_a_firestore_error_in_one_room_fails_the_quote_without_saving():
         get_repo.return_value = repo
         reply = await _quote()
 
-    assert reply.startswith("Non è stato possibile analizzare automaticamente il progetto")
+    assert reply == quote_tools.ANALYSIS_FAILED_REPLY
     mocks["analyze"].assert_not_awaited()
     mocks["saved"].assert_not_awaited()
 

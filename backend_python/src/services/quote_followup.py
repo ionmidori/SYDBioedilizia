@@ -2,10 +2,12 @@
 
 When the quote is submitted, in review or approved and about to be sent, the
 chat must not write its items (`quote_state.ai_draft_action` → "relay"): the
-request goes to the team instead. The quote records it (`client_followup`,
-shown in the admin dossier) and the admin gets one email per quote version and
-status, so
-a chatty client does not flood the inbox while the team has not acted yet.
+request goes to the team instead, always with the AI revision SYD drafted
+(quote_proposal): a request that changes nothing, misses a detail or could not be
+analysed is answered in the chat and never relayed (29 Nov 2026). The quote records
+it (`client_followup`, shown in the admin dossier) and the admin gets one email per
+quote version and status, so a chatty client does not flood the inbox while the
+team has not acted yet.
 """
 from __future__ import annotations
 
@@ -54,9 +56,9 @@ async def _transact(db: Any, body: Any) -> Any:
 
 
 async def relay_tx(
-    transaction: Any, db: Any, project_id: str, now: datetime, *, proposal: ProposalDraft | None = None
+    transaction: Any, db: Any, project_id: str, now: datetime, *, proposal: ProposalDraft
 ) -> tuple[FollowupResult | None, str | None]:
-    """Record the request (with the AI revision `proposal`, if any, stored apart:
+    """Record the request with the AI revision `proposal` (stored apart:
     quote_proposal) and queue the admin email. Returns (None, None) when the chat
     may write the quote after all (the status changed): the caller drafts
     instead. Otherwise the result and the outbox id to dispatch."""
@@ -72,26 +74,17 @@ async def relay_tx(
     version = int(quote.get("version") or 1)
     previous = quote.get("client_followup") or {}
     count = int(previous.get("count") or 0) + 1 if previous.get("version") == version else 1
-    # The proposal has its own email: a request relayed first without one (a
-    # measure was missing) still lets the proposal reach the team later; a plain
-    # request after either email sends nothing more.
-    proposal_email = db.collection(outbox.OUTBOX).document(followup_id_for(project_id, version, f"{status}:proposal"))
-    plain_email = db.collection(outbox.OUTBOX).document(followup_id_for(project_id, version, str(status)))
-    out_ref = proposal_email if proposal is not None else plain_email
-    blocking = [proposal_email] if proposal is not None else [plain_email, proposal_email]
+    # One email per version and status; the id proposals always had (a plain request
+    # had its own until 29 Nov), so an email already sent is not sent again.
+    out_ref = db.collection(outbox.OUTBOX).document(followup_id_for(project_id, version, f"{status}:proposal"))
     # Every read before the first write (Firestore transactions).
-    already_emailed = any([(await email.get(transaction=transaction)).exists for email in blocking])
+    already_emailed = (await out_ref.get(transaction=transaction)).exists
 
     transaction.update(ref, {"client_followup": {"requested_at": now, "count": count, "version": version}})
     # A proposal carrying lines read on an older version stays on it: "Applica" then
     # refuses it (outdated) instead of reverting what the team changed meanwhile.
-    stored = (
-        to_proposal(proposal, version=proposal.based_on_version or version, now=now)
-        if proposal is not None
-        else None
-    )
-    if stored is not None:
-        transaction.set(proposal_ref(db, project_id), proposal_payload(stored))
+    stored = to_proposal(proposal, version=proposal.based_on_version or version, now=now)
+    transaction.set(proposal_ref(db, project_id), proposal_payload(stored))
     result = FollowupResult(str(status), quote.get("quote_number"), notified=False)
     if already_emailed:
         return result, None
@@ -101,7 +94,7 @@ async def relay_tx(
         return result, None
     content = admin_client_followup_email(
         digest=digest_from_quote(quote), status_label=status_label_it(status), admin_url=settings.ADMIN_DASHBOARD_URL,
-        proposal=proposal_digest(stored, quote.get("rooms") or []) if stored is not None else None,
+        proposal=proposal_digest(stored, quote.get("rooms") or []),
     )
     transaction.set(
         out_ref,
@@ -114,10 +107,10 @@ async def relay_tx(
 
 
 async def relay_client_request(
-    db: Any, project_id: str, now: datetime | None = None, *, proposal: ProposalDraft | None = None
+    db: Any, project_id: str, now: datetime | None = None, *, proposal: ProposalDraft
 ) -> FollowupResult | None:
-    """Relay a change asked in the chat to the team (see the module docstring),
-    with the AI revision `proposal` the chat analysed, if any."""
+    """Relay a change asked in the chat to the team with the AI revision
+    `proposal` the chat analysed (see the module docstring)."""
     when = now or utc_now()
     result, queued_id = await _transact(db, lambda tx: relay_tx(tx, db, project_id, when, proposal=proposal))
     if queued_id:

@@ -273,7 +273,7 @@ class QuoteRecorder:
     outcomes: list[DraftSaveOutcome] = field(default_factory=list)
     relayed: int = 0
     # The AI revision proposal of each relayed request (None: relayed without one).
-    proposals: list[ProposalDraft | None] = field(default_factory=list)
+    proposals: list[ProposalDraft] = field(default_factory=list)
 
     def _action(self) -> str:
         current = self.current
@@ -298,7 +298,7 @@ class QuoteRecorder:
         return result
 
     async def relay(
-        self, db: Any, project_id: str, now: Any = None, *, proposal: ProposalDraft | None = None
+        self, db: Any, project_id: str, now: Any = None, *, proposal: ProposalDraft
     ) -> FollowupResult | None:
         if self.current is None or self._action() != "relay":
             return None
@@ -315,7 +315,10 @@ class QuoteRecorder:
     def relay_problems(self) -> list[str]:
         """Phase 139 PR-3: a change asked while the team has the quote reaches the team, nothing is written."""
         found = [] if self.relayed == 1 else [f"{self.relayed} requests relayed to the team, expected 1"]
-        return found + ([f"{len(self.quotes)} quotes written, expected 0"] if self.quotes else [])
+        return found + self.unwritten_problems()
+
+    def unwritten_problems(self) -> list[str]:
+        return [f"{len(self.quotes)} quotes written, expected 0"] if self.quotes else []
 
     def problems(self) -> list[str]:
         """Why the last quote is not one quote with a correct section per room."""
@@ -763,15 +766,15 @@ def _room_correction_problems(run: MultiRoomRun) -> list[str]:
 
 
 def _quote_with_team_problems(run: MultiRoomRun) -> list[str]:
-    """PR 3: the change reaches the team once, nothing is written or sent again.
-    A request relayed without an AI proposal is right only while the analysis
-    still needs the client's answers: the reply asks them."""
-    found = run.quotes.relay_problems() + _send_question_problems(run)
+    """PR 3: the change reaches the team once, with its proposal; nothing is written
+    or sent again. A detail missing is asked first and nothing is relayed: the team
+    hears of the change with the proposal, after the answer (30 Nov 2026)."""
+    found = _send_question_problems(run)
     replies = run.responses.turns()
     last = replies[-1] if replies else ""
-    if None in run.quotes.proposals and "?" not in last:
-        found.append(f"relayed without an AI proposal and the reply asks nothing: {last[:200]!r}")
-    return found
+    if not run.quotes.relayed and "?" in last:
+        return found + run.quotes.unwritten_problems()
+    return found + run.quotes.relay_problems()
 
 
 # Title the system gives the bathroom checklist when it rides on the dynamic instruction

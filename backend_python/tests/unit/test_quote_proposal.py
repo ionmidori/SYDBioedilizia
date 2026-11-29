@@ -69,6 +69,7 @@ def _outbox(db: FakeDb) -> list[dict]:
 
 
 async def _relay(db: FakeDb, proposal=None, when: datetime = NOW):
+    proposal = proposal or _draft()
     return await quote_followup.relay_tx(FakeTransaction(db), db, PID, when, proposal=proposal)
 
 
@@ -104,17 +105,6 @@ async def test_the_admin_email_carries_the_proposal_range_and_new_rooms():
     assert "1.100,00" in entry["message"]["html"]
 
 
-async def test_without_a_proposal_the_email_is_the_old_one():
-    db = FakeDb()
-    _seed(db)
-
-    await _relay(db)
-
-    [entry] = _outbox(db)
-    assert "proposta" not in entry["message"]["text"].lower()
-    assert db.get_data(*PROPOSAL_PATH) is None
-
-
 async def test_a_second_request_replaces_the_proposal_and_emails_once():
     db = FakeDb()
     _seed(db)
@@ -124,30 +114,6 @@ async def test_a_second_request_replaces_the_proposal_and_emails_once():
 
     stored = QuoteProposal.model_validate(db.get_data(*PROPOSAL_PATH))
     assert stored.summary == "seconda" and stored.created_at == NOW + timedelta(hours=1)
-    assert len(_outbox(db)) == 1
-
-
-async def test_a_proposal_after_a_plain_relay_still_reaches_the_team():
-    """The first request lacked a measure (relayed without a proposal); once the
-    client answers, the proposal gets its own email."""
-    db = FakeDb()
-    _seed(db)
-    await _relay(db)
-
-    await _relay(db, _draft(), NOW + timedelta(hours=1))
-
-    texts = [entry["message"]["text"].lower() for entry in _outbox(db)]
-    assert len(texts) == 2
-    assert sum("proposta" in text for text in texts) == 1
-
-
-async def test_a_plain_relay_after_a_proposal_emails_nothing_more():
-    db = FakeDb()
-    _seed(db)
-    await _relay(db, _draft())
-
-    await _relay(db, when=NOW + timedelta(hours=1))
-
     assert len(_outbox(db)) == 1
 
 

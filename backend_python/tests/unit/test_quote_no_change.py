@@ -1,0 +1,257 @@
+"""The team hears of a change only with its proposal (29-30 Nov 2026).
+
+The real case (29 Nov, 22:12): "Aggiungi di nuovo la cucina al preventivo" with the
+kitchen already quoted. The analysis found no work, the client got a generic
+question and the team an email without a proposal. Now a request that changes
+nothing is answered in the chat, a removal ("togli la cucina") becomes a proposal
+without that section, and a failure only asks to retry."""
+from contextlib import contextmanager
+from datetime import timedelta
+from decimal import Decimal
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from src.schemas.quote import ManualWorkItem, QuoteItem, QuoteRoom
+from src.services.insight_engine import InsightAnalysis
+from src.services.quote_carry_over import CurrentQuote
+from src.services.quote_drafts import DraftSaveOutcome, DraftSaveResult
+from src.services.reply_reading import asks_removal
+from src.tools import quote_tools
+from src.utils.datetime_utils import utc_now
+from tests.unit.test_quote_relay_proposal import RELAYED, WITH_THE_TEAM
+from tests.unit.test_room_quote import ANALYSES, ROOMS, _file, _project, _quote
+
+GENERALE, BAGNO, CUCINA = ROOMS
+NOTHING_NEW = InsightAnalysis(summary="Cucina già descritta", completeness_score=0.9)
+NO_KITCHEN_WORK = {"Cucina": NOTHING_NEW, "Generale": ANALYSES["Generale"]}
+KITCHEN_WORK = {"Cucina": ANALYSES["Cucina"], "Generale": ANALYSES["Generale"]}
+
+
+def _kitchen_chat(words: str) -> dict:
+    return {
+        "rooms": [GENERALE, BAGNO, CUCINA],
+        "files": [_file("f_cucina", "cucina1")],
+        "history": [{"role": "user", "content": words, "room_id": "cucina1"}],
+    }
+
+
+AGAIN = _kitchen_chat("Aggiungi di nuovo la cucina al preventivo")
+REMOVE = _kitchen_chat("Togli la cucina dal preventivo")
+
+
+def _line(sku: str, room_id: str | None, qty: float = 1) -> QuoteItem:
+    return QuoteItem(sku=sku, description=f"Voce {sku}", unit="cad", qty=qty, unit_price=100,
+                     total=Decimal(100) * Decimal(str(qty)), room_id=room_id)
+
+
+def _room(room_id: str, label: str) -> QuoteRoom:
+    return QuoteRoom(room_id=room_id, room_label=label, room_type=label.lower())
+
+
+HOME_QUOTED = CurrentQuote(
+    items=[_line("BAG-SAN-001", "bagno1"), _line("CUC-TOP-002", "cucina1", 3)],
+    rooms=[_room("bagno1", "Bagno"), _room("cucina1", "Cucina")],
+    manual_work=[], version=5,
+)
+KITCHEN_ONLY_QUOTED = CurrentQuote(
+    items=[_line("CUC-TOP-002", "cucina1", 3)], rooms=[_room("cucina1", "Cucina")], manual_work=[], version=5,
+)
+
+
+@contextmanager
+def _with(current: CurrentQuote | None, *, relay: bool, **project):
+    relay_mock = AsyncMock(return_value=RELAYED)
+    with _project(**project) as mocks, \
+         patch.object(quote_tools, "read_current_quote", AsyncMock(return_value=current)), \
+         patch.object(quote_tools, "read_quote_status", AsyncMock(return_value=WITH_THE_TEAM if relay else None)), \
+         patch.object(quote_tools, "relay_client_request", relay_mock):
+        yield {**mocks, "relay": relay_mock}
+
+
+# ── Nothing to change ─────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("relay", [True, False], ids=["with_the_team", "client_draft"])
+async def test_a_room_already_quoted_with_nothing_new_changes_nothing(relay):
+    with _with(HOME_QUOTED, relay=relay, analyses=NO_KITCHEN_WORK, **AGAIN) as mocks:
+        reply = await _quote()
+
+    mocks["relay"].assert_not_awaited()
+    mocks["saved"].assert_not_awaited()
+    assert reply.startswith("**Cucina** è già nel preventivo")
+    assert "non c'è nulla da modificare" in reply and "Dimmi cosa vuoi cambiare" in reply
+    assert ("PRV-2026-0042" in reply) is relay  # the number read with the status
+    assert "difficoltà" not in reply
+
+
+async def test_a_room_the_quote_lacks_still_gets_the_generic_question():
+    """Nothing proposed for a room the quote does not price: not "already quoted"."""
+    bathroom_only = CurrentQuote(items=[_line("BAG-SAN-001", "bagno1")], rooms=[], manual_work=[])
+    with _with(bathroom_only, relay=True, analyses=NO_KITCHEN_WORK, **AGAIN) as mocks:
+        reply = await _quote()
+
+    assert "Ho difficoltà a identificare" in reply
+    mocks["relay"].assert_not_awaited()
+
+
+async def test_a_chat_without_rooms_is_never_already_quoted():
+    """No room section tells new work from quoted work: a vague request is asked about."""
+    no_rooms = {"rooms": [], "files": [], "history": [{"role": "user", "content": "Vorrei rifare il giardino"}]}
+    legacy = CurrentQuote(items=[_line("BAG-SAN-001", None)], rooms=[], manual_work=[])
+    with _with(legacy, relay=True, analyses={"Chat": NOTHING_NEW}, **no_rooms) as mocks:
+        reply = await _quote()
+
+    assert "già nel preventivo" not in reply
+    mocks["relay"].assert_not_awaited()
+
+
+async def test_a_question_of_the_analysis_is_not_read_as_nothing_to_change():
+    asks = InsightAnalysis(summary="Cucina", completeness_score=0.4, missing_info=["Che top vuoi?"])
+    with _with(HOME_QUOTED, relay=True, analyses={**NO_KITCHEN_WORK, "Cucina": asks}, **AGAIN) as mocks:
+        reply = await _quote()
+
+    assert "Che top vuoi?" in reply and "già nel preventivo" not in reply
+    mocks["relay"].assert_not_awaited()
+
+
+async def test_a_change_of_the_same_works_still_reaches_the_team():
+    """The proposal is never compared with the quote: a finish or a note the client
+    changed may keep SKU and quantity, and a lost request costs more than an email."""
+    with _with(HOME_QUOTED, relay=True, analyses=KITCHEN_WORK, **AGAIN) as mocks:
+        reply = await _quote()
+
+    assert mocks["relay"].await_args.kwargs["proposal"] is not None
+    assert "proposta" in reply
+
+
+# ── Removal ───────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("words", ["Togli la cucina dal preventivo", "la cucina non la voglio più",
+                                   "elimina il bagno", "rimuovi tutto il secondo piano"])
+def test_a_removal_is_read(words):
+    assert asks_removal(words)
+
+
+@pytest.mark.parametrize("words", ["Aggiungi di nuovo la cucina", "non ho altro da aggiungere",
+                                   "levigatura del parquet", "non serve più altro",
+                                   "va bene così, non togliere la cucina", "non cancellare niente",
+                                   "non voglio più cambiare nulla in cucina"])
+def test_no_removal_is_read(words):
+    assert not asks_removal(words)
+
+
+async def test_a_removal_with_the_team_is_a_proposal_without_the_section():
+    with _with(HOME_QUOTED, relay=True, analyses=NO_KITCHEN_WORK, **REMOVE) as mocks:
+        reply = await _quote()
+
+    proposal = mocks["relay"].await_args.kwargs["proposal"]
+    quote = proposal.built.quote
+    assert {item.room_id for item in quote.items} == {"bagno1"}  # the bathroom carried, the kitchen gone
+    assert "cucina1" not in {room.room_id for room in quote.rooms}
+    assert proposal.summary == "Da togliere dal preventivo: Cucina"
+    assert "proposta" in reply
+    mocks["saved"].assert_not_awaited()
+
+
+async def test_a_removal_on_the_client_draft_drops_the_section():
+    with _with(HOME_QUOTED, relay=False, analyses=NO_KITCHEN_WORK, **REMOVE) as mocks:
+        reply = await _quote()
+
+    quote = mocks["saved"].await_args.args[2]
+    assert {item.room_id for item in quote.items} == {"bagno1"}
+    assert reply.startswith("Ho tolto **Cucina** dalla richiesta di preventivo")
+    mocks["relay"].assert_not_awaited()
+
+
+BOTH_IDLE = {"Bagno": NOTHING_NEW, "Cucina": NOTHING_NEW, "Generale": ANALYSES["Generale"]}
+
+
+def _both_rooms_chat(words: str) -> dict:
+    return {
+        "rooms": [GENERALE, BAGNO, CUCINA],
+        "files": [_file("f_bagno", "bagno1"), _file("f_cucina", "cucina1")],
+        "history": [
+            {"role": "user", "content": "Il bagno va bene", "room_id": "bagno1"},
+            {"role": "user", "content": words, "room_id": "cucina1"},
+        ],
+    }
+
+
+async def test_a_removal_drops_only_the_room_it_names():
+    with _with(HOME_QUOTED, relay=True, analyses=BOTH_IDLE, **_both_rooms_chat("togli il bagno")) as mocks:
+        await _quote()
+
+    quote = mocks["relay"].await_args.kwargs["proposal"].built.quote
+    assert {item.room_id for item in quote.items} == {"cucina1"}  # the kitchen is carried, not dropped
+
+
+async def test_a_removal_naming_no_room_asks_which():
+    with _with(HOME_QUOTED, relay=True, analyses=BOTH_IDLE, **_both_rooms_chat("togli quella stanza")) as mocks:
+        reply = await _quote()
+
+    assert reply == "Quale vuoi togliere dal preventivo tra **Bagno** e **Cucina**?"
+    mocks["relay"].assert_not_awaited()
+
+
+async def test_a_section_quoted_only_by_hand_is_already_quoted():
+    by_hand = CurrentQuote(
+        items=[_line("BAG-SAN-001", "bagno1")], rooms=[_room("bagno1", "Bagno"), _room("cucina1", "Cucina")],
+        manual_work=[ManualWorkItem(work="Nicchia (da valutare)", room_id="cucina1", origin="client_request")],
+    )
+    with _with(by_hand, relay=True, analyses=NO_KITCHEN_WORK, **AGAIN):
+        reply = await _quote()
+
+    assert reply.startswith("**Cucina** è già nel preventivo")
+
+
+async def test_a_removal_on_a_sent_quote_is_a_revision_the_client_is_told_of():
+    revised = DraftSaveResult(DraftSaveOutcome.REVISED, "draft", "PRV-2026-0042", 6, sent_before=True)
+    with _with(HOME_QUOTED, relay=False, analyses=NO_KITCHEN_WORK, **REMOVE) as mocks:
+        mocks["saved"].return_value = revised
+        reply = await _quote()
+
+    assert reply.startswith("Ho preparato una nuova revisione del preventivo (riferimento **PRV-2026-0042**) senza **Cucina**")
+    assert "resta valido" in reply
+
+
+async def test_a_removal_that_empties_the_quote_changes_nothing():
+    with _with(KITCHEN_ONLY_QUOTED, relay=True, analyses=NO_KITCHEN_WORK, **REMOVE) as mocks:
+        reply = await _quote()
+
+    assert "resterebbe senza lavorazioni" in reply
+    mocks["relay"].assert_not_awaited()
+    mocks["saved"].assert_not_awaited()
+
+
+# ── The team taking the quote during the analysis ────────────────────────────
+
+async def test_the_team_taking_the_quote_meanwhile_gets_a_proposal_for_its_quote():
+    """save_ai_draft finds the quote with the team: the proposal keeps the archived
+    rooms the team's quote has (D8), like any proposal for the team."""
+    archived = CUCINA.model_copy(update={"cleared_at": utc_now() - timedelta(days=1)})
+    chat = {
+        "rooms": [GENERALE, BAGNO, archived],
+        "files": [_file("f_bagno", "bagno1")],
+        "history": [{"role": "user", "content": "Rifai il bagno", "room_id": "bagno1"}],
+    }
+    with _with(HOME_QUOTED, relay=False, analyses={"Bagno": ANALYSES["Bagno"], "Generale": ANALYSES["Generale"]},
+               **chat) as mocks:
+        mocks["saved"].return_value = DraftSaveResult(DraftSaveOutcome.WITH_THE_TEAM, "in_review", "PRV-2026-0042", 5)
+        reply = await _quote()
+
+    draft = mocks["saved"].await_args.args[2]
+    assert "cucina1" not in {item.room_id for item in draft.items}  # the client's draft drops it (D7)
+    proposal = mocks["relay"].await_args.kwargs["proposal"]
+    assert "cucina1" in {item.room_id for item in proposal.built.quote.items}  # the team's keeps it
+    assert "già in mano al nostro team tecnico" in reply
+
+
+# ── Errors ────────────────────────────────────────────────────────────────────
+
+async def test_an_unexpected_error_claims_nothing():
+    """It may come after a write: neither "registered" nor "nothing registered"."""
+    with _with(HOME_QUOTED, relay=True, analyses=KITCHEN_WORK, **AGAIN) as mocks:
+        mocks["relay"].side_effect = RuntimeError("boom")
+        reply = await _quote()
+
+    assert reply == quote_tools.UNEXPECTED_ERROR_REPLY
+    assert "registrat" not in reply and "team" not in reply
