@@ -412,6 +412,8 @@ syd_orchestrator = Agent(
         select_room_adk,
         assign_media_to_room_adk,
         rename_room_adk,
+        # The router decides who works on a room: it reads the room first (ROOMS_PROTOCOL rule 4).
+        get_room_context_adk,
         get_company_info_adk,
         check_service_area_adk,
     ],

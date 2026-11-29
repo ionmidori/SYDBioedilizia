@@ -52,13 +52,14 @@ async def test_the_proposal_writes_no_quote_and_no_spec():
     mocks["store"].update.assert_not_awaited()
 
 
-async def test_an_analysis_failure_relays_the_request_as_before():
+async def test_an_analysis_failure_relays_nothing_and_asks_to_retry():
+    """The team hears of a change only with its proposal: a failure tells the client to retry."""
     with _relay(engine=AsyncMock(side_effect=InsightEngineError("boom"))) as mocks:
         reply = await _quote()
 
-    mocks["relay"].assert_awaited_once()
-    assert _proposal(mocks["relay"]) is None
-    assert "già in mano al nostro team tecnico" in reply
+    mocks["relay"].assert_not_awaited()
+    assert reply == quote_tools.ANALYSIS_FAILED_REPLY
+    assert "Riprova" in reply and "non ha ricevuto niente" in reply
     mocks["saved"].assert_not_awaited()
 
 
@@ -69,42 +70,32 @@ _MISSING_TOP = {
 }
 
 
-async def test_a_missing_measure_is_asked_and_the_team_is_told_without_a_proposal():
-    """The team learns of the request now; the proposal follows the client's answer."""
+async def test_a_missing_measure_is_asked_and_the_team_hears_only_of_the_proposal():
+    """29 Nov, 19:03: the paraschizzi m² was missing and the team got an email
+    without a proposal. Now SYD asks, and the proposal follows the client's answer."""
     with _relay(analyses=_MISSING_TOP) as mocks:
         reply = await _quote()
 
     assert "**Cucina**: Quanti metri di top?" in reply
-    mocks["relay"].assert_awaited_once()
-    assert _proposal(mocks["relay"]) is None
-    assert "segnalato al team" in reply and "preventivo **PRV-2026-0042**" in reply
-    assert "quando mi rispondi" in reply
+    mocks["relay"].assert_not_awaited()
+    assert "segnalato" not in reply
+    assert "Quando mi rispondi preparo la modifica e la invio" in reply
     assert "scheda" not in reply  # the card cannot be confirmed while the team has the quote
     mocks["saved"].assert_not_awaited()
     mocks["store"].update.assert_not_awaited()
 
 
-async def test_a_refusal_with_nothing_to_answer_relays_without_awaiting_an_answer():
-    """SKUs out of the price book: the team learns of the request, no answer is awaited."""
+async def test_works_outside_the_price_book_reach_the_team_in_the_proposal():
+    """SKUs out of the price book: quoted by hand by the technician, inside the one proposal email."""
     unknown = {name: InsightAnalysis(summary=name, completeness_score=0.9, suggestions=[_s("XXX-999", 1)])
                for name in ("Bagno", "Cucina")}
     with _relay(analyses={**ANALYSES, **unknown}) as mocks:
         reply = await _quote()
 
-    assert "consulente ti contatterà" in reply
-    mocks["relay"].assert_awaited_once()
-    assert _proposal(mocks["relay"]) is None
-    assert "segnalato al team" in reply and "quando mi rispondi" not in reply
-
-
-async def test_a_missing_measure_with_the_quote_handed_back_only_asks():
-    """The status changed: nothing was relayed, so nothing is claimed."""
-    with _relay(relayed=(None,), analyses=_MISSING_TOP) as mocks:
-        reply = await _quote()
-
-    assert "**Cucina**: Quanti metri di top?" in reply
-    assert "segnalato al team" not in reply
-    mocks["saved"].assert_not_awaited()
+    proposal = _proposal(mocks["relay"])
+    assert proposal is not None
+    assert {work.room_id for work in proposal.built.manual_work} == {"bagno1", "cucina1"}
+    assert "consulente" not in reply and "proposta" in reply
 
 
 async def test_a_status_change_during_the_analysis_drafts_as_usual():

@@ -1,5 +1,6 @@
 """A change asked in the chat while the team has the quote reaches the team
-(Phase 139 PR-3): before, the agent promised it and nothing was written."""
+(Phase 139 PR-3), always with SYD's revision proposal (29 Nov 2026): before, the
+agent promised it and nothing was written."""
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -8,6 +9,7 @@ from src.schemas.quote import QuoteSchema
 from src.services import quote_followup
 from src.services.email import outbox
 from tests.unit.firestore_fakes import FakeDb, FakeTransaction
+from tests.unit.test_quote_proposal import _draft
 
 PID = "chat-123"
 QUOTE_PATH = ("projects", PID, "private_data", "quote")
@@ -37,7 +39,7 @@ def _outbox(db: FakeDb) -> list[dict]:
 
 
 async def _relay(db: FakeDb, when: datetime = NOW):
-    return await quote_followup.relay_tx(FakeTransaction(db), db, PID, when)
+    return await quote_followup.relay_tx(FakeTransaction(db), db, PID, when, proposal=_draft())
 
 
 @pytest.mark.parametrize("status", ["pending_review", "in_review", "approved"])
@@ -53,7 +55,7 @@ async def test_the_request_is_recorded_and_the_admin_emailed_once(status):
     assert doc["items"] == [{"sku": "ADMIN-EDIT", "qty": 3}]  # the team's work is untouched
     assert doc["client_followup"] == {"requested_at": NOW, "count": 1, "version": 4}
     [entry] = _outbox(db)
-    assert outbox_id == quote_followup.followup_id_for(PID, 4, status)
+    assert outbox_id == quote_followup.followup_id_for(PID, 4, f"{status}:proposal")
     assert entry["kind"] == "admin_notification"
     assert entry["message"]["to"] == "team@example.it"
     assert entry["message"]["subject"] == "[SYD] PRV-2026-0007: Mario Rossi chiede modifiche in chat"
@@ -114,7 +116,7 @@ async def test_nothing_to_relay_when_the_chat_can_write_the_quote(status):
         _seed(db, status)
     tx = FakeTransaction(db)
 
-    result, outbox_id = await quote_followup.relay_tx(tx, db, PID, NOW)
+    result, outbox_id = await quote_followup.relay_tx(tx, db, PID, NOW, proposal=_draft())
 
     assert (result, outbox_id) == (None, None)
     assert tx.writes == []
@@ -134,10 +136,10 @@ async def test_relay_client_request_dispatches_the_email(monkeypatch):
     monkeypatch.setattr(quote_followup, "_transact", transact)
     monkeypatch.setattr(outbox, "dispatch_soon", dispatch)
 
-    result = await quote_followup.relay_client_request(db, PID, NOW)
+    result = await quote_followup.relay_client_request(db, PID, NOW, proposal=_draft())
 
     assert result is not None and result.notified
-    assert sent == [quote_followup.followup_id_for(PID, 4, "in_review")]
+    assert sent == [quote_followup.followup_id_for(PID, 4, "in_review:proposal")]
 
 
 async def test_the_recorded_request_is_part_of_the_quote_schema():

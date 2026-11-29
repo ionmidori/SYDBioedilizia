@@ -125,7 +125,8 @@ async def test_a_quote_taken_by_the_team_during_the_analysis_is_relayed():
         result = await suggest_quote_items_wrapper(session_id="s1", project_id="p1", user_id="u1")
 
     relay.assert_awaited_once()
-    assert "ho segnalato" in result and "Vuoi che invii" not in result
+    assert relay.await_args.kwargs["proposal"] is not None
+    assert "proposta di modifica" in result and "Vuoi che invii" not in result
 
 
 @pytest.mark.asyncio

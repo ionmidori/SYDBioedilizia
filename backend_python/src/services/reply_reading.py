@@ -1,6 +1,7 @@
 """
 What a message says, read from its text alone: the courtesies that close a
-request ("non ho altro da aggiungere") are no change.
+request ("non ho altro da aggiungere") are no change; "togli la cucina" asks to
+remove something.
 
 Read by the step of the quote (`src/services/quote_step.py`). Readers of the
 ADK session events (last reply, tool calls, the client's words) are in
@@ -24,3 +25,17 @@ _COURTESY = re.compile(
 
 def without_courtesies(text: str) -> str:
     return ", ".join(c for c in (c.strip() for c in _CLAUSE.split(text)) if c and not _COURTESY.fullmatch(c))
+
+
+# "Togli la cucina", "elimina il bagno dal preventivo", "la cucina non la voglio più". Not
+# "non togliere la cucina" nor "non voglio più cambiare nulla" (a verb after "più").
+_REMOVAL = re.compile(
+    r"(?<!\bnon )\b(?:togli\w*|rimuov\w*|elimin\w*|cancell\w*)\b"
+    r"|\bnon\s+(?:l[aoie]\s+)?(?:voglio|serve)\s+più\b(?!\s+\w+(?:are|ere|ire)\b)",
+    re.IGNORECASE,
+)
+
+
+def asks_removal(text: str) -> bool:
+    """The client asks to take something out of the quote."""
+    return bool(_REMOVAL.search(without_courtesies(text)))

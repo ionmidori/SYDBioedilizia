@@ -1,10 +1,12 @@
 import asyncio
 import hashlib
 import logging
+import re
 from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
+from textwrap import shorten
 from typing import Any
 
 from google.api_core.exceptions import GoogleAPIError
@@ -22,7 +24,7 @@ from src.schemas.intervention_spec import RoomInterventionSpec, StoredAdminCheck
 from src.schemas.quote import ManualWorkItem, QuoteAiWarning, QuoteRequest
 from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, PhotoEstimate, RoomSchema
 from src.services.assembly_library import load_library
-from src.services.insight_engine import InsightAnalysis, InsightEngineError, get_insight_engine
+from src.services.insight_engine import InsightAnalysis, InsightEngineError, SKUItemSuggestion, get_insight_engine
 from src.services.intervention_expansion import (
     MAIN_MEASURES,
     MAX_QTY,
@@ -46,8 +48,9 @@ from src.services.quote_dossier import gather_dossier_inputs
 from src.services.quote_drafts import DraftSaveOutcome, read_current_quote, read_quote_status, save_ai_draft
 from src.services.quote_followup import FollowupResult, relay_client_request
 from src.services.quote_proposal import ProposalDraft
-from src.services.quote_state import QuoteStatus, ai_draft_action
+from src.services.quote_state import ai_draft_action
 from src.services.quote_step import NEEDS_DETAILS, SEND_BUTTON
+from src.services.reply_reading import asks_removal
 from src.services.room_aggregation import load_rules
 from src.services.room_archive import is_archived, last_activity
 from src.services.room_mentions import message_rooms
@@ -521,6 +524,11 @@ class _UnitResult:
         return self.expansion.lines
 
     @property
+    def quotable(self) -> bool:
+        """Something for the quote: price-book lines or works the technician quotes by hand."""
+        return bool(self.expansion.lines or self.expansion.manual_work)
+
+    @property
     def proposed_lines(self) -> bool:
         """The model chose packages or single lines, whether or not any survived."""
         return bool(self.analysis.packages or self.analysis.suggestions)
@@ -936,6 +944,15 @@ def _expansion(
     return expand(for_expansion, library or _NO_LIBRARY, price_book_units(), used)
 
 
+_OFF_BOOK_CHARS = 120  # a manual work is one short line for the technician
+
+
+def _off_book_work(suggestion: SKUItemSuggestion) -> str:
+    """A suggestion whose SKU the price book lacks, as a work quoted by hand."""
+    work = suggestion.ai_reasoning.strip() or f"{suggestion.phase} fuori listino"
+    return f"{shorten(work, _OFF_BOOK_CHARS, placeholder='…')} (da valutare)"
+
+
 async def _analyse(
     unit: _QuoteUnit,
     session_id: str,
@@ -961,8 +978,14 @@ async def _analyse(
     valid, qty_warnings = _validate_qty_bounds(known)
     if qty_warnings:
         logger.warning(f"[QuoteTool] Filtered {len(qty_warnings)} suggestion(s) with out-of-bounds qty")
-    # The spec as the code reads it: only the single lines that passed validation.
-    validated = analysis.model_copy(update={"suggestions": valid})
+    # The spec as the code reads it: only the single lines that passed validation; a
+    # work the price book lacks is quoted by hand by the technician, never dropped.
+    off_book = [_off_book_work(s) for s in analysis.suggestions if s.sku in unknown_skus]
+    if off_book:
+        logger.warning("[QuoteTool] Suggestions outside the price book: quoted by hand.", extra={"unknown_skus": unknown_skus})
+    validated = analysis.model_copy(update={
+        "suggestions": valid, "unmapped_work_requests": [*analysis.unmapped_work_requests, *off_book],
+    })
     library = load_library()
     # "Generale" has no brief of its own measures: its floor is not the rest of the home's.
     measures = resolve_measures(validated, unit.room.brief if unit.room else None)
@@ -1050,13 +1073,6 @@ def _single_unit_reply(result: _UnitResult) -> str | None:
             f"Puoi dirmi quale ambiente vuoi ristrutturare "
             f"e quali lavori hai in mente? ({analysis.summary})"
         )
-    if not analysis.packages and len(result.unknown_skus) == len(analysis.suggestions):
-        logger.warning("[QuoteTool] All AI suggestions had unknown SKUs.", extra={"unknown_skus": result.unknown_skus})
-        return (
-            f"Ho identificato alcune lavorazioni potenziali ({', '.join(result.unknown_skus)}) "
-            "ma non corrispondono al listino prezzi attuale. "
-            "Un nostro consulente ti contatterà per un preventivo personalizzato."
-        )
     # ── Completeness Gate (Opzione C) ─────────────────────────────────────────
     # A measure missing for a formula, or the InsightEngine signalling that data
     # is insufficient (score < 0.7): the questions instead of an incomplete quote.
@@ -1071,7 +1087,7 @@ def _single_unit_reply(result: _UnitResult) -> str | None:
             f"ma {NEEDS_DETAILS} per un preventivo preciso.\n\n"
             + _blocks(" ".join(result.questions), _CARD_MEASURES_NOTE if result.asks_card else "")
         )
-    if not result.lines:
+    if not result.quotable:
         return (
             "La generazione del preventivo non è riuscita: non riesco a ricavare voci affidabili dal listino. "
             "Descrivi il progetto in modo più dettagliato."
@@ -1093,25 +1109,17 @@ def _rooms_reply(results: list[_UnitResult]) -> str | None:
         return (
             f"Prima di prepararti un preventivo accurato per tutta la casa {NEEDS_DETAILS}.\n\n" + _blocks(questions, _CARD_MEASURES_NOTE if any(r.asks_card for r in gated) else "")
         )
-    discarded = [r for r in results if r.proposed_lines and not r.lines]
-    if discarded and any(r.lines for r in results):
+    discarded = [r for r in results if r.proposed_lines and not r.quotable]
+    if discarded and any(r.quotable for r in results):
         logger.warning("[QuoteTool] Every line of a room was discarded.", extra={"rooms": [_room_label(r) for r in discarded]})
         rooms = ", ".join(_room_label(r) for r in discarded)
         return (
             f"Per {rooms} non riesco a preparare le voci dal listino in modo affidabile, quindi non registro "
             "un preventivo incompleto della casa. Descrivimi meglio i lavori previsti in quella stanza "
-            "(materiali e cosa sostituire) oppure un nostro consulente ti contatterà per un preventivo personalizzato."
+            "(materiali e cosa sostituire)."
         )
-    if any(r.lines for r in results):
+    if any(r.quotable for r in results):
         return None
-    unknown = [sku for r in results for sku in r.unknown_skus]
-    if unknown:
-        logger.warning("[QuoteTool] All AI suggestions had unknown SKUs.", extra={"unknown_skus": unknown})
-        return (
-            f"Ho identificato alcune lavorazioni potenziali ({', '.join(unknown)}) "
-            "ma non corrispondono al listino prezzi attuale. "
-            "Un nostro consulente ti contatterà per un preventivo personalizzato."
-        )
     return (
         "Ho difficoltà a identificare le lavorazioni specifiche da quotare. "
         "Puoi dirmi, stanza per stanza, quali lavori hai in mente?"
@@ -1201,38 +1209,86 @@ def _manual_work_note(manual_work: list[ManualWorkItem]) -> str:
     return f"\n\nAlcune lavorazioni le quoterà a mano il nostro tecnico: {shown}{more}."
 
 
-def _relayed_reply(relayed: FollowupResult, *, proposal: bool = False) -> str:
-    """The request reached the team (quote_followup): nothing was written on the
-    quote; with `proposal`, the team got the revision SYD drafted (no price here)."""
+def _relayed_reply(relayed: FollowupResult) -> str:
+    """The request reached the team with the revision SYD drafted (quote_followup):
+    nothing was written on the quote, and no price is shown here."""
     reference = f" (riferimento **{relayed.quote_number}**)" if relayed.quote_number else ""
-    if proposal:
-        return (
-            f"Il preventivo{reference} è già in mano al nostro team tecnico, quindi non lo modifico da qui: "
-            "ho inviato al team una proposta di modifica con le lavorazioni che mi hai descritto. "
-            "La valuterà prima di inviarti il preventivo aggiornato. Non serve inviarla di nuovo."
-        )
-    if relayed.status in (QuoteStatus.APPROVED, QuoteStatus.SENT):
-        return (
-            f"Il preventivo{reference} è stato approvato dal nostro team ed è in partenza: "
-            "ho segnalato al team la tua nuova richiesta. Quando lo avrai ricevuto potrai "
-            "chiedermi le modifiche e preparerò una nuova revisione."
-        )
     return (
-        f"La tua richiesta di preventivo{reference} è già in mano al nostro team tecnico, "
-        "quindi non la modifico da qui: ho segnalato al team che vuoi aggiungere o cambiare "
-        "qualcosa, e terrà conto della tua richiesta prima di inviarti il preventivo. "
-        "Non serve inviarla di nuovo."
+        f"Il preventivo{reference} è già in mano al nostro team tecnico, quindi non lo modifico da qui: "
+        "ho inviato al team una proposta di modifica con le lavorazioni che mi hai descritto. "
+        "La valuterà prima di inviarti il preventivo aggiornato. Non serve inviarla di nuovo."
     )
 
 
-def _relayed_pending_note(relayed: FollowupResult, *, awaiting_answer: bool) -> str:
-    """The request reached the team without a proposal (nothing was written on the
-    quote); `awaiting_answer`: the analysis still needs the client's answers."""
-    reference = f" (preventivo **{relayed.quote_number}**)" if relayed.quote_number else ""
-    note = f"\n\nIntanto ho segnalato al team la tua richiesta{reference}"
-    if not awaiting_answer:
-        return note + "."
-    return note + ": quando mi rispondi preparo per il team la modifica che mi hai chiesto."
+# The team has the quote and the change misses a detail: the team hears of it once,
+# with the proposal, after the client's answer (nothing is relayed with the questions).
+_PROPOSAL_AFTER_ANSWER = "\n\nQuando mi rispondi preparo la modifica e la invio al nostro team tecnico."
+
+# The analysis failed: nothing was written or relayed, the client may ask again.
+ANALYSIS_FAILED_REPLY = (
+    "Si è verificato un errore durante l'analisi della tua richiesta, quindi non ho registrato nulla "
+    "e il nostro team non ha ricevuto niente. Riprova tra qualche minuto chiedendomelo di nuovo."
+)
+UNEXPECTED_ERROR_REPLY = "Si è verificato un errore imprevisto durante la tua richiesta. Riprova tra qualche minuto."
+
+
+def _client_words(history: list[dict[str, Any]]) -> str:
+    """The client's latest message (this turn's, see `with_turn_message`)."""
+    return next((str(m.get("content") or "") for m in reversed(history) if m.get("role") == "user"), "")
+
+
+def _named_in(labels: Sequence[str], words: str) -> list[str]:
+    """The sections the client's words name; the only one when there is one
+    ("toglila" in the room's chip)."""
+    named = [label for label in labels if re.search(rf"\b{re.escape(label)}\b", words, re.IGNORECASE)]
+    return named or (list(labels) if len(labels) == 1 else [])
+
+
+def _which_room_reply(labels: Sequence[str]) -> str:
+    """A removal naming none of the sections: nothing written, nothing relayed."""
+    return f"Quale vuoi togliere dal preventivo tra {_joined(labels)}?"
+
+
+def _emptied_reply(labels: Sequence[str], quote_number: str | None) -> str:
+    """A removal that would leave the quote without works: nothing written, nothing relayed."""
+    reference = f" (preventivo **{quote_number}**)" if quote_number else ""
+    return (
+        f"Togliendo {_joined(labels)} il preventivo{reference} resterebbe senza lavorazioni, quindi non l'ho "
+        "modificato. Dimmi cosa vuoi fare invece (per esempio cambiare o aggiungere dei lavori)."
+    )
+
+
+def _joined(labels: Sequence[str]) -> str:
+    """"**Bagno**", "**Bagno** e **Cucina**", "**Bagno**, **Cucina** e **Studio**"."""
+    bold = [f"**{label}**" for label in labels]
+    return " e ".join([", ".join(bold[:-1]), bold[-1]]) if len(bold) > 1 else bold[0]
+
+
+def _no_change_reply(labels: Sequence[str], quote_number: str | None) -> str:
+    """The request changes nothing in the quote: nothing written, nothing relayed,
+    and the client is asked what to change."""
+    reference = f" (preventivo **{quote_number}**)" if quote_number else ""
+    if labels:
+        what = f"{_joined(labels)} {'è' if len(labels) == 1 else 'sono'} già nel preventivo{reference}"
+    else:
+        what = f"Quello che mi hai descritto è già nel preventivo{reference}"
+    return (
+        f"{what}: non c'è nulla da modificare. Dimmi cosa vuoi cambiare (una misura, un materiale, "
+        "un lavoro da aggiungere o da togliere) e preparo la modifica."
+    )
+
+
+def _already_quoted(results: list[_UnitResult], current: CurrentQuote | None) -> list[str] | None:
+    """The labels of the analysed sections when the analysis proposes no work (and
+    asks nothing) for sections the current quote already prices; None otherwise
+    ("Aggiungi di nuovo la cucina", 29 Nov 22:12: a request that changes nothing)."""
+    if current is None or any(r.proposed_lines or r.quotable or r.needs_info for r in results):
+        return None
+    # Only room sections: a chat without rooms has no section to tell new work from quoted work.
+    priced = {item.room_id for item in current.items} | {work.room_id for work in current.manual_work}
+    if not results or any(r.unit.section_id is None or r.unit.section_id not in priced for r in results):
+        return None
+    return [_room_label(r) for r in results]
 
 
 def with_turn_message(history: list[dict[str, Any]], turn_message: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -1351,21 +1407,30 @@ async def suggest_quote_items_wrapper(
                 "[QuoteTool] Project analysis failed.",
                 extra={"errors": [f"{type(e).__name__}: {str(e)[:200]}" for e in failure.exceptions]},
             )
-            # The team still learns of the request, without a proposal.
-            if relay and (relayed := await relay_client_request(db, target_project_id)) is not None:
-                return _relayed_reply(relayed)
-            return (
-                "Non è stato possibile analizzare automaticamente il progetto in questo momento. "
-                "Ti chiedo di descrivermi le lavorazioni previste e ti fornirò un preventivo manuale."
-            )
+            # Nothing written, nothing relayed: the team hears of a change only with its proposal.
+            return ANALYSIS_FAILED_REPLY
         results = await _with_late_confirmations(results, target_project_id)
         results, left_out = _without_idle_rooms(results, round_)
-        refusal = _rooms_reply(results) if to_quote else _single_unit_reply(results[0])
+        quote_number = current.quote_number if current is not None else None
+        # Sections the quote prices for which the analysis found no work: a removal if the
+        # client asked one (the draft drops them), else a request that changes nothing.
+        emptied = _already_quoted(results, current_quote) or []
+        words = _client_words(history)
+        if emptied and not asks_removal(words):
+            logger.info("[QuoteTool] Nothing to change: the sections are already quoted.", extra={"rooms": emptied})
+            return _no_change_reply(emptied, quote_number)
+        removed = _named_in(emptied, words)
+        if emptied and not removed:
+            return _which_room_reply(emptied)
+        if removed:
+            # Only the named sections leave the draft: the others are carried as they are.
+            results = [r for r in results if _room_label(r) in removed]
+        refusal = None if removed else _rooms_reply(results) if to_quote else _single_unit_reply(results[0])
         if refusal is not None:
             reply = _measures_block(results) + refusal + _left_out_note(left_out)
-            # The team learns of the request now; the proposal follows the answer.
-            if relay and (relayed := await relay_client_request(db, target_project_id)) is not None:
-                reply += _relayed_pending_note(relayed, awaiting_answer=any(r.needs_info for r in results))
+            # The team hears of the change once, with the proposal the answer makes possible.
+            if relay and any(r.needs_info for r in results):
+                reply += _PROPOSAL_AFTER_ANSWER
             return reply
 
         # 8. Prices, one quote for the home (project-wide lines once, in "Generale"),
@@ -1399,23 +1464,29 @@ async def suggest_quote_items_wrapper(
         built, carried = draft(results, current_quote)
         # A room left out for lack of works that keeps its section from the quote is not "left out".
         left_out = _still_left_out(left_out, {room.room_label for room in built.quote.rooms})
-        if to_quote:
-            summary = "\n".join(f"{_room_label(r)}: {r.analysis.summary}" for r in results if r.lines)
-            headline = "\n".join(f"**{_room_label(r)}** — {r.analysis.summary}" for r in results if r.lines)
+        if removed and not (built.quote.items or built.manual_work):
+            return _emptied_reply(removed, quote_number)
+        if removed:
+            summary = headline = f"Da togliere dal preventivo: {', '.join(removed)}"
+        elif to_quote:
+            quoted = [r for r in results if r.quotable]
+            summary = "\n".join(f"{_room_label(r)}: {r.analysis.summary}" for r in quoted)
+            headline = "\n".join(f"**{_room_label(r)}** — {r.analysis.summary}" for r in quoted)
         else:
             summary = results[0].analysis.summary
             headline = f"**{summary}**"
 
+        async def relay_proposal() -> FollowupResult | None:
+            """The draft, as a revision proposal for the team (the quote is not written)."""
+            return await relay_client_request(db, target_project_id, proposal=ProposalDraft(
+                built=built, summary=summary,
+                based_on_version=current_quote.version if current_quote is not None else None,
+            ))
+
         if relay:
-            relayed = await relay_client_request(
-                db, target_project_id,
-                proposal=ProposalDraft(
-                    built=built, summary=summary,
-                    based_on_version=current_quote.version if current_quote is not None else None,
-                ),
-            )
+            relayed = await relay_proposal()
             if relayed is not None:
-                return _relayed_reply(relayed, proposal=True)
+                return _relayed_reply(relayed)
             # The status changed during the analysis: draft as usual (the save
             # re-checks it), with the specs the card shows saved now.
             results = await _with_late_confirmations(
@@ -1441,8 +1512,11 @@ async def suggest_quote_items_wrapper(
         reference = f" (riferimento **{saved.quote_number}**)" if saved.quote_number else ""
 
         if saved.outcome is DraftSaveOutcome.WITH_THE_TEAM:
-            # The team took the quote during the analysis.
-            relayed = await relay_client_request(db, target_project_id)
+            # The team took the quote during the analysis: the draft reaches it as a proposal,
+            # built as one for the team's quote (its archived rooms kept, D8).
+            relay = True
+            built, carried = draft(results, current_quote)
+            relayed = await relay_proposal()
             if relayed is None:
                 # The quote changed again: nothing was recorded, so nothing is claimed.
                 return (
@@ -1455,6 +1529,22 @@ async def suggest_quote_items_wrapper(
         # deliberately NOT shown to the client: the admin reviews and adjusts
         # it first in the dashboard, then the client receives the final quote
         # by email after approval. Only the works summary is disclosed.
+        still_valid = (
+            " Il preventivo che hai già ricevuto resta valido finché il team non ti invia quello aggiornato."
+            if saved.outcome is DraftSaveOutcome.REVISED and saved.sent_before
+            else ""
+        )
+        if removed:
+            done = (
+                f"Ho preparato una nuova revisione del preventivo{reference} senza {_joined(removed)}"
+                if saved.outcome is DraftSaveOutcome.REVISED
+                else f"Ho tolto {_joined(removed)} dalla richiesta di preventivo{reference}"
+            )
+            return (
+                f"{done}, non ancora inviata.{still_valid} "
+                f"Quando la invii con il pulsante «{SEND_BUTTON}», il team esaminerà la richiesta e riceverai "
+                "il preventivo aggiornato via email."
+            )
         headline += _manual_work_note(built.manual_work) + _left_out_note(left_out)
         # What this request analysed: the carried sections are the team's business.
         carried_ids = {room.room_id for room in carried.rooms}
@@ -1463,11 +1553,6 @@ async def suggest_quote_items_wrapper(
         room_labels = ", ".join(room.room_label for room in analysed_rooms)
         sections = f" in {len(analysed_rooms)} sezioni ({room_labels})" if len(analysed_rooms) > 1 else ""
         if saved.outcome is DraftSaveOutcome.REVISED:
-            still_valid = (
-                " Il preventivo che hai già ricevuto resta valido finché il team non ti invia quello aggiornato."
-                if saved.sent_before
-                else ""
-            )
             return (
                 _measures_block(results)
                 + f"{headline}\n\n"
@@ -1492,9 +1577,7 @@ async def suggest_quote_items_wrapper(
 
     except Exception:
         logger.error("[QuoteTool] Unexpected error during quote generation.", exc_info=True)
-        return (
-            "Si è verificato un errore imprevisto durante la generazione del preventivo. "
-            "Il nostro team è stato notificato. Riprova tra qualche minuto."
-        )
+        # It may come after a write (draft saved, request relayed): nothing is claimed either way.
+        return UNEXPECTED_ERROR_REPLY
 
 suggest_quote_items = suggest_quote_items_wrapper
