@@ -303,6 +303,31 @@ async def apply_proposal(
     return _write_response(result)
 
 
+@router.post("/quotes/{project_id}/revisions/{version}/restore", response_model=QuoteWriteResponse)
+@limiter.limit("60/minute")
+async def restore_revision(
+    request: Request,  # pyright: ignore[reportUnusedParameter]  # required by slowapi
+    response: Response,
+    project_id: str = _PID,
+    version: int = Path(..., ge=1),
+    if_match: str | None = Header(None, alias="If-Match"),
+    admin: UserSession = Depends(require_admin),
+) -> QuoteWriteResponse:
+    """Write the lines and sections of an earlier revision as a new revision; 409
+    REVISION_NOT_RESTORABLE for the current version, 404 for a missing one."""
+    expected = svc.parse_if_match(if_match)
+    now = utc_now()
+    result = await _run(
+        lambda tx, db: svc.restore_revision_tx(tx, db, project_id, admin.uid, expected, now, version=version)
+    )
+    _audit(
+        AuditAction.QUOTE_RESTORE_REVISION, project_id, admin,
+        quote_number=result.quote_number, version=result.version, restored_version=version,
+    )
+    response.headers["ETag"] = svc.etag_for(result.version)
+    return _write_response(result)
+
+
 @router.post("/quotes/{project_id}/approve", response_model=QuoteWriteResponse)
 @limiter.limit("20/hour")
 async def approve_quote(
