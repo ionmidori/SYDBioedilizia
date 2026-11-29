@@ -54,6 +54,36 @@ describe('useProjectRooms', () => {
         expect(result.current.loadedFor).toBe('p1');
     });
 
+    it('parses optional brief.floor_mq and brief.open_questions when present', async () => {
+        const { result } = renderHook(() => useProjectRooms('p1'));
+        await listening();
+
+        act(() =>
+            mockOnNext!(
+                snapshot([
+                    {
+                        room_id: 'r_bagno',
+                        label: 'Bagno',
+                        room_type: 'bagno',
+                        brief: { floor_mq: 6.5, open_questions: ['Doccia o vasca?'] },
+                    },
+                    KITCHEN,
+                ]),
+            ),
+        );
+
+        expect(result.current.rooms).toEqual([
+            {
+                room_id: 'r_bagno',
+                label: 'Bagno',
+                room_type: 'bagno',
+                floor_mq: 6.5,
+                open_questions: ['Doccia o vasca?'],
+            },
+            { room_id: 'r_cucina', label: 'Cucina', room_type: 'cucina' },
+        ]);
+    });
+
     it('asks the backend once for the default room of a project without rooms', async () => {
         renderHook(() => useProjectRooms('p1'));
         await listening();
