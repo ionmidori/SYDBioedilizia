@@ -329,3 +329,8 @@ def start_turn(session_id: str, arrival: float | None = None) -> TurnTiming:
 
 def current_turn() -> TurnTiming | None:
     return _current_turn.get()
+
+
+def current_trace_id() -> str | None:
+    """Trace id of the active span: the key that ties a helper's log line to its turn."""
+    return _span_trace_id(trace.get_current_span())
