@@ -31,7 +31,7 @@ function renderTimeline(props: Partial<React.ComponentProps<typeof RevisionTimel
 }
 
 function open(version: number) {
-  fireEvent.click(screen.getByRole('button', { name: new RegExp(`Rev\. ${version}`) }));
+  fireEvent.click(screen.getByRole('button', { name: new RegExp(String.raw`^Rev\. ${version}\b`) }));
   return screen.getByTestId('revision-detail');
 }
 
