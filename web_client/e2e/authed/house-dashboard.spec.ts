@@ -121,19 +121,20 @@ test.describe('the house', () => {
     await page.keyboard.press('Escape');
 
     // Navigate to /dashboard/gallery and filter via Radix Stanza dropdown
-    await page.getByRole('link', { name: /Media e Render/i }).click();
+    await page.getByRole('navigation', { name: 'Sezioni principali' }).getByRole('link', { name: /Media e Render/i }).click();
     await expect(page).toHaveURL(/\/dashboard\/gallery$/);
-    await expect(page.getByRole('button', { name: /^Apri / })).toHaveCount(3);
+    const main = page.getByRole('main');
+    await expect(main.getByRole('button', { name: /^Apri / })).toHaveCount(3);
 
-    await page.getByRole('button', { name: /Stanza/i }).click();
+    await main.getByRole('button', { name: /Stanza/i }).click();
     await page.getByRole('menuitemradio', { name: /Bagno/i }).click();
     await expect(page).toHaveURL(/room=bagno/);
-    await expect(page.getByRole('button', { name: /^Apri / })).toHaveCount(1);
-    await expect(page.getByRole('button', { name: 'Apri bagno.png' })).toBeVisible();
+    await expect(main.getByRole('button', { name: /^Apri / })).toHaveCount(1);
+    await expect(main.getByRole('button', { name: 'Apri bagno.png' })).toBeVisible();
 
-    await page.getByRole('button', { name: /Stanza/i }).click();
+    await main.getByRole('button', { name: /Stanza/i }).click();
     await page.getByRole('menuitemradio', { name: /Senza stanza/i }).click();
-    await expect(page.getByRole('button', { name: 'Apri pianta.pdf' })).toBeVisible();
+    await expect(main.getByRole('button', { name: 'Apri pianta.pdf' })).toBeVisible();
 
     // Floating chat opens/closes with Escape, Chiedi a SYD, and Riduci la chat
     await toggle.click();
@@ -320,7 +321,7 @@ test.describe('the house', () => {
 
     await segmentedNav.getByRole('link', { name: /Media/i }).click();
     await expect(page).toHaveURL(/\/dashboard\/gallery$/);
-    await expect(page.getByRole('button', { name: /^Apri / })).toHaveCount(3);
+    await expect(page.getByRole('main').getByRole('button', { name: /^Apri / })).toHaveCount(3);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
     // Open Dettagli immobile drawer via Radix Menu dropdown
