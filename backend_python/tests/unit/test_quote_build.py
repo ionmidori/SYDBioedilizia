@@ -6,10 +6,16 @@ from decimal import Decimal
 import pytest
 from src.core.money import to_cents
 from src.schemas.intervention_spec import RoomInterventionSpec, StoredMeasure, StoredMeasureSource
-from src.schemas.quote import ManualWorkItem, QuoteAiWarning, RevisionRoomSpec
+from src.schemas.quote import ManualWorkItem, QuoteAiWarning, QuoteItem, QuoteRoom, RevisionRoomSpec
 from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, RoomSchema
 from src.services.intervention_expansion import ExpandedLine, Expansion, ExpansionWarning, LineOrigin, ManualWork
 from src.services.quote_build import UnitBuild, build_draft
+from src.services.quote_carry_over import (
+    LEGACY_CHECK,
+    LEGACY_SECTION_ID,
+    LEGACY_SECTION_LABEL,
+    CarriedSections,
+)
 from src.utils.datetime_utils import utc_now
 
 # A guest's project id is an access token: never in the logs.
@@ -121,3 +127,49 @@ def test_a_suspicious_total_is_logged_without_the_project_id(caplog: pytest.LogC
                 ROOMS, to_quote=False)
     assert "Suspicious grand total" in caplog.text
     assert PID not in caplog.text
+
+
+# ── Sections carried over from the current quote ─────────────────────────────
+
+
+def _carried() -> CarriedSections:
+    return CarriedSections(
+        items=[QuoteItem(sku="OLD-001", description="Voce precedente", unit="cad", qty=1, unit_price=100,
+                         total=Decimal("100.00"), manual_override=True, room_id=LEGACY_SECTION_ID)],
+        rooms=[QuoteRoom(room_id=LEGACY_SECTION_ID, room_label=LEGACY_SECTION_LABEL, room_type="altro")],
+        manual_work=[ManualWorkItem(work="Rimozione sanitari", room_id=LEGACY_SECTION_ID,
+                                    room_label=LEGACY_SECTION_LABEL, origin="client_request")],
+        warnings=[QuoteAiWarning(kind="admin_check", message=LEGACY_CHECK, room_id=LEGACY_SECTION_ID,
+                                 room_label=LEGACY_SECTION_LABEL)],
+    )
+
+
+def test_carried_sections_join_the_draft_with_recomputed_totals() -> None:
+    built = build_draft(PID, UID, [_unit("cucina1", "Cucina", _line("CUC-TOP-002", "3", origin="extra"))], ROOMS,
+                        to_quote=True, carried=_carried())
+
+    quote = built.quote
+    assert {r.room_id for r in quote.rooms} == {"cucina1", LEGACY_SECTION_ID}
+    assert {r.room_id: r.room_subtotal for r in quote.rooms}[LEGACY_SECTION_ID] == Decimal("100.00")
+    assert quote.financials.subtotal == sum(i.total for i in quote.items)
+    old = next(i for i in quote.items if i.sku == "OLD-001")
+    assert (old.unit_price, old.manual_override) == (100, True)
+    assert quote.estimate is not None
+
+
+def test_carried_warnings_and_manual_work_are_appended() -> None:
+    built = build_draft(PID, UID, [_unit("cucina1", "Cucina", _line("CUC-TOP-002", "3", origin="extra"))], ROOMS,
+                        to_quote=True, carried=_carried())
+
+    assert built.ai_warnings[-1].message == LEGACY_CHECK
+    assert [m.work for m in built.manual_work][-1] == "Rimozione sanitari"
+    assert [s.room_id for s in built.specs] == []
+
+
+def test_default_carried_keeps_the_old_behaviour() -> None:
+    units = [_unit("cucina1", "Cucina", _line("CUC-TOP-002", "3", origin="extra"))]
+    built = build_draft(PID, UID, units, ROOMS, to_quote=True)
+
+    assert [r.room_id for r in built.quote.rooms] == ["cucina1"]
+    assert [i.sku for i in built.quote.items] == ["CUC-TOP-002"]
+    assert built.ai_warnings == []
