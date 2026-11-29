@@ -1,415 +1,379 @@
-'use client'
+'use client';
 
-import * as React from 'react'
-import { usePathname, useRouter } from 'next/navigation'
-import Link from 'next/link'
-import NextImage from 'next/image'
-import { motion } from 'framer-motion'
+import * as React from 'react';
+import Link from 'next/link';
+import NextImage from 'next/image';
+import { usePathname, useRouter } from 'next/navigation';
 import {
-    Home,
-    LogOut,
+    Building2,
+    ChevronsUpDown,
     FileText,
     Globe,
-    X,
-    ChevronLeft,
-    ChevronRight,
-    LayoutGrid,
-    type LucideIcon
-} from 'lucide-react'
+    Images,
+    LayoutDashboard,
+    LogOut,
+    PanelLeftClose,
+    PanelLeftOpen,
+    User as UserIcon,
+    type LucideIcon,
+} from 'lucide-react';
 
-import { useSidebar } from '@/components/dashboard/SidebarProvider'
-import { cn } from '@/lib/utils'
-import { useAuth } from '@/hooks/useAuth'
+import { BrandLogo } from '@/components/brand/BrandLogo';
+import { useDashboardDrawers } from '@/components/dashboard/DashboardDrawerContext';
+import { useSidebar } from '@/components/dashboard/SidebarProvider';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuLabel,
+    DropdownMenuSeparator,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { useAuth } from '@/hooks/useAuth';
+import { useChatContext } from '@/hooks/useChatContext';
+import { useHouseFiles } from '@/hooks/useHouseFiles';
+import { useHouseQuote, useQuoteHistory } from '@/hooks/use-house-quote';
+import { useProject } from '@/hooks/use-project';
+import { useQuotes } from '@/hooks/use-quotes';
+import {
+    DASHBOARD_NAV_ITEMS,
+    countVisibleQuotes,
+    hasActionableDraft,
+    type DashboardRouteId,
+} from '@/lib/dashboard-nav';
+import { computeRoomReadiness } from '@/lib/house-readiness';
+import { cn } from '@/lib/utils';
 
-// ============================================================================
-// TYPE DEFINITIONS
-// ============================================================================
+const NAV_ICONS: Record<DashboardRouteId, LucideIcon> = {
+    overview: LayoutDashboard,
+    gallery: Images,
+    quotes: FileText,
+};
 
-interface NavItemProps {
-    href: string
-    icon: LucideIcon
-    label: string
-    active?: boolean
-    className?: string
-    onClick?: (e?: React.MouseEvent) => void
-    collapsed?: boolean
-}
-
-interface UserBadgeProps {
-    user: import('firebase/auth').User | null
-    collapsed?: boolean
-}
-
-// ============================================================================
-// MEMOIZED SUB-COMPONENTS
-// ============================================================================
-
-const NavItem = React.memo<NavItemProps>(function NavItem({
-    href,
-    icon: Icon,
-    label,
-    active,
-    className,
-    onClick,
-    collapsed = false
-}) {
-    const content = (
-        <div className={cn(
-            "flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all duration-300 group cursor-pointer relative overflow-hidden",
-            collapsed ? "justify-center" : "",
-            active
-                ? "bg-accent-subtle border border-accent shadow-lg"
-                : "text-ink-muted hover:text-ink hover:bg-surface",
-            className
-        )}
-            title={collapsed ? label : undefined}
-        >
-            {/* Internal Glow Effect for Active State */}
-            {active && (
-                <div className="absolute inset-0 bg-gradient-to-r from-accent/0 via-accent/10 to-accent/0 transition-all duration-500 rounded-xl" />
-            )}
-
-            <div className={cn(
-                "p-2 rounded-lg transition-colors duration-200 relative z-10",
-                active
-                    ? "bg-accent-subtle text-accent-ink"
-                    : "bg-surface text-accent-ink group-hover:bg-accent-subtle group-hover:text-accent-ink"
-            )}>
-                <Icon className={cn("w-5 h-5", active ? "text-accent-ink" : "group-hover:text-accent-ink")} />
-            </div>
-
-            {!collapsed && (
-                <span className={cn(
-                    "font-medium text-sm tracking-tight relative z-10 transition-colors duration-200",
-                    active ? "text-accent-ink" : ""
-                )}>
-                    {label}
-                </span>
-            )}
-        </div>
-    )
-
-    if (href && href !== '#') {
-        return (
-            <Link
-                href={href}
-                className="w-full block"
-                prefetch={true}
-                onClick={onClick}
-            >
-                {content}
-            </Link>
-        )
+function getInitials(displayName?: string | null, email?: string | null): string {
+    if (displayName && displayName.trim().length > 0) {
+        return displayName
+            .trim()
+            .split(/\s+/)
+            .slice(0, 2)
+            .map((part) => part[0]?.toUpperCase() ?? '')
+            .join('');
     }
+    if (email && email.length > 0) {
+        return email[0].toUpperCase();
+    }
+    return 'U';
+}
 
-    return (
-        <div onClick={onClick} className="w-full" role="button" tabIndex={0}>
-            {content}
-        </div>
-    )
-})
+export function AppSidebar({ className, ...props }: React.ComponentProps<'aside'>) {
+    const pathname = usePathname();
+    const router = useRouter();
+    const { logout, user } = useAuth();
+    const { state, open, toggleSidebar } = useSidebar();
+    const { openRoom, openHouseDetails } = useDashboardDrawers();
+    const { userChatId, rooms } = useChatContext();
+    const { assets } = useHouseFiles(userChatId);
+    const { data: houseQuote } = useHouseQuote(userChatId);
+    const { data: history } = useQuoteHistory(userChatId, Boolean(houseQuote?.sent_at));
+    const { data: quotes = [] } = useQuotes();
+    const { data: project } = useProject(userChatId ?? '');
 
-const UserBadge = React.memo<UserBadgeProps>(function UserBadge({ user, collapsed = false }) {
-    const initials = React.useMemo(() => {
-        if (!user) return 'U'
-        if (user.displayName) {
-            return user.displayName.split(' ').map((n: string) => n[0]).join('').toUpperCase()
-        }
-        return user.email ? user.email[0].toUpperCase() : 'U'
-    }, [user])
+    const visibleQuotesCount = React.useMemo(
+        () => countVisibleQuotes(userChatId, houseQuote, quotes),
+        [userChatId, houseQuote, quotes],
+    );
 
-    if (!user) return null
+    const draftPending = React.useMemo(
+        () => hasActionableDraft(houseQuote, history),
+        [houseQuote, history],
+    );
 
-    return (
-        <div className={cn(
-            "flex items-center gap-3 p-3 rounded-[1.25rem] glass border-line mb-1 transition-all group select-none relative overflow-hidden shadow-xl",
-            collapsed && "justify-center p-2 rounded-xl"
-        )}>
-            <div className="absolute inset-0 bg-gradient-to-tr from-accent/5 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-700" />
-
-            <div className="relative shrink-0 z-10">
-                <div className="relative">
-                    {user.photoURL ? (
-                        <NextImage
-                            src={user.photoURL}
-                            alt={user.displayName || 'User'}
-                            width={40}
-                            height={40}
-                            className="rounded-full border-2 border-line shadow-lg"
-                        />
-                    ) : (
-                        <div className="w-10 h-10 rounded-full border-2 border-line bg-accent-subtle flex items-center justify-center text-accent-ink font-black text-sm shadow-lg">
-                            {initials}
-                        </div>
-                    )}
-                </div>
-            </div>
-
-            {!collapsed && (
-                <div className="flex-1 min-w-0 relative z-10">
-                    <p className="text-sm font-bold font-sans text-ink truncate leading-tight">
-                        {user.displayName || 'Anonymous User'}
-                    </p>
-                    <p className="text-xs text-ink-muted truncate leading-tight mt-0.5">
-                        {user.email || 'No email'}
-                    </p>
-                </div>
-            )}
-        </div>
-    )
-})
-
-// ============================================================================
-// MAIN COMPONENT
-// ============================================================================
-
-export function AppSidebar({ className, ...props }: React.ComponentProps<'div'>) {
-    const pathname = usePathname()
-    const router = useRouter()
-    const { logout, user } = useAuth()
-    const { state, open, toggleSidebar, isMobile, openMobile, setOpenMobile } = useSidebar()
-
-    // The house (the user's one chat, Phase 139), its gallery and its quotes.
-    const navItems = React.useMemo(() => [
-        { href: '/dashboard', label: 'Casa', icon: Home },
-        { href: '/dashboard/gallery', label: 'Galleria', icon: LayoutGrid },
-        { href: '/dashboard/quotes', label: 'Preventivi', icon: FileText },
-    ], [])
-
-    // ========================================================================
-    // EVENT HANDLERS
-    // ========================================================================
+    const readinessList = React.useMemo(
+        () => computeRoomReadiness(rooms, assets, houseQuote),
+        [rooms, assets, houseQuote],
+    );
 
     const handleLogout = React.useCallback(async () => {
         try {
-            await logout()
-            router.push('/')
+            await logout();
+            router.push('/');
         } catch (error) {
-            console.error('Logout failed:', error)
+            console.error('Logout failed:', error);
         }
-    }, [logout, router])
+    }, [logout, router]);
 
-    const handleNavClick = React.useCallback(() => {
-        if (isMobile) {
-            setOpenMobile(false)
-        }
-    }, [isMobile, setOpenMobile])
+    const handleRoomClick = React.useCallback(
+        (roomId: string) => {
+            if (pathname === '/dashboard/gallery') {
+                router.push(`/dashboard/gallery?room=${encodeURIComponent(roomId)}`);
+                return;
+            }
+            openRoom(roomId);
+        },
+        [pathname, router, openRoom],
+    );
 
-    // ========================================================================
-    // NOTCH DRAG PERSISTENCE (replaces FAB)
-    // ========================================================================
-    const [notchY, setNotchY] = React.useState(0)
+    if (!user) return null;
 
-    React.useEffect(() => {
-        // Read persisted position after mount, NOT in a useState lazy initializer:
-        // localStorage is client-only, so initializing from it during render would
-        // diverge from the server-rendered 0 and cause a hydration mismatch.
-        const savedY = localStorage.getItem('sidebar-fab-y')
-        if (savedY) {
-            // eslint-disable-next-line react-hooks/set-state-in-effect -- see above: post-mount localStorage read is intentional
-            setNotchY(parseFloat(savedY))
-        }
-    }, [])
-
-    const handleDragEnd = React.useCallback((_: unknown, info: import('framer-motion').PanInfo) => {
-        const newY = notchY + info.offset.y
-        setNotchY(newY)
-        localStorage.setItem('sidebar-fab-y', newY.toString())
-    }, [notchY])
-
-    if (!user) return null
-
-    // ========================================================================
-    // RENDER LOGIC
-    // ========================================================================
-
-    const isDesktopCollapsed = !open
-
-    // ========================================================================
-    // USER HUB SECTION (shared between desktop and mobile)
-    // ========================================================================
-    const renderUserHub = (collapsed: boolean) => (
-        <div className={cn(
-            "border-b border-line bg-canvas/50 relative overflow-hidden shrink-0",
-            collapsed ? "p-2 flex flex-col items-center gap-2" : "p-4"
-        )}>
-            {!collapsed && (
-                <div className="absolute top-0 left-0 w-full h-full bg-gradient-to-b from-accent/5 to-transparent pointer-events-none" />
-            )}
-
-            <div className="relative z-10 w-full">
-                <Link
-                    href="/dashboard/profile"
-                    className="block group/profile focus-visible:outline-hidden"
-                    onClick={isMobile ? () => setOpenMobile(false) : undefined}
-                >
-                    <UserBadge user={user} collapsed={collapsed} />
-                </Link>
-
-                <div className={cn(
-                    "mt-3 space-y-2",
-                    collapsed ? "flex flex-col items-center" : "flex items-center gap-2"
-                )}>
-                    <Link
-                        href="/"
-                        className={cn(
-                            "rounded-lg transition-all font-bold border",
-                            collapsed
-                                ? "p-2 bg-primary-subtle hover:bg-primary-subtle text-primary-ink hover:text-primary-ink border-primary/20"
-                                : "flex items-center justify-center gap-2 px-3 py-1.5 bg-primary-subtle hover:bg-primary-subtle text-primary-ink hover:text-primary-ink text-[10px] uppercase tracking-wider border-primary/10 flex-1"
-                        )}
-                        title="Torna al sito"
-                    >
-                        <Globe className={collapsed ? "w-4 h-4" : "w-3.5 h-3.5"} />
-                        {!collapsed && <span>Sito</span>}
-                    </Link>
-                    <button
-                        onClick={handleLogout}
-                        className={cn(
-                            "rounded-lg transition-all font-bold border",
-                            collapsed
-                                ? "p-2 bg-danger-subtle hover:bg-danger-subtle text-danger-ink hover:text-danger-ink border-danger/20"
-                                : "flex items-center justify-center gap-2 px-3 py-1.5 bg-danger-subtle hover:bg-danger-subtle text-danger-ink hover:text-danger-ink text-[10px] uppercase tracking-wider border-danger/10 flex-1"
-                        )}
-                        title="Logout"
-                    >
-                        <LogOut className={collapsed ? "w-4 h-4" : "w-3.5 h-3.5"} />
-                        {!collapsed && <span>Esci</span>}
-                    </button>
-                </div>
-            </div>
-        </div>
-    )
+    const collapsed = !open;
+    const street = project?.construction_details?.address?.street?.trim();
+    const footage = project?.construction_details?.footage_sqm;
+    const houseSubtitle =
+        street && footage
+            ? `${street} · ${footage} m²`
+            : street || (footage ? `${footage} m²` : 'La tua casa');
+    const initials = getInitials(user.displayName, user.email);
 
     return (
-        <>
-            {/* ============================================================ */}
-            {/* MOBILE NOTCH (replaces FAB) */}
-            {/* ============================================================ */}
-            {isMobile && !openMobile && (
-                <motion.button
-                    drag="y"
-                    dragMomentum={false}
-                    initial={{ y: notchY }}
-                    animate={{ y: notchY }}
-                    onDragEnd={handleDragEnd}
-                    whileDrag={{ scale: 1.1 }}
-                    dragConstraints={{ top: -500, bottom: 150 }}
-                    onClick={() => setOpenMobile(true)}
-                    data-no-swipe
-                    className="fixed right-0 top-1/2 z-[85] notch-draggable flex items-center justify-center w-6 h-12 bg-accent-subtle backdrop-blur-xl text-accent-ink shadow-2xl rounded-l-xl border-y border-l border-accent cursor-grab active:cursor-grabbing overflow-hidden group pointer-events-auto will-change-transform"
-                    style={{ marginTop: '-1.5rem' }}
-                    aria-label="Toggle sidebar"
-                    tabIndex={0}
-                    role="button"
-                >
-                    {/* Persistent Internal Glow for Mobile (no hover) */}
-                    <div className="absolute inset-0 bg-gradient-to-r from-accent/0 via-accent/20 to-accent/0 opacity-100 transition-opacity duration-500" />
-
-                    <ChevronLeft className="w-4 h-4 relative z-10" />
-                </motion.button>
+        <aside
+            data-state={state}
+            aria-label="Navigazione area clienti"
+            className={cn(
+                'hidden md:flex flex-col shrink-0 sticky top-0 h-[100dvh] bg-surface border-r border-line text-ink z-30 transition-[width] duration-200 ease-out motion-reduce:transition-none',
+                collapsed ? 'w-[72px]' : 'w-60',
+                className,
             )}
-
-            {/* ============================================================ */}
-            {/* MOBILE OVERLAY */}
-            {/* ============================================================ */}
-            {isMobile && openMobile && (
-                <div
-                    className="fixed inset-0 z-[115] bg-surface-muted"
-                    onClick={() => setOpenMobile(false)}
-                    aria-hidden="true"
-                />
-            )}
-
-            {/* ============================================================ */}
-            {/* SIDEBAR CONTAINER */}
-            {/* ============================================================ */}
+            {...props}
+        >
+            {/* Brand + House context + Collapse button */}
             <div
-                onClick={(e) => e.stopPropagation()}
-                data-no-swipe
                 className={cn(
-                    "group/sidebar peer text-ink transition-all duration-300 ease-in-out",
-                    isMobile
-                        ? cn(
-                            "fixed inset-y-0 right-0 !z-[120] w-52 bg-canvas/10 backdrop-blur-2xl shadow-2xl border-l border-line",
-                            openMobile ? "translate-x-0" : "translate-x-full"
-                        )
-                        : cn(
-                            "hidden md:flex flex-col shrink-0 h-full glass-sidebar text-ink shadow-xl z-30 transition-all duration-300 relative",
-                            open ? "w-72" : "w-20"
-                        ),
-                    className
+                    'flex items-center border-b border-line h-[60px] shrink-0',
+                    collapsed ? 'justify-center px-2' : 'justify-between px-4 gap-2',
                 )}
-                data-state={state}
-                {...props}
             >
-                {/* Desktop Notch (protruding from sidebar edge) */}
-                {!isMobile && (
-                    <button
-                        onClick={toggleSidebar}
-                        className="notch-trigger group/notch"
-                        aria-label={isDesktopCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-                        tabIndex={0}
+                {!collapsed && (
+                    <Link
+                        href="/dashboard"
+                        className="flex items-center gap-2.5 min-w-0 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary rounded-lg"
                     >
-                        {/* Internal Glow Effect */}
-                        <div className="absolute inset-0 bg-gradient-to-r from-accent/0 via-accent/10 to-accent/0 opacity-0 group-hover/notch:opacity-100 transition-opacity duration-500" />
-
-                        {isDesktopCollapsed ? (
-                            <ChevronRight className="w-3 h-3 text-accent-ink relative z-10" />
-                        ) : (
-                            <ChevronLeft className="w-3 h-3 text-accent-ink relative z-10" />
-                        )}
-                    </button>
+                        <BrandLogo variant="mark" className="h-7 w-7 shrink-0" />
+                        <div className="min-w-0">
+                            <p className="text-sm font-semibold text-ink truncate leading-tight">
+                                Area Clienti
+                            </p>
+                            <p className="text-xs text-ink-muted truncate leading-tight">
+                                {houseSubtitle}
+                            </p>
+                        </div>
+                    </Link>
                 )}
 
-                <div className={cn(
-                    "flex flex-col h-full",
-                    isMobile ? "justify-start" : ""
-                )}>
-
-                    {/* ============================================================ */}
-                    {/* USER HUB (Top - both mobile and desktop) */}
-                    {/* ============================================================ */}
-                    {renderUserHub(isMobile ? false : isDesktopCollapsed)}
-
-                    {/* Mobile Close Button (Bottom Right) */}
-                    {isMobile && (
-                        <div className="absolute bottom-6 right-6 z-[110]">
-                            <button
-                                type="button"
-                                onClick={() => setOpenMobile(false)}
-                                aria-label="Chiudi menu laterale"
-                                className="p-3 rounded-full bg-shade/50 border border-line text-on-scrim hover:bg-shade/70 active:scale-95 transition-all shadow-xl backdrop-blur-sm"
-                            >
-                                <X className="w-6 h-6" aria-hidden="true" />
-                            </button>
-                        </div>
+                <button
+                    type="button"
+                    onClick={toggleSidebar}
+                    aria-label={collapsed ? 'Espandi barra laterale' : 'Comprimi barra laterale'}
+                    title={collapsed ? 'Espandi barra laterale' : 'Comprimi barra laterale'}
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-ink-muted hover:text-ink hover:bg-surface-muted transition-colors select-none touch-manipulation focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary"
+                >
+                    {collapsed ? (
+                        <PanelLeftOpen className="h-4 w-4" aria-hidden="true" />
+                    ) : (
+                        <PanelLeftClose className="h-4 w-4" aria-hidden="true" />
                     )}
-
-                    {/* SPACER for Mobile Bottom Alignment */}
-                    {isMobile && <div className="flex-1 min-h-[2rem]" />}
-
-                    {/* ============================================================ */}
-                    {/* NAVIGATION */}
-                    {/* ============================================================ */}
-                    <div className={cn(
-                        "overflow-y-auto overflow-x-hidden space-y-2 custom-scrollbar transition-all duration-300 flex flex-col shrink-0",
-                        isDesktopCollapsed && !isMobile ? "py-4 px-2" : "py-8 px-4",
-                        isMobile ? "pb-48 pt-4 justify-end" : "flex-1"
-                    )}>
-                        {navItems.map((item) => (
-                            <NavItem
-                                key={item.href}
-                                {...item}
-                                active={pathname === item.href}
-                                collapsed={!isMobile && isDesktopCollapsed}
-                                onClick={handleNavClick}
-                            />
-                        ))}
-                    </div>
-
-                </div>
+                </button>
             </div>
-        </>
-    )
+
+            {/* Primary navigation + detected rooms */}
+            <div className="flex-1 overflow-y-auto overflow-x-hidden px-3 py-4 space-y-6">
+                <nav aria-label="Sezioni principali" className="space-y-1">
+                    {DASHBOARD_NAV_ITEMS.map((item) => {
+                        const Icon = NAV_ICONS[item.id];
+                        const isActive = pathname === item.href;
+                        const badgeCount =
+                            item.id === 'gallery'
+                                ? assets.length
+                                : item.id === 'quotes'
+                                    ? visibleQuotesCount
+                                    : null;
+                        const showDraftDot = item.id === 'quotes' && draftPending;
+
+                        return (
+                            <Link
+                                key={item.id}
+                                href={item.href}
+                                aria-current={isActive ? 'page' : undefined}
+                                title={collapsed ? item.label : undefined}
+                                className={cn(
+                                    'relative flex items-center gap-2.5 rounded-xl px-2.5 min-h-10 text-sm font-medium transition-colors select-none touch-manipulation focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary',
+                                    collapsed ? 'justify-center px-0' : 'justify-between',
+                                    isActive
+                                        ? 'bg-primary-subtle text-primary-ink'
+                                        : 'text-ink-muted hover:text-ink hover:bg-surface-muted',
+                                )}
+                            >
+                                <span className="flex items-center gap-2.5 min-w-0">
+                                    <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                                    {!collapsed && <span className="truncate">{item.label}</span>}
+                                </span>
+
+                                {!collapsed && (badgeCount !== null || showDraftDot) && (
+                                    <span className="flex items-center gap-1.5 shrink-0">
+                                        {showDraftDot && (
+                                            <>
+                                                <span
+                                                    data-testid="sidebar-draft-indicator"
+                                                    aria-hidden="true"
+                                                    className="h-2 w-2 rounded-full bg-accent"
+                                                />
+                                                <span className="sr-only">(bozza pronta da inviare)</span>
+                                            </>
+                                        )}
+                                        {badgeCount !== null && badgeCount > 0 && (
+                                            <span className="inline-flex min-w-5 items-center justify-center rounded-md bg-canvas px-1.5 py-0.5 text-xs font-medium text-ink-muted tabular-nums">
+                                                {badgeCount}
+                                            </span>
+                                        )}
+                                    </span>
+                                )}
+
+                                {collapsed && showDraftDot && (
+                                    <>
+                                        <span
+                                            data-testid="sidebar-draft-indicator"
+                                            aria-hidden="true"
+                                            className="absolute right-2 top-2 h-2 w-2 rounded-full bg-accent"
+                                        />
+                                        <span className="sr-only">(bozza pronta da inviare)</span>
+                                    </>
+                                )}
+                            </Link>
+                        );
+                    })}
+
+                    <button
+                        type="button"
+                        onClick={openHouseDetails}
+                        title={collapsed ? 'Dettagli immobile' : undefined}
+                        className={cn(
+                            'w-full flex items-center gap-2.5 rounded-xl px-2.5 min-h-10 text-sm font-medium text-ink-muted hover:text-ink hover:bg-surface-muted transition-colors select-none touch-manipulation focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary',
+                            collapsed ? 'justify-center px-0' : 'justify-start',
+                        )}
+                    >
+                        <Building2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        {!collapsed && <span className="truncate">Dettagli immobile</span>}
+                    </button>
+                </nav>
+
+                {/* Detected rooms list */}
+                {!collapsed && readinessList.length > 0 && (
+                    <div className="space-y-1.5">
+                        <p className="px-2.5 text-xs font-medium text-ink-subtle">
+                            Stanze rilevate
+                        </p>
+                        <ul className="space-y-0.5">
+                            {readinessList.map((room) => (
+                                <li key={room.room_id}>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleRoomClick(room.room_id)}
+                                        className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 min-h-9 text-left text-sm text-ink-muted hover:text-ink hover:bg-surface-muted transition-colors select-none touch-manipulation focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary"
+                                    >
+                                        <span className="truncate">{room.label}</span>
+                                        <span
+                                            className={cn(
+                                                'h-2 w-2 shrink-0 rounded-full',
+                                                room.readinessPercent >= 75
+                                                    ? 'bg-success'
+                                                    : room.readinessPercent >= 50
+                                                        ? 'bg-warning'
+                                                        : 'bg-line',
+                                            )}
+                                            aria-hidden="true"
+                                        />
+                                    </button>
+                                </li>
+                            ))}
+                        </ul>
+                    </div>
+                )}
+            </div>
+
+            {/* Bottom Account Dropdown */}
+            <div className="border-t border-line p-3 shrink-0">
+                <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                        <button
+                            type="button"
+                            className={cn(
+                                'w-full flex items-center gap-2.5 rounded-xl p-2 text-left hover:bg-surface-muted transition-colors select-none touch-manipulation focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary',
+                                collapsed ? 'justify-center' : 'justify-between',
+                            )}
+                            aria-label={user.displayName || user.email || 'Account'}
+                        >
+                            <span className="flex items-center gap-2.5 min-w-0">
+                                {user.photoURL ? (
+                                    <NextImage
+                                        src={user.photoURL}
+                                        alt={user.displayName || 'Account'}
+                                        width={32}
+                                        height={32}
+                                        className="h-8 w-8 rounded-full border border-line shrink-0 object-cover"
+                                    />
+                                ) : (
+                                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-line bg-primary-subtle text-xs font-semibold text-primary-ink">
+                                        {initials}
+                                    </span>
+                                )}
+                                {!collapsed && (
+                                    <span className="min-w-0">
+                                        <span className="block text-sm font-medium text-ink truncate leading-tight">
+                                            {user.displayName || 'Utente'}
+                                        </span>
+                                        <span className="block text-xs text-ink-muted truncate leading-tight">
+                                            {user.email || ''}
+                                        </span>
+                                    </span>
+                                )}
+                            </span>
+                            {!collapsed && (
+                                <ChevronsUpDown
+                                    className="h-4 w-4 shrink-0 text-ink-subtle"
+                                    aria-hidden="true"
+                                />
+                            )}
+                        </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent side="top" align="start" className="w-56">
+                        <DropdownMenuLabel className="font-normal">
+                            <p className="text-sm font-medium text-ink truncate">
+                                {user.displayName || 'Utente'}
+                            </p>
+                            {user.email && (
+                                <p className="text-xs text-ink-muted truncate">{user.email}</p>
+                            )}
+                        </DropdownMenuLabel>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem asChild>
+                            <Link href="/dashboard/profile" className="flex items-center gap-2">
+                                <UserIcon className="h-4 w-4" aria-hidden="true" />
+                                <span>Profilo e Sicurezza</span>
+                            </Link>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                            onSelect={openHouseDetails}
+                            className="flex items-center gap-2"
+                        >
+                            <Building2 className="h-4 w-4" aria-hidden="true" />
+                            <span>Dettagli immobile</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem asChild>
+                            <Link href="/" className="flex items-center gap-2">
+                                <Globe className="h-4 w-4" aria-hidden="true" />
+                                <span>Torna al sito</span>
+                            </Link>
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                            onSelect={() => void handleLogout()}
+                            className="flex items-center gap-2 text-danger-ink focus:text-danger-ink"
+                        >
+                            <LogOut className="h-4 w-4" aria-hidden="true" />
+                            <span>Esci</span>
+                        </DropdownMenuItem>
+                    </DropdownMenuContent>
+                </DropdownMenu>
+            </div>
+        </aside>
+    );
 }

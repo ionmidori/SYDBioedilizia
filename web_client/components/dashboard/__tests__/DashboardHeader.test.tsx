@@ -5,57 +5,135 @@ import '@testing-library/jest-dom';
 import { DashboardHeader } from '../DashboardHeader';
 
 const mockPush = jest.fn();
-const mockReplace = jest.fn();
 let mockPathname = '/dashboard';
-let mockView: string | null = null;
+
 jest.mock('next/navigation', () => ({
     usePathname: () => mockPathname,
-    useSearchParams: () => ({ get: (key: string) => (key === 'view' ? mockView : null) }),
-    useRouter: () => ({ push: mockPush, replace: mockReplace }),
+    useRouter: () => ({ push: mockPush }),
+    useSearchParams: () => new URLSearchParams(),
 }));
-jest.mock('@/components/brand/BrandLogo', () => ({ BrandLogo: () => <span /> }));
 
-const tabNames = () => screen.getAllByRole('button', { name: /^Vai a / }).map((b) => b.getAttribute('aria-label'));
+jest.mock('@/components/brand/BrandLogo', () => ({
+    BrandLogo: () => <span data-testid="brand-logo" />,
+}));
+
+const mockLogout = jest.fn();
+jest.mock('@/hooks/useAuth', () => ({
+    useAuth: () => ({
+        user: { uid: 'u1', displayName: 'Ada', email: 'ada@example.com' },
+        logout: mockLogout,
+    }),
+}));
+
+const mockOpenHouseDetails = jest.fn();
+const mockOpenUpload = jest.fn();
+jest.mock('@/components/dashboard/DashboardDrawerContext', () => ({
+    useDashboardDrawers: () => ({
+        openHouseDetails: mockOpenHouseDetails,
+        openUpload: mockOpenUpload,
+    }),
+}));
+
+jest.mock('@/hooks/useChatContext', () => ({
+    useChatContext: () => ({
+        userChatId: 'chat-1',
+        rooms: [{ room_id: 'bagno', label: 'Bagno' }],
+    }),
+}));
+
+jest.mock('@/hooks/useHouseFiles', () => ({
+    useHouseFiles: () => ({
+        assets: [{ id: 'a1' }, { id: 'a2' }],
+        loaded: true,
+        error: null,
+    }),
+}));
+
+jest.mock('@/hooks/use-house-quote', () => ({
+    useHouseQuote: () => ({
+        data: { id: 'q1', status: 'draft', items: [{ id: 'i1' }] },
+    }),
+}));
+
+jest.mock('@/hooks/use-quotes', () => ({
+    useQuotes: () => ({ data: [] }),
+}));
+
+jest.mock('@/hooks/use-project', () => ({
+    useProject: () => ({
+        data: {
+            construction_details: {
+                address: { street: 'Via Roma 12' },
+                footage_sqm: 85,
+            },
+        },
+    }),
+}));
 
 beforeEach(() => {
     jest.clearAllMocks();
     mockPathname = '/dashboard';
-    mockView = null;
 });
 
-describe('DashboardHeader (mobile) — the house, its gallery, its quotes (Phase 139)', () => {
-    it('has the sections Casa, Galleria, Preventivi and, in the house, its three tabs', () => {
+describe('DashboardHeader — Mobile 3 Top Segmented Control', () => {
+    it('renders Menu Radix dropdown with Dettagli immobile, Profilo e Sicurezza, Carica media, Torna al sito, Esci', async () => {
+        const user = userEvent.setup();
         render(<DashboardHeader />);
 
-        expect(tabNames()).toEqual([
-            'Vai a Casa', 'Vai a Galleria', 'Vai a Preventivi',
-            'Vai a Media', 'Vai a Preventivo', 'Vai a Casa',
-        ]);
-        expect(screen.queryByRole('button', { name: 'Vai a Chat' })).not.toBeInTheDocument();
-        expect(screen.queryByText(/Progetti/)).not.toBeInTheDocument();
+        const menuButton = screen.getByRole('button', { name: /Menu/i });
+        expect(menuButton).toHaveClass('min-h-11', 'touch-manipulation', 'select-none');
+        await user.click(menuButton);
+
+        expect(await screen.findByRole('menuitem', { name: /Dettagli immobile/i })).toBeInTheDocument();
+        expect(screen.getByRole('menuitem', { name: /Profilo e Sicurezza/i })).toHaveAttribute('href', '/dashboard/profile');
+        expect(screen.getByRole('menuitem', { name: /Carica media/i })).toBeInTheDocument();
+        expect(screen.getByRole('menuitem', { name: /Torna al sito/i })).toHaveAttribute('href', '/');
+
+        await user.click(screen.getByRole('menuitem', { name: /Dettagli immobile/i }));
+        expect(mockOpenHouseDetails).toHaveBeenCalledTimes(1);
     });
 
-    it('opens a tab of the house through the address', async () => {
-        mockView = 'media';
-        render(<DashboardHeader />);
-        expect(screen.getByText('Media')).toBeInTheDocument();
-        expect(screen.getByRole('button', { name: 'Vai a Media' })).toHaveAttribute('aria-current', 'page');
+    it('renders 3-item Top Segmented Control with pure CSS translateX thumb and zero legacy PaneIndicator buttons', () => {
+        const { rerender } = render(<DashboardHeader />);
 
-        await userEvent.click(screen.getByRole('button', { name: 'Vai a Preventivo' }));
+        const nav = screen.getByRole('navigation', { name: 'Sezioni area clienti' });
+        expect(nav).toBeInTheDocument();
 
-        expect(mockReplace).toHaveBeenCalledWith('/dashboard?view=quote', { scroll: false });
-    });
+        const overviewTab = screen.getByRole('link', { name: /Panoramica/i });
+        const mediaTab = screen.getByRole('link', { name: /Media/i });
+        const quotesTab = screen.getByRole('link', { name: /Preventivi/i });
 
-    it('goes to the quotes, with no house tabs there', async () => {
-        const { unmount } = render(<DashboardHeader />);
-        await userEvent.click(screen.getByRole('button', { name: 'Vai a Preventivi' }));
-        expect(mockPush).toHaveBeenCalledWith('/dashboard/quotes');
+        expect(overviewTab).toHaveAttribute('href', '/dashboard');
+        expect(overviewTab).toHaveAttribute('aria-current', 'page');
+        expect(overviewTab).toHaveClass('min-h-11', 'touch-manipulation', 'select-none');
+        expect(mediaTab).toHaveClass('min-h-11', 'touch-manipulation', 'select-none');
+        expect(quotesTab).toHaveClass('min-h-11', 'touch-manipulation', 'select-none');
 
-        unmount();
+        const indicator = screen.getByTestId('mobile-segmented-indicator');
+        expect(indicator).toHaveStyle({ transform: 'translateX(0%)' });
+
+        // Zero legacy PaneIndicator buttons
+        expect(screen.queryByRole('button', { name: /^Vai a / })).not.toBeInTheDocument();
+
+        // Switching route moves CSS translateX thumb to 100% (Media) and 200% (Preventivi)
+        mockPathname = '/dashboard/gallery';
+        rerender(<DashboardHeader />);
+        expect(screen.getByRole('link', { name: /Media/i })).toHaveAttribute('aria-current', 'page');
+        expect(screen.getByTestId('mobile-segmented-indicator')).toHaveStyle({ transform: 'translateX(100%)' });
+
         mockPathname = '/dashboard/quotes';
+        rerender(<DashboardHeader />);
+        expect(screen.getByRole('link', { name: /Preventivi/i })).toHaveAttribute('aria-current', 'page');
+        expect(screen.getByTestId('mobile-segmented-indicator')).toHaveStyle({ transform: 'translateX(200%)' });
+    });
+
+    it('hides segmented control on /dashboard/profile and shows Torna alla Panoramica link', () => {
+        mockPathname = '/dashboard/profile';
         render(<DashboardHeader />);
-        expect(tabNames()).toEqual(['Vai a Casa', 'Vai a Galleria', 'Vai a Preventivi']);
-        expect(screen.queryByRole('button', { name: 'Vai a Chat' })).not.toBeInTheDocument();
-        expect(screen.queryByRole('button', { name: 'Vai a Media' })).not.toBeInTheDocument();
+
+        expect(screen.queryByRole('navigation', { name: 'Sezioni area clienti' })).not.toBeInTheDocument();
+        const backLink = screen.getByRole('link', { name: /Torna alla Panoramica/i });
+        expect(backLink).toHaveAttribute('href', '/dashboard');
+        expect(backLink).toHaveClass('min-h-11', 'touch-manipulation', 'select-none');
     });
 });

@@ -9,14 +9,22 @@ export interface RoomChip {
     room_id: string;
     label: string;
     room_type: RoomType;
+    floor_mq?: number | null;
+    open_questions?: string[];
 }
 
 // Firestore stores timestamps as Timestamp objects, not the API's ISO strings:
-// only the fields the chips use are validated here.
+// only the fields the chips and overview readiness use are validated here.
 const roomChipSchema = z.object({
     room_id: roomIdSchema,
     label: z.string().min(1),
     room_type: roomTypeSchema,
+    brief: z
+        .object({
+            floor_mq: z.number().min(0).nullable().optional(),
+            open_questions: z.array(z.string()).optional(),
+        })
+        .optional(),
 });
 
 interface UseProjectRoomsReturn {
@@ -54,9 +62,16 @@ export function useProjectRooms(projectId: string | null): UseProjectRoomsReturn
             unsubscribe = onSnapshot(
                 q,
                 (snapshot) => {
-                    const rooms = snapshot.docs.flatMap((doc) => {
+                    const rooms = snapshot.docs.flatMap((doc): RoomChip[] => {
                         const parsed = roomChipSchema.safeParse(doc.data());
-                        return parsed.success ? [parsed.data] : [];
+                        if (!parsed.success) return [];
+                        const { room_id, label, room_type, brief } = parsed.data;
+                        const chip: RoomChip = { room_id, label, room_type };
+                        if (brief) {
+                            chip.floor_mq = brief.floor_mq ?? null;
+                            chip.open_questions = brief.open_questions ?? [];
+                        }
+                        return [chip];
                     });
                     setState({ rooms, loadedFor: projectId });
                     if (rooms.length === 0 && !defaultRequested) {

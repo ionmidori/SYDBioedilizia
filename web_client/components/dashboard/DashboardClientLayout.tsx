@@ -1,22 +1,32 @@
 'use client';
 
-import { SidebarProvider } from "@/components/dashboard/SidebarProvider"
-import { AppSidebar } from "@/components/dashboard/AppSidebar"
-import { DashboardHeader } from "@/components/dashboard/DashboardHeader"
-import { useAuth } from "@/hooks/useAuth"
-import { useInactivityLogout } from "@/hooks/useInactivityLogout"
-import { InactivityWarningDialog } from "@/components/auth/InactivityWarningDialog"
-import { useRouter } from "next/navigation"
-import { useEffect, useMemo } from "react"
-import { MobileSwipeLayout } from "@/components/mobile/MobileSwipeLayout"
-import { OnboardingTour } from "@/components/dashboard/OnboardingTour"
-import { ScallopedPageTransition } from "@/components/ui/ScallopedPageTransition"
-import ChatWidget from "@/components/chat/ChatWidget"
+import { useEffect, useMemo } from 'react';
+import { useRouter } from 'next/navigation';
+import { InactivityWarningDialog } from '@/components/auth/InactivityWarningDialog';
+import ChatWidget from '@/components/chat/ChatWidget';
+import { AppSidebar } from '@/components/dashboard/AppSidebar';
+import { DashboardDesktopHeader } from '@/components/dashboard/DashboardDesktopHeader';
+import {
+    DashboardDrawerProvider,
+    useDashboardDrawers,
+} from '@/components/dashboard/DashboardDrawerContext';
+import { DashboardHeader } from '@/components/dashboard/DashboardHeader';
+import { FileUploader } from '@/components/dashboard/FileUploader';
+import { OnboardingTour } from '@/components/dashboard/OnboardingTour';
+import { SidebarProvider } from '@/components/dashboard/SidebarProvider';
+import { HouseDetailsDrawer } from '@/components/house/HouseDetailsDrawer';
+import { RoomQuickPeekDrawer } from '@/components/house/RoomQuickPeekDrawer';
+import { WithHouseChat } from '@/components/house/WithHouseChat';
+import { ResponsiveDrawer } from '@/components/ui/responsive-drawer';
+import { ScallopedPageTransition } from '@/components/ui/ScallopedPageTransition';
+import { useAuth } from '@/hooks/useAuth';
+import { useChatContext } from '@/hooks/useChatContext';
+import { useInactivityLogout } from '@/hooks/useInactivityLogout';
 
 export function DashboardClientLayout({
     children,
 }: {
-    children: React.ReactNode
+    children: React.ReactNode;
 }) {
     const { logout, user, isInitialized } = useAuth();
     const router = useRouter();
@@ -29,12 +39,15 @@ export function DashboardClientLayout({
     }, [isInitialized, user, router]);
 
     // Enable inactivity detection only for authenticated (non-anonymous) users
-    const inactivityConfig = useMemo(() => ({
-        timeoutMinutes: 30,
-        warningMinutes: 2,
-        onLogout: logout,
-        enabled: !!user && !user.isAnonymous,
-    }), [user, logout]);
+    const inactivityConfig = useMemo(
+        () => ({
+            timeoutMinutes: 30,
+            warningMinutes: 2,
+            onLogout: logout,
+            enabled: !!user && !user.isAnonymous,
+        }),
+        [user, logout],
+    );
 
     const { showWarning, secondsRemaining, extendSession } = useInactivityLogout(inactivityConfig);
 
@@ -43,13 +56,14 @@ export function DashboardClientLayout({
         return <ScallopedPageTransition isNavigating />;
     }
 
-    // Redirect fires via useEffect; show spinner while Firebase session restores
-    // so there's never a blank flash between init and redirect
-    if (!user || user.isAnonymous) return <ScallopedPageTransition isNavigating />;
+    // Redirect fires via useEffect; show loader while Firebase session restores
+    if (!user || user.isAnonymous) {
+        return <ScallopedPageTransition isNavigating />;
+    }
 
     return (
         <SidebarProvider>
-            <MobileSwipeLayout>
+            <DashboardDrawerProvider>
                 <DashboardContent
                     showWarning={showWarning}
                     secondsRemaining={secondsRemaining}
@@ -58,10 +72,48 @@ export function DashboardClientLayout({
                 >
                     {children}
                 </DashboardContent>
-            </MobileSwipeLayout>
-            <OnboardingTour />
+                <DashboardSharedDrawers />
+                <OnboardingTour />
+            </DashboardDrawerProvider>
         </SidebarProvider>
-    )
+    );
+}
+
+function DashboardSharedDrawers() {
+    const { userChatId, activeRoomId: chatActiveRoomId } = useChatContext();
+    const { uploadOpen, uploadRoomId, closeAll } = useDashboardDrawers();
+
+    return (
+        <>
+            {userChatId && (
+                <>
+                    <RoomQuickPeekDrawer chatId={userChatId} />
+                    <HouseDetailsDrawer chatId={userChatId} />
+                </>
+            )}
+
+            <ResponsiveDrawer
+                open={uploadOpen}
+                onOpenChange={(nextOpen) => {
+                    if (!nextOpen) closeAll();
+                }}
+                title="Carica media"
+                description="Aggiungi foto, video o documenti alla tua casa."
+            >
+                <div className="p-4 md:p-0" data-vaul-no-drag>
+                    <WithHouseChat>
+                        {(chatId) => (
+                            <FileUploader
+                                projectId={chatId}
+                                roomId={uploadRoomId !== undefined ? uploadRoomId : chatActiveRoomId}
+                                onUploadComplete={closeAll}
+                            />
+                        )}
+                    </WithHouseChat>
+                </div>
+            </ResponsiveDrawer>
+        </>
+    );
 }
 
 function DashboardContent({
@@ -69,36 +121,32 @@ function DashboardContent({
     showWarning,
     secondsRemaining,
     extendSession,
-    logout
+    logout,
 }: {
-    children: React.ReactNode
-    showWarning: boolean
-    secondsRemaining: number
-    extendSession: () => void
-    logout: () => Promise<void>
+    children: React.ReactNode;
+    showWarning: boolean;
+    secondsRemaining: number;
+    extendSession: () => void;
+    logout: () => Promise<void>;
 }) {
-
-    // Calculate margin based on sidebar state
-    // Desktop: Expanded vs Collapsed
-    // Mobile: Always '4rem' (Rail width) because expansion is Overlay
     return (
         <>
             <div className="flex min-h-[100dvh] w-full bg-canvas text-ink relative">
-                {/* Desktop Sidebar (AppSidebar handles its own responsive visibility) */}
+                {/* Desktop Modello B Sidebar */}
                 <AppSidebar />
 
                 {/* Main Content Area */}
                 <div className="flex-1 flex flex-col min-w-0 relative w-full">
+                    <DashboardDesktopHeader />
                     <DashboardHeader />
-                    <div className="flex-1 min-h-0 pb-[calc(8.5rem+env(safe-area-inset-bottom))] md:pb-40">
+                    <main className="flex-1 min-h-0 pb-[calc(8.5rem+env(safe-area-inset-bottom))] md:pb-40">
                         {children}
-                    </div>
+                    </main>
 
                     <ChatWidget variant="floating" showWelcomeBadge={false} />
                 </div>
             </div>
 
-            {/* Inactivity Warning Dialog */}
             <InactivityWarningDialog
                 open={showWarning}
                 secondsRemaining={secondsRemaining}
@@ -106,5 +154,5 @@ function DashboardContent({
                 onLogout={logout}
             />
         </>
-    )
+    );
 }

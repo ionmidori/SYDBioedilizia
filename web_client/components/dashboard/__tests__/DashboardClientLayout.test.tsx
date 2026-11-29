@@ -30,17 +30,40 @@ jest.mock('@/components/auth/InactivityWarningDialog', () => ({
 jest.mock('@/components/dashboard/SidebarProvider', () => ({
     SidebarProvider: ({ children }: { children: React.ReactNode }) => <div data-testid="dashboard-shell">{children}</div>,
 }));
-jest.mock('@/components/mobile/MobileSwipeLayout', () => ({
-    MobileSwipeLayout: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-}));
 jest.mock('@/components/dashboard/AppSidebar', () => ({
-    AppSidebar: () => null,
+    AppSidebar: () => <div data-testid="app-sidebar" />,
+}));
+jest.mock('@/components/dashboard/DashboardDesktopHeader', () => ({
+    DashboardDesktopHeader: () => <div data-testid="desktop-header" />,
 }));
 jest.mock('@/components/dashboard/DashboardHeader', () => ({
-    DashboardHeader: () => null,
+    DashboardHeader: () => <div data-testid="mobile-header" />,
 }));
 jest.mock('@/components/dashboard/OnboardingTour', () => ({
     OnboardingTour: () => null,
+}));
+jest.mock('@/components/house/RoomQuickPeekDrawer', () => ({
+    RoomQuickPeekDrawer: () => <div data-testid="room-quick-peek-drawer" />,
+}));
+jest.mock('@/components/house/HouseDetailsDrawer', () => ({
+    HouseDetailsDrawer: () => <div data-testid="house-details-drawer" />,
+}));
+jest.mock('@/components/ui/responsive-drawer', () => ({
+    ResponsiveDrawer: ({ open, children }: { open: boolean; children: React.ReactNode }) =>
+        open ? <div data-testid="quick-upload-drawer">{children}</div> : null,
+}));
+jest.mock('@/hooks/useChatContext', () => ({
+    useChatContext: () => ({
+        userChatId: 'chat-1',
+        activeRoomId: null,
+        rooms: [],
+    }),
+}));
+jest.mock('@/components/house/WithHouseChat', () => ({
+    WithHouseChat: ({ children }: { children: (chatId: string) => React.ReactNode }) => <>{children('chat-1')}</>,
+}));
+jest.mock('@/components/dashboard/FileUploader', () => ({
+    FileUploader: () => <div data-testid="file-uploader" />,
 }));
 jest.mock('@/components/ui/ScallopedPageTransition', () => ({
     ScallopedPageTransition: () => <div data-testid="loading-transition" />,
@@ -118,7 +141,7 @@ describe('DashboardClientLayout', () => {
         expect(screen.getByTestId('loading-transition')).toBeInTheDocument();
     });
 
-    it('renders children with bottom clearance and mounts one floating ChatWidget with showWelcomeBadge={false} for signed-in non-anonymous users', () => {
+    it('mounts unified Desktop Modello B + Mobile 3 shell, shared drawers, and floating ChatWidget with safe bottom clearance', () => {
         mockAuthState = {
             user: { uid: 'user-1', isAnonymous: false },
             isInitialized: true,
@@ -133,6 +156,11 @@ describe('DashboardClientLayout', () => {
 
         expect(mockPush).not.toHaveBeenCalled();
         expect(screen.getByTestId('dashboard-shell')).toBeInTheDocument();
+        expect(screen.getByTestId('app-sidebar')).toBeInTheDocument();
+        expect(screen.getByTestId('desktop-header')).toBeInTheDocument();
+        expect(screen.getByTestId('mobile-header')).toBeInTheDocument();
+        expect(screen.getByTestId('room-quick-peek-drawer')).toBeInTheDocument();
+        expect(screen.getByTestId('house-details-drawer')).toBeInTheDocument();
         expect(screen.getByTestId('dashboard-content')).toBeInTheDocument();
 
         const floatingChats = screen.getAllByTestId('floating-chat');

@@ -1,32 +1,16 @@
-"use client"
+'use client';
 
 import { useCallback, useMemo, useState } from 'react';
-import { motion } from 'framer-motion';
-import { FileText, Download, Loader2, Clock, CheckCircle2, XCircle, Mail } from 'lucide-react';
-
-import { ScallopedInlineLoader } from '@/components/ui/ScallopedPageTransition';
+import { Download, Loader2 } from 'lucide-react';
+import { HouseQuotePanel } from '@/components/house/HouseQuotePanel';
+import { WithHouseChat } from '@/components/house/WithHouseChat';
+import { StatusBadge } from '@/components/ui/status-badge';
+import { useChatContext } from '@/hooks/useChatContext';
 import { useQuotes } from '@/hooks/use-quotes';
-import { quotesApi } from '@/lib/quotes-api';
-import { QuoteListItem } from '@/types/quote';
+import { getQuoteStatusMeta } from '@/lib/house-readiness';
 import { logger } from '@/lib/logger';
-
-/**
- * Client area "Preventivi" section.
- *
- * Shows the user's quote REQUESTS and their review status. The draft contents
- * (items/prices) are confidential until the admin approves: the backend masks
- * grand_total and denies the PDF for non-approved quotes, so this list only
- * reveals totals + PDF download once a quote is approved.
- */
-
-const STATUS_UI: Record<string, { label: string; className: string; Icon: typeof Clock }> = {
-    pending_review: { label: 'In revisione', className: 'text-warning-ink bg-warning-subtle border-warning/20', Icon: Clock },
-    // The admin opened the request: still "in revisione" for the client.
-    in_review: { label: 'In revisione', className: 'text-warning-ink bg-warning-subtle border-warning/20', Icon: Clock },
-    approved: { label: 'Approvato', className: 'text-success-ink bg-success-subtle border-success/20', Icon: CheckCircle2 },
-    sent: { label: 'Inviato', className: 'text-success-ink bg-success-subtle border-success/20', Icon: Mail },
-    rejected: { label: 'Non approvato', className: 'text-danger-ink bg-danger-subtle border-danger/20', Icon: XCircle },
-};
+import { quotesApi } from '@/lib/quotes-api';
+import type { QuoteListItem } from '@/types/quote';
 
 export function formatDate(iso: string): string {
     if (!iso) return '';
@@ -44,7 +28,6 @@ export function QuoteCard({ quote }: { quote: QuoteListItem }) {
     const [downloading, setDownloading] = useState(false);
     const [downloadError, setDownloadError] = useState<string | null>(null);
 
-    const status = STATUS_UI[quote.status];
     const isApproved = quote.status === 'approved' || quote.status === 'sent';
 
     const handleDownload = useCallback(async () => {
@@ -61,68 +44,67 @@ export function QuoteCard({ quote }: { quote: QuoteListItem }) {
         }
     }, [quote.project_id]);
 
-    if (!status) return null; // unknown status (e.g. draft) — never shown to the client
+    if (quote.status === 'draft') return null;
 
-    const { label, className, Icon } = status;
+    const statusMeta = getQuoteStatusMeta(quote.status);
 
     return (
-        <motion.div
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
+        <div
             data-testid="quote-card"
             data-project-id={quote.project_id}
-            // Lets E2E select approved vs pending without asserting on Italian copy.
             data-quote-status={quote.status}
-            className="p-5 rounded-2xl glass border border-line transition-colors space-y-4"
+            className="p-5 rounded-2xl bg-canvas border border-line space-y-4"
         >
             <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                    {/* The house has no name (Phase 139): the quote is known by its number. */}
                     <h3 className="font-semibold text-ink truncate">Preventivo</h3>
                     {quote.quote_number && (
                         <p
                             data-testid="quote-number"
-                            className="text-xs font-medium tracking-wide text-accent-ink mt-0.5 tabular-nums"
+                            className="text-xs font-medium tracking-wide text-primary-ink mt-0.5 tabular-nums"
                         >
                             {quote.quote_number}
                         </p>
                     )}
-                    <p className="text-xs text-ink-muted mt-1">
+                    <p className="text-xs text-ink-muted mt-1 tabular-nums">
                         {quote.item_count} lavorazioni
                         {quote.updated_at && <> · aggiornato {formatDate(quote.updated_at)}</>}
                     </p>
                 </div>
-                <span
-                    data-testid="quote-status"
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-medium shrink-0 ${className}`}
-                >
-                    <Icon className="w-3.5 h-3.5" />
-                    {label}
-                </span>
+                <StatusBadge data-testid="quote-status" tone={statusMeta.tone} className="shrink-0">
+                    {statusMeta.label}
+                </StatusBadge>
             </div>
 
             {isApproved ? (
-                <div className="flex items-center justify-between gap-3 pt-1">
-                    <p className="text-lg font-bold text-accent-ink">
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                    <p className="text-lg font-bold text-ink tabular-nums">
                         {quote.grand_total > 0 ? formatEuro(quote.grand_total) : ''}
                         {quote.grand_total > 0 && (
-                            <span className="text-[10px] font-normal text-ink-subtle ml-1.5">IVA inclusa</span>
+                            <span className="text-xs font-normal text-ink-muted ml-1.5">
+                                IVA inclusa
+                            </span>
                         )}
                     </p>
                     {quote.pdf_available && (
                         <button
+                            type="button"
                             onClick={handleDownload}
                             disabled={downloading}
                             data-testid="quote-download-pdf"
-                            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-accent-subtle hover:bg-accent-subtle border border-line text-accent-ink text-sm font-medium transition-colors disabled:opacity-50 cursor-pointer"
+                            className="inline-flex min-h-11 items-center gap-2 px-4 rounded-xl bg-primary text-on-primary hover:bg-primary-hover text-sm font-medium transition-colors disabled:opacity-50 touch-manipulation select-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary"
                         >
-                            {downloading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+                            {downloading ? (
+                                <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                            ) : (
+                                <Download className="w-4 h-4" aria-hidden="true" />
+                            )}
                             Scarica PDF
                         </button>
                     )}
                 </div>
             ) : (
-                <p className="text-xs text-ink-subtle">
+                <p className="text-xs text-ink-muted">
                     {quote.status === 'rejected'
                         ? 'Il team ti contatterà per un preventivo personalizzato.'
                         : 'Il nostro team sta esaminando la richiesta: riceverai il preventivo via email e lo troverai qui appena approvato.'}
@@ -130,64 +112,62 @@ export function QuoteCard({ quote }: { quote: QuoteListItem }) {
             )}
 
             {downloadError && (
-                <p data-testid="quote-download-error" className="text-xs text-danger-ink">{downloadError}</p>
+                <p data-testid="quote-download-error" className="text-xs text-danger-ink">
+                    {downloadError}
+                </p>
             )}
-        </motion.div>
+        </div>
     );
 }
 
+/**
+ * Unified `/dashboard/quotes` page: renders the active house quote (`HouseQuotePanel`)
+ * as the primary section, plus deduplicated `Altre richieste` below (`project_id !== chatId`).
+ */
 export function QuoteListClient() {
-    const { data: quotes = [], isLoading, isError } = useQuotes();
+    const { userChatId } = useChatContext();
+    const { data: quotes = [], isError } = useQuotes();
 
-    // The client never sees drafts: only submitted requests and their outcome.
-    const visibleQuotes = useMemo(
-        () => quotes.filter((q) => q.status !== 'draft'),
-        [quotes]
+    const otherQuotes = useMemo(
+        () =>
+            quotes.filter(
+                (q) =>
+                    q.status !== 'draft' && (userChatId === null || q.project_id !== userChatId),
+            ),
+        [quotes, userChatId],
     );
 
-    if (isLoading) {
-        return <ScallopedInlineLoader />;
-    }
-
     return (
-        <div data-testid="quotes-page" className="max-w-4xl mx-auto space-y-10 py-6 px-4 md:px-8">
-            {/* Header */}
-            <div className="space-y-3 border-b border-line pb-8">
-                <h1 className="text-3xl md:text-4xl font-bold tracking-tight text-ink font-serif flex items-center gap-4">
-                    <div className="p-2 md:p-3 bg-accent-subtle rounded-xl md:rounded-2xl border border-line shadow-lg shrink-0">
-                        <FileText className="w-6 h-6 md:w-8 md:h-8 text-accent-ink" />
-                    </div>
-                    I Miei <span className="text-accent-ink italic">Preventivi</span>
-                </h1>
-                <p className="text-ink-muted max-w-xl font-medium text-xs md:text-sm leading-relaxed">
-                    Le tue richieste di preventivo e i documenti approvati dal nostro team.
+        <div
+            data-testid="quotes-page"
+            className="w-full max-w-5xl mx-auto px-4 md:px-8 py-6 space-y-8"
+        >
+            <div className="space-y-1.5">
+                <h1 className="text-2xl md:text-3xl font-serif font-bold text-ink">Preventivi</h1>
+                <p className="text-sm text-ink-muted">
+                    Il preventivo attivo della tua casa, le revisioni e i documenti approvati dal
+                    nostro team.
                 </p>
             </div>
 
             {isError && (
-                <p className="text-sm text-danger-ink">
+                <p role="alert" className="text-sm text-danger-ink">
                     Errore nel caricamento dei preventivi. Riprova tra poco.
                 </p>
             )}
 
-            {!isError && visibleQuotes.length === 0 && (
-                <div data-testid="quotes-empty" className="text-center py-16 space-y-3">
-                    <FileText className="w-10 h-10 text-ink-subtle mx-auto" />
-                    <p className="text-ink-muted text-sm">
-                        Nessuna richiesta di preventivo ancora inviata.
-                    </p>
-                    <p className="text-ink-subtle text-xs max-w-md mx-auto">
-                        Completa un preventivo in chat, poi invialo al team dalla chat o con
-                        &ldquo;Invia al team&rdquo; nella scheda Preventivo della tua casa.
-                    </p>
-                </div>
-            )}
+            <WithHouseChat>{(chatId) => <HouseQuotePanel chatId={chatId} />}</WithHouseChat>
 
-            <div className="grid gap-4 md:grid-cols-2">
-                {visibleQuotes.map((quote) => (
-                    <QuoteCard key={quote.project_id} quote={quote} />
-                ))}
-            </div>
+            {otherQuotes.length > 0 && (
+                <section aria-label="Altre richieste" className="space-y-4">
+                    <h2 className="text-lg font-serif font-bold text-ink">Altre richieste</h2>
+                    <div className="grid gap-4 md:grid-cols-2">
+                        {otherQuotes.map((quote) => (
+                            <QuoteCard key={quote.project_id} quote={quote} />
+                        ))}
+                    </div>
+                </section>
+            )}
         </div>
     );
 }

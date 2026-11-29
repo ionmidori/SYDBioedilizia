@@ -1,128 +1,157 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import '@testing-library/jest-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { QuoteListClient } from '../QuoteListClient';
-import { useQuotes } from '@/hooks/use-quotes';
 import { quotesApi } from '@/lib/quotes-api';
-import { QuoteListItem } from '@/types/quote';
 
-jest.mock('@/hooks/use-quotes');
-jest.mock('@/lib/quotes-api', () => ({
-    quotesApi: { getQuotePdfUrl: jest.fn() },
+jest.mock('next/navigation', () => ({
+    useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
 }));
-jest.mock('framer-motion', () => ({
-    motion: {
-        div: ({ children, ...props }: React.PropsWithChildren<object>) => <div {...props}>{children}</div>,
+
+jest.mock('@/hooks/useAuth', () => ({
+    useAuth: () => ({ user: { uid: 'u1' }, isAnonymous: false }),
+}));
+
+jest.mock('@/hooks/useChatContext', () => ({
+    useChatContext: () => ({
+        userChatId: 'chat-1',
+        error: undefined,
+        reload: jest.fn(),
+    }),
+}));
+
+jest.mock('@/components/ui/responsive-drawer', () => ({
+    ResponsiveDrawer: ({ open, title, children }: { open?: boolean; title?: string; children: React.ReactNode }) =>
+        open ? <div role="dialog" aria-label={title}>{children}</div> : null,
+}));
+
+jest.mock('@/lib/quotes-api', () => ({
+    quotesApi: {
+        getQuote: jest.fn(),
+        getQuoteHistory: jest.fn(),
+        submitQuote: jest.fn(),
+        listUserQuotes: jest.fn(),
+        getQuotePdfUrl: jest.fn(),
     },
 }));
-jest.mock('@/components/ui/ScallopedPageTransition', () => ({
-    ScallopedInlineLoader: () => <div data-testid="loader" />,
-}));
 
-const mockUseQuotes = useQuotes as jest.MockedFunction<typeof useQuotes>;
-const mockGetPdfUrl = quotesApi.getQuotePdfUrl as jest.MockedFunction<typeof quotesApi.getQuotePdfUrl>;
+const getQuote = quotesApi.getQuote as jest.Mock;
+const getQuoteHistory = quotesApi.getQuoteHistory as jest.Mock;
+const listUserQuotes = quotesApi.listUserQuotes as jest.Mock;
+const getQuotePdfUrl = quotesApi.getQuotePdfUrl as jest.Mock;
 
-function quote(overrides: Partial<QuoteListItem> = {}): QuoteListItem {
-    return {
-        project_id: 'p1',
-        project_name: 'Bagno',
-        status: 'pending_review',
-        grand_total: 0,
-        item_count: 5,
-        updated_at: '2026-07-23T10:00:00',
-        pdf_available: false,
-        ...overrides,
-    };
+function renderQuotesPage() {
+    const client = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    return render(
+        <QueryClientProvider client={client}>
+            <QuoteListClient />
+        </QueryClientProvider>,
+    );
 }
 
-function mockQuotesResult(data: QuoteListItem[], opts: { isLoading?: boolean; isError?: boolean } = {}) {
-    mockUseQuotes.mockReturnValue({
-        data,
-        isLoading: opts.isLoading ?? false,
-        isError: opts.isError ?? false,
-    } as ReturnType<typeof useQuotes>);
-}
+beforeEach(() => {
+    jest.clearAllMocks();
+    getQuoteHistory.mockResolvedValue({ in_progress: null, sent: [] });
+});
 
-describe('QuoteListClient', () => {
-    beforeEach(() => jest.clearAllMocks());
-
-    it('shows the loader while loading', () => {
-        mockQuotesResult([], { isLoading: true });
-        render(<QuoteListClient />);
-        expect(screen.getByTestId('loader')).toBeInTheDocument();
-    });
-
-    it('shows empty state when there are no submitted requests', () => {
-        mockQuotesResult([]);
-        render(<QuoteListClient />);
-        expect(screen.getByText(/Nessuna richiesta di preventivo/i)).toBeInTheDocument();
-    });
-
-    it('never renders draft quotes (confidential until submission)', () => {
-        mockQuotesResult([quote({ status: 'draft', quote_number: 'PRV-2026-0099' })]);
-        render(<QuoteListClient />);
-        expect(screen.queryByTestId('quote-card')).not.toBeInTheDocument();
-        expect(screen.queryByText('PRV-2026-0099')).not.toBeInTheDocument();
-    });
-
-    it('shows the human-readable quote number when the quote has one', () => {
-        mockQuotesResult([quote({ quote_number: 'PRV-2026-0042' })]);
-        render(<QuoteListClient />);
-        expect(screen.getByTestId('quote-number')).toHaveTextContent('PRV-2026-0042');
-    });
-
-    it('omits the number for legacy quotes not yet numbered', () => {
-        mockQuotesResult([quote()]);
-        render(<QuoteListClient />);
-        expect(screen.queryByTestId('quote-number')).not.toBeInTheDocument();
-    });
-
-    it('keeps showing "In revisione" once the admin opens the request', () => {
-        mockQuotesResult([quote({ status: 'in_review' })]);
-        render(<QuoteListClient />);
-        expect(screen.getByText('In revisione')).toBeInTheDocument();
-    });
-
-    it('renders a pending request without totals', () => {
-        mockQuotesResult([quote()]);
-        render(<QuoteListClient />);
-        // One house per user (Phase 139): no project name on the card.
-        expect(screen.getByRole('heading', { name: 'Preventivo' })).toBeInTheDocument();
-        expect(screen.queryByText('Bagno')).not.toBeInTheDocument();
-        expect(screen.getByText('In revisione')).toBeInTheDocument();
-        expect(screen.queryByText(/€/)).not.toBeInTheDocument();
-        expect(screen.queryByText(/Scarica PDF/i)).not.toBeInTheDocument();
-    });
-
-    it('renders approved quote with total and PDF download', async () => {
-        mockQuotesResult([
-            quote({ status: 'approved', grand_total: 1220.5, pdf_available: true }),
+describe('QuoteListClient — unified active house quote + deduplicated additional quotes', () => {
+    it('renders HouseQuotePanel for active house draft (with zero € and Invia al team) and deduplicates additional quotes', async () => {
+        getQuote.mockResolvedValue({
+            project_id: 'chat-1',
+            user_id: 'u1',
+            status: 'draft',
+            quote_number: 'PRV-2026-0007',
+            items: [{ sku: 'X', description: 'Posa gres', unit: 'mq', qty: 10, unit_price: 0, total: 0, room_id: 'bagno' }],
+            rooms: [{ room_id: 'bagno', room_label: 'Bagno', room_type: 'bagno', room_subtotal: 0 }],
+            financials: { grand_total: 0 },
+        });
+        listUserQuotes.mockResolvedValue([
+            // Same project_id as active house chat -> must NOT be duplicated in "Altre richieste"
+            {
+                project_id: 'chat-1',
+                project_name: '',
+                quote_number: 'PRV-2026-0007',
+                status: 'approved',
+                grand_total: 5000,
+                item_count: 1,
+                updated_at: '2026-10-12T09:00:00Z',
+                pdf_available: true,
+            },
+            // Distinct project_id -> must appear once in "Altre richieste"
+            {
+                project_id: 'legacy-proj-2',
+                project_name: '',
+                quote_number: 'PRV-2025-0099',
+                status: 'approved',
+                grand_total: 8400,
+                item_count: 4,
+                updated_at: '2025-11-10T09:00:00Z',
+                pdf_available: true,
+            },
         ]);
-        mockGetPdfUrl.mockResolvedValue({ pdf_url: 'https://signed.example/q.pdf', expires_in_seconds: 900 });
+
+        renderQuotesPage();
+
+        // Active house quote panel shows draft item & submit button with zero € inside draft region
+        expect(await screen.findByText('Posa gres')).toBeInTheDocument();
+        expect(screen.getByTestId('submit-quote-button')).toBeInTheDocument();
+
+        // Only 1 QuoteCard rendered (for legacy-proj-2, not duplicating chat-1)
+        const cards = await screen.findAllByTestId('quote-card');
+        expect(cards).toHaveLength(1);
+        expect(cards[0]).toHaveAttribute('data-project-id', 'legacy-proj-2');
+        expect(cards[0]).toHaveTextContent('PRV-2025-0099');
+    });
+
+    it('renders Radix Revisioni precedenti dropdown in HouseQuotePanel and triggers PDF download', async () => {
+        const user = userEvent.setup();
+        getQuote.mockResolvedValue({
+            project_id: 'chat-1',
+            user_id: 'u1',
+            status: 'sent',
+            version: 3,
+            sent_at: '2026-10-12T09:00:00Z',
+            quote_number: 'PRV-2026-0007',
+            items: [{ sku: 'X', description: 'Posa gres', unit: 'mq', qty: 10, unit_price: 50, total: 500, room_id: 'bagno' }],
+            rooms: [],
+            financials: { grand_total: 2440 },
+        });
+        listUserQuotes.mockResolvedValue([
+            {
+                project_id: 'chat-1',
+                project_name: '',
+                quote_number: 'PRV-2026-0007',
+                status: 'sent',
+                grand_total: 2440,
+                item_count: 1,
+                updated_at: '2026-10-12T09:00:00Z',
+                pdf_available: true,
+            },
+        ]);
+        getQuoteHistory.mockResolvedValue({
+            in_progress: null,
+            sent: [
+                { revision: 3, sent_at: '2026-10-12T09:00:00Z', grand_total: 2440, pdf_available: true },
+                { revision: 2, sent_at: '2026-10-05T09:00:00Z', grand_total: 1464, pdf_available: true },
+            ],
+        });
+        getQuotePdfUrl.mockResolvedValue({ pdf_url: 'https://signed/rev2.pdf' });
         const openSpy = jest.spyOn(window, 'open').mockImplementation(() => null);
 
-        render(<QuoteListClient />);
-        expect(screen.getByText('Approvato')).toBeInTheDocument();
-        // formato it-IT: separatori/spazi variano tra ICU — match sul nucleo numerico
-        expect(screen.getByText(/220,50/)).toBeInTheDocument();
+        renderQuotesPage();
 
-        fireEvent.click(screen.getByRole('button', { name: /Scarica PDF/i }));
-        await waitFor(() => {
-            expect(mockGetPdfUrl).toHaveBeenCalledWith('p1');
-            expect(openSpy).toHaveBeenCalledWith(
-                'https://signed.example/q.pdf', '_blank', 'noopener,noreferrer'
-            );
-        });
+        const dropdownTrigger = await screen.findByRole('button', { name: /Revisioni precedenti \(1\)/i });
+        await user.click(dropdownTrigger);
+
+        const rev2Item = await screen.findByRole('menuitem', { name: /Rev\. 2/i });
+        await user.click(rev2Item);
+
+        await waitFor(() => expect(getQuotePdfUrl).toHaveBeenCalledWith('chat-1', 2));
+        expect(openSpy).toHaveBeenCalledWith('https://signed/rev2.pdf', '_blank', 'noopener,noreferrer');
         openSpy.mockRestore();
-    });
-
-    it('shows an error message when the PDF fetch fails', async () => {
-        mockQuotesResult([
-            quote({ status: 'approved', grand_total: 100, pdf_available: true }),
-        ]);
-        mockGetPdfUrl.mockRejectedValue(new Error('404'));
-
-        render(<QuoteListClient />);
-        fireEvent.click(screen.getByRole('button', { name: /Scarica PDF/i }));
-        expect(await screen.findByText(/PDF non disponibile/i)).toBeInTheDocument();
     });
 });
