@@ -126,13 +126,14 @@ test.describe('the house', () => {
     const main = page.getByRole('main');
     await expect(main.getByRole('button', { name: /^Apri / })).toHaveCount(3);
 
-    await main.getByRole('button', { name: /Stanza/i }).click();
+    const stanzaDropdown = main.locator('button[aria-haspopup="menu"]', { hasText: /Stanza/i });
+    await stanzaDropdown.click();
     await page.getByRole('menuitemradio', { name: /Bagno/i }).click();
     await expect(page).toHaveURL(/room=bagno/);
     await expect(main.getByRole('button', { name: /^Apri / })).toHaveCount(1);
     await expect(main.getByRole('button', { name: 'Apri bagno.png' })).toBeVisible();
 
-    await main.getByRole('button', { name: /Stanza/i }).click();
+    await stanzaDropdown.click();
     await page.getByRole('menuitemradio', { name: /Senza stanza/i }).click();
     await expect(main.getByRole('button', { name: 'Apri pianta.pdf' })).toBeVisible();
 
