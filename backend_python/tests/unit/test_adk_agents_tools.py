@@ -33,6 +33,7 @@ def test_every_sub_agent_gives_the_turn_back_to_the_orchestrator(agent):
     or without the tool hands the turn back instead of improvising (29 Nov 2026)."""
     assert ORCHESTRATOR_NAME == agents.syd_orchestrator.name
     assert agent.parent_agent is agents.syd_orchestrator and not agent.disallow_transfer_to_parent
+    assert agent.disallow_transfer_to_peers  # only the orchestrator decides who works on a request
     prompt = str(agent.static_instruction)
     assert "## PASSAGGIO DEL TURNO" in prompt
     assert f'transfer_to_agent(agent_name="{ORCHESTRATOR_NAME}")' in prompt

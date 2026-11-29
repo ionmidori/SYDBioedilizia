@@ -85,7 +85,9 @@ def asks_to_register(words: str) -> bool:
 
 def _asks_change(words: str) -> bool:
     """"Non ho altro da aggiungere" closes the request: no change. "Cancella la cucina" is one."""
-    return bool(_CHANGE.search(without_courtesies(words))) or asks_removal(words)
+    words = without_courtesies(words)
+    # "Cancella la cucina dal preventivo" is a change; "elimina la foto sfocata" is not.
+    return bool(_CHANGE.search(words)) or (asks_removal(words) and bool(_QUOTE_OBJECT.search(words)))
 
 
 def _quote_login(f: QuoteFacts) -> bool:
@@ -248,21 +250,25 @@ def step_line(step: QuoteStep, action: str | None, *, quote_sent: bool = False, 
     return f"{STEP_LINE_MARKER}: {step.value} — {guide}"
 
 
-# The steps only the `quote` agent can act on: the router hands the turn over instead of
-# answering (29 Nov, 23:27 and 23:34: the router told "ho registrato" / "ho rimosso la
-# cucina" without any tool). A draft being changed is collecting on a draft (`_on_draft`).
-_QUOTE_ACTS = frozenset({QuoteStep.INOLTRO, QuoteStep.REGISTRA, QuoteStep.ACCESSO})
+# A turn only the `quote` agent can act on: the client asks to prepare or change the quote and
+# names it (29 Nov, 23:27 and 23:34: the router told "ho registrato" / "ho rimosso la cucina"
+# without any tool). Read from the words, not from the step: the step reads replies and
+# the turn before, fine to guide `quote` (a wrong step costs a question), too wide to move
+# a turn away from a price, company or rendering question.
+_QUOTE_WORD = re.compile(r"\bpreventiv\w*", re.IGNORECASE)
 ROUTE_LINE_MARKER = "INSTRADAMENTO DEL PREVENTIVO"
 ROUTE_TO_QUOTE_LINE = (
-    f"{ROUTE_LINE_MARKER}: il cliente chiede di registrare o di modificare il preventivo. Passa subito il turno "
-    "all'agente `quote` con transfer_to_agent, senza rispondere tu: solo `quote` registra, modifica o inoltra il "
+    f"{ROUTE_LINE_MARKER}: il cliente chiede di preparare o di modificare il preventivo. Passa subito il turno "
+    "all'agente `quote` con transfer_to_agent, senza scrivere testo: solo `quote` registra, modifica o inoltra il "
     "preventivo."
 )
 
 
-def routes_to_quote(step: QuoteStep, action: str | None) -> bool:
-    """The turn belongs to the `quote` agent (`action`: `ai_draft_action` of the house quote)."""
-    return step in _QUOTE_ACTS or (step is QuoteStep.RACCOLTA and action == _UPDATE)
+def routes_to_quote(words: str) -> bool:
+    """The client asks to prepare or change the quote, naming it (a question is no request)."""
+    if "?" in words or not _QUOTE_WORD.search(words):
+        return False
+    return asks_to_register(words) or _asks_change(words)
 
 
 def _refused(step: QuoteStep, why: str) -> str:

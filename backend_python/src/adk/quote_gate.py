@@ -13,7 +13,8 @@ same readers as `QuoteStepPlugin` (`src/adk/quote_facts.py`):
   opens the login step of a guest (`QuoteFacts.register_refused`).
 
 `orchestrator_instruction`: the router's session block ends with the routing
-line when the step belongs to `quote` (`routes_to_quote`).
+line when the client asks to prepare or change the quote (`routes_to_quote`),
+unless a sub-agent already gave this turn back (no loop).
 
 All stay out of a turn without the session facts (evals without the
 orchestrator), and a fault in reading the step never stops the turn: no line,
@@ -28,7 +29,7 @@ from google.adk.tools import BaseTool, ToolContext
 
 from src.adk.quote_facts import quote_facts
 from src.adk.session_context import SESSION_CONTEXT_STATE_KEY, session_context_instruction
-from src.adk.turn_reading import calls_before
+from src.adk.turn_reading import calls_before, message_text
 from src.core.logger import get_logger
 from src.services.quote_state import ai_draft_action
 from src.services.quote_step import (
@@ -36,7 +37,6 @@ from src.services.quote_step import (
     REGISTER_TOOL,
     ROUTE_TO_QUOTE_LINE,
     QuoteFacts,
-    QuoteStep,
     quote_step,
     routes_to_quote,
     step_line,
@@ -54,34 +54,37 @@ def _action(facts: QuoteFacts) -> str | None:
     return ai_draft_action(facts.quote_status, facts.delivery_status)
 
 
-def _step_of(context: ReadonlyContext) -> tuple[QuoteStep, QuoteFacts] | None:
-    """The step of this model call; None without the session facts or on a read fault."""
-    state = context.state
-    if not state.get(SESSION_CONTEXT_STATE_KEY):
-        return None
-    try:
-        facts = quote_facts(context.session.events, context.invocation_id, context.user_content, state)
-        return quote_step(facts), facts
-    except _READ_ERRORS as e:
-        logger.warning(f"[QuoteGate] Step line not computed: {type(e).__name__}")
-        return None
-
-
 def quote_agent_instruction(context: ReadonlyContext) -> str:
     """The quote agent's dynamic instruction: the session block with its step line."""
-    found = _step_of(context)
-    line = None
-    if found is not None:
-        step, facts = found
-        line = step_line(step, _action(facts), quote_sent=facts.quote_sent, is_guest=facts.is_guest)
+    line: str | None = None
+    state = context.state
+    if state.get(SESSION_CONTEXT_STATE_KEY):
+        try:
+            facts = quote_facts(context.session.events, context.invocation_id, context.user_content, state)
+            line = step_line(quote_step(facts), _action(facts), quote_sent=facts.quote_sent, is_guest=facts.is_guest)
+        except _READ_ERRORS as e:
+            logger.warning(f"[QuoteGate] Step line not computed: {type(e).__name__}")
     return session_context_instruction(context, step_line=line, playbook_field="prompt_guidance")
+
+
+def _handed_back(context: ReadonlyContext) -> bool:
+    """A sub-agent already worked on this turn and gave it back: routing it again could loop."""
+    router = context.agent_name
+    return any(
+        event.invocation_id == context.invocation_id and event.author not in (router, "user")
+        for event in context.session.events
+    )
 
 
 def orchestrator_instruction(context: ReadonlyContext) -> str:
     """The router's dynamic instruction: the session block, with the routing line
-    when only the `quote` agent can act on this turn."""
-    found = _step_of(context)
-    route = found is not None and routes_to_quote(found[0], _action(found[1]))
+    when the client asks to prepare or change the quote (`routes_to_quote`)."""
+    route = False
+    if context.state.get(SESSION_CONTEXT_STATE_KEY):
+        try:
+            route = routes_to_quote(message_text(context.user_content)) and not _handed_back(context)
+        except _READ_ERRORS as e:
+            logger.warning(f"[QuoteGate] Router line not computed: {type(e).__name__}")
     return session_context_instruction(context, step_line=ROUTE_TO_QUOTE_LINE if route else None)
 
 

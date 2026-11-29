@@ -229,7 +229,7 @@ def test_the_quote_sent_signal_is_with_the_team(status):
 
 
 @pytest.mark.parametrize("words", ["aggiungi anche il balcone", "vorrei cambiare le piastrelle", "prepara il preventivo",
-                                   "cancella la cucina dal preventivo", "elimina il bagno"])
+                                   "cancella la cucina dal preventivo", "elimina il bagno dal preventivo"])
 def test_new_requests_with_the_team_are_relayed(words):
     assert _step(quote_status="in_review", client_words=words) is QuoteStep.INOLTRO
 
@@ -454,3 +454,25 @@ def test_the_forward_step_asks_the_floor_area_of_a_new_room_first():
 def test_the_facts_read_an_empty_draft_from_the_house_quote():
     facts = quote_facts([], "inv", None, {HOUSE_QUOTE_STATE_KEY: {"status": "draft", "empty": True}})
     assert facts.quote_empty is True
+
+
+def test_removing_something_else_than_the_quote_is_no_change():
+    """"Elimina la foto sfocata" with the team's quote: no relay step (code review, 30 Nov)."""
+    assert _step(quote_status="in_review", client_words="elimina la foto sfocata") is QuoteStep.AL_TEAM
+
+
+@pytest.mark.parametrize("words", ["Aggiungi di nuovo la cucina al preventivo", "cancella la cucina dal preventivo",
+                                   "prepara il preventivo"])
+def test_a_request_on_the_quote_routes_to_quote(words):
+    assert quote_step_module.routes_to_quote(words)
+
+
+@pytest.mark.parametrize("words", [
+    "rifammi il rendering cambiando il colore delle pareti",  # design
+    "posso cambiare la data del sopralluogo?",  # company
+    "quanto costa invece una finestra?",  # price inquiry
+    "quanto costa cambiare il preventivo?",  # a question
+    "cancella la foto della cucina",  # photos
+])
+def test_what_is_not_a_quote_request_stays_with_the_router(words):
+    assert not quote_step_module.routes_to_quote(words)
