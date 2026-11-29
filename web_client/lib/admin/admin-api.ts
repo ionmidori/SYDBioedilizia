@@ -202,6 +202,13 @@ export const adminApi = {
   applyProposal: (projectId: string, etag: string, body: ApplyProposalBody): Promise<QuoteWriteResponse> =>
     request(`${quote(projectId)}/proposal/apply`, quoteWriteResponseSchema, jsonInit('POST', body, ifMatch(etag))),
 
+  /** Writes an earlier revision's lines and sections as a new revision (VAT and notes stay). */
+  restoreRevision: (projectId: string, version: number, etag: string): Promise<QuoteWriteResponse> =>
+    request(`${quote(projectId)}/revisions/${version}/restore`, quoteWriteResponseSchema, {
+      method: 'POST',
+      headers: ifMatch(etag),
+    }),
+
   regeneratePdf: (projectId: string): Promise<QuoteWriteResponse> =>
     request(`${quote(projectId)}/pdf`, quoteWriteResponseSchema, { method: 'POST' }),
 

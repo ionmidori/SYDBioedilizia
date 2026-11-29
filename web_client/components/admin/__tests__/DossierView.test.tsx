@@ -66,6 +66,7 @@ const mocks = {
   reopen: mutation(),
   regenerate: mutation(),
   applyProposal: mutation(),
+  restoreRevision: mutation(),
 };
 
 function setup(data: QuoteDossier, meUid = 'admin-1') {
@@ -82,6 +83,10 @@ function setup(data: QuoteDossier, meUid = 'admin-1') {
   m.useReopenQuote.mockReturnValue(mocks.reopen as unknown as ReturnType<typeof m.useReopenQuote>);
   m.useRegeneratePdf.mockReturnValue(mocks.regenerate as unknown as ReturnType<typeof m.useRegeneratePdf>);
   m.useApplyProposal.mockReturnValue(mocks.applyProposal as unknown as ReturnType<typeof m.useApplyProposal>);
+  m.useRestoreRevision.mockReturnValue(mocks.restoreRevision as unknown as ReturnType<typeof m.useRestoreRevision>);
+  m.useAdminRevision.mockReturnValue({ isPending: false, isError: false, data: { diff: [] } } as unknown as ReturnType<
+    typeof m.useAdminRevision
+  >);
   m.useSendDefaults.mockReturnValue({ isPending: true, isError: false } as unknown as ReturnType<typeof m.useSendDefaults>);
   m.useAdminChat.mockReturnValue({ isPending: true, isError: false } as unknown as ReturnType<typeof m.useAdminChat>);
   return render(<DossierView projectId="p1" />);
@@ -603,5 +608,41 @@ describe('DossierView — rooms the client cleared (D8)', () => {
   it('shows nothing when no room was cleared', () => {
     setup(dossier());
     expect(screen.queryByRole('region', { name: 'Stanze archiviate dal cliente' })).not.toBeInTheDocument();
+  });
+});
+
+
+describe('DossierView — restore a revision', () => {
+  const REVISIONS = [
+    { version: 1, actor_kind: 'ai', created_at: '2026-11-27T10:00:00Z', change_count: 12 },
+    { version: 2, actor_kind: 'ai', created_at: '2026-11-29T19:15:00Z', change_count: 16 },
+  ];
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    Object.values(mocks).forEach((mock) => Object.assign(mock, mutation()));
+  });
+
+  it('restoring a revision shows the success notice', () => {
+    mocks.restoreRevision.mutate.mockImplementation(
+      (_vars: unknown, options: { onSuccess: (r: { version: number }) => void }) => options.onSuccess({ version: 3 }),
+    );
+    setup(dossier({ revisions: REVISIONS }));
+    const timeline = screen.getByTestId('revision-timeline');
+    fireEvent.click(within(timeline).getByRole('button', { name: /Rev\. 1/ }));
+    fireEvent.click(within(timeline).getByRole('button', { name: 'Ripristina questa revisione' }));
+    fireEvent.click(within(timeline).getByRole('button', { name: 'Conferma' }));
+
+    expect(mocks.restoreRevision.mutate).toHaveBeenCalledWith({ etag: '"v2"', version: 1 }, expect.any(Object));
+    expect(screen.getByText('Revisione 1 ripristinata: nuova revisione 3.')).toBeInTheDocument();
+  });
+
+  it('cannot restore while another admin holds the quote', () => {
+    setup(
+      dossier({ revisions: REVISIONS }, { status: 'in_review', review: { locked_by: 'admin-2', locked_at: new Date().toISOString() } }),
+    );
+    const timeline = screen.getByTestId('revision-timeline');
+    fireEvent.click(within(timeline).getByRole('button', { name: /Rev\. 1/ }));
+    expect(within(timeline).getByRole('button', { name: 'Ripristina questa revisione' })).toBeDisabled();
   });
 });

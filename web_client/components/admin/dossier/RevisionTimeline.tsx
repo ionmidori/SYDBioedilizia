@@ -1,9 +1,10 @@
 'use client';
 
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { ChevronDown, Loader2 } from 'lucide-react';
 
 import { formatDateTime, formatEuro } from '@/components/admin/quote-status';
+import { Button } from '@/components/ui/button';
 import { useAdminRevision } from '@/hooks/admin/use-admin';
 import { cn } from '@/lib/utils';
 import type { RevisionSummary } from '@/types/admin-quote';
@@ -27,12 +28,25 @@ export function RevisionTimeline({
   revisions,
   approvedRevision,
   rooms = [],
+  currentVersion,
+  canRestore,
+  restoreDisabledReason,
+  restoringVersion,
+  onRestore,
 }: {
   projectId: string;
   revisions: RevisionSummary[];
   approvedRevision?: number | null;
   /** Sections of a multi-room quote: each change shows the room of its line. */
   rooms?: QuoteRoom[];
+  /** The quote's version: only an older revision can be restored. */
+  currentVersion: number;
+  canRestore: boolean;
+  /** Why the restore button is disabled (shown as its tooltip). */
+  restoreDisabledReason?: string;
+  /** The revision being restored, while the request runs. */
+  restoringVersion: number | null;
+  onRestore: (version: number) => void;
 }) {
   const roomLabels = new Map(rooms.map((room) => [room.room_id, room.room_label]));
   const [openVersion, setOpenVersion] = useState<number | null>(null);
@@ -63,7 +77,20 @@ export function RevisionTimeline({
                   <span className="ml-auto text-xs text-ink-muted">{formatDateTime(revision.created_at)}</span>
                   <ChevronDown className={cn('w-4 h-4 transition-transform', open && 'rotate-180')} aria-hidden />
                 </button>
-                {open && <RevisionDetail projectId={projectId} revision={revision} roomLabels={roomLabels} />}
+                {open && (
+                  <RevisionDetail projectId={projectId} revision={revision} roomLabels={roomLabels}>
+                    {revision.version < currentVersion && (
+                      <RestoreRevision
+                        version={revision.version}
+                        canRestore={canRestore}
+                        disabledReason={restoreDisabledReason}
+                        pending={restoringVersion !== null}
+                        restoring={restoringVersion === revision.version}
+                        onRestore={onRestore}
+                      />
+                    )}
+                  </RevisionDetail>
+                )}
               </li>
             );
           })}
@@ -73,14 +100,72 @@ export function RevisionTimeline({
   );
 }
 
+/** "Ripristina questa revisione", after an inline confirmation (like the AI proposal's apply). */
+function RestoreRevision({
+  version,
+  canRestore,
+  disabledReason,
+  pending,
+  restoring,
+  onRestore,
+}: {
+  version: number;
+  canRestore: boolean;
+  disabledReason?: string;
+  pending: boolean;
+  restoring: boolean;
+  onRestore: (version: number) => void;
+}) {
+  const [confirming, setConfirming] = useState(false);
+
+  if (confirming) {
+    return (
+      <div className="space-y-2" role="group" aria-label="Conferma ripristino revisione">
+        <p className="text-ink">
+          Le voci tornano come nella revisione {version} (nuova revisione). IVA e note restano come sono.
+        </p>
+        <div className="flex gap-2">
+          <Button
+            size="sm"
+            disabled={pending || !canRestore}
+            onClick={() => {
+              setConfirming(false);
+              onRestore(version);
+            }}
+          >
+            Conferma
+          </Button>
+          <Button size="sm" variant="secondary" onClick={() => setConfirming(false)}>
+            Annulla
+          </Button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <Button
+      size="sm"
+      variant="secondary"
+      disabled={pending || !canRestore}
+      title={canRestore ? undefined : disabledReason}
+      onClick={() => setConfirming(true)}
+    >
+      {restoring && <Loader2 className="w-4 h-4 animate-spin mr-1.5" aria-hidden />}
+      Ripristina questa revisione
+    </Button>
+  );
+}
+
 function RevisionDetail({
   projectId,
   revision,
   roomLabels,
+  children,
 }: {
   projectId: string;
   revision: RevisionSummary;
   roomLabels: Map<string, string>;
+  children?: ReactNode;
 }) {
   const detail = useAdminRevision(projectId, revision.version, true);
 
@@ -119,6 +204,7 @@ function RevisionDetail({
             ))}
           </ul>
         ))}
+      {children}
     </div>
   );
 }

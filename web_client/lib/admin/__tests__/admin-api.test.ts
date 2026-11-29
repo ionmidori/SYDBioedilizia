@@ -88,6 +88,15 @@ describe('adminApi', () => {
       expect((init as RequestInit).headers).toMatchObject({ 'If-Match': '"v2"' });
     });
 
+    it('restoreRevision posts to /revisions/{v}/restore with If-Match', async () => {
+      mockFetch.mockResolvedValue(json(200, WRITE_OK));
+      await expect(adminApi.restoreRevision('p1', 2, '"v3"')).resolves.toMatchObject({ version: 3 });
+      const [url, init] = mockFetch.mock.calls[0];
+      expect(url).toBe('/api/py/admin/quotes/p1/revisions/2/restore');
+      expect(init).toMatchObject({ method: 'POST' });
+      expect((init as RequestInit).headers).toMatchObject({ 'If-Match': '"v3"' });
+    });
+
     it('reads the client chat of a quote', async () => {
       mockFetch.mockResolvedValue(
         json(200, {
