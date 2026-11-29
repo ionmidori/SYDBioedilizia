@@ -11,6 +11,7 @@ Pattern: fastapi-enterprise-patterns (Service Layer).
 Also returns completeness_score + missing_info for the guided questions.
 """
 import logging
+import time
 from collections.abc import Sequence
 from types import GenericAlias
 from typing import Annotated, Any, Literal, cast
@@ -18,7 +19,8 @@ from typing import Annotated, Any, Literal, cast
 from google.genai import types as genai_types
 from pydantic import BaseModel, Field, JsonValue, ValidationError, create_model, field_validator
 
-from src.core.models import ModelRole, build_thinking_config, get_genai_client, get_model_id
+from src.core.chat_timing import current_trace_id
+from src.core.models import ModelRole, build_thinking_config, get_genai_client, get_model_id, get_model_profile
 from src.schemas.assembly_library import (
     FORMULA_VARIABLES,
     MEASURE_LABELS,
@@ -35,6 +37,8 @@ logger = logging.getLogger(__name__)
 
 # Media are sent inline in one request: a larger file (a long video) is skipped.
 _INLINE_MEDIA_MAX_BYTES = 15 * 1024 * 1024
+# Thinking budget used when THINKING_LEVEL_INSIGHT is not set.
+_FALLBACK_THINKING_BUDGET = 2048
 
 
 # ── Domain Models ─────────────────────────────────────────────────────────────
@@ -315,6 +319,26 @@ class InsightEngineError(Exception):
     Per error-handling-patterns skill: custom exception hierarchy, never swallow.
     """
     error_code: str = "INSIGHT_ENGINE_FAILURE"
+
+
+# ── Timing log helpers ─────────────────────────────────────────────────────────
+
+def _elapsed_ms(started: float) -> float:
+    return round((time.perf_counter() - started) * 1000, 1)
+
+
+def _token_count(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _usage_counts(response: genai_types.GenerateContentResponse) -> dict[str, int | None]:
+    """Token counts of the response; None where the SDK gave none."""
+    usage = response.usage_metadata
+    return {
+        "prompt_tokens": _token_count(getattr(usage, "prompt_token_count", None)),
+        "thoughts_tokens": _token_count(getattr(usage, "thoughts_token_count", None)),
+        "output_tokens": _token_count(getattr(usage, "candidates_token_count", None)),
+    }
 
 
 # ── InsightEngine Service ──────────────────────────────────────────────────────
@@ -640,11 +664,13 @@ Analizza la conversazione e produci la risposta strutturata.
 
         # Attach media, read by Storage path among the session's own files
         # (signed URLs in the history expire after an hour).
+        n_media = 0
         if media_urls and session_id:
             for index, ref in enumerate(media_urls, start=1):
                 try:
                     data, mime = await download_session_media(ref, session_id, max_bytes=_INLINE_MEDIA_MAX_BYTES)
                     parts.append(genai_types.Part(inline_data=genai_types.Blob(mime_type=mime, data=data)))
+                    n_media += 1
                 except Exception as exc:  # noqa: BLE001
                     # Graceful degradation: skip broken media, continue analysis.
                     # Never log or forward the reference: it may be a signed URL.
@@ -655,8 +681,22 @@ Analizza la conversazione e produci la risposta strutturata.
                     parts.append(genai_types.Part(text=f"[Allegato {index} non accessibile]"))
 
         # ── Gemini call with native structured output ──────────────────────────
+        # One `insight_engine_timing` line per analysis (ok / empty / error): the
+        # model call's duration, model, thinking and tokens, tied to the turn by trace_id.
+        timing: dict[str, object] = {
+            "event": "insight_engine_timing",
+            "trace_id": current_trace_id(),
+            "model": self.model_name,
+            "thinking": get_model_profile(ModelRole.INSIGHT).thinking_level or f"budget:{_FALLBACK_THINKING_BUDGET}",
+            "n_media": n_media,
+        }
+        logger.info(
+            "[InsightEngine] Starting AI project analysis.",
+            extra={"trace_id": timing["trace_id"], "model": self.model_name},
+        )
+        started = time.perf_counter()
+        duration_ms: float | None = None
         try:
-            logger.info("[InsightEngine] Starting AI project analysis.")
             response = await self.client.aio.models.generate_content(
                 model=self.model_name,
                 contents=[genai_types.Content(role="user", parts=parts)],
@@ -666,12 +706,14 @@ Analizza la conversazione e produci la risposta strutturata.
                     response_schema=response_schema,  # enums for packages, SKUs, measures
                     # THINKING_LEVEL_INSIGHT from the registry when set, else a fixed budget.
                     thinking_config=build_thinking_config(ModelRole.INSIGHT)
-                    or genai_types.ThinkingConfig(thinking_budget=2048),
+                    or genai_types.ThinkingConfig(thinking_budget=_FALLBACK_THINKING_BUDGET),
                 ),
             )
+            duration_ms = _elapsed_ms(started)
+            timing.update(duration_ms=duration_ms, **_usage_counts(response))
 
             if not response.text:
-                logger.error("[InsightEngine] Empty response from Gemini.")
+                logger.error("[InsightEngine] Empty response from Gemini.", extra={**timing, "outcome": "empty"})
                 raise InsightEngineError("Gemini returned an empty response.")
 
             raw_text = response.text.strip()
@@ -689,14 +731,29 @@ Analizza la conversazione e produci la risposta strutturata.
             result = InsightAnalysis.model_validate_json(raw_text)
             logger.info(
                 "[InsightEngine] Analysis complete.",
-                extra={"packages": len(result.packages), "suggestions": len(result.suggestions)},
+                extra={
+                    **timing,
+                    "outcome": "ok",
+                    "packages": len(result.packages),
+                    "suggestions": len(result.suggestions),
+                },
             )
             return result
 
         except InsightEngineError:
             raise  # Re-raise domain errors untouched
         except Exception as exc:
-            logger.error("[InsightEngine] Gemini call failed.", extra={"error": str(exc)}, exc_info=True)
+            logger.error(
+                "[InsightEngine] Gemini call failed.",
+                extra={
+                    **timing,
+                    "outcome": "error",
+                    "duration_ms": duration_ms if duration_ms is not None else _elapsed_ms(started),
+                    "error_type": type(exc).__name__,
+                    "error": str(exc),
+                },
+                exc_info=True,
+            )
             raise InsightEngineError(f"Project analysis failed: {exc}") from exc
 
 

@@ -13,14 +13,17 @@ Verifies:
   - analyze_project_for_quote() handles Gemini response_schema output correctly
     when mocked, and raises InsightEngineError on empty/failed responses.
   - completeness_score < 0.7 flow returns missing_info questions.
+  - every analysis logs one `insight_engine_timing` line (duration, model, thinking, tokens).
 """
 from __future__ import annotations
 
+import logging
 import re
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import src.services.insight_engine as insight_engine_module
+from src.core import models
 from src.core.models import ModelRole
 from src.schemas.assembly_library import FORMULA_VARIABLES, MEASURE_LABELS
 from src.services import assembly_library, price_book
@@ -395,6 +398,165 @@ class TestAnalyzeProjectForQuote:
 
         assert result.summary == "ok"
         assert result.suggestions[0].sku == "DEM-001"
+
+
+# ─── analyze_project_for_quote: timing log ────────────────────────────────────
+
+_TIMING_EVENT = "insight_engine_timing"
+
+
+def _timing_records(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [r for r in caplog.records if getattr(r, "event", None) == _TIMING_EVENT]
+
+
+def _response(text: str, *, prompt: object = 1200, thoughts: object = 300, output: object = 450) -> MagicMock:
+    resp = MagicMock()
+    resp.text = text
+    resp.usage_metadata = MagicMock(
+        prompt_token_count=prompt, thoughts_token_count=thoughts, candidates_token_count=output
+    )
+    return resp
+
+
+class TestAnalysisTimingLog:
+    """One structured line per analysis: how long the model call took, with which
+    model and thinking, so the PR D decision reads median and p95 from the logs."""
+
+    BODY = '{"suggestions": [], "summary": "ok"}'
+
+    @pytest.mark.asyncio
+    async def test_success_logs_duration_model_thinking_tokens_and_trace(
+        self, engine: InsightEngine, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        clock = MagicMock()
+        clock.perf_counter.side_effect = [10.0, 12.5]
+        with (
+            patch.object(engine.client.aio.models, "generate_content", new_callable=AsyncMock) as mock_generate,
+            patch.object(insight_engine_module, "time", clock),
+            patch.object(insight_engine_module, "current_trace_id", return_value="a" * 32),
+            patch.object(models.settings, "THINKING_LEVEL_INSIGHT", "low"),
+            caplog.at_level(logging.INFO, logger=insight_engine_module.__name__),
+        ):
+            mock_generate.return_value = _response(self.BODY)
+            await engine.analyze_project_for_quote([{"role": "user", "content": "bagno 6 mq"}])
+
+        [record] = _timing_records(caplog)
+        assert record.getMessage() == "[InsightEngine] Analysis complete."
+        assert record.outcome == "ok"
+        assert record.duration_ms == 2500.0
+        assert record.model == "gemini-3.1-flash-lite-preview"
+        assert record.thinking == "low"
+        assert record.n_media == 0
+        assert record.trace_id == "a" * 32
+        assert (record.prompt_tokens, record.thoughts_tokens, record.output_tokens) == (1200, 300, 450)
+
+    @pytest.mark.asyncio
+    async def test_without_a_thinking_level_the_fixed_budget_is_logged(
+        self, engine: InsightEngine, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with (
+            patch.object(engine.client.aio.models, "generate_content", new_callable=AsyncMock) as mock_generate,
+            patch.object(models.settings, "THINKING_LEVEL_INSIGHT", None),
+            caplog.at_level(logging.INFO, logger=insight_engine_module.__name__),
+        ):
+            mock_generate.return_value = _response(self.BODY)
+            await engine.analyze_project_for_quote([{"role": "user", "content": "test"}])
+
+        [record] = _timing_records(caplog)
+        assert record.thinking == "budget:2048"
+
+    @pytest.mark.asyncio
+    async def test_missing_usage_counts_are_logged_as_none(
+        self, engine: InsightEngine, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with (
+            patch.object(engine.client.aio.models, "generate_content", new_callable=AsyncMock) as mock_generate,
+            caplog.at_level(logging.INFO, logger=insight_engine_module.__name__),
+        ):
+            mock_generate.return_value = _response(self.BODY, prompt=None, thoughts=MagicMock(), output=None)
+            await engine.analyze_project_for_quote([{"role": "user", "content": "test"}])
+
+        [record] = _timing_records(caplog)
+        assert (record.prompt_tokens, record.thoughts_tokens, record.output_tokens) == (None, None, None)
+
+    @pytest.mark.asyncio
+    async def test_failure_logs_duration_and_error_type(
+        self, engine: InsightEngine, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        clock = MagicMock()
+        clock.perf_counter.side_effect = [3.0, 23.0]
+        with (
+            patch.object(
+                engine.client.aio.models, "generate_content", new_callable=AsyncMock,
+                side_effect=TimeoutError("deadline"),
+            ),
+            patch.object(insight_engine_module, "time", clock),
+            caplog.at_level(logging.INFO, logger=insight_engine_module.__name__),
+        ):
+            with pytest.raises(InsightEngineError):
+                await engine.analyze_project_for_quote([{"role": "user", "content": "test"}])
+
+        [record] = _timing_records(caplog)
+        assert record.outcome == "error"
+        assert record.error_type == "TimeoutError"
+        assert record.duration_ms == 20000.0
+        assert record.levelno == logging.ERROR
+
+    @pytest.mark.asyncio
+    async def test_empty_response_logs_its_own_outcome(
+        self, engine: InsightEngine, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with (
+            patch.object(engine.client.aio.models, "generate_content", new_callable=AsyncMock) as mock_generate,
+            caplog.at_level(logging.INFO, logger=insight_engine_module.__name__),
+        ):
+            mock_generate.return_value = _response("")
+            with pytest.raises(InsightEngineError):
+                await engine.analyze_project_for_quote([{"role": "user", "content": "test"}])
+
+        [record] = _timing_records(caplog)
+        assert record.outcome == "empty"
+        assert record.duration_ms >= 0
+
+    @pytest.mark.asyncio
+    async def test_unparsable_json_logs_error_with_the_call_duration_and_tokens(
+        self, engine: InsightEngine, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        clock = MagicMock()
+        clock.perf_counter.side_effect = [1.0, 4.0]
+        with (
+            patch.object(engine.client.aio.models, "generate_content", new_callable=AsyncMock) as mock_generate,
+            patch.object(insight_engine_module, "time", clock),
+            caplog.at_level(logging.INFO, logger=insight_engine_module.__name__),
+        ):
+            mock_generate.return_value = _response("{not json")
+            with pytest.raises(InsightEngineError):
+                await engine.analyze_project_for_quote([{"role": "user", "content": "test"}])
+
+        [record] = _timing_records(caplog)
+        assert record.outcome == "error"
+        assert record.error_type == "ValidationError"
+        assert record.duration_ms == 3000.0
+        assert record.prompt_tokens == 1200
+
+    @pytest.mark.asyncio
+    async def test_only_attached_media_are_counted(
+        self, engine: InsightEngine, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        download = AsyncMock(side_effect=[(b"jpeg", "image/jpeg"), RuntimeError("gone")])
+        with (
+            patch.object(engine.client.aio.models, "generate_content", new_callable=AsyncMock) as mock_generate,
+            patch.object(insight_engine_module, "download_session_media", download),
+            caplog.at_level(logging.INFO, logger=insight_engine_module.__name__),
+        ):
+            mock_generate.return_value = _response(self.BODY)
+            await engine.analyze_project_for_quote(
+                [{"role": "user", "content": "test"}], ["a.jpg", "b.jpg"], session_id="s1"
+            )
+
+        [record] = _timing_records(caplog)
+        assert record.n_media == 1
+        assert "a.jpg" not in caplog.text and "b.jpg" not in caplog.text
 
 
 # ─── Construction & singleton ─────────────────────────────────────────────────

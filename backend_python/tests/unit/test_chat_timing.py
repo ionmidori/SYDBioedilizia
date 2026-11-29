@@ -308,3 +308,17 @@ def test_add_tool_emits_tool_call_timing_and_sets_has_tools(caplog):
     assert len(turn_records) == 1
     assert turn_records[0].has_tools is True
     assert turn_records[0].tool_error_count == 1
+
+
+def test_current_trace_id_reads_the_active_span(monkeypatch):
+    span = SimpleNamespace(
+        get_span_context=lambda: SimpleNamespace(is_valid=True, trace_id=0xABC)
+    )
+    monkeypatch.setattr(chat_timing.trace, "get_current_span", lambda: span)
+    assert chat_timing.current_trace_id() == f"{0xABC:032x}"
+
+
+def test_current_trace_id_is_none_without_a_valid_span(monkeypatch):
+    span = SimpleNamespace(get_span_context=lambda: SimpleNamespace(is_valid=False, trace_id=0))
+    monkeypatch.setattr(chat_timing.trace, "get_current_span", lambda: span)
+    assert chat_timing.current_trace_id() is None
