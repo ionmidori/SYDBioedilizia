@@ -1,5 +1,5 @@
 import { test, expect, jsonRoute } from './fixtures/authed-test';
-import { QUOTES_FIXTURE } from './fixtures/constants';
+import { QUOTES_FIXTURE, USER_CHAT_ID } from './fixtures/constants';
 
 /**
  * The client "Preventivi" area.
@@ -14,6 +14,10 @@ import { QUOTES_FIXTURE } from './fixtures/constants';
  * wrong, proxy.ts redirects to `/` and the first assertion fails immediately.
  */
 test.describe('quotes area', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route(`**/api/py/quote/${USER_CHAT_ID}`, jsonRoute(null));
+  });
+
   test('renders approved and pending quotes and hides drafts', async ({ page, uid }) => {
     await page.route(`**/api/py/quote/user/${uid}`, jsonRoute(QUOTES_FIXTURE));
 

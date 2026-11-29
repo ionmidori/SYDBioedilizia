@@ -74,8 +74,16 @@ function HouseOverviewContent({ chatId }: { chatId: string }) {
                 </div>
 
                 <div className="space-y-5 lg:col-span-5">
-                    <OverviewQuoteCard chatId={chatId} quote={quote} history={history} />
-                    <OverviewHouseDetailsCard details={project?.construction_details} />
+                    <OverviewQuoteCard
+                        chatId={chatId}
+                        quote={quote}
+                        history={history}
+                        isLoading={quoteLoading}
+                    />
+                    <OverviewHouseDetailsCard
+                        details={project?.construction_details}
+                        isLoading={projectLoading}
+                    />
                 </div>
             </div>
         </div>

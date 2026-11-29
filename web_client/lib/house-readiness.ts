@@ -35,8 +35,8 @@ export const MEDIA_CATEGORY_META: Record<MediaCategoryType, MediaCategoryMeta> =
     video: {
         type: 'video',
         label: 'Video',
-        barClass: 'bg-brand-steel-500',
-        dotClass: 'bg-brand-steel-500',
+        barClass: 'bg-info',
+        dotClass: 'bg-info',
     },
     quote: {
         type: 'quote',
@@ -72,8 +72,8 @@ export const QUOTE_STATUS_META: Record<string, QuoteStatusMeta> = {
 const EMPTY_QUOTE_STATUS_META: QuoteStatusMeta = { label: 'Da iniziare', tone: 'info' };
 
 export function getQuoteStatusMeta(status: string | null | undefined): QuoteStatusMeta {
-    if (!status) return EMPTY_QUOTE_STATUS_META;
-    return QUOTE_STATUS_META[status] ?? EMPTY_QUOTE_STATUS_META;
+    if (!status || !Object.hasOwn(QUOTE_STATUS_META, status)) return EMPTY_QUOTE_STATUS_META;
+    return QUOTE_STATUS_META[status];
 }
 
 export interface RoomReadiness {
@@ -190,7 +190,7 @@ export function computeMediaDistribution(assets: readonly MediaAsset[]): MediaCa
     };
 
     for (const asset of assets) {
-        if (asset.type in counts) {
+        if (Object.hasOwn(counts, asset.type)) {
             counts[asset.type] += 1;
         }
     }

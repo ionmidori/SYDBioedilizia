@@ -179,7 +179,7 @@ export function DashboardHeader() {
                                 >
                                     <span className="truncate">{tab.shortLabel}</span>
                                     {count !== null && count > 0 && (
-                                        <span className="text-[11px] font-medium text-ink-subtle tabular-nums">
+                                        <span className="text-[11px] font-medium text-ink-muted tabular-nums">
                                             {count}
                                         </span>
                                     )}

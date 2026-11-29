@@ -284,7 +284,10 @@ export function HouseQuotePanel({ chatId }: { chatId: string }) {
 
     if (!quote) {
         return (
-            <div className="rounded-2xl border border-line bg-surface p-8 flex flex-col items-center gap-4 text-center">
+            <div
+                data-testid="quotes-empty"
+                className="rounded-2xl border border-line bg-surface p-8 flex flex-col items-center gap-4 text-center"
+            >
                 <p className="text-sm text-ink-muted max-w-sm">
                     Ancora nessun preventivo. Racconta in chat i lavori che vuoi fare: SYD lo prepara
                     stanza per stanza.

@@ -148,8 +148,8 @@ describe('/dashboard/gallery — URL-synced Radix dropdown filters & MediaDistri
         expect(mockReplace).toHaveBeenCalledWith('/dashboard/gallery', { scroll: false });
     });
 
-    it('falls back cleanly to showing all assets on invalid or stale ?room=deleted-room&type=bogus', () => {
-        mockSearchParams = new URLSearchParams('room=deleted-room&type=bogus');
+    it('falls back cleanly to showing all assets on invalid, stale, or prototype-key query params', () => {
+        mockSearchParams = new URLSearchParams('room=deleted-room&type=toString');
         render(<GalleryPage />);
 
         expect(screen.getByTestId('asset-gallery')).toHaveAttribute('data-count', '4');

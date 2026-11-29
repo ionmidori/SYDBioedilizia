@@ -2,6 +2,7 @@
 
 import { Pencil } from 'lucide-react';
 import { useDashboardDrawers } from '@/components/dashboard/DashboardDrawerContext';
+import { Skeleton } from '@/components/ui/skeleton';
 import type { ProjectDetails, PropertyType } from '@/types/projects';
 
 const PROPERTY_TYPE_LABELS: Record<PropertyType, string> = {
@@ -12,10 +13,29 @@ const PROPERTY_TYPE_LABELS: Record<PropertyType, string> = {
 
 export interface OverviewHouseDetailsCardProps {
     details: ProjectDetails | undefined;
+    isLoading?: boolean;
 }
 
-export function OverviewHouseDetailsCard({ details }: OverviewHouseDetailsCardProps) {
+export function OverviewHouseDetailsCard({ details, isLoading = false }: OverviewHouseDetailsCardProps) {
     const { openHouseDetails } = useDashboardDrawers();
+
+    if (isLoading) {
+        return (
+            <section
+                aria-busy="true"
+                aria-label="Caricamento dettagli immobile"
+                className="space-y-4 rounded-2xl border border-line bg-surface p-5"
+            >
+                <Skeleton className="h-6 w-40 rounded-lg" />
+                <div className="grid grid-cols-2 gap-4">
+                    <Skeleton className="h-10 w-full rounded-lg" />
+                    <Skeleton className="h-10 w-full rounded-lg" />
+                    <Skeleton className="h-10 w-full rounded-lg" />
+                    <Skeleton className="h-10 w-full rounded-lg" />
+                </div>
+            </section>
+        );
+    }
 
     const addressText = details?.address?.street
         ? [details.address.street, details.address.city].filter(Boolean).join(', ')

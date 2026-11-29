@@ -55,7 +55,7 @@ export function OverviewKpiStrip({
             className="grid grid-cols-2 gap-3.5 lg:grid-cols-4"
         >
             <a href="#stanze-completezza" className={CARD_BASE}>
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-medium text-ink-muted">Precisione stima</span>
                     <StatusBadge tone={pBadge.tone}>{pBadge.label}</StatusBadge>
                 </div>
@@ -70,7 +70,7 @@ export function OverviewKpiStrip({
             </a>
 
             <a href="#stanze-completezza" className={CARD_BASE}>
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-medium text-ink-muted">Stanze rilevate</span>
                     <StatusBadge tone={workCount > 0 ? 'info' : 'warning'} className="tabular-nums">
                         {workCount} lavorazioni
@@ -103,7 +103,7 @@ export function OverviewKpiStrip({
             </Link>
 
             <Link href="/dashboard/quotes" className={CARD_BASE}>
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-medium text-ink-muted">Stato preventivo</span>
                     <StatusBadge tone={quoteMeta.tone}>{quoteMeta.label}</StatusBadge>
                 </div>

@@ -210,11 +210,14 @@ export function AppSidebar({ className, ...props }: React.ComponentProps<'aside'
                                 {!collapsed && (badgeCount !== null || showDraftDot) && (
                                     <span className="flex items-center gap-1.5 shrink-0">
                                         {showDraftDot && (
-                                            <span
-                                                data-testid="sidebar-draft-indicator"
-                                                aria-label="Bozza pronta da inviare"
-                                                className="h-2 w-2 rounded-full bg-accent"
-                                            />
+                                            <>
+                                                <span
+                                                    data-testid="sidebar-draft-indicator"
+                                                    aria-hidden="true"
+                                                    className="h-2 w-2 rounded-full bg-accent"
+                                                />
+                                                <span className="sr-only">(bozza pronta da inviare)</span>
+                                            </>
                                         )}
                                         {badgeCount !== null && badgeCount > 0 && (
                                             <span className="inline-flex min-w-5 items-center justify-center rounded-md bg-canvas px-1.5 py-0.5 text-xs font-medium text-ink-muted tabular-nums">
@@ -225,11 +228,14 @@ export function AppSidebar({ className, ...props }: React.ComponentProps<'aside'
                                 )}
 
                                 {collapsed && showDraftDot && (
-                                    <span
-                                        data-testid="sidebar-draft-indicator"
-                                        aria-label="Bozza pronta da inviare"
-                                        className="absolute right-2 top-2 h-2 w-2 rounded-full bg-accent"
-                                    />
+                                    <>
+                                        <span
+                                            data-testid="sidebar-draft-indicator"
+                                            aria-hidden="true"
+                                            className="absolute right-2 top-2 h-2 w-2 rounded-full bg-accent"
+                                        />
+                                        <span className="sr-only">(bozza pronta da inviare)</span>
+                                    </>
                                 )}
                             </Link>
                         );

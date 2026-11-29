@@ -88,7 +88,7 @@ function FormDrawer({ children, open, onOpenChange, trigger, title, description,
                     {title && <DrawerTitle>{title}</DrawerTitle>}
                     {description && <DrawerDescription>{description}</DrawerDescription>}
                 </DrawerHeader>
-                <div className="px-4 pb-8">
+                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4">
                     {children}
                 </div>
                 <DrawerFooter className="pt-2">

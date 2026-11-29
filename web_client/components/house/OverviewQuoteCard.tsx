@@ -20,12 +20,13 @@ import {
     DropdownMenuLabel,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { Skeleton } from '@/components/ui/skeleton';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { openChat } from '@/lib/chat-events';
 import { getQuoteStatusMeta } from '@/lib/house-readiness';
 import { logger } from '@/lib/logger';
 import { quotesApi } from '@/lib/quotes-api';
-import type { Quote, QuoteHistory, QuoteItem, QuoteRoom } from '@/types/quote';
+import type { Quote, QuoteHistory, QuoteItem, QuoteListItem, QuoteRoom } from '@/types/quote';
 
 const WITH_THE_TEAM = new Set(['pending_review', 'in_review']);
 
@@ -57,6 +58,8 @@ export interface OverviewQuoteCardProps {
     chatId: string;
     quote: Quote | null | undefined;
     history: QuoteHistory | null | undefined;
+    listedQuote?: QuoteListItem;
+    isLoading?: boolean;
 }
 
 /**
@@ -64,7 +67,13 @@ export interface OverviewQuoteCardProps {
  * in drafts or in-progress revisions) and renders simultaneous sent quote + in_progress
  * revision cleanly separated, with a Radix dropdown for older revision PDFs.
  */
-export function OverviewQuoteCard({ chatId, quote, history }: OverviewQuoteCardProps) {
+export function OverviewQuoteCard({
+    chatId,
+    quote,
+    history,
+    listedQuote,
+    isLoading = false,
+}: OverviewQuoteCardProps) {
     const [submitOpen, setSubmitOpen] = useState(false);
     const [downloadingRev, setDownloadingRev] = useState<number | 'current' | null>(null);
     const [downloadError, setDownloadError] = useState<string | null>(null);
@@ -86,11 +95,38 @@ export function OverviewQuoteCard({ chatId, quote, history }: OverviewQuoteCardP
         [chatId],
     );
 
+    if (isLoading) {
+        return (
+            <section
+                aria-busy="true"
+                aria-label="Caricamento preventivo"
+                className="flex flex-col justify-between gap-4 rounded-2xl border border-line bg-surface p-5"
+            >
+                <div className="space-y-3">
+                    <Skeleton className="h-6 w-44 rounded-lg" />
+                    <Skeleton className="h-24 w-full rounded-xl" />
+                    <Skeleton className="h-11 w-full rounded-xl" />
+                </div>
+            </section>
+        );
+    }
+
     const statusMeta = getQuoteStatusMeta(quote?.status);
     const isDraft = quote?.status === 'draft';
     const isApprovedOrSent = quote?.status === 'approved' || quote?.status === 'sent';
     const olderRevisions =
         history?.sent.filter((entry) => entry.revision !== quote?.version) ?? [];
+    const currentSentEntry = history?.sent.find((entry) => entry.revision === quote?.version);
+    const displayTotal =
+        (quote?.financials?.grand_total ?? 0) > 0
+            ? quote!.financials.grand_total
+            : (listedQuote?.grand_total ?? currentSentEntry?.grand_total ?? 0);
+    const canDownloadPdf =
+        listedQuote !== undefined
+            ? listedQuote.pdf_available
+            : currentSentEntry !== undefined
+              ? currentSentEntry.pdf_available
+              : true;
 
     return (
         <section
@@ -246,24 +282,24 @@ export function OverviewQuoteCard({ chatId, quote, history }: OverviewQuoteCardP
                                     <div>
                                         <p className="text-xs text-ink-muted">Totale IVA inclusa</p>
                                         <p className="font-serif text-2xl font-bold text-ink tabular-nums">
-                                            {quote.financials.grand_total > 0
-                                                ? formatEuro(quote.financials.grand_total)
-                                                : '—'}
+                                            {displayTotal > 0 ? formatEuro(displayTotal) : '—'}
                                         </p>
                                     </div>
-                                    <button
-                                        type="button"
-                                        onClick={() => void handleDownloadPdf()}
-                                        disabled={downloadingRev !== null}
-                                        className="inline-flex min-h-11 cursor-pointer select-none items-center gap-2 rounded-xl border border-line bg-surface px-4 text-sm font-semibold text-ink transition-colors hover:bg-surface-muted disabled:opacity-50 touch-manipulation focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-                                    >
-                                        {downloadingRev === 'current' ? (
-                                            <Loader2 aria-hidden="true" className="size-4 animate-spin" />
-                                        ) : (
-                                            <Download aria-hidden="true" className="size-4 text-primary-ink" />
-                                        )}
-                                        Scarica PDF
-                                    </button>
+                                    {canDownloadPdf && (
+                                        <button
+                                            type="button"
+                                            onClick={() => void handleDownloadPdf()}
+                                            disabled={downloadingRev !== null}
+                                            className="inline-flex min-h-11 cursor-pointer select-none items-center gap-2 rounded-xl border border-line bg-surface px-4 text-sm font-semibold text-ink transition-colors hover:bg-surface-muted disabled:opacity-50 touch-manipulation focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                                        >
+                                            {downloadingRev === 'current' ? (
+                                                <Loader2 aria-hidden="true" className="size-4 animate-spin" />
+                                            ) : (
+                                                <Download aria-hidden="true" className="size-4 text-primary-ink" />
+                                            )}
+                                            Scarica PDF
+                                        </button>
+                                    )}
                                 </div>
 
                                 {olderRevisions.length > 0 && (
@@ -299,7 +335,7 @@ export function OverviewQuoteCard({ chatId, quote, history }: OverviewQuoteCardP
                                 )}
 
                                 {downloadError && (
-                                    <p className="text-xs text-danger-ink">{downloadError}</p>
+                                    <p role="alert" className="text-xs text-danger-ink">{downloadError}</p>
                                 )}
                             </div>
                         )}

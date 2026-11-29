@@ -33,7 +33,7 @@ interface HouseMediaViewProps {
 }
 
 function isValidMediaType(value: string | null): value is MediaCategoryType {
-    return value !== null && value in MEDIA_CATEGORY_META;
+    return value !== null && Object.hasOwn(MEDIA_CATEGORY_META, value);
 }
 
 function GallerySkeleton() {
