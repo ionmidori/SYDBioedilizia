@@ -156,4 +156,20 @@ describe('DossierProposal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Applica alla bozza' }));
     expect(screen.queryByTestId('proposal-drop-warning')).not.toBeInTheDocument();
   });
+
+  it('no drop warning when the proposal carries the unsectioned lines into Richiesta precedente', () => {
+    const legacy: QuoteRoom = {
+      room_id: 'richiesta_precedente', room_label: 'Richiesta precedente', room_type: 'altro', room_subtotal: 0,
+    };
+    const unsectioned = Array.from({ length: 12 }, (_, n) => ({ ...item(`BAG-${n}`, 'x'), room_id: null }));
+    renderPanel({
+      quoteRooms: [],
+      quoteItems: unsectioned,
+      proposal: proposal({
+        items: [item('CUC-TOP-002', 'cucina1'), ...unsectioned.map((line) => ({ ...line, room_id: 'richiesta_precedente' }))],
+        rooms: [CUCINA, legacy],
+      }),
+    });
+    expect(screen.queryByTestId('proposal-lines-removed')).not.toBeInTheDocument();
+  });
 });

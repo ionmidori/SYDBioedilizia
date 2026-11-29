@@ -1153,6 +1153,11 @@ def _without_idle_rooms(
     return kept, left_out
 
 
+def _still_left_out(labels: list[str], section_labels: set[str]) -> list[str]:
+    """The rooms left out whose section did not come back from the current quote."""
+    return [label for label in labels if label not in section_labels]
+
+
 def _left_out_note(labels: list[str]) -> str:
     """One line per room left out; a gate line, so the next call reads it as asked."""
     return "".join(f"\n\n{gate_line(label, _IDLE_ROOM_NOTE)}" for label in labels)
@@ -1386,7 +1391,8 @@ async def suggest_quote_items_wrapper(
             # draft's sections, "Generale" included, are known only once built.
             carried = sections_to_carry(
                 current,
-                {room.room_id for room in built.quote.rooms},
+                # A room analysed without lines ("la cucina non la facciamo più") is replaced too.
+                {room.room_id for room in built.quote.rooms} | {r.unit.section_id for r in units if r.unit.section_id},
                 {room.room_id for room in all_rooms},
                 archived_room_ids,
                 keep_archived=relay,
@@ -1403,6 +1409,8 @@ async def suggest_quote_items_wrapper(
             )
 
         built = draft(results, current_quote)
+        # A room left out for lack of works that keeps its section from the quote is not "left out".
+        left_out = _still_left_out(left_out, {room.room_label for room in built.quote.rooms})
         if to_quote:
             summary = "\n".join(f"{_room_label(r)}: {r.analysis.summary}" for r in results if r.lines)
             headline = "\n".join(f"**{_room_label(r)}** — {r.analysis.summary}" for r in results if r.lines)
@@ -1412,7 +1420,11 @@ async def suggest_quote_items_wrapper(
 
         if relay:
             relayed = await relay_client_request(
-                db, target_project_id, proposal=ProposalDraft(built=built, summary=summary)
+                db, target_project_id,
+                proposal=ProposalDraft(
+                    built=built, summary=summary,
+                    based_on_version=current_quote.version if current_quote is not None else None,
+                ),
             )
             if relayed is not None:
                 return _relayed_reply(relayed, proposal=True)

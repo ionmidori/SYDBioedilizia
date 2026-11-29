@@ -123,3 +123,21 @@ def test_manual_work_follows_its_section() -> None:
     r = _carry(current, {"cucina"}, live={"cucina"})
 
     assert [(m.work, m.room_id) for m in r.manual_work] == [("Rimozione sanitari", LEGACY_SECTION_ID)]
+
+
+def test_carried_legacy_section_is_dropped_when_rest_of_home_is_quoted_later() -> None:
+    """Second request: the bathroom now quoted in Generale; the old legacy section would double it."""
+    current = _current([_item("A", LEGACY_SECTION_ID)], [_room(LEGACY_SECTION_ID, LEGACY_SECTION_LABEL)])
+
+    assert _carry(current, {"cucina", "generale"}, live={"cucina"}, rest_of_home_quoted=True).empty
+    assert [i.sku for i in _carry(current, {"cucina"}, live={"cucina"}).items] == ["A"]
+
+
+def test_team_lines_in_generale_are_kept_beside_the_new_generale() -> None:
+    team = _item("ADMIN", "generale", unit_price=40, manual_override=True)
+    current = _current([team, _item("AI", "generale")], [_room("generale", "Generale")])
+
+    r = _carry(current, {"cucina", "generale"}, live={"cucina"})
+
+    assert r.items == [team]
+    assert r.rooms == []  # the new draft has its own "Generale" section

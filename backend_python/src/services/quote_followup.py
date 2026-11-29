@@ -83,7 +83,13 @@ async def relay_tx(
     already_emailed = any([(await email.get(transaction=transaction)).exists for email in blocking])
 
     transaction.update(ref, {"client_followup": {"requested_at": now, "count": count, "version": version}})
-    stored = to_proposal(proposal, version=version, now=now) if proposal is not None else None
+    # A proposal carrying lines read on an older version stays on it: "Applica" then
+    # refuses it (outdated) instead of reverting what the team changed meanwhile.
+    stored = (
+        to_proposal(proposal, version=proposal.based_on_version or version, now=now)
+        if proposal is not None
+        else None
+    )
     if stored is not None:
         transaction.set(proposal_ref(db, project_id), proposal_payload(stored))
     result = FollowupResult(str(status), quote.get("quote_number"), notified=False)

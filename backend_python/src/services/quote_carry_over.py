@@ -33,6 +33,8 @@ class CurrentQuote:
     items: list[QuoteItem]
     rooms: list[QuoteRoom]
     manual_work: list[ManualWorkItem]
+    # The version read: a proposal carrying these lines is made on it (quote_followup.relay_tx).
+    version: int | None = None
 
 
 @dataclass(frozen=True)
@@ -72,15 +74,17 @@ def sections_to_carry(
     not a room the client archived — unless the quote is with the team
     (`keep_archived`, D8). Lines without a section (a quote made before the
     rooms) go to "Richiesta precedente", unless the analysis quoted the rest of
-    the home again (they would be duplicates). A new draft without sections is a
-    whole-chat analysis and replaces everything.
+    the home again (they would be duplicates): the same holds for a
+    "Richiesta precedente" carried by an earlier request. The lines the team
+    added to "Generale" (`manual_override`) stay beside a new "Generale". A new
+    draft without sections is a whole-chat analysis and replaces everything.
     """
     if current is None or not new_section_ids:
         return NOTHING_CARRIED
 
     def kept(section_id: str | None) -> str | None:
         """The section the item goes to in the new draft, or None if dropped."""
-        if section_id is None:
+        if section_id is None or section_id == LEGACY_SECTION_ID:
             return None if rest_of_home_quoted else LEGACY_SECTION_ID
         if section_id in new_section_ids:
             return None
@@ -90,10 +94,15 @@ def sections_to_carry(
             return None
         return section_id
 
+    def kept_item(item: QuoteItem) -> str | None:
+        if item.room_id == DEFAULT_ROOM_ID and item.manual_override:
+            return DEFAULT_ROOM_ID  # a line the team added: never dropped by the AI
+        return kept(item.room_id)
+
     items = [
         item if item.room_id == target else item.model_copy(update={"room_id": target})
         for item in current.items
-        if (target := kept(item.room_id)) is not None
+        if (target := kept_item(item)) is not None
     ]
     manual_work = [
         work if work.room_id == target else work.model_copy(
@@ -103,7 +112,8 @@ def sections_to_carry(
         if (target := kept(work.room_id)) is not None
     ]
     carried_ids = {i.room_id for i in items} | {w.room_id for w in manual_work}
-    rooms = [r for r in current.rooms if r.room_id in carried_ids]
+    # A section the new draft has already (the team's "Generale" lines) is not added twice.
+    rooms = [r for r in current.rooms if r.room_id in carried_ids and r.room_id not in new_section_ids]
     warnings: list[QuoteAiWarning] = []
     if LEGACY_SECTION_ID in carried_ids:
         if not any(r.room_id == LEGACY_SECTION_ID for r in rooms):

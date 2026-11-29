@@ -32,6 +32,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
+from google.api_core.exceptions import GoogleAPIError
 from google.cloud.firestore_v1 import DELETE_FIELD, async_transactional
 from pydantic import ValidationError
 
@@ -306,14 +307,22 @@ async def read_quote_status(db: Any, project_id: str, *, transaction: Any | None
 async def read_current_quote(db: Any, project_id: str) -> CurrentQuote | None:
     """The lines, sections and hand-quoted work of the stored quote, for the
     sections a new AI draft keeps (src/services/quote_carry_over.py). None when
-    there is no quote, it was deleted, or a line does not validate: better no
-    carry-over than a wrong one."""
-    snap = await quote_doc_ref(db, project_id).get()
+    there is no quote, it was deleted, it cannot be read or a line does not
+    validate: better no carry-over than a wrong one (or a failed quote)."""
+    try:
+        snap = await quote_doc_ref(db, project_id).get()
+    except GoogleAPIError as exc:
+        logger.warning(
+            "[QuoteDrafts] Current quote not readable: no section carried over.",
+            extra={"error_type": type(exc).__name__},
+        )
+        return None
     data: dict[str, Any] = (snap.to_dict() or {}) if snap.exists else {}
     if not snap.exists or data.get("status") == QuoteStatus.DELETED:
         return None
     try:
         return CurrentQuote(
+            version=int(data.get("version") or 1),
             items=[QuoteItem.model_validate(i) for i in data.get("items") or []],
             rooms=[QuoteRoom.model_validate(r) for r in data.get("rooms") or []],
             manual_work=[

@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, patch
 
 from src.schemas.quote import QuoteItem, QuoteRoom
 from src.schemas.room import DEFAULT_ROOM_ID
+from src.services.insight_engine import InsightAnalysis
 from src.services.quote_carry_over import LEGACY_CHECK, LEGACY_SECTION_ID, CurrentQuote
 from src.tools import quote_tools
 from src.utils.datetime_utils import utc_now
@@ -120,3 +121,33 @@ async def test_old_generale_lines_are_not_doubled_by_new_project_wide_lines():
     quote = mocks["saved"].await_args.args[2]
     assert "OLD-GEN" not in {i.sku for i in quote.items}
     assert [r.room_id for r in quote.rooms].count(DEFAULT_ROOM_ID) == 1
+
+
+async def test_a_room_the_analysis_empties_is_not_carried_back():
+    """"La cucina non la facciamo più": the kitchen analysed with no lines stays out."""
+    current = CurrentQuote(
+        items=[_line("CUC-OLD", "cucina1")],
+        rooms=[QuoteRoom(room_id="cucina1", room_label="Cucina", room_type="cucina")],
+        manual_work=[],
+    )
+    analyses = {**ANALYSES, "Cucina": InsightAnalysis(summary="Niente cucina", completeness_score=0.9, suggestions=[])}
+    with _with_current(current, relay=False, analyses=analyses) as mocks:
+        await _quote()
+
+    quote = mocks["saved"].await_args.args[2]
+    assert "CUC-OLD" not in {i.sku for i in quote.items}
+
+
+def test_an_idle_room_with_a_carried_section_is_not_called_left_out():
+    built_labels = {"Bagno", "Cucina"}
+    assert quote_tools._still_left_out(["Bagno", "Soggiorno"], built_labels) == ["Soggiorno"]
+
+
+async def test_the_proposal_keeps_the_version_its_carried_lines_were_read_at():
+    current = CurrentQuote(items=[_line("BAG-OLD", "bagno1", 250)],
+                           rooms=[QuoteRoom(room_id="bagno1", room_label="Bagno", room_type="bagno")],
+                           manual_work=[], version=2)
+    with _with_current(current, relay=True, **KITCHEN_ONLY) as mocks:
+        await _quote()
+
+    assert mocks["relay"].await_args.kwargs["proposal"].based_on_version == 2

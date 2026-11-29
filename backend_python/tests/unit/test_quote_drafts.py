@@ -6,6 +6,7 @@ replaced admin-edited items and even reset approved quotes to `draft`.
 from datetime import UTC, datetime
 
 import pytest
+from google.api_core.exceptions import ServiceUnavailable
 from src.schemas.intervention_spec import RoomInterventionSpec, StoredMeasure, StoredPackage
 from src.schemas.price_range import PriceEstimate
 from src.schemas.quote import (
@@ -452,6 +453,7 @@ async def test_read_current_quote_returns_items_rooms_and_manual_work():
     assert [(i.sku, i.room_id) for i in current.items] == [("A", "bagno1"), ("B", None)]
     assert [r.room_id for r in current.rooms] == ["bagno1"]
     assert [m.work for m in current.manual_work] == ["Cappa"]
+    assert current.version == 1
 
 
 async def test_read_current_quote_none_when_deleted():
@@ -468,3 +470,14 @@ async def test_read_current_quote_none_when_a_line_is_invalid(caplog: pytest.Log
 
     assert await read_current_quote(db, PID) is None
     assert PID not in caplog.text
+
+
+async def test_read_current_quote_none_when_firestore_fails(monkeypatch):
+    """A failed read means no carry-over, never a failed quote."""
+    db = FakeDb()
+
+    def broken(*_a, **_k):
+        raise ServiceUnavailable("down")
+
+    monkeypatch.setattr("src.services.quote_drafts.quote_doc_ref", broken)
+    assert await read_current_quote(db, PID) is None

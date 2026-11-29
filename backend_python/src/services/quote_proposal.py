@@ -34,6 +34,8 @@ class ProposalDraft:
     """What the chat analysed: the draft it would have written, and its summary."""
     built: BuiltDraft
     summary: str
+    # The quote version the carried lines were read at (quote_carry_over); None: no carry-over.
+    based_on_version: int | None = None
 
 
 def proposal_ref(db: Any, project_id: str) -> Any:

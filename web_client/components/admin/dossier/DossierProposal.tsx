@@ -26,6 +26,9 @@ interface Props {
   onApply: (proposalCreatedAt: string) => void;
 }
 
+/** Where the backend carries the lines of a quote made before the rooms (quote_carry_over.py). */
+const LEGACY_SECTION_ID = 'richiesta_precedente';
+
 /** The lines of each room, as a comparable key (sku + qty, order-free). */
 function linesByRoom(items: QuoteItem[]): Map<string, string> {
   const rooms = new Map<string, string[]>();
@@ -68,10 +71,11 @@ export function DossierProposal({
   const kept = new Set(proposal.rooms.map((room) => room.room_id));
   const removed = quoteRooms.filter((room) => !kept.has(room.room_id));
   // The lines the apply drops: those of a section the proposal does not have. With
-  // sections in the proposal, a line of the quote without one is dropped too.
+  // sections in the proposal, a line of the quote without one is dropped too, unless
+  // the proposal carries those lines in "Richiesta precedente" (backend quote_carry_over).
   const sectionLabels = new Map(quoteRooms.map((room) => [room.room_id, room.room_label]));
   const dropped = quoteItems.filter((line) =>
-    line.room_id ? !kept.has(line.room_id) : proposal.rooms.length > 0,
+    line.room_id ? !kept.has(line.room_id) : proposal.rooms.length > 0 && !kept.has(LEGACY_SECTION_ID),
   );
   const droppedSections = [
     ...new Set(dropped.map((line) => (line.room_id ? (sectionLabels.get(line.room_id) ?? line.room_id) : 'senza stanza'))),
