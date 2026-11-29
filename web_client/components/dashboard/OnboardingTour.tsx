@@ -15,8 +15,8 @@ const STEPS = [
     },
     {
         icon: LayoutGrid,
-        title: 'Le schede della casa',
-        text: 'In alto trovi Media, Preventivo e Casa: foto e render per stanza, il preventivo e i dettagli. Il pulsante SYD in basso a destra apre la chat in qualsiasi momento.',
+        title: 'Le sezioni della casa',
+        text: 'In alto trovi Panoramica, Media e Preventivi: stanze rilevate, foto e render, e lo stato del preventivo. Il pulsante SYD in basso a destra apre la chat in qualsiasi momento.',
     },
 ] as const;
 
