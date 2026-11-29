@@ -20,6 +20,18 @@ describe('describeAdminError', () => {
     expect(info.message).toMatch(/proposta/i);
   });
 
+  it('a revision that is already the current one asks for a reload, in Italian', () => {
+    const info = describeAdminError(new AdminApiError(409, 'REVISION_NOT_RESTORABLE', 'Only an earlier revision'));
+    expect(info).toMatchObject({ kind: 'conflict', stale: true });
+    expect(info.message).toMatch(/revisione/i);
+  });
+
+  it('a revision gone asks for a reload, in Italian', () => {
+    const info = describeAdminError(new AdminApiError(404, 'REVISION_NOT_FOUND', 'Revision not found.'));
+    expect(info).toMatchObject({ kind: 'conflict', stale: true });
+    expect(info.message).toMatch(/revisione/i);
+  });
+
   it('a missing If-Match does not talk about quotes (it is also the company info and the price book)', () => {
     const info = describeAdminError(new AdminApiError(428, 'PRECONDITION_REQUIRED', 'missing'));
     expect(info).toMatchObject({ kind: 'conflict', stale: true });

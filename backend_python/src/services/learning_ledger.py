@@ -70,7 +70,14 @@ def build_entry(
         return None
     try:
         draft = QuoteRevision(**ai_revision)
-        approved_items = [QuoteItem(**item) for item in quote.get("items") or []]
+        # A line the team priced, carried into the AI revision (quote_carry_over), is
+        # no AI suggestion: left out on both sides, the entry measures only the AI's lines.
+        team_lines = {(item.sku, item.room_id) for item in draft.items if item.manual_override}
+        ai_items = [item for item in draft.items if (item.sku, item.room_id) not in team_lines]
+        approved_items = [
+            approved for item in quote.get("items") or []
+            if ((approved := QuoteItem(**item)).sku, approved.room_id) not in team_lines
+        ]
         request = QuoteRequest(**(quote.get("request") or {}))
         return LearningLedgerEntry(
             approved_version=approved_version,
@@ -85,14 +92,14 @@ def build_entry(
                 for room in draft.rooms
             ],
             specs=draft.specs,
-            ai_items=draft.items,
+            ai_items=ai_items,
             approved_items=approved_items,
             changes=diff_items(
-                [item.model_dump() for item in draft.items], [item.model_dump() for item in approved_items]
+                [item.model_dump() for item in ai_items], [item.model_dump() for item in approved_items]
             ),
             manual_work=request.manual_work,
             ai_warnings=request.ai_warnings,
-            ai_subtotal=sum_amounts(item.total for item in draft.items),
+            ai_subtotal=sum_amounts(item.total for item in ai_items),
             approved_subtotal=sum_amounts(item.total for item in approved_items),
         )
     except ValidationError as exc:

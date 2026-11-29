@@ -38,7 +38,7 @@ from src.core.exceptions import (
     QuoteLockedError,
     QuoteNotFoundError,
     QuoteVersionConflictError,
-    ResourceNotFound,
+    RevisionNotFoundError,
     RevisionNotRestorableError,
 )
 from src.core.money import line_total, to_cents
@@ -318,7 +318,9 @@ async def restore_revision_tx(
     Same checks as an edit (If-Match, review lock, state machine). The lines keep
     their prices and edit flags (totals recomputed); a revision without sections
     gives a quote without sections. The quote's VAT rate and admin notes stay as
-    they are; the price range comes back with the revision (removed if it had none)."""
+    they are; the price range comes back with the revision (removed if it had none).
+    The AI checks and the work quoted by hand stay only when project-wide or about
+    a section the revision has (the revision does not store them)."""
     ref, quote = await _read(transaction, db, project_id)
     _check_version(project_id, quote, expected_version)
     _check_lock(project_id, quote, admin_uid, now)
@@ -326,7 +328,7 @@ async def restore_revision_tx(
         raise RevisionNotRestorableError(project_id, version, expected_version)
     snap = await revision_ref(ref, version).get(transaction=transaction)
     if not snap.exists:
-        raise ResourceNotFound(message="Revision not found.", detail={"version": version})
+        raise RevisionNotFoundError(version)
     # The specs stay with the revision they were made for: not parsed (like get_revision).
     old = QuoteRevision(**{k: v for k, v in (snap.to_dict() or {}).items() if k != "specs"})
     status = transition(quote.get("status", ""), QuoteEvent.EDIT)
@@ -342,6 +344,11 @@ async def restore_revision_tx(
     notes = quote.get("admin_notes")
     new_version = expected_version + 1
     items_dump = [i.model_dump() for i in items]
+    section_ids = {s.room_id for s in sections}
+    request = quote.get("request") or {}
+
+    def still_there(entries: Any) -> list[dict[str, Any]]:
+        return [e for e in entries or [] if isinstance(e, dict) and e.get("room_id") in (None, *section_ids)]
 
     transaction.update(
         ref,
@@ -350,6 +357,8 @@ async def restore_revision_tx(
             "rooms": [s.model_dump(exclude_none=True) for s in sections],
             "financials": financials.model_dump(),
             "estimate": old.estimate.model_dump() if old.estimate is not None else DELETE_FIELD,
+            "request.ai_warnings": still_there(request.get("ai_warnings")),
+            "request.manual_work": still_there(request.get("manual_work")),
             "version": new_version,
             "status": status.value,
             "updated_at": now,

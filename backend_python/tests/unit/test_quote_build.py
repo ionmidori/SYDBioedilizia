@@ -9,12 +9,13 @@ from src.schemas.intervention_spec import RoomInterventionSpec, StoredMeasure, S
 from src.schemas.quote import ManualWorkItem, QuoteAiWarning, QuoteItem, QuoteRoom, RevisionRoomSpec
 from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, RoomSchema
 from src.services.intervention_expansion import ExpandedLine, Expansion, ExpansionWarning, LineOrigin, ManualWork
-from src.services.quote_build import UnitBuild, build_draft
+from src.services.quote_build import UnitBuild, build_draft, build_draft_keeping
 from src.services.quote_carry_over import (
     LEGACY_CHECK,
     LEGACY_SECTION_ID,
     LEGACY_SECTION_LABEL,
     CarriedSections,
+    CurrentQuote,
 )
 from src.utils.datetime_utils import utc_now
 
@@ -173,3 +174,50 @@ def test_default_carried_keeps_the_old_behaviour() -> None:
     assert [r.room_id for r in built.quote.rooms] == ["cucina1"]
     assert [i.sku for i in built.quote.items] == ["CUC-TOP-002"]
     assert built.ai_warnings == []
+
+
+
+def _old(sku: str, room_id: str | None, override: bool = False) -> QuoteItem:
+    return QuoteItem(sku=sku, description=sku, unit="cad", qty=1, unit_price=10, total=Decimal("10.00"),
+                     room_id=room_id, manual_override=override)
+
+
+def test_build_draft_keeping_carries_untouched_sections_with_live_labels_in_room_order() -> None:
+    """The bathroom, renamed since, keeps its lines under its current name, before the kitchen
+    (project order); "Richiesta precedente" before "Generale", which stays last."""
+    current = CurrentQuote(
+        items=[_old("OLD-BAG", "bagno1"), _old("OLD-1", None)],
+        rooms=[QuoteRoom(room_id="bagno1", room_label="Bagno vecchio", room_type="bagno")],
+        manual_work=[],
+    )
+    built, carried = build_draft_keeping(
+        PID, UID,
+        [_unit("cucina1", "Cucina", _line("CUC-TOP-002", "3", origin="extra"), _line("SMAL-001", "0.5", origin="extra"))],
+        ROOMS, to_quote=True, current=current, archived_room_ids=set(), keep_archived=False,
+        rest_of_home_quoted=False,
+    )
+
+    assert [(r.room_id, r.room_label) for r in built.quote.rooms] == [
+        ("bagno1", "Bagno"), ("cucina1", "Cucina"), (LEGACY_SECTION_ID, LEGACY_SECTION_LABEL),
+        (DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL),
+    ]
+    assert {i.sku for i in carried.items} == {"OLD-BAG", "OLD-1"}
+
+
+def test_build_draft_keeping_drops_an_archived_room_for_the_client() -> None:
+    current = CurrentQuote(items=[_old("OLD-BAG", "bagno1")],
+                           rooms=[QuoteRoom(room_id="bagno1", room_label="Bagno", room_type="bagno")], manual_work=[])
+    built, carried = build_draft_keeping(
+        PID, UID, [_unit("cucina1", "Cucina", _line("CUC-TOP-002", "3", origin="extra"))], ROOMS, to_quote=True,
+        current=current, archived_room_ids={"bagno1"}, keep_archived=False, rest_of_home_quoted=False,
+    )
+    assert carried.empty and "OLD-BAG" not in {i.sku for i in built.quote.items}
+
+
+def test_build_draft_keeping_without_rooms_carries_nothing() -> None:
+    current = CurrentQuote(items=[_old("OLD-1", None)], rooms=[], manual_work=[])
+    built, carried = build_draft_keeping(
+        PID, UID, [_unit(None, None, _line("BAG-RIV-001", "13.86", "mq"))], ROOMS, to_quote=False,
+        current=current, archived_room_ids=set(), keep_archived=False, rest_of_home_quoted=False,
+    )
+    assert carried.empty and [i.sku for i in built.quote.items] == ["BAG-RIV-001"]

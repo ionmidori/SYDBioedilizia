@@ -1,6 +1,6 @@
 'use client';
 
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 import { ChevronDown, Loader2 } from 'lucide-react';
 
 import { formatDateTime, formatEuro } from '@/components/admin/quote-status';
@@ -117,6 +117,15 @@ function RestoreRevision({
   onRestore: (version: number) => void;
 }) {
   const [confirming, setConfirming] = useState(false);
+  const reasonId = useId();
+  // Visible, not only a tooltip: a disabled button shows none on touch and screen readers skip it.
+  const reason =
+    !canRestore && disabledReason ? (
+      <p id={reasonId} className="text-xs text-ink-muted">
+        {disabledReason}
+      </p>
+    ) : null;
+  const describedBy = reason ? reasonId : undefined;
 
   if (confirming) {
     return (
@@ -128,6 +137,7 @@ function RestoreRevision({
           <Button
             size="sm"
             disabled={pending || !canRestore}
+            aria-describedby={describedBy}
             onClick={() => {
               setConfirming(false);
               onRestore(version);
@@ -139,20 +149,25 @@ function RestoreRevision({
             Annulla
           </Button>
         </div>
+        {reason}
       </div>
     );
   }
   return (
-    <Button
-      size="sm"
-      variant="secondary"
-      disabled={pending || !canRestore}
-      title={canRestore ? undefined : disabledReason}
-      onClick={() => setConfirming(true)}
-    >
-      {restoring && <Loader2 className="w-4 h-4 animate-spin mr-1.5" aria-hidden />}
-      Ripristina questa revisione
-    </Button>
+    <div className="space-y-1">
+      <Button
+        size="sm"
+        variant="secondary"
+        disabled={pending || !canRestore}
+        title={canRestore ? undefined : disabledReason}
+        aria-describedby={describedBy}
+        onClick={() => setConfirming(true)}
+      >
+        {restoring && <Loader2 className="w-4 h-4 animate-spin mr-1.5" aria-hidden />}
+        Ripristina questa revisione
+      </Button>
+      {reason}
+    </div>
   );
 }
 

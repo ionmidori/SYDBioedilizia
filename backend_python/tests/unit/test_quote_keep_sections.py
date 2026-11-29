@@ -17,7 +17,7 @@ from src.services.quote_carry_over import LEGACY_CHECK, LEGACY_SECTION_ID, Curre
 from src.tools import quote_tools
 from src.utils.datetime_utils import utc_now
 from tests.unit.test_quote_relay_proposal import RELAYED, WITH_THE_TEAM
-from tests.unit.test_room_quote import ANALYSES, ROOMS, _file, _project, _quote
+from tests.unit.test_room_quote import ANALYSES, ROOMS, _file, _project, _quote, _stored
 
 GENERALE, BAGNO, CUCINA = ROOMS
 KITCHEN_ONLY = {
@@ -151,3 +151,27 @@ async def test_the_proposal_keeps_the_version_its_carried_lines_were_read_at():
         await _quote()
 
     assert mocks["relay"].await_args.kwargs["proposal"].based_on_version == 2
+
+
+async def test_the_client_reply_counts_only_the_lines_of_this_request():
+    """The carried lines are the team's business: the reply names what was analysed now."""
+    bathroom = [_line(f"BAG-{n:03}", None) for n in range(12)]
+    with _with_current(CurrentQuote(items=bathroom, rooms=[], manual_work=[]), relay=False,
+                       rooms=[GENERALE, CUCINA], **KITCHEN_ONLY) as mocks:
+        reply = await _quote()
+
+    quote = mocks["saved"].await_args.args[2]
+    analysed = [i for i in quote.items if i.room_id != LEGACY_SECTION_ID]
+    assert len(analysed) < len(quote.items)
+    assert f"{len(analysed)} lavorazioni" in reply
+    assert "Richiesta precedente" not in reply
+
+
+async def test_unassigned_chat_confirmations_reach_the_team_proposal():
+    confirmed = {"chat": _stored(measures=[{"name": "mq", "value": 8, "source": "confirmed"}])}
+    with _with_current(CurrentQuote(items=[], rooms=[], manual_work=[]), relay=True,
+                       specs=confirmed, **KITCHEN_ONLY) as mocks:
+        await _quote()
+
+    warnings = mocks["relay"].await_args.kwargs["proposal"].built.ai_warnings
+    assert any(w.kind == "admin_check" and "non assegnate" in w.message for w in warnings)

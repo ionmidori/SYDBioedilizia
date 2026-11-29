@@ -52,12 +52,13 @@ from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, RoomSchema
 from src.services.assembly_library import load_library
 from src.services.intervention_expansion import ACTION_LABELS, Expansion, ExpansionWarning, expand
 from src.services.pricing_service import PricingService
-from src.services.quote_build import BuiltDraft, UnitBuild, build_draft, price_book_units
+from src.services.quote_build import BuiltDraft, UnitBuild, build_draft_keeping, price_book_units
 from src.services.quote_dossier import gather_dossier_inputs
 from src.services.quote_drafts import (
     DraftGuard,
     DraftSaveOutcome,
     QuoteStatusView,
+    read_current_quote,
     read_quote_status,
     save_ai_draft,
 )
@@ -305,8 +306,17 @@ async def _recalculate(
     ]
     # No section left (a full chat clear): a draft without lines.
     to_quote = bool(builds) and builds[0].section_id is not None
-    built = build_draft(project_id, user_id, builds, units.rooms, to_quote=to_quote)
     db = get_async_firestore_client()
+    # Only the sections with a spec are recomputed: the others of the current draft
+    # stay (a quote made before the rooms, a room without a spec, the team's lines),
+    # except the rooms the client cleared (D7).
+    built, _carried = build_draft_keeping(
+        project_id, user_id, builds, units.rooms, to_quote=to_quote,
+        current=await read_current_quote(db, project_id),
+        archived_room_ids={r.room_id for r in units.rooms if r.cleared_at is not None},
+        keep_archived=False,
+        rest_of_home_quoted=any(b.section_id == DEFAULT_ROOM_ID and b.expansion.lines for b in builds),
+    )
     now = utc_now()
     dossier = await gather_dossier_inputs(db, project_id, user_id, now)
     saved = await save_ai_draft(

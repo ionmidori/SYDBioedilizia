@@ -56,6 +56,18 @@ export function describeAdminError(error: unknown): AdminErrorInfo {
         message: 'La proposta AI non c’è più. Ricarica per vedere la versione aggiornata.',
         stale: true,
       };
+    case 'REVISION_NOT_RESTORABLE':
+      return {
+        kind: 'conflict',
+        message: 'Questa revisione è già quella attuale: si può ripristinare solo una revisione precedente. Ricarica la pagina.',
+        stale: true,
+      };
+    case 'REVISION_NOT_FOUND':
+      return {
+        kind: 'conflict',
+        message: 'La revisione non si trova più. Ricarica per vedere la cronologia aggiornata.',
+        stale: true,
+      };
     case 'PRECONDITION_REQUIRED':
       return { kind: 'conflict', message: 'Versione dei dati mancante: ricarica la pagina.', stale: true };
     case 'PRICE_BOOK_SKU_IN_USE': {

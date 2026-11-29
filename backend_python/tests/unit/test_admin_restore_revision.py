@@ -150,7 +150,7 @@ async def test_restore_missing_revision_is_404():
     with pytest.raises(ResourceNotFound) as exc:
         await _restore(db, 1)
 
-    assert exc.value.status_code == 404
+    assert exc.value.status_code == 404 and exc.value.error_code == "REVISION_NOT_FOUND"
     assert db.get_data(*QUOTE)["version"] == 3
 
 
@@ -181,3 +181,27 @@ async def test_apply_proposal_keeps_the_team_edits_of_carried_lines():
 
     flags = {i["sku"]: i["manual_override"] for i in db.get_data(*QUOTE)["items"]}
     assert flags == {"OLD": True, "NEW": False}
+
+
+async def test_restore_keeps_only_the_notes_of_the_restored_sections():
+    """A check on "Richiesta precedente" or work quoted by hand in the kitchen means nothing
+    once the bathroom without sections is back; the project-wide ones stay."""
+    db = FakeDb()
+    _seed(db, request={
+        "summary": "Cucina",
+        "ai_warnings": [
+            {"kind": "admin_check", "message": "doppioni?", "room_id": "richiesta_precedente"},
+            {"kind": "admin_check", "message": "misure non assegnate"},
+        ],
+        "manual_work": [
+            {"work": "Cappa", "room_id": "cucina1", "origin": "client_request"},
+            {"work": "Sgombero", "origin": "client_request"},
+        ],
+    })
+
+    await _restore(db, 2)
+
+    request = db.get_data(*QUOTE)["request"]
+    assert [w["message"] for w in request["ai_warnings"]] == ["misure non assegnate"]
+    assert [m["work"] for m in request["manual_work"]] == ["Sgombero"]
+    assert request["summary"] == "Cucina"

@@ -40,8 +40,8 @@ from src.services.intervention_expansion import (
     spec_from_analysis,
 )
 from src.services.pricing_service import PricingService
-from src.services.quote_build import BuiltDraft, UnitBuild, build_draft, price_book_units
-from src.services.quote_carry_over import NOTHING_CARRIED, CurrentQuote, sections_to_carry
+from src.services.quote_build import BuiltDraft, UnitBuild, build_draft_keeping, price_book_units
+from src.services.quote_carry_over import CarriedSections, CurrentQuote
 from src.services.quote_dossier import gather_dossier_inputs
 from src.services.quote_drafts import DraftSaveOutcome, read_current_quote, read_quote_status, save_ai_draft
 from src.services.quote_followup import FollowupResult, relay_client_request
@@ -1378,37 +1378,25 @@ async def suggest_quote_items_wrapper(
             r.room_id for r in to_quote
         }
 
-        def draft(units: list[_UnitResult], current: CurrentQuote | None) -> BuiltDraft:
-            unit_builds = [
-                UnitBuild(section_id=r.unit.section_id, label=_section_label(r), expansion=r.expansion, spec=r.spec)
-                for r in units
-            ]
-            built = build_draft(target_project_id, final_user_id, unit_builds, all_rooms, to_quote=bool(to_quote))
-            if not to_quote:
-                return built
-            # The sections of the current quote the analysis did not touch stay
-            # (a quote with the team keeps the archived rooms too, D8). The new
-            # draft's sections, "Generale" included, are known only once built.
-            carried = sections_to_carry(
-                current,
-                # A room analysed without lines ("la cucina non la facciamo più") is replaced too.
-                {room.room_id for room in built.quote.rooms} | {r.unit.section_id for r in units if r.unit.section_id},
-                {room.room_id for room in all_rooms},
-                archived_room_ids,
+        def draft(units: list[_UnitResult], current: CurrentQuote | None) -> tuple[BuiltDraft, CarriedSections]:
+            """The draft of `units`, keeping the sections of the current quote the
+            analysis did not touch (a quote with the team keeps the archived rooms
+            too, D8); the confirmations no section took are a check for the team."""
+            built, carried = build_draft_keeping(
+                target_project_id,
+                final_user_id,
+                [UnitBuild(section_id=r.unit.section_id, label=_section_label(r), expansion=r.expansion, spec=r.spec)
+                 for r in units],
+                all_rooms,
+                to_quote=bool(to_quote),
+                current=current,
+                archived_room_ids=archived_room_ids,
                 keep_archived=relay,
                 rest_of_home_quoted=rest_of_home_quoted,
             )
-            if carried is NOTHING_CARRIED:
-                return built
-            logger.info(
-                "[QuoteTool] Sections carried over.",
-                extra={"sections": [room.room_id for room in carried.rooms], "lines": len(carried.items)},
-            )
-            return build_draft(
-                target_project_id, final_user_id, unit_builds, all_rooms, to_quote=True, carried=carried
-            )
+            return replace(built, ai_warnings=[*built.ai_warnings, *unassigned]), carried
 
-        built = draft(results, current_quote)
+        built, carried = draft(results, current_quote)
         # A room left out for lack of works that keeps its section from the quote is not "left out".
         left_out = _still_left_out(left_out, {room.room_label for room in built.quote.rooms})
         if to_quote:
@@ -1435,7 +1423,7 @@ async def suggest_quote_items_wrapper(
             )
             # The quote went back to the client: the draft keeps what the client still has (no D8).
             relay = False
-            built = draft(results, current_quote)
+            built, carried = draft(results, current_quote)
         quote = built.quote
 
         # 9. Save the draft to Firestore (projects/{projectId}/private_data/quote)
@@ -1447,7 +1435,7 @@ async def suggest_quote_items_wrapper(
         dossier = await gather_dossier_inputs(db, target_project_id, final_user_id, now)
         request = QuoteRequest(
             summary=summary, channel="chat", session_id=session_id,
-            manual_work=built.manual_work, ai_warnings=[*built.ai_warnings, *unassigned],
+            manual_work=built.manual_work, ai_warnings=built.ai_warnings,
         )
         saved = await save_ai_draft(db, target_project_id, quote, request, now=now, dossier=dossier, specs=built.specs)
         reference = f" (riferimento **{saved.quote_number}**)" if saved.quote_number else ""
@@ -1468,8 +1456,12 @@ async def suggest_quote_items_wrapper(
         # it first in the dashboard, then the client receives the final quote
         # by email after approval. Only the works summary is disclosed.
         headline += _manual_work_note(built.manual_work) + _left_out_note(left_out)
-        room_labels = ", ".join(room.room_label for room in quote.rooms)
-        sections = f" in {len(quote.rooms)} sezioni ({room_labels})" if len(quote.rooms) > 1 else ""
+        # What this request analysed: the carried sections are the team's business.
+        carried_ids = {room.room_id for room in carried.rooms}
+        analysed_rooms = [room for room in quote.rooms if room.room_id not in carried_ids]
+        analysed_lines = len(quote.items) - len(carried.items)
+        room_labels = ", ".join(room.room_label for room in analysed_rooms)
+        sections = f" in {len(analysed_rooms)} sezioni ({room_labels})" if len(analysed_rooms) > 1 else ""
         if saved.outcome is DraftSaveOutcome.REVISED:
             still_valid = (
                 " Il preventivo che hai già ricevuto resta valido finché il team non ti invia quello aggiornato."
@@ -1480,7 +1472,7 @@ async def suggest_quote_items_wrapper(
                 _measures_block(results)
                 + f"{headline}\n\n"
                 f"Ho preparato una nuova revisione del preventivo{reference}, non ancora inviata: ho identificato "
-                f"{len(quote.items)} lavorazioni{sections} da sottoporre al nostro team tecnico.{still_valid}\n\n"
+                f"{analysed_lines} lavorazioni{sections} da sottoporre al nostro team tecnico.{still_valid}\n\n"
                 "Quando la invii, il team esaminerà le modifiche e riceverai il preventivo aggiornato via email.\n\n"
                 + _card_note(results)
             )
@@ -1488,7 +1480,7 @@ async def suggest_quote_items_wrapper(
             _measures_block(results)
             + f"{headline}\n\n"
             f"Ho registrato la tua richiesta di preventivo{reference}, non ancora inviata: ho identificato "
-            f"{len(quote.items)} lavorazioni{sections} da sottoporre al nostro team tecnico.\n\n"
+            f"{analysed_lines} lavorazioni{sections} da sottoporre al nostro team tecnico.\n\n"
             "Quando la invii, il team esaminerà la richiesta, definirà le voci e i prezzi e "
             "riceverai il preventivo dettagliato via email dopo la revisione.\n\n"
             + _card_note(results)

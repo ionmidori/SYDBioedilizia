@@ -74,6 +74,9 @@ describe('RevisionTimeline — restore', () => {
     const button = within(open(2)).getByRole('button', { name: 'Ripristina questa revisione' });
     expect(button).toBeDisabled();
     expect(button).toHaveAttribute('title', 'Salva o annulla prima le modifiche');
+    // Visible too: a disabled button shows no tooltip on touch, and screen readers skip it.
+    expect(screen.getByText('Salva o annulla prima le modifiche')).toBeVisible();
+    expect(button).toHaveAccessibleDescription('Salva o annulla prima le modifiche');
   });
 
   it('shows the restore in progress on its revision', () => {

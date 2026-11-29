@@ -15,12 +15,25 @@ from src.core.logger import get_logger
 from src.core.money import line_total, sum_amounts
 from src.schemas.intervention_spec import RoomInterventionSpec, StoredMeasureSource
 from src.schemas.price_range import PriceEstimate
-from src.schemas.quote import ManualWorkItem, QuoteAiWarning, QuoteFinancials, QuoteSchema, RevisionRoomSpec
-from src.schemas.room import RoomSchema
+from src.schemas.quote import (
+    ManualWorkItem,
+    QuoteAiWarning,
+    QuoteFinancials,
+    QuoteRoom,
+    QuoteSchema,
+    RevisionRoomSpec,
+)
+from src.schemas.room import DEFAULT_ROOM_ID, RoomSchema
 from src.services.intervention_expansion import Expansion
 from src.services.price_range import PricedLine, estimate, load_price_range_policy
 from src.services.pricing_service import PricingService
-from src.services.quote_carry_over import NOTHING_CARRIED, CarriedSections
+from src.services.quote_carry_over import (
+    LEGACY_SECTION_ID,
+    NOTHING_CARRIED,
+    CarriedSections,
+    CurrentQuote,
+    sections_to_carry,
+)
 from src.services.room_aggregation import aggregate_rooms, room_sections, with_subtotals
 
 logger = get_logger(__name__)
@@ -95,6 +108,21 @@ def _estimate(units: Sequence[UnitBuild], financials: QuoteFinancials, manual_co
     )
 
 
+def _in_room_order(sections: Sequence[QuoteRoom], rooms: Sequence[RoomSchema]) -> list[QuoteRoom]:
+    """The sections with the rooms' current names, in the project's room order:
+    "Richiesta precedente" after the rooms, "Generale" last."""
+    labels = {r.room_id: r.label for r in rooms}
+    order = {r.room_id: i for i, r in enumerate(rooms) if r.room_id != DEFAULT_ROOM_ID}
+    tail = {LEGACY_SECTION_ID: len(order), DEFAULT_ROOM_ID: len(order) + 1}
+    renamed = [
+        s.model_copy(update={"room_label": labels[s.room_id]})
+        if s.room_id in labels and s.room_id != DEFAULT_ROOM_ID
+        else s
+        for s in sections
+    ]
+    return sorted(renamed, key=lambda s: order.get(s.room_id, tail.get(s.room_id, len(order))))
+
+
 def build_draft(
     project_id: str,
     user_id: str,
@@ -121,7 +149,7 @@ def build_draft(
         sections = room_sections(rooms, items)
         if not carried.empty:
             items = [*items, *carried.items]
-            sections = with_subtotals([*sections, *carried.rooms], items)
+            sections = with_subtotals(_in_room_order([*sections, *carried.rooms], rooms), items)
         quote = quote.model_copy(update={
             "items": items,
             "rooms": sections,
@@ -142,3 +170,39 @@ def build_draft(
         ai_warnings=[*_ai_warnings(units), *carried.warnings],
         specs=[RevisionRoomSpec(room_id=u.section_id, spec=u.spec) for u in units if u.spec is not None],
     )
+
+
+def build_draft_keeping(
+    project_id: str,
+    user_id: str,
+    units: Sequence[UnitBuild],
+    rooms: Sequence[RoomSchema],
+    *,
+    to_quote: bool,
+    current: CurrentQuote | None,
+    archived_room_ids: set[str],
+    keep_archived: bool,
+    rest_of_home_quoted: bool,
+) -> tuple[BuiltDraft, CarriedSections]:
+    """`build_draft` keeping the sections of `current` the units do not replace
+    (src/services/quote_carry_over.py): the draft and what was carried. Shared by
+    the quote tool and the card's recalculation. The new draft's sections, "Generale"
+    included, are known only once built; a unit without lines replaces its section too."""
+    built = build_draft(project_id, user_id, units, rooms, to_quote=to_quote)
+    if not to_quote or current is None:
+        return built, NOTHING_CARRIED
+    carried = sections_to_carry(
+        current,
+        {room.room_id for room in built.quote.rooms} | {u.section_id for u in units if u.section_id},
+        {room.room_id for room in rooms},
+        archived_room_ids,
+        keep_archived=keep_archived,
+        rest_of_home_quoted=rest_of_home_quoted,
+    )
+    if carried is NOTHING_CARRIED:
+        return built, NOTHING_CARRIED
+    logger.info(
+        "[QuoteBuild] Sections carried over.",
+        extra={"sections": [room.room_id for room in carried.rooms], "lines": len(carried.items)},
+    )
+    return build_draft(project_id, user_id, units, rooms, to_quote=True, carried=carried), carried

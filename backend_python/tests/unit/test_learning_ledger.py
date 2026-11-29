@@ -189,3 +189,17 @@ def test_the_entry_rejects_a_field_it_does_not_know():
 def test_an_entry_that_cannot_be_built_is_none(quote_overrides, revision_overrides):
     revision = _ai_revision([_item("PIT-001")]) | revision_overrides
     assert _build(_quote([_item("PIT-001")]) | quote_overrides, revision) is None
+
+
+def test_lines_the_team_priced_are_not_counted_as_ai_output():
+    """A proposal carries the team's edited lines (manual_override, quote_carry_over):
+    they are no AI suggestion, so neither side of the entry counts them."""
+    team = {**_item("ADMIN-EDIT", 1.0, 99.0), "manual_override": True}
+    ai = _item("BAG-RIV-001")
+    entry = _build(_quote([team, _item("BAG-RIV-001", qty=12.0)]), _ai_revision([team, ai]))
+
+    assert entry is not None
+    assert [i.sku for i in entry.ai_items] == ["BAG-RIV-001"]
+    assert [i.sku for i in entry.approved_items] == ["BAG-RIV-001"]
+    assert [c.sku for c in entry.changes] == ["BAG-RIV-001"]
+    assert entry.ai_subtotal == Decimal("120.00")
