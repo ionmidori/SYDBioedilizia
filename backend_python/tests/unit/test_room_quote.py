@@ -852,18 +852,20 @@ async def test_a_confirmed_keep_against_a_model_replace_is_a_check():
 _CHAT_CONFIRMED = {"chat": _stored(measures=[{"name": "mq", "value": 8, "source": "confirmed"}])}
 
 
-async def test_chat_confirmations_go_to_the_one_room_quoted():
+async def test_chat_confirmations_are_not_moved_to_the_one_room_quoted():
+    """The first room of a chat without rooms is not the room of what was confirmed
+    before it (a bathroom's 8 mq would price the kitchen and look confirmed): the
+    team reads them, the card asks again."""
     files = [_file("f_bagno", "bagno1")]
     history = [{"role": "user", "content": "Rifaccio il bagno", "room_id": "bagno1"}]
     with _project(files=files, history=history, analyses={**ANALYSES, "Bagno": _bathroom()},
                   specs=_CHAT_CONFIRMED) as mocks:
         await _quote()
 
-    quote = mocks["saved"].await_args.args[2]
-    assert {i.sku: i.qty for i in quote.items if i.room_id == "bagno1"}["BAG-RIV-001"] == 18.48  # 8 mq
-    assert _saved_specs(mocks["store"])["bagno1"].measures == [
-        StoredMeasure(name="mq", value=8.0, source="confirmed", proposed=6.0)
-    ]
+    assert all(m.source != "confirmed" for m in _saved_specs(mocks["store"])["bagno1"].measures)
+    request = mocks["saved"].await_args.args[3]
+    notes = [w for w in request.ai_warnings if w.kind == "admin_check" and "non assegnate" in w.message]
+    assert len(notes) == 1 and "pavimento della stanza (m²) 8" in notes[0].message
 
 
 async def test_chat_confirmations_are_not_assigned_with_several_rooms():

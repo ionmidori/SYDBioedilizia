@@ -41,8 +41,9 @@ from src.services.intervention_expansion import (
 )
 from src.services.pricing_service import PricingService
 from src.services.quote_build import BuiltDraft, UnitBuild, build_draft, price_book_units
+from src.services.quote_carry_over import NOTHING_CARRIED, CurrentQuote, sections_to_carry
 from src.services.quote_dossier import gather_dossier_inputs
-from src.services.quote_drafts import DraftSaveOutcome, read_quote_status, save_ai_draft
+from src.services.quote_drafts import DraftSaveOutcome, read_current_quote, read_quote_status, save_ai_draft
 from src.services.quote_followup import FollowupResult, relay_client_request
 from src.services.quote_proposal import ProposalDraft
 from src.services.quote_state import QuoteStatus, ai_draft_action
@@ -825,19 +826,13 @@ def _with_chat_confirmations(
     specs: Mapping[str, RoomInterventionSpec], to_quote: list[RoomSchema]
 ) -> tuple[Mapping[str, RoomInterventionSpec], list[QuoteAiWarning]]:
     """A chat without rooms that now has rooms: what the client confirmed for the
-    whole chat goes to the one room quoted, if it has no spec of its own yet (it is
-    saved there with the room's spec). With several rooms no section takes it (a
-    measure of one room would price another and look confirmed): a check for the team."""
+    whole chat goes to no section, not even to the one room quoted (the first room
+    created is not always the room of those confirmations: a bathroom's 8 mq would
+    price the kitchen and look confirmed). A check for the team; the card asks again."""
     inherited = confirmations_only(specs.get(CHAT_SPEC_KEY))
-    if inherited is None:
+    if inherited is None or not to_quote:
         return specs, []
-    if len(to_quote) > 1:
-        return specs, [QuoteAiWarning(kind="admin_check", message=unassigned_note(inherited))]
-    heir = to_quote[0].room_id
-    if heir in specs:
-        return specs, []
-    logger.info("[QuoteTool] Chat confirmations moved to a section.", extra={"section_key": heir})
-    return {**specs, heir: inherited}, []
+    return specs, [QuoteAiWarning(kind="admin_check", message=unassigned_note(inherited))]
 
 
 def _build_spec(
@@ -1280,8 +1275,9 @@ async def suggest_quote_items_wrapper(
         history = with_turn_message(
             await repo.get_context(session_id, limit=_QUOTE_HISTORY_MESSAGES), turn_message
         )
-        (to_quote, all_rooms, project_files), stored_specs = await asyncio.gather(
-            _rooms_to_quote(target_project_id, history), _stored_specs(target_project_id)
+        (to_quote, all_rooms, project_files), stored_specs, current_quote = await asyncio.gather(
+            _rooms_to_quote(target_project_id, history), _stored_specs(target_project_id),
+            read_current_quote(db, target_project_id),
         )
         unassigned: list[QuoteAiWarning] = []
         if to_quote and stored_specs is not None:
@@ -1292,6 +1288,7 @@ async def suggest_quote_items_wrapper(
         failure: BaseExceptionGroup | None = None
         results: list[_UnitResult] = []
         round_: LastRound | None = None
+        rest_of_home_quoted = False
         try:
             if to_quote:
                 # "Il bagno è 8 mq" is the bathroom's talk whatever chip it was typed in.
@@ -1334,6 +1331,7 @@ async def suggest_quote_items_wrapper(
                 results = [task.result() for task in tasks]
                 # "Generale" with nothing to quote adds no section and stops nothing.
                 rest = rest_of_home.result()
+                rest_of_home_quoted = rest is not None and bool(rest.proposed_lines)
                 if rest is not None and (rest.proposed_lines or rest.expansion.manual_work):
                     results.append(rest)
             else:
@@ -1370,17 +1368,41 @@ async def suggest_quote_items_wrapper(
         # We need a user_id. If not provided, we try to get it from context or use session_id
         final_user_id = user_id or "guest_" + session_id
 
-        def draft(units: list[_UnitResult]) -> BuiltDraft:
+        # A room the client cleared and did not talk about again (D7).
+        archived_room_ids = {r.room_id for r in all_rooms if r.cleared_at is not None} - {
+            r.room_id for r in to_quote
+        }
+
+        def draft(units: list[_UnitResult], current: CurrentQuote | None) -> BuiltDraft:
+            unit_builds = [
+                UnitBuild(section_id=r.unit.section_id, label=_section_label(r), expansion=r.expansion, spec=r.spec)
+                for r in units
+            ]
+            built = build_draft(target_project_id, final_user_id, unit_builds, all_rooms, to_quote=bool(to_quote))
+            if not to_quote:
+                return built
+            # The sections of the current quote the analysis did not touch stay
+            # (a quote with the team keeps the archived rooms too, D8). The new
+            # draft's sections, "Generale" included, are known only once built.
+            carried = sections_to_carry(
+                current,
+                {room.room_id for room in built.quote.rooms},
+                {room.room_id for room in all_rooms},
+                archived_room_ids,
+                keep_archived=relay,
+                rest_of_home_quoted=rest_of_home_quoted,
+            )
+            if carried is NOTHING_CARRIED:
+                return built
+            logger.info(
+                "[QuoteTool] Sections carried over.",
+                extra={"sections": [room.room_id for room in carried.rooms], "lines": len(carried.items)},
+            )
             return build_draft(
-                target_project_id,
-                final_user_id,
-                [UnitBuild(section_id=r.unit.section_id, label=_section_label(r), expansion=r.expansion, spec=r.spec)
-                 for r in units],
-                all_rooms,
-                to_quote=bool(to_quote),
+                target_project_id, final_user_id, unit_builds, all_rooms, to_quote=True, carried=carried
             )
 
-        built = draft(results)
+        built = draft(results, current_quote)
         if to_quote:
             summary = "\n".join(f"{_room_label(r)}: {r.analysis.summary}" for r in results if r.lines)
             headline = "\n".join(f"**{_room_label(r)}** — {r.analysis.summary}" for r in results if r.lines)
@@ -1399,7 +1421,9 @@ async def suggest_quote_items_wrapper(
             results = await _with_late_confirmations(
                 await _saved_for_the_card(results, target_project_id, stored_specs), target_project_id
             )
-            built = draft(results)
+            # The quote went back to the client: the draft keeps what the client still has (no D8).
+            relay = False
+            built = draft(results, current_quote)
         quote = built.quote
 
         # 9. Save the draft to Firestore (projects/{projectId}/private_data/quote)

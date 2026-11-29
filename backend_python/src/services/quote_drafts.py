@@ -33,9 +33,11 @@ from enum import StrEnum
 from typing import Any
 
 from google.cloud.firestore_v1 import DELETE_FIELD, async_transactional
+from pydantic import ValidationError
 
 from src.schemas.price_range import PriceEstimate
 from src.schemas.quote import (
+    ManualWorkItem,
     QuoteFinancials,
     QuoteItem,
     QuoteRequest,
@@ -46,6 +48,7 @@ from src.schemas.quote import (
     RevisionRoomSpec,
 )
 from src.services.client_profile import build_client_snapshot, build_search_keys, get_client_profile
+from src.services.quote_carry_over import CurrentQuote
 from src.services.quote_diff import diff_items
 from src.services.quote_dossier import DossierInputs
 from src.services.quote_numbering import allocate_quote_number
@@ -298,6 +301,32 @@ async def read_quote_status(db: Any, project_id: str, *, transaction: Any | None
         precision=(data.get("estimate") or {}).get("precision"),
         empty=not data.get("items"),
     )
+
+
+async def read_current_quote(db: Any, project_id: str) -> CurrentQuote | None:
+    """The lines, sections and hand-quoted work of the stored quote, for the
+    sections a new AI draft keeps (src/services/quote_carry_over.py). None when
+    there is no quote, it was deleted, or a line does not validate: better no
+    carry-over than a wrong one."""
+    snap = await quote_doc_ref(db, project_id).get()
+    data: dict[str, Any] = (snap.to_dict() or {}) if snap.exists else {}
+    if not snap.exists or data.get("status") == QuoteStatus.DELETED:
+        return None
+    try:
+        return CurrentQuote(
+            items=[QuoteItem.model_validate(i) for i in data.get("items") or []],
+            rooms=[QuoteRoom.model_validate(r) for r in data.get("rooms") or []],
+            manual_work=[
+                ManualWorkItem.model_validate(m) for m in (data.get("request") or {}).get("manual_work") or []
+            ],
+        )
+    except ValidationError as exc:
+        # No project id: it may be a guest's session id (an access token).
+        logger.warning(
+            "[QuoteDrafts] Current quote not readable: no section carried over.",
+            extra={"errors": exc.error_count()},
+        )
+        return None
 
 
 def _team_estimate(quote: QuoteSchema) -> PriceEstimate | None:
