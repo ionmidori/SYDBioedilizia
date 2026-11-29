@@ -71,21 +71,18 @@ export function DashboardHeader() {
 
     return (
         <header className="md:hidden sticky top-0 z-30 w-full bg-surface border-b border-line pt-[env(safe-area-inset-top)]">
-            {/* Row 1: Brand mark + house context + Radix Menu dropdown */}
-            <div className="h-14 px-4 flex items-center justify-between gap-2">
+            {/* Row 1: Brand mark (links to main site) + house context + Radix Menu dropdown */}
+            <div className="min-h-16 py-2 px-4 flex items-center justify-between gap-3">
                 <Link
-                    href="/dashboard"
-                    className="flex items-center gap-2.5 min-w-0 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary rounded-lg"
+                    href="/"
+                    title="Torna al sito principale"
+                    aria-label="SYD Bioedilizia — Torna al sito principale"
+                    className="flex items-center gap-3 min-w-0 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary rounded-lg"
                 >
-                    <BrandLogo variant="mark" className="h-7 w-7 shrink-0" />
-                    <div className="min-w-0">
-                        <p className="text-sm font-semibold text-ink truncate leading-tight">
-                            Area Clienti
-                        </p>
-                        <p className="text-xs text-ink-muted truncate leading-tight">
-                            {houseSubtitle}
-                        </p>
-                    </div>
+                    <BrandLogo variant="mark" className="h-9 w-auto shrink-0" decorative />
+                    <span className="text-xs font-medium text-ink-muted truncate leading-tight">
+                        {houseSubtitle}
+                    </span>
                 </Link>
 
                 <DropdownMenu>

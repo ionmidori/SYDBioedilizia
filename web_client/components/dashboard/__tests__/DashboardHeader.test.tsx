@@ -76,6 +76,13 @@ beforeEach(() => {
 });
 
 describe('DashboardHeader — Mobile 3 Top Segmented Control', () => {
+    it('links the enlarged brand mark to the main site (/)', () => {
+        render(<DashboardHeader />);
+
+        const brandLink = screen.getByRole('link', { name: /Torna al sito principale/i });
+        expect(brandLink).toHaveAttribute('href', '/');
+    });
+
     it('renders Menu Radix dropdown with Dettagli immobile, Profilo e Sicurezza, Carica media, Torna al sito, Esci', async () => {
         const user = userEvent.setup();
         render(<DashboardHeader />);

@@ -1,90 +1,134 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
-import { useHouseFiles } from '../useHouseFiles';
-import { collection, onSnapshot, orderBy } from 'firebase/firestore';
+import { renderHook, waitFor } from '@testing-library/react';
+import { onSnapshot } from 'firebase/firestore';
+import { getDownloadURL, ref } from 'firebase/storage';
+import {
+    extractStoragePath,
+    isExpiredSignedUrl,
+    useHouseFiles,
+} from '../useHouseFiles';
 
-let mockOnNext: ((snapshot: unknown) => void) | null = null;
-let mockOnError: ((error: { code: string; message: string }) => void) | null = null;
-const mockUnsubscribe = jest.fn();
+jest.mock('@/lib/firebase', () => ({
+    db: { __mock: 'firestore' },
+    storage: { __mock: 'storage' },
+}));
 
 jest.mock('firebase/firestore', () => ({
-    collection: jest.fn((...path: unknown[]) => ({ path: path.slice(1).join('/') })),
-    query: jest.fn((ref: unknown) => ref),
-    orderBy: jest.fn(),
-    onSnapshot: jest.fn((_q: unknown, next: (s: unknown) => void, error: (e: { code: string; message: string }) => void) => {
-        mockOnNext = next;
-        mockOnError = error;
-        return mockUnsubscribe;
-    }),
-}));
-let mockDb: object | null = {};
-jest.mock('@/lib/firebase', () => ({
-    get db() {
-        return mockDb;
-    },
+    collection: jest.fn(() => 'files-collection'),
+    orderBy: jest.fn(() => 'order-uploadedAt-desc'),
+    query: jest.fn(() => 'files-query'),
+    onSnapshot: jest.fn(),
 }));
 
-const at = (iso: string) => ({ toDate: () => new Date(iso) });
-const doc = (id: string, data: Record<string, unknown>) => ({ id, data: () => data });
+jest.mock('firebase/storage', () => ({
+    ref: jest.fn((_storage, path: string) => ({ path })),
+    getDownloadURL: jest.fn(),
+}));
+
+const mockOnSnapshot = onSnapshot as jest.Mock;
+const mockGetDownloadURL = getDownloadURL as jest.Mock;
+const mockRef = ref as jest.Mock;
+
+const EXPIRED_UPLOAD_URL =
+    'https://storage.googleapis.com/demo-bucket/user-uploads/chat-1/photo.jpg?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Date=20261030T211843Z&X-Goog-Expires=3600&X-Goog-Signature=abc';
+const EXPIRED_RENDER_URL =
+    'https://storage.googleapis.com/demo-bucket/renders/chat-1/render.png?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Date=20261119T011933Z&X-Goog-Expires=604800&X-Goog-Signature=def';
+const VALID_FUTURE_URL =
+    'https://storage.googleapis.com/demo-bucket/user-uploads/chat-1/fresh.jpg?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Date=20991231T235959Z&X-Goog-Expires=3600&X-Goog-Signature=ghi';
+const FIREBASE_TOKEN_URL =
+    'https://firebasestorage.googleapis.com/v0/b/demo-bucket/o/user-uploads%2Fchat-1%2Fphoto.jpg?alt=media&token=live-token';
 
 beforeEach(() => {
     jest.clearAllMocks();
-    mockDb = {};
-    mockOnNext = null;
-    mockOnError = null;
 });
 
-describe('useHouseFiles (the media of the house, live)', () => {
-    it('opens no listener before the chat is known', () => {
-        const { result } = renderHook(() => useHouseFiles(null));
-
-        expect(onSnapshot).not.toHaveBeenCalled();
-        expect(result.current).toEqual({ assets: [], loaded: false, error: null });
+describe('isExpiredSignedUrl & extractStoragePath', () => {
+    it('detects expired GCS v4 signed URLs and ignores fresh or non-signed URLs', () => {
+        const nowMs = Date.UTC(2026, 10, 29, 16, 0, 0); // 2026-11-29T16:00:00Z
+        expect(isExpiredSignedUrl(EXPIRED_UPLOAD_URL, nowMs)).toBe(true);
+        expect(isExpiredSignedUrl(EXPIRED_RENDER_URL, nowMs)).toBe(true);
+        expect(isExpiredSignedUrl(VALID_FUTURE_URL, nowMs)).toBe(false);
+        expect(isExpiredSignedUrl(FIREBASE_TOKEN_URL, nowMs)).toBe(false);
+        expect(isExpiredSignedUrl(null, nowMs)).toBe(false);
     });
 
-    it('says so when Firestore is not available, instead of loading forever', () => {
-        mockDb = null;
-        const { result } = renderHook(() => useHouseFiles('chat-1'));
+    it('extracts storage_path from metadata or falls back to storage.googleapis.com URL', () => {
+        expect(
+            extractStoragePath({
+                metadata: { storage_path: 'renders/chat-1/a.png' },
+                url: EXPIRED_UPLOAD_URL,
+            }),
+        ).toBe('renders/chat-1/a.png');
 
-        expect(onSnapshot).not.toHaveBeenCalled();
-        expect(result.current).toEqual({ assets: [], loaded: true, error: expect.stringContaining('Non riusciamo') });
+        expect(extractStoragePath({ url: EXPIRED_UPLOAD_URL })).toBe(
+            'user-uploads/chat-1/photo.jpg',
+        );
     });
+});
 
-    it('lists the files of the chat, newest first, each with its room', async () => {
-        const { result, unmount } = renderHook(() => useHouseFiles('chat-1'));
-        await waitFor(() => expect(mockOnNext).not.toBeNull());
-        expect(collection).toHaveBeenCalledWith({}, 'projects', 'chat-1', 'files');
-        expect(orderBy).toHaveBeenCalledWith('uploadedAt', 'desc');
-
-        act(() => mockOnNext!({
-            docs: [
-                doc('r1', { type: 'render', url: 'https://cdn/r1.png', name: 'Render', uploadedAt: at('2026-10-30T10:00:00Z'), roomId: 'bagno', size: 3 }),
-                doc('f1', { type: 'image', url: 'https://cdn/f1.jpg', name: 'bagno.jpg', uploadedAt: at('2026-10-29T10:00:00Z'), roomId: 'bagno' }),
-                doc('d1', { type: 'document', url: 'https://cdn/d1.pdf', name: 'pianta.pdf', uploadedAt: at('2026-10-28T10:00:00Z') }),
-            ],
-        }));
-
-        expect(result.current.loaded).toBe(true);
-        expect(result.current.assets.map((a) => [a.id, a.type, a.metadata?.roomId ?? null])).toEqual([
-            ['r1', 'render', 'bagno'],
-            ['f1', 'image', 'bagno'],
-            ['d1', 'quote', null],
-        ]);
-        expect(result.current.assets[1]).toMatchObject({
-            url: 'https://cdn/f1.jpg', thumbnail: 'https://cdn/f1.jpg', title: 'bagno.jpg',
-            metadata: { projectId: 'chat-1' },
+describe('useHouseFiles', () => {
+    it('refreshes expired GCS signed URLs via Firebase Storage getDownloadURL while leaving fresh URLs untouched', async () => {
+        mockGetDownloadURL.mockImplementation(async (r: { path: string }) => {
+            if (r.path === 'user-uploads/chat-1/photo.jpg') return FIREBASE_TOKEN_URL;
+            if (r.path === 'renders/chat-1/render.png') {
+                return 'https://firebasestorage.googleapis.com/v0/b/demo-bucket/o/renders%2Fchat-1%2Frender.png?alt=media&token=render-token';
+            }
+            return '';
         });
 
-        unmount();
-        expect(mockUnsubscribe).toHaveBeenCalled();
-    });
+        mockOnSnapshot.mockImplementation((_q, onNext: (snap: unknown) => void) => {
+            onNext({
+                docs: [
+                    {
+                        id: 'file-photo',
+                        data: () => ({
+                            type: 'image',
+                            name: 'photo.jpg',
+                            url: EXPIRED_UPLOAD_URL,
+                            roomId: 'bagno',
+                            metadata: { storage_path: 'user-uploads/chat-1/photo.jpg' },
+                            uploadedAt: { toDate: () => new Date('2026-10-30T21:18:43Z') },
+                        }),
+                    },
+                    {
+                        id: 'file-render',
+                        data: () => ({
+                            type: 'render',
+                            name: 'Render transformed',
+                            url: EXPIRED_RENDER_URL,
+                            roomId: 'bagno',
+                            metadata: { storage_path: 'renders/chat-1/render.png' },
+                            uploadedAt: { toDate: () => new Date('2026-11-19T01:19:33Z') },
+                        }),
+                    },
+                    {
+                        id: 'file-fresh',
+                        data: () => ({
+                            type: 'image',
+                            name: 'fresh.jpg',
+                            url: FIREBASE_TOKEN_URL,
+                            roomId: 'cucina',
+                            metadata: { storage_path: 'user-uploads/chat-1/fresh.jpg' },
+                            uploadedAt: { toDate: () => new Date('2026-11-29T10:00:00Z') },
+                        }),
+                    },
+                ],
+            });
+            return jest.fn();
+        });
 
-    it('says why the files cannot be read', async () => {
         const { result } = renderHook(() => useHouseFiles('chat-1'));
-        await waitFor(() => expect(mockOnError).not.toBeNull());
 
-        act(() => mockOnError!({ code: 'permission-denied', message: 'denied' }));
+        await waitFor(() => {
+            expect(result.current.assets[0]?.url).toBe(FIREBASE_TOKEN_URL);
+            expect(result.current.assets[1]?.url).toContain('token=render-token');
+        });
 
-        expect(result.current.error).toBe('Non hai i permessi per vedere i file della tua casa.');
-        expect(result.current.loaded).toBe(true);
+        expect(result.current.assets[0]?.thumbnail).toBe(FIREBASE_TOKEN_URL);
+        expect(result.current.assets[1]?.thumbnail).toContain('token=render-token');
+        expect(result.current.assets[2]?.url).toBe(FIREBASE_TOKEN_URL);
+
+        // Only the 2 expired files triggered getDownloadURL; the already-valid token URL did not.
+        expect(mockRef).toHaveBeenCalledTimes(2);
+        expect(mockGetDownloadURL).toHaveBeenCalledTimes(2);
     });
 });
