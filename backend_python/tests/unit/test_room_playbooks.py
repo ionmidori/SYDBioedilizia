@@ -206,10 +206,15 @@ def test_a_checklist_never_holds_the_registration_back():
     once; the open checklist points are asked in the same message, they do not block it
     (evals guest_quote / logged_in_quote: the agent asked the plumbing instead of registering)."""
     title = _quote(_state([], None))
-    assert "prima di generare il preventivo" not in title and "non ferma la registrazione" in title
+    assert "prima di generare il preventivo" not in title and "«LE CHECKLIST GUIDANO LE DOMANDE»" in title
     assert "copri tutti i punti prima" not in MODE_B_SURVEYOR
     assert "Minimo: 6-8 scambi" not in MODE_B_SURVEYOR
-    assert "la checklist non ferma la registrazione" in MODE_B_SURVEYOR
+    rule = MODE_B_SURVEYOR.split("LE CHECKLIST GUIDANO LE DOMANDE")[1].split("</instruction>")[0]
+    assert "solo quando lo strumento conferma la registrazione" in rule  # a guest gets the login message only
+    assert "nessun lavoro" in rule  # no works said: the checklist comes first
+    assert "dopo l'invito alla scheda" in rule and "nel turno successivo" in rule
+    gate = MODE_B_SURVEYOR.split("<completeness_gate>")[-1]
+    assert "il gate è soddisfatto" in gate
 
 
 def test_the_prompt_names_the_title_the_system_gives_the_checklist():

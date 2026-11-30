@@ -77,7 +77,7 @@ _SECTIONS_SHOWN = 12  # rooms listed in the house quote line, then "e altre N"
 # Which part of the room playbook an agent reads, and the title the system gives it.
 PlaybookField = Literal["prompt_guidance", "vision_hints"]
 _PLAYBOOK_TITLE: dict[PlaybookField, str] = {
-    "prompt_guidance": "## CHECKLIST TECNICA — {room} (guida del sistema: se si parla di questa stanza, usala per le domande di raccolta; non ferma la registrazione)",
+    "prompt_guidance": "## CHECKLIST TECNICA — {room} (guida del sistema: se si parla di questa stanza, usala per le domande di raccolta come dice «LE CHECKLIST GUIDANO LE DOMANDE»)",
     "vision_hints": "## DA GUARDARE NELLA FOTO — {room} (guida del sistema)",
 }
 # Without an active room the playbooks come from the rooms of the project: more than two is noise.
