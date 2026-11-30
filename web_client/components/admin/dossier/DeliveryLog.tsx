@@ -1,4 +1,4 @@
-import { StatusChip } from '@/components/admin/StatusChip';
+import { StatusBadge } from '@/components/ui/status-badge';
 import { DELIVERY_STATUS_CHIP, formatDateTime } from '@/components/admin/quote-status';
 import type { DeliverySummary } from '@/types/admin-quote';
 
@@ -18,7 +18,7 @@ export function DeliveryLog({ deliveries }: { deliveries: DeliverySummary[] }) {
               <li key={delivery.delivery_id} data-testid="delivery-item" className="text-sm space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-medium break-all">{delivery.to}</span>
-                  {chip && <StatusChip label={chip.label} className={chip.className} />}
+                  {chip && <StatusBadge tone={chip.tone}>{chip.label}</StatusBadge>}
                 </div>
                 <div className="text-xs text-ink-muted">
                   Rev. {delivery.revision} · {formatDateTime(delivery.sent_at ?? delivery.created_at)}

@@ -1,15 +1,23 @@
-import { cn } from '@/lib/utils';
+import { StatusBadge, type StatusBadgeTone } from '@/components/ui/status-badge';
 
-export function StatusChip({ label, className, testId }: { label: string; className: string; testId?: string }) {
+/**
+ * Thin compatibility wrapper over the shared `StatusBadge` primitive so callers
+ * share a single source of truth for semantic status colors.
+ */
+export function StatusChip({
+  label,
+  tone = 'neutral',
+  className,
+  testId,
+}: {
+  label: string;
+  tone?: StatusBadgeTone;
+  className?: string;
+  testId?: string;
+}) {
   return (
-    <span
-      data-testid={testId}
-      className={cn(
-        'inline-flex items-center px-2.5 py-0.5 rounded-full border text-[11px] font-medium whitespace-nowrap',
-        className,
-      )}
-    >
+    <StatusBadge tone={tone} data-testid={testId} className={className}>
       {label}
-    </span>
+    </StatusBadge>
   );
 }

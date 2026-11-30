@@ -35,6 +35,7 @@ import {
   type AdminKpis,
   type GdprRunResult,
   type GdprStatus,
+  type KpiRange,
   type ModerateBody,
   type ModerateResponse,
   type PortfolioImageUploaded,
@@ -229,7 +230,8 @@ export const adminApi = {
       jsonInit('POST', body, { 'Idempotency-Key': idempotencyKey }),
     ),
 
-  getKpis: (): Promise<AdminKpis> => request('/kpis', adminKpisSchema),
+  getKpis: (range?: KpiRange): Promise<AdminKpis> =>
+    request(range ? `/kpis?range=${encodeURIComponent(range)}` : '/kpis', adminKpisSchema),
 
   getPriceBook: (): Promise<PriceBookResponse> => request('/price-book', priceBookResponseSchema),
 

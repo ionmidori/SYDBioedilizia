@@ -306,8 +306,8 @@ export function DossierView({ projectId }: { projectId: string }) {
         <span className="text-lg text-ink" data-testid="dossier-client">
           {clientName}
         </span>
-        <StatusChip label={statusChip.label} className={statusChip.className} testId="dossier-status" />
-        {deliveryChip && <StatusChip label={deliveryChip.label} className={deliveryChip.className} testId="dossier-delivery" />}
+        <StatusChip label={statusChip.label} tone={statusChip.tone} testId="dossier-status" />
+        {deliveryChip && <StatusChip label={deliveryChip.label} tone={deliveryChip.tone} testId="dossier-delivery" />}
         <span className="ml-auto text-xl font-semibold tabular-nums" data-testid="dossier-total">
           {formatEuro(dirty ? totals.grandTotal : quote.financials.grand_total)}
         </span>

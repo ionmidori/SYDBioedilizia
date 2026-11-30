@@ -172,6 +172,9 @@ describe('adminApi', () => {
       const kpis = await adminApi.getKpis();
       expect(mockFetch.mock.calls[0][0]).toBe('/api/py/admin/kpis');
       expect(kpis.by_status.pending_review).toBe(2);
+
+      await adminApi.getKpis('7d');
+      expect(mockFetch.mock.calls[1][0]).toBe('/api/py/admin/kpis?range=7d');
     });
 
     it('saves the price book with the ETag it read as If-Match', async () => {

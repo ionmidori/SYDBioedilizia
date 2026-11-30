@@ -173,8 +173,8 @@ function InboxRow({ row }: { row: AdminQuoteListItem }) {
           </div>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-          <StatusChip label={status.label} className={status.className} testId="inbox-status" />
-          {delivery && <StatusChip label={delivery.label} className={delivery.className} />}
+          <StatusChip label={status.label} tone={status.tone} testId="inbox-status" />
+          {delivery && <StatusChip label={delivery.label} tone={delivery.tone} />}
           {row.channel === 'chat' && (
             <span className="inline-flex items-center gap-1">
               <MessageSquare className="w-3.5 h-3.5" aria-hidden /> da chat
