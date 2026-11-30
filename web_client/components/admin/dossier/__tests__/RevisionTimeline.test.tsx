@@ -83,4 +83,12 @@ describe('RevisionTimeline — restore', () => {
     renderTimeline({ restoringVersion: 2 });
     expect(within(open(2)).getByRole('button', { name: 'Ripristina questa revisione' })).toBeDisabled();
   });
+
+  it('renders a Skeleton instead of Loader2 while revision detail is pending', () => {
+    mockRevision.mockReturnValue({ isPending: true, isError: false } as unknown as ReturnType<typeof useAdminRevision>);
+    renderTimeline();
+    const detail = open(2);
+    const status = within(detail).getByRole('status', { name: 'Caricamento' });
+    expect(status.querySelector('svg')).toBeNull();
+  });
 });

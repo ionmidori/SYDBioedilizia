@@ -646,3 +646,32 @@ describe('DossierView — restore a revision', () => {
     expect(within(timeline).getByRole('button', { name: 'Ripristina questa revisione' })).toBeDisabled();
   });
 });
+
+describe('DossierView — enterprise shell & skeleton polish', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    Object.values(mocks).forEach((mock) => Object.assign(mock, mutation()));
+  });
+
+  it('renders a structural DossierSkeleton while pending (zero Loader2 spinner)', () => {
+    m.useAdminDossier.mockReturnValue({ isPending: true, isError: false } as unknown as ReturnType<
+      typeof m.useAdminDossier
+    >);
+    m.useAdminMe.mockReturnValue({ data: { uid: 'admin-1', email: 'a@syd.it', role: 'admin', mfa: false } } as ReturnType<
+      typeof m.useAdminMe
+    >);
+    render(<DossierView projectId="p1" />);
+    const skel = screen.getByTestId('dossier-skeleton');
+    expect(skel).toHaveAttribute('role', 'status');
+    expect(skel.querySelector('svg')).toBeNull();
+  });
+
+  it('renders a sticky action bar with min-h-11 and touch-manipulation buttons', () => {
+    setup(dossier());
+    const toolbar = screen.getByRole('toolbar', { name: 'Azioni sul preventivo' });
+    expect(toolbar.className).toContain('sticky');
+    const approveBtn = screen.getByTestId('btn-approve');
+    expect(approveBtn.className).toContain('min-h-11');
+    expect(approveBtn.className).toContain('touch-manipulation');
+  });
+});
