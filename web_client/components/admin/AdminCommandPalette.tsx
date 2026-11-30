@@ -59,18 +59,17 @@ function CommandPaletteBody({ onClose }: { onClose: () => void }) {
 
   React.useEffect(() => {
     const trimmed = query.trim();
-    if (trimmed.length < 2) {
-      setDebounced('');
-      return;
-    }
+    if (trimmed.length < 2) return;
     const timer = window.setTimeout(() => setDebounced(trimmed), 300);
     return () => window.clearTimeout(timer);
   }, [query]);
 
+  const effectiveDebounced = query.trim().length >= 2 ? debounced : '';
+
   const quoteSearch = useQuery({
-    queryKey: ['admin', 'command-quotes', debounced],
-    queryFn: () => adminApi.listQuotes({ q: debounced, limit: 6 }),
-    enabled: debounced.length >= 2,
+    queryKey: ['admin', 'command-quotes', effectiveDebounced],
+    queryFn: () => adminApi.listQuotes({ q: effectiveDebounced, limit: 6 }),
+    enabled: effectiveDebounced.length >= 2,
     staleTime: 15 * 1000,
     retry: false,
   });
@@ -142,7 +141,7 @@ function CommandPaletteBody({ onClose }: { onClose: () => void }) {
       }
     }
 
-    if (debounced.length >= 2 && quoteSearch.data?.items) {
+    if (effectiveDebounced.length >= 2 && quoteSearch.data?.items) {
       for (const row of quoteSearch.data.items) {
         const chip = QUOTE_STATUS_CHIP[row.status];
         list.push({
@@ -159,11 +158,9 @@ function CommandPaletteBody({ onClose }: { onClose: () => void }) {
     }
 
     return list;
-  }, [normalized, debounced, quoteSearch.data, navigate, onClose, queryClient]);
+  }, [normalized, effectiveDebounced, quoteSearch.data, navigate, onClose, queryClient]);
 
-  React.useEffect(() => {
-    setActiveIndex(0);
-  }, [normalized, quoteSearch.data]);
+  const safeActiveIndex = entries.length === 0 ? 0 : Math.min(activeIndex, entries.length - 1);
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'ArrowDown') {
@@ -172,9 +169,9 @@ function CommandPaletteBody({ onClose }: { onClose: () => void }) {
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
       setActiveIndex((idx) => (entries.length === 0 ? 0 : (idx - 1 + entries.length) % entries.length));
-    } else if (event.key === 'Enter' && entries[activeIndex]) {
+    } else if (event.key === 'Enter' && entries[safeActiveIndex]) {
       event.preventDefault();
-      entries[activeIndex].onSelect();
+      entries[safeActiveIndex].onSelect();
     }
   };
 
@@ -189,7 +186,7 @@ function CommandPaletteBody({ onClose }: { onClose: () => void }) {
         <p className="px-3 pb-1 text-xs font-medium text-ink-subtle select-none">{title}</p>
         {items.map((item) => {
           const flatIndex = entries.indexOf(item);
-          const isSelected = flatIndex === activeIndex;
+          const isSelected = flatIndex === safeActiveIndex;
           const Icon = item.icon;
           return (
             <button
@@ -237,7 +234,10 @@ function CommandPaletteBody({ onClose }: { onClose: () => void }) {
           aria-label="Cerca sezione o preventivo"
           autoFocus
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setActiveIndex(0);
+          }}
           onKeyDown={handleKeyDown}
           placeholder="Vai a una sezione o cerca preventivo (es. PRV-2026-…)"
           className="w-full bg-transparent text-base md:text-sm text-ink placeholder:text-ink-subtle focus:outline-hidden"
@@ -256,7 +256,7 @@ function CommandPaletteBody({ onClose }: { onClose: () => void }) {
         {renderGroup('Sezioni', sectionEntries)}
         {renderGroup('Azioni rapide', actionEntries)}
 
-        {debounced.length >= 2 && quoteSearch.isPending && (
+        {effectiveDebounced.length >= 2 && quoteSearch.isPending && (
           <div className="px-3 py-2 space-y-2" aria-label="Ricerca preventivi in corso">
             <Skeleton className="h-10 w-full rounded-xl" />
             <Skeleton className="h-10 w-full rounded-xl" />

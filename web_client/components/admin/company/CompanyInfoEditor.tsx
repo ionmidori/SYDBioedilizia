@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, type ComponentType } from 'react';
-import { CheckCircle2, History, Loader2, Save } from 'lucide-react';
+import { CheckCircle2, History, Save } from 'lucide-react';
 
 import { CompanyHistoryPanel } from '@/components/admin/company/CompanyHistoryPanel';
 import { closestField } from '@/components/admin/company/fields';

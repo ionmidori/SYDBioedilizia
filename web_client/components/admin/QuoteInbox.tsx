@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Eye, ImageIcon, Lock, MessageSquare, Search, X } from 'lucide-react';
 
 import { useAdminShell } from '@/components/admin/AdminShellContext';
@@ -61,15 +61,18 @@ export function QuoteInbox() {
   const urlFilterId = parseFilterId(searchParams.get('status'));
   const urlQuery = (searchParams.get('q') ?? '').trim();
 
+  const urlKey = `${urlFilterId}|${urlQuery}`;
+  const [prevUrlKey, setPrevUrlKey] = useState(urlKey);
   const [filterId, setFilterId] = useState<InboxFilterId>(urlFilterId);
   const [draft, setDraft] = useState(urlQuery);
   const [query, setQuery] = useState(urlQuery);
 
-  useEffect(() => {
+  if (urlKey !== prevUrlKey) {
+    setPrevUrlKey(urlKey);
     setFilterId(urlFilterId);
     setQuery(urlQuery);
     setDraft(urlQuery);
-  }, [urlFilterId, urlQuery]);
+  }
 
   const syncUrl = (nextFilter: InboxFilterId, nextQuery: string) => {
     const params = new URLSearchParams();

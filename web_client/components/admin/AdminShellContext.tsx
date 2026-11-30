@@ -19,6 +19,15 @@ export interface AdminShellContextValue {
 
 const AdminShellContext = React.createContext<AdminShellContextValue | null>(null);
 
+const sidebarListeners = new Set<() => void>();
+
+function subscribeSidebar(listener: () => void): () => void {
+  sidebarListeners.add(listener);
+  return () => {
+    sidebarListeners.delete(listener);
+  };
+}
+
 function readSidebarCookie(): boolean {
   if (typeof document === 'undefined') return false;
   const match = document.cookie
@@ -31,27 +40,17 @@ function readSidebarCookie(): boolean {
 function writeSidebarCookie(collapsed: boolean): void {
   if (typeof document === 'undefined') return;
   document.cookie = `${SIDEBAR_COOKIE_NAME}=${collapsed ? '1' : '0'}; path=/; max-age=${SIDEBAR_COOKIE_MAX_AGE}; SameSite=Lax`;
+  sidebarListeners.forEach((listener) => listener());
 }
 
 export function AdminShellProvider({ children }: { children: React.ReactNode }) {
-  const [collapsed, setCollapsed] = React.useState(false);
-  const [hydrated, setHydrated] = React.useState(false);
+  const collapsed = React.useSyncExternalStore(subscribeSidebar, readSidebarCookie, () => false);
   const [commandOpen, setCommandOpen] = React.useState(false);
   const [quickPeekProjectId, setQuickPeekProjectId] = React.useState<string | null>(null);
   const [breadcrumbLabel, setBreadcrumbLabel] = React.useState<string | null>(null);
 
-  React.useEffect(() => {
-    setCollapsed(readSidebarCookie());
-    setHydrated(true);
-  }, []);
-
-  React.useEffect(() => {
-    if (!hydrated) return;
-    writeSidebarCookie(collapsed);
-  }, [collapsed, hydrated]);
-
   const toggleCollapsed = React.useCallback(() => {
-    setCollapsed((prev) => !prev);
+    writeSidebarCookie(!readSidebarCookie());
   }, []);
 
   const openQuickPeek = React.useCallback((projectId: string) => {

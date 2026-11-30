@@ -2,7 +2,7 @@
 
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, Download, History, Loader2, Plus, Save, Search } from 'lucide-react';
+import { CheckCircle2, Download, History, Plus, Save, Search } from 'lucide-react';
 
 import { SaveDialog } from '@/components/admin/SaveDialog';
 import { HistoryPanel } from '@/components/admin/price-book/HistoryPanel';
@@ -76,6 +76,8 @@ export function PriceBookEditor() {
   const save = useSavePriceBook();
   const categoryListId = useId();
 
+  const urlKey = `${urlCategory}|${urlQuery}`;
+  const [prevUrlKey, setPrevUrlKey] = useState(urlKey);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [query, setQuery] = useState(urlQuery);
   const [category, setCategory] = useState(urlCategory);
@@ -88,10 +90,11 @@ export function PriceBookEditor() {
   // CSS selector to focus after the next render (a new row, the first bad field…).
   const focusAfterRender = useRef<string | null>(null);
 
-  useEffect(() => {
+  if (urlKey !== prevUrlKey) {
+    setPrevUrlKey(urlKey);
     setQuery(urlQuery);
     setCategory(urlCategory);
-  }, [urlQuery, urlCategory]);
+  }
 
   const syncFiltersUrl = (nextCategory: string, nextQuery: string) => {
     const params = new URLSearchParams();

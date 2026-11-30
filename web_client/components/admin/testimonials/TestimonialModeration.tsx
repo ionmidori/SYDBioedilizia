@@ -1,7 +1,7 @@
 'use client';
 
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Check, Star, X } from 'lucide-react';
 
 import { ErrorBanner } from '@/components/admin/dossier/ErrorBanner';
@@ -60,11 +60,13 @@ export function TestimonialModeration() {
 
   const parsedStatus = testimonialStatusSchema.safeParse(searchParams.get('status'));
   const urlStatus: TestimonialStatus = parsedStatus.success ? parsedStatus.data : 'pending';
+  const [prevUrlStatus, setPrevUrlStatus] = useState<TestimonialStatus>(urlStatus);
   const [status, setStatus] = useState<TestimonialStatus>(urlStatus);
 
-  useEffect(() => {
+  if (urlStatus !== prevUrlStatus) {
+    setPrevUrlStatus(urlStatus);
     setStatus(urlStatus);
-  }, [urlStatus]);
+  }
 
   const list = useAdminTestimonials(status);
   const moderate = useModerateTestimonial();
