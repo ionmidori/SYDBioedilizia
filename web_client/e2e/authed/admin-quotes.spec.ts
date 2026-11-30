@@ -261,9 +261,14 @@ test.describe('admin console', () => {
     await expect(row.getByTestId('inbox-client')).toHaveText('Mario Rossi');
     await row.getByRole('link').click();
 
-    // Dossier: client, request, photo.
+    // Dossier: header visible immediately; sections start collapsed as numbered outline.
     await expect(page.getByTestId('dossier-number')).toHaveText('PRV-2026-0001');
     await expect(page.getByTestId('dossier-client')).toHaveText('Mario Rossi');
+    await expect(page.getByTestId('request-summary')).toHaveCount(0);
+    await expect(page.getByTestId('item-qty-0')).toHaveCount(0);
+
+    // Expand all sections, rooms, and items via outline toggle.
+    await page.getByTestId('dossier-toggle-all').click();
     await expect(page.getByTestId('request-summary')).toContainText('Ridipingere il bagno');
     await expect(page.getByTestId('gallery-thumb')).toBeVisible();
     await page.getByTestId('gallery-thumb').click();
@@ -315,6 +320,7 @@ test.describe('admin console', () => {
     const fake = await installFakeBackend(page, { conflictOnNextEdit: true });
 
     await page.goto(`/admin/quotes/${PID}`, { waitUntil: 'load' });
+    await page.getByTestId('dossier-toggle-all').click();
     await page.getByTestId('item-qty-0').fill('30');
     await page.getByTestId('btn-save').click();
 
@@ -349,6 +355,7 @@ test.describe('admin console', () => {
 
     await page.goto(`/admin/quotes/${PID}`, { waitUntil: 'load' });
     await expect(page.getByTestId('dossier-status')).toHaveText('Inviato');
+    await page.getByTestId('dossier-toggle-all').click();
     await expect(page.getByTestId('item-qty-0')).toBeDisabled();
 
     await page.getByTestId('btn-revise').click();

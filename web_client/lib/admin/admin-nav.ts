@@ -115,11 +115,11 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
 ] as const;
 
 export const ADMIN_MOBILE_TABS: readonly AdminNavItem[] = ADMIN_NAV_ITEMS.filter(
-  (item) => item.id === 'overview' || item.id === 'quotes' || item.id === 'testimonials',
+  (item) => item.id === 'overview' || item.id === 'quotes',
 );
 
 export const ADMIN_SECONDARY_NAV_ITEMS: readonly AdminNavItem[] = ADMIN_NAV_ITEMS.filter(
-  (item) => item.group === 'catalog',
+  (item) => item.id === 'testimonials' || item.group === 'catalog',
 );
 
 export function isAdminRouteActive(pathname: string, href: string, exact: boolean): boolean {

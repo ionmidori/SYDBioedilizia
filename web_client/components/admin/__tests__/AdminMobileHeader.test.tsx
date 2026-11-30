@@ -51,19 +51,23 @@ describe('AdminMobileHeader (Mobile 1)', () => {
     confirmSpy.mockRestore();
   });
 
-  it('renders the 3-item top segmented control with min-h-11 and secondary sections in Menu dropdown', async () => {
+  it('renders the 2-item top segmented control (Panoramica, Preventivi) with min-h-11 and Recensioni + secondary sections in Menu dropdown', async () => {
     const user = userEvent.setup();
     renderMobile();
 
     const seg = screen.getByRole('navigation', { name: 'Sezioni principali mobile' });
+    expect(seg.className).toContain('grid-cols-2');
     const links = Array.from(seg.querySelectorAll('a'));
-    expect(links.map((a) => a.getAttribute('href'))).toEqual(['/admin', '/admin/quotes', '/admin/testimonials']);
+    expect(links.map((a) => a.getAttribute('href'))).toEqual(['/admin', '/admin/quotes']);
     for (const link of links) {
       expect(link.className).toContain('min-h-11');
     }
 
     await user.click(screen.getByRole('button', { name: /Menu/i }));
-    expect(await screen.findByRole('menuitem', { name: /Listino prezzi/i })).toBeInTheDocument();
+    const reviewsItem = await screen.findByRole('menuitem', { name: /Recensioni/i });
+    expect(reviewsItem).toBeInTheDocument();
+    expect(reviewsItem).toHaveTextContent('2');
+    expect(screen.getByRole('menuitem', { name: /Listino prezzi/i })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /Società/i })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /Portfolio/i })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /GDPR & Privacy/i })).toBeInTheDocument();

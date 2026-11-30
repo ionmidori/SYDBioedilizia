@@ -21,14 +21,16 @@ export function ClientCard({
   client,
   live,
   profileChanged,
+  embedded = false,
 }: {
   client: ClientSnapshot | null | undefined;
   live: ClientLive | null | undefined;
   profileChanged: boolean;
+  embedded?: boolean;
 }) {
-  return (
-    <section className={CARD} data-testid="client-card">
-      <h2 className={TITLE}>Cliente</h2>
+  const inner = (
+    <>
+      {!embedded && <h2 className={TITLE}>Cliente</h2>}
       <p className="font-medium" data-testid="client-name">
         {clientDisplayName(client)}
       </p>
@@ -68,6 +70,16 @@ export function ClientCard({
           </p>
         </div>
       )}
+    </>
+  );
+
+  if (embedded) {
+    return <div data-testid="client-card">{inner}</div>;
+  }
+
+  return (
+    <section className={CARD} data-testid="client-card">
+      {inner}
     </section>
   );
 }
@@ -119,14 +131,16 @@ export function RequestCard({
   request,
   projectName,
   createdAt,
+  embedded = false,
 }: {
   request: QuoteRequest | null | undefined;
   projectName: string | null | undefined;
   createdAt: string | undefined;
+  embedded?: boolean;
 }) {
-  return (
-    <section className={CARD} data-testid="request-card">
-      <h2 className={TITLE}>Cosa chiede il cliente</h2>
+  const inner = (
+    <>
+      {!embedded && <h2 className={TITLE}>Cosa chiede il cliente</h2>}
       {projectName && <p className="font-medium">{projectName}</p>}
       <p className="mt-1 text-sm whitespace-pre-line" data-testid="request-summary">
         {request?.summary || 'Nessuna descrizione disponibile.'}
@@ -168,6 +182,16 @@ export function RequestCard({
           </div>
         )}
       </dl>
+    </>
+  );
+
+  if (embedded) {
+    return <div data-testid="request-card">{inner}</div>;
+  }
+
+  return (
+    <section className={CARD} data-testid="request-card">
+      {inner}
     </section>
   );
 }

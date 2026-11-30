@@ -34,6 +34,7 @@ export function RevisionTimeline({
   restoreDisabledReason,
   restoringVersion,
   onRestore,
+  embedded = false,
 }: {
   projectId: string;
   revisions: RevisionSummary[];
@@ -48,14 +49,19 @@ export function RevisionTimeline({
   /** The revision being restored, while the request runs. */
   restoringVersion: number | null;
   onRestore: (version: number) => void;
+  embedded?: boolean;
 }) {
   const roomLabels = new Map(rooms.map((room) => [room.room_id, room.room_label]));
   const [openVersion, setOpenVersion] = useState<number | null>(null);
   const ordered = [...revisions].sort((a, b) => b.version - a.version);
+  const Container = embedded ? 'div' : 'section';
 
   return (
-    <section className="bg-surface shadow-1 rounded-2xl p-4 border border-line" data-testid="revision-timeline">
-      <h2 className="text-xs font-semibold uppercase tracking-wide text-primary-ink mb-3">Revisioni</h2>
+    <Container
+      className={embedded ? undefined : 'bg-surface shadow-1 rounded-2xl p-4 border border-line'}
+      data-testid="revision-timeline"
+    >
+      {!embedded && <h2 className="text-xs font-semibold uppercase tracking-wide text-primary-ink mb-3">Revisioni</h2>}
       {ordered.length === 0 ? (
         <p className="text-sm text-ink-muted">Nessuna revisione registrata.</p>
       ) : (
@@ -97,7 +103,7 @@ export function RevisionTimeline({
           })}
         </ol>
       )}
-    </section>
+    </Container>
   );
 }
 

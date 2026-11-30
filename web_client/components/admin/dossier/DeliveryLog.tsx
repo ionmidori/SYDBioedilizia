@@ -3,11 +3,23 @@ import { DELIVERY_STATUS_CHIP, formatDateTime } from '@/components/admin/quote-s
 import type { DeliverySummary } from '@/types/admin-quote';
 
 /** Every send of the PDF, newest first, with the provider's outcome. */
-export function DeliveryLog({ deliveries }: { deliveries: DeliverySummary[] }) {
+export function DeliveryLog({
+  deliveries,
+  embedded = false,
+}: {
+  deliveries: DeliverySummary[];
+  embedded?: boolean;
+}) {
   const ordered = [...deliveries].sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''));
+  const Container = embedded ? 'div' : 'section';
   return (
-    <section className="bg-surface shadow-1 rounded-2xl p-4 border border-line" data-testid="delivery-log">
-      <h2 className="text-xs font-semibold uppercase tracking-wide text-primary-ink mb-3">Invii al cliente</h2>
+    <Container
+      className={embedded ? undefined : 'bg-surface shadow-1 rounded-2xl p-4 border border-line'}
+      data-testid="delivery-log"
+    >
+      {!embedded && (
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-primary-ink mb-3">Invii al cliente</h2>
+      )}
       {ordered.length === 0 ? (
         <p className="text-sm text-ink-muted">Nessun invio ancora.</p>
       ) : (
@@ -35,6 +47,6 @@ export function DeliveryLog({ deliveries }: { deliveries: DeliverySummary[] }) {
           })}
         </ul>
       )}
-    </section>
+    </Container>
   );
 }
