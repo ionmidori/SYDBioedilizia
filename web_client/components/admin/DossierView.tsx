@@ -82,7 +82,7 @@ export function DossierView({ projectId }: { projectId: string }) {
   const effectiveItemsOpen = outline.isSectionOpen('items') || itemsErrorVisible;
   const effectiveTotalsOpen = outline.isSectionOpen('totals') || vatErrorVisible;
 
-  const allRoomIds = groupByRoom(c.shownItems, quote.rooms).map(
+  const allRoomIds = groupByRoom(c.shownItems, quote.rooms ?? []).map(
     (group) => group.room.room_id,
   );
 
