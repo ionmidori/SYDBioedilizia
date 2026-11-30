@@ -16,6 +16,7 @@ export interface DossierDisclosureProps {
   level?: DisclosureLevel;
   id?: string;
   testId?: string;
+  ariaLabel?: string;
   headingLevel?: 'h2' | 'h3' | 'h4';
   highlight?: 'warning' | 'danger' | 'none';
   className?: string;
@@ -64,6 +65,7 @@ export function DossierDisclosure({
   level = 'section',
   id,
   testId,
+  ariaLabel,
   headingLevel = 'h2',
   highlight = 'none',
   className,
@@ -135,14 +137,14 @@ export function DossierDisclosure({
 
   if (level === 'item') {
     return (
-      <div id={id} data-testid={testId} className={containerClass}>
+      <div id={id} data-testid={testId} aria-label={ariaLabel} className={containerClass}>
         {content}
       </div>
     );
   }
 
   return (
-    <section id={id} data-testid={testId} className={containerClass}>
+    <section id={id} data-testid={testId} aria-label={ariaLabel} className={containerClass}>
       {content}
     </section>
   );
