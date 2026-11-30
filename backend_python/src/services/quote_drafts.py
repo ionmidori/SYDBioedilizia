@@ -49,7 +49,7 @@ from src.schemas.quote import (
     RevisionRoomSpec,
 )
 from src.services.client_profile import build_client_snapshot, build_search_keys, get_client_profile
-from src.services.quote_carry_over import CurrentQuote
+from src.services.quote_carry_over import CurrentQuote, priced_labels
 from src.services.quote_diff import diff_items
 from src.services.quote_dossier import DossierInputs
 from src.services.quote_numbering import allocate_quote_number
@@ -101,6 +101,26 @@ class QuoteStatusView:
     precision: int | None = None
     # No line (a draft emptied by a full chat clear): nothing to send.
     empty: bool = False
+    # The rooms the quote prices (a line or a hand-quoted work), in its order: the quote
+    # agent asks what to change before re-analysing one of them.
+    priced_sections: tuple[str, ...] = ()
+
+
+def _priced_sections(data: dict[str, Any]) -> tuple[str, ...]:
+    """The labels of the stored quote's rooms that carry a line or a hand-quoted work.
+    Read from the raw document: a malformed entry is skipped, never an error."""
+    request = data.get("request")
+    manual = request.get("manual_work") if isinstance(request, dict) else None
+    works = [*_listed(data.get("items")), *_listed(manual)]
+    return tuple(priced_labels(
+        (w.get("room_id") for w in works),
+        ((r.get("room_id"), r.get("room_label")) for r in _listed(data.get("rooms"))),
+    ))
+
+
+def _listed(value: Any) -> list[dict[str, Any]]:
+    """The dict entries of a stored list ([] for anything else)."""
+    return [entry for entry in value if isinstance(entry, dict)] if isinstance(value, list) else []
 
 
 def quote_doc_ref(db: Any, project_id: str) -> Any:
@@ -301,6 +321,7 @@ async def read_quote_status(db: Any, project_id: str, *, transaction: Any | None
         sent_before=bool(data.get("sent_at")),
         precision=(data.get("estimate") or {}).get("precision"),
         empty=not data.get("items"),
+        priced_sections=_priced_sections(data),
     )
 
 

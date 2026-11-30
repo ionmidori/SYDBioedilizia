@@ -13,9 +13,9 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from src.schemas.quote import ManualWorkItem, QuoteItem, QuoteRoom
 from src.services.insight_engine import InsightAnalysis
-from src.services.quote_carry_over import CurrentQuote
+from src.services.quote_carry_over import CurrentQuote, priced_labels
 from src.services.quote_diff import only_drops
-from src.services.quote_drafts import DraftSaveOutcome, DraftSaveResult
+from src.services.quote_drafts import DraftSaveOutcome, DraftSaveResult, _priced_sections
 from src.services.reply_reading import asks_removal
 from src.tools import quote_tools
 from src.utils.datetime_utils import utc_now
@@ -324,3 +324,19 @@ async def test_the_slip_check_holds_when_the_team_takes_the_quote_meanwhile():
 
     mocks["relay"].assert_not_awaited()
     assert "già nel preventivo" in reply
+
+
+
+def test_the_tool_and_the_session_line_agree_on_the_priced_rooms():
+    """One rule for "priced rooms": the quote tool's typed read and the raw read of the session line."""
+    raw = {
+        "items": [line.model_dump(mode="json") for line in HOME_QUOTED.items],
+        "rooms": [room.model_dump(mode="json") for room in HOME_QUOTED.rooms],
+        "request": {"manual_work": [work.model_dump(mode="json") for work in HOME_QUOTED.manual_work]},
+    }
+    assert list(_priced_sections(raw)) == quote_tools._priced_labels(HOME_QUOTED) != []
+
+
+def test_priced_labels_keeps_the_rooms_order_once_each():
+    rooms = [("b", "Bagno"), ("s", "Studio"), ("c", "Cucina"), ("c", "Cucina"), (None, "Senza id")]
+    assert priced_labels(["c", "b", None, ["x"]], rooms) == ["Bagno", "Cucina"]

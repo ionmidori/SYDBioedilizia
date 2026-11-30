@@ -100,6 +100,10 @@ def _orchestrator_without_rooms():
                     stack.enter_context(patch.object(module, "read_current_quote", new=AsyncMock(return_value=None)))
                 if hasattr(module, "get_spec_store"):
                     stack.enter_context(patch.object(module, "get_spec_store", return_value=specs))
+                # The quick "does it change the quote?" model call: never made in tests,
+                # every message changes it (tests/unit/test_quote_change_check.py drives it).
+                if hasattr(module, "asks_quote_change"):
+                    stack.enter_context(patch.object(module, "asks_quote_change", new=AsyncMock(return_value=module.QuoteChange.CHANGE)))
         yield
 
 

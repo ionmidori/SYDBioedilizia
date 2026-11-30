@@ -45,6 +45,7 @@ class ModelRole(StrEnum):
     ARCHITECT = "architect"
     INSIGHT = "insight"
     SUMMARIZER = "summarizer"
+    CHANGE_CHECK = "change_check"
     IMAGE = "image"
 
 
