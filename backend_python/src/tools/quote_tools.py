@@ -44,6 +44,7 @@ from src.services.intervention_expansion import (
 from src.services.pricing_service import PricingService
 from src.services.quote_build import BuiltDraft, UnitBuild, build_draft_keeping, price_book_units
 from src.services.quote_carry_over import CarriedSections, CurrentQuote
+from src.services.quote_diff import adds_works
 from src.services.quote_dossier import gather_dossier_inputs
 from src.services.quote_drafts import DraftSaveOutcome, read_current_quote, read_quote_status, save_ai_draft
 from src.services.quote_followup import FollowupResult, relay_client_request
@@ -1484,6 +1485,13 @@ async def suggest_quote_items_wrapper(
             ))
 
         if relay:
+            # A proposal that only drops lines, with no removal asked, is the model's slip,
+            # not the client's request: the team hears nothing (30 Nov 2026, MUR-004).
+            if current_quote is not None and not removed and not asks_removal(words) and not adds_works(
+                current_quote.items, built.quote.items, current_quote.manual_work, built.manual_work
+            ):
+                logger.info("[QuoteTool] Nothing to change: the proposal adds no work.")
+                return _no_change_reply([_room_label(r) for r in results if r.unit.section_id], quote_number)
             relayed = await relay_proposal()
             if relayed is not None:
                 return _relayed_reply(relayed)

@@ -1,13 +1,29 @@
 """Line-item diff between two versions of a quote (admin edits, AI revisions)."""
 from __future__ import annotations
 
+from collections import Counter
+from collections.abc import Iterable
 from typing import Any
 
-from src.schemas.quote import RevisionChange
+from src.schemas.quote import ManualWorkItem, QuoteItem, RevisionChange
 
 
 def _summary(item: dict[str, Any]) -> dict[str, Any]:
     return {k: item.get(k) for k in ("description", "unit", "qty", "unit_price", "total")}
+
+
+def adds_works(
+    before: Iterable[QuoteItem], after: Iterable[QuoteItem],
+    before_manual: Iterable[ManualWorkItem] = (), after_manual: Iterable[ManualWorkItem] = (),
+) -> bool:
+    """`after` asks a work `before` does not: a line (room, SKU and quantity: a new
+    quantity is a new work) or a hand-quoted work. Prices and wording aside, and
+    lines `after` only drops do not count (30 Nov 2026: a kitchen analysed again
+    lost its 2 m² of splashback, nobody asked it)."""
+    old = Counter((item.room_id, item.sku, item.qty) for item in before)
+    new = Counter((item.room_id, item.sku, item.qty) for item in after)
+    old_manual = {(work.room_id, work.work) for work in before_manual}
+    return bool(new - old) or any((work.room_id, work.work) not in old_manual for work in after_manual)
 
 
 def diff_items(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> list[RevisionChange]:

@@ -17,6 +17,7 @@ Verifies:
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -594,3 +595,52 @@ def test_the_model_writes_no_price_range():
     fields = InsightAnalysis.model_fields
     assert "price_range_low" not in fields
     assert "price_range_high" not in fields
+
+
+class TestCallTimeout:
+    """30 Nov 2026: two analyses waited 78-80 s on Vertex `global` (usually 2-10 s).
+    Each attempt is bounded and a timed-out call is tried again; the last timeout
+    fails the analysis (the quote tool then asks the client to retry)."""
+
+    BODY = '{"suggestions": [], "summary": "ok"}'
+
+    @staticmethod
+    def _slow_then(response: MagicMock, slow_calls: int):
+        calls = {"n": 0}
+
+        async def generate(**_: object) -> MagicMock:
+            calls["n"] += 1
+            if calls["n"] <= slow_calls:
+                await asyncio.sleep(1)  # longer than the test timeout
+            return response
+
+        return generate, calls
+
+    @pytest.mark.asyncio
+    async def test_a_timed_out_call_is_tried_again(
+        self, engine: InsightEngine, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        generate, calls = self._slow_then(_response(self.BODY), slow_calls=1)
+        with (
+            patch.object(engine.client.aio.models, "generate_content", side_effect=generate),
+            patch.object(insight_engine_module.settings, "INSIGHT_TIMEOUT_SECONDS", 0.05),
+            patch.object(insight_engine_module.settings, "INSIGHT_RETRY_ATTEMPTS", 2),
+            caplog.at_level(logging.INFO, logger=insight_engine_module.__name__),
+        ):
+            result = await engine.analyze_project_for_quote([{"role": "user", "content": "bagno 6 mq"}])
+
+        assert result.summary == "ok" and calls["n"] == 2
+        [record] = _timing_records(caplog)
+        assert record.outcome == "ok" and record.attempts == 2
+
+    @pytest.mark.asyncio
+    async def test_the_last_timeout_fails_the_analysis(self, engine: InsightEngine) -> None:
+        generate, calls = self._slow_then(_response(self.BODY), slow_calls=2)
+        with (
+            patch.object(engine.client.aio.models, "generate_content", side_effect=generate),
+            patch.object(insight_engine_module.settings, "INSIGHT_TIMEOUT_SECONDS", 0.05),
+            patch.object(insight_engine_module.settings, "INSIGHT_RETRY_ATTEMPTS", 2),
+            pytest.raises(InsightEngineError),
+        ):
+            await engine.analyze_project_for_quote([{"role": "user", "content": "bagno 6 mq"}])
+        assert calls["n"] == 2
