@@ -1394,11 +1394,11 @@ async def suggest_quote_items_wrapper(
                 words, _last_reply(history), current_quote.items, current_quote.rooms, current_quote.manual_work,
                 recent=_earlier_client_words(history), room=_turn_room(history, all_rooms),
             )
-            named = _mentioned(_priced_labels(current_quote), words)
+            rooms_named = _mentioned(_priced_labels(current_quote), words)
             if verdict is QuoteChange.NO_CHANGE:
-                return _no_change_reply(named, quote_number)
+                return _no_change_reply(rooms_named, quote_number)
             if verdict is QuoteChange.UNCLEAR:
-                return _which_change_reply(named, quote_number)
+                return _which_change_reply(rooms_named, quote_number)
         unassigned: list[QuoteAiWarning] = []
         if to_quote and stored_specs is not None:
             stored_specs, unassigned = _with_chat_confirmations(stored_specs, to_quote)
