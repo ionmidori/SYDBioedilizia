@@ -1,38 +1,30 @@
 'use client';
 
+import * as React from 'react';
 import Link from 'next/link';
-import { CircleAlert, Loader2, RefreshCw } from 'lucide-react';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { CircleAlert, RefreshCw } from 'lucide-react';
 
-import { WeeklyBars } from '@/components/admin/dashboard/WeeklyBars';
+import { ApprovalsTrendChart } from '@/components/admin/dashboard/ApprovalsTrendChart';
+import { ConversionFunnelCard } from '@/components/admin/dashboard/ConversionFunnelCard';
+import { DashboardSkeleton } from '@/components/admin/dashboard/DashboardSkeleton';
+import { PriorityQueueCard } from '@/components/admin/dashboard/PriorityQueueCard';
+import { SystemHealthCard } from '@/components/admin/dashboard/SystemHealthCard';
 import { formatDateTime, formatEuro } from '@/components/admin/quote-status';
+import { StatusBadge } from '@/components/ui/status-badge';
 import { useAdminKpis } from '@/hooks/admin/use-admin';
-import type { AdminKpis } from '@/types/admin-content';
+import { formatAgeCompact } from '@/lib/admin/admin-nav';
+import { cn } from '@/lib/utils';
+import { kpiRangeSchema, type AdminKpis, type KpiRange } from '@/types/admin-content';
 
-function Kpi({ label, value, hint, testId, href }: { label: string; value: string; hint?: string; testId: string; href?: string }) {
-  const body = (
-    <>
-      <p className="text-xs text-ink-muted">{label}</p>
-      <p className="mt-1 text-2xl font-semibold tabular-nums" data-testid={testId}>
-        {value}
-      </p>
-      {hint && <p className="mt-0.5 text-[11px] text-ink-muted">{hint}</p>}
-    </>
-  );
-  const box = 'bg-surface shadow-1 rounded-2xl p-4 border border-line block h-full';
-  return (
-    <li>
-      {href ? (
-        <Link href={href} className={`${box} hover:border-primary/50 hover:shadow-2 transition-all`}>
-          {body}
-        </Link>
-      ) : (
-        <div className={box}>{body}</div>
-      )}
-    </li>
-  );
-}
+const RANGE_OPTIONS: ReadonlyArray<{ id: KpiRange; label: string }> = [
+  { id: '7d', label: '7g' },
+  { id: '30d', label: '30g' },
+  { id: '90d', label: '90g' },
+  { id: 'all', label: 'Tutto' },
+];
 
-/** Counts shown on the cards; the other statuses are folded in like the old dashboard did. */
+/** Counts shown on the overview strip and system health rows. */
 export function summarize(kpis: AdminKpis) {
   const by = kpis.by_status;
   const n = (key: string) => by[key] ?? 0;
@@ -45,16 +37,80 @@ export function summarize(kpis: AdminKpis) {
   };
 }
 
+function formatPercent(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return '—';
+  return `${value.toLocaleString('it-IT', { maximumFractionDigits: 1 })}%`;
+}
+
+function KpiCard({
+  label,
+  value,
+  hint,
+  badge,
+  testId,
+  href,
+}: {
+  label: string;
+  value: React.ReactNode;
+  hint?: React.ReactNode;
+  badge?: React.ReactNode;
+  testId: string;
+  href?: string;
+}) {
+  const content = (
+    <div className="flex flex-col justify-between h-full gap-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs font-medium text-ink-muted">{label}</p>
+        {badge}
+      </div>
+      <p className="text-2xl font-semibold text-ink tabular-nums tracking-tight" data-testid={testId}>
+        {value}
+      </p>
+      {hint && <p className="text-xs text-ink-muted">{hint}</p>}
+    </div>
+  );
+
+  const boxClass =
+    'bg-surface shadow-1 rounded-2xl p-4 border border-line block h-full focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring';
+
+  return (
+    <li>
+      {href ? (
+        <Link href={href} className={`${boxClass} hover:border-primary/50 transition-colors`}>
+          {content}
+        </Link>
+      ) : (
+        <div className={boxClass}>{content}</div>
+      )}
+    </li>
+  );
+}
+
 export function KpiDashboard() {
-  const kpis = useAdminKpis();
+  const router = useRouter();
+  const pathname = usePathname() ?? '/admin';
+  const searchParams = useSearchParams();
+
+  const parsedRange = kpiRangeSchema.safeParse(searchParams.get('range'));
+  const range: KpiRange = parsedRange.success ? parsedRange.data : '30d';
+
+  const kpis = useAdminKpis(range);
+
+  const handleRangeChange = (next: KpiRange) => {
+    const params = new URLSearchParams(searchParams.toString());
+    if (next === '30d') {
+      params.delete('range');
+    } else {
+      params.set('range', next);
+    }
+    const qs = params.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  };
 
   if (kpis.isPending) {
-    return (
-      <div className="py-16 flex justify-center">
-        <Loader2 className="w-6 h-6 animate-spin text-primary-ink" aria-label="Caricamento" />
-      </div>
-    );
+    return <DashboardSkeleton />;
   }
+
   if (kpis.isError) {
     return (
       <p role="alert" className="py-10 text-center text-sm text-danger-ink">
@@ -65,105 +121,143 @@ export function KpiDashboard() {
 
   const data = kpis.data;
   const s = summarize(data);
+
   return (
     <section className="space-y-6" aria-labelledby="dash-title" data-testid="kpi-dashboard">
+      {/* Header + Period selector + Refresh */}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 id="dash-title" className="text-2xl font-semibold">
-            Dashboard
+          <h1 id="dash-title" className="text-2xl font-semibold tracking-tight text-ink">
+            Panoramica
           </h1>
-          <p className="text-sm text-ink-muted">Aggiornata alle {formatDateTime(data.generated_at)}.</p>
+          <p className="text-sm text-ink-muted mt-0.5">
+            Aggiornata alle {formatDateTime(data.generated_at)}.
+          </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void kpis.refetch()}
-          disabled={kpis.isFetching}
-          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-line bg-surface text-sm hover:bg-primary-subtle hover:text-primary-ink hover:border-primary/40 transition-colors disabled:opacity-50 cursor-pointer"
-        >
-          <RefreshCw className={`w-4 h-4 ${kpis.isFetching ? 'animate-spin' : ''}`} aria-hidden /> Aggiorna
-        </button>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            role="group"
+            aria-label="Periodo di analisi"
+            className="inline-flex rounded-xl bg-surface-muted p-1 border border-line"
+          >
+            {RANGE_OPTIONS.map((option) => {
+              const selected = range === option.id;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => handleRangeChange(option.id)}
+                  className={cn(
+                    'min-h-11 px-3 rounded-lg text-xs font-semibold transition-colors select-none touch-manipulation cursor-pointer',
+                    'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+                    selected ? 'bg-surface text-ink shadow-2xs' : 'text-ink-muted hover:text-ink',
+                  )}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void kpis.refetch()}
+            disabled={kpis.isFetching}
+            className="inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-xl border border-line bg-surface text-sm font-medium text-ink hover:bg-surface-muted transition-colors select-none touch-manipulation disabled:opacity-50 cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <RefreshCw className={`w-4 h-4 ${kpis.isFetching ? 'animate-spin' : ''}`} aria-hidden="true" />
+            <span>Aggiorna</span>
+          </button>
+        </div>
       </div>
 
-      <ul aria-label="Indicatori" className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-        <Kpi label="Da lavorare" value={String(s.toWork)} hint="da revisionare o in revisione" testId="kpi-to-work" href="/admin/quotes" />
-        <Kpi
-          label="Valore in attesa"
-          value={formatEuro(data.pending_value)}
-          hint={data.pending_truncated ? 'somma parziale (oltre 500 preventivi)' : 'IVA inclusa'}
-          testId="kpi-pending-value"
-        />
-        <Kpi label="Approvati" value={String(s.approved)} hint={`${s.sent} già inviati`} testId="kpi-approved" href="/admin/quotes" />
-        <Kpi label="Rifiutati" value={String(s.rejected)} testId="kpi-rejected" />
-        <Kpi
-          label="Recensioni da moderare"
-          value={String(data.testimonials.pending)}
-          testId="kpi-reviews"
-          href="/admin/testimonials"
-        />
-      </ul>
-
-      {s.drafts > 0 && (
-        <p className="inline-flex items-center gap-2 text-sm text-ink-muted" data-testid="kpi-drafts">
-          <CircleAlert className="w-4 h-4" aria-hidden /> {s.drafts} bozze non ancora inviate dai clienti.
+      {data.period_truncated && (
+        <p className="inline-flex items-center gap-2 rounded-xl border border-warning/30 bg-warning-subtle px-3.5 py-2 text-xs text-warning-ink">
+          <CircleAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
+          Analisi del periodo calcolata sugli ultimi 500 preventivi aggiornati.
         </p>
       )}
 
-      <div className="grid lg:grid-cols-3 gap-4 items-start">
-        <section className="lg:col-span-2 bg-surface shadow-1 rounded-2xl p-4 border border-line">
-          <h2 className="text-xs font-semibold uppercase tracking-wide text-primary-ink mb-3">
-            Approvazioni settimanali (ultime 8 settimane)
-          </h2>
-          {data.weekly_approvals.every((w) => w.approvals === 0) ? (
-            <p className="py-8 text-center text-sm text-ink-muted">
-              Nessun preventivo approvato in queste settimane: il grafico apparirà qui.
-            </p>
-          ) : (
-            <WeeklyBars weeks={data.weekly_approvals} />
-          )}
-        </section>
+      {/* 4-card KPI Strip */}
+      <ul aria-label="Indicatori" className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <KpiCard
+          label="Da lavorare"
+          value={String(s.toWork)}
+          hint="da revisionare o in revisione"
+          badge={
+            data.sla_breaches_48h > 0 ? (
+              <StatusBadge tone="danger" className="tabular-nums">
+                {data.sla_breaches_48h} oltre 48h
+              </StatusBadge>
+            ) : undefined
+          }
+          testId="kpi-to-work"
+          href="/admin/quotes?status=open"
+        />
 
-        <section className="bg-surface shadow-1 rounded-2xl p-4 border border-line" data-testid="recent-approvals">
-          <h2 className="text-xs font-semibold uppercase tracking-wide text-primary-ink mb-3">Ultimi approvati</h2>
-          {data.recent_approvals.length === 0 ? (
-            <p className="text-sm text-ink-muted">Nessun preventivo approvato.</p>
-          ) : (
-            <ul className="divide-y divide-line">
-              {data.recent_approvals.map((r) => (
-                <li key={r.project_id}>
-                  <Link
-                    href={`/admin/quotes/${encodeURIComponent(r.project_id)}`}
-                    className="flex items-baseline justify-between gap-3 py-2 hover:text-primary-ink transition-colors"
-                  >
-                    <span className="min-w-0">
-                      <span className="block font-medium tabular-nums">{r.quote_number ?? 'Senza numero'}</span>
-                      <span className="block text-xs text-ink-muted truncate">{r.client_display_name ?? 'Cliente'}</span>
-                    </span>
-                    <span className="tabular-nums text-sm">{formatEuro(r.grand_total)}</span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+        <KpiCard
+          label="Pipeline aperta"
+          value={formatEuro(data.pending_value)}
+          hint={data.pending_truncated ? 'somma parziale (oltre 500 preventivi)' : 'IVA inclusa'}
+          testId="kpi-pending-value"
+          href="/admin/quotes?status=open"
+        />
+
+        <KpiCard
+          label="Tempo mediano risposta"
+          value={formatAgeCompact(data.median_response_hours)}
+          hint={
+            data.median_response_hours === null
+              ? 'nessun preventivo deciso nel periodo'
+              : 'da invio cliente ad approvazione'
+          }
+          testId="kpi-response-time"
+        />
+
+        <KpiCard
+          label="Conversione periodo"
+          value={formatPercent(data.conversion_rate)}
+          hint={
+            <>
+              <span data-testid="kpi-approved" className="font-semibold text-ink tabular-nums">
+                {s.approved}
+              </span>{' '}
+              approvati · {s.sent} inviati
+            </>
+          }
+          testId="kpi-conversion"
+          href="/admin/quotes?status=approved"
+        />
+      </ul>
+
+      {/* Analytics Row: 7 + 5 */}
+      <div className="grid lg:grid-cols-12 gap-4 items-stretch">
+        <div className="lg:col-span-7">
+          <ApprovalsTrendChart
+            series={data.series}
+            onSelectBucket={() => router.push('/admin/quotes?status=approved')}
+          />
+        </div>
+        <div className="lg:col-span-5">
+          <ConversionFunnelCard
+            funnel={data.funnel}
+            rooms={data.room_distribution}
+            media={data.media_activity}
+          />
+        </div>
       </div>
 
-      <section className="bg-surface shadow-1 rounded-2xl p-4 border border-line">
-        <h2 className="text-xs font-semibold uppercase tracking-wide text-primary-ink mb-3">Stato delle recensioni</h2>
-        <dl className="grid grid-cols-3 gap-3 text-center">
-          {(
-            [
-              ['In attesa', data.testimonials.pending],
-              ['Approvate', data.testimonials.approved],
-              ['Rifiutate', data.testimonials.rejected],
-            ] as const
-          ).map(([label, value]) => (
-            <div key={label} className="flex flex-col-reverse">
-              <dt className="text-xs text-ink-muted">{label}</dt>
-              <dd className="text-xl font-semibold tabular-nums">{value}</dd>
-            </div>
-          ))}
-        </dl>
-      </section>
+      {/* Operational Row: 8 + 4 */}
+      <div className="grid lg:grid-cols-12 gap-4 items-start">
+        <div className="lg:col-span-8">
+          <PriorityQueueCard items={data.priority_queue} />
+        </div>
+        <div className="lg:col-span-4">
+          <SystemHealthCard data={data} drafts={s.drafts} />
+        </div>
+      </div>
     </section>
   );
 }

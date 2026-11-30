@@ -532,6 +532,15 @@ describe('DossierView', () => {
       expect(screen.getByTestId('item-qty-0')).toHaveValue(10);
       expect(screen.getByTestId('dossier-total')).toHaveTextContent('152,50');
       expect(screen.queryByTestId('btn-discard')).not.toBeInTheDocument();
+
+      // unsaved guard must also clear when the quote is no longer editable
+      const confirm = jest.spyOn(window, 'confirm').mockReturnValue(false);
+      const back = screen.getByRole('link', { name: /Preventivi/ });
+      expect(back.className).toContain('hidden');
+      expect(back.className).toContain('md:inline-flex');
+      expect(fireEvent.click(back)).toBe(true);
+      expect(confirm).not.toHaveBeenCalled();
+      confirm.mockRestore();
     });
   });
 });
@@ -644,5 +653,35 @@ describe('DossierView — restore a revision', () => {
     const timeline = screen.getByTestId('revision-timeline');
     fireEvent.click(within(timeline).getByRole('button', { name: /Rev\. 1/ }));
     expect(within(timeline).getByRole('button', { name: 'Ripristina questa revisione' })).toBeDisabled();
+  });
+});
+
+describe('DossierView — enterprise shell & skeleton polish', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    Object.values(mocks).forEach((mock) => Object.assign(mock, mutation()));
+  });
+
+  it('renders a structural DossierSkeleton while pending (zero Loader2 spinner)', () => {
+    m.useAdminDossier.mockReturnValue({ isPending: true, isError: false } as unknown as ReturnType<
+      typeof m.useAdminDossier
+    >);
+    m.useAdminMe.mockReturnValue({ data: { uid: 'admin-1', email: 'a@syd.it', role: 'admin', mfa: false } } as ReturnType<
+      typeof m.useAdminMe
+    >);
+    render(<DossierView projectId="p1" />);
+    const skel = screen.getByTestId('dossier-skeleton');
+    expect(skel).toHaveAttribute('role', 'status');
+    expect(skel.querySelector('svg')).toBeNull();
+  });
+
+  it('renders a desktop-sticky action bar (not overlapping mobile header) with min-h-11 buttons', () => {
+    setup(dossier());
+    const toolbar = screen.getByRole('toolbar', { name: 'Azioni sul preventivo' });
+    expect(toolbar.className).toContain('md:sticky');
+    expect(toolbar.className.split(/\s+/)).not.toContain('sticky');
+    const approveBtn = screen.getByTestId('btn-approve');
+    expect(approveBtn.className).toContain('min-h-11');
+    expect(approveBtn.className).toContain('touch-manipulation');
   });
 });

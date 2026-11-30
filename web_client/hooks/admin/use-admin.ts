@@ -6,7 +6,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import { useAuth } from '@/hooks/useAuth';
 import { AdminApiError, adminApi, type QuoteListFilters } from '@/lib/admin/admin-api';
 import type { EditQuoteBody, QuoteWriteResponse, SendQuoteBody } from '@/types/admin-quote';
-import type { ModerateBody, PortfolioPatch, PortfolioWrite, TestimonialStatus } from '@/types/admin-content';
+import type { KpiRange, ModerateBody, PortfolioPatch, PortfolioWrite, TestimonialStatus } from '@/types/admin-content';
 import type { PutPriceBookBody } from '@/types/admin-price-book';
 import type { PutCompanyInfoBody } from '@/types/company-info';
 
@@ -17,7 +17,8 @@ export const ADMIN_KEYS = {
   revision: (projectId: string, version: number) => ['admin', 'revision', projectId, version] as const,
   chat: (projectId: string) => ['admin', 'chat', projectId] as const,
   sendDefaults: (projectId: string) => ['admin', 'send-defaults', projectId] as const,
-  kpis: ['admin', 'kpis'] as const,
+  kpisRoot: ['admin', 'kpis'] as const,
+  kpis: (range: KpiRange = '30d') => ['admin', 'kpis', range] as const,
   testimonials: (status: string) => ['admin', 'testimonials', status] as const,
   portfolio: ['admin', 'portfolio'] as const,
   gdpr: ['admin', 'gdpr'] as const,
@@ -56,10 +57,11 @@ export function useAdminQuotes(filters: QuoteListFilters) {
   });
 }
 
-export function useAdminDossier(projectId: string) {
+export function useAdminDossier(projectId: string, enabled = true) {
   return useQuery({
     queryKey: ADMIN_KEYS.dossier(projectId),
     queryFn: () => adminApi.getDossier(projectId),
+    enabled: enabled && Boolean(projectId),
     staleTime: 15 * 1000,
     retry: retryUnlessDenied,
   });
@@ -116,8 +118,8 @@ function useQuoteWrite<TVariables, TResult>(projectId: string, mutationFn: (vari
       void client.invalidateQueries({ queryKey: ADMIN_KEYS.sendDefaults(projectId) });
       // What the chat highlights follows the quote's version and revision.
       void client.invalidateQueries({ queryKey: ADMIN_KEYS.chat(projectId) });
-      // The dashboard counts the decisions.
-      void client.invalidateQueries({ queryKey: ADMIN_KEYS.kpis });
+      // The dashboard counts the decisions across every cached range.
+      void client.invalidateQueries({ queryKey: ADMIN_KEYS.kpisRoot });
     },
   });
 }
@@ -180,10 +182,10 @@ export function useNow(intervalMs: number): number {
   return now;
 }
 
-export function useAdminKpis() {
+export function useAdminKpis(range: KpiRange = '30d') {
   return useQuery({
-    queryKey: ADMIN_KEYS.kpis,
-    queryFn: adminApi.getKpis,
+    queryKey: ADMIN_KEYS.kpis(range),
+    queryFn: () => adminApi.getKpis(range),
     staleTime: 30 * 1000,
     refetchOnWindowFocus: true,
     retry: retryUnlessDenied,
@@ -271,7 +273,7 @@ export function useModerateTestimonial() {
     mutationFn: (v: { id: string; body: ModerateBody }) => adminApi.moderateTestimonial(v.id, v.body),
     onSettled: () => {
       void client.invalidateQueries({ queryKey: ['admin', 'testimonials'] });
-      void client.invalidateQueries({ queryKey: ADMIN_KEYS.kpis });
+      void client.invalidateQueries({ queryKey: ADMIN_KEYS.kpisRoot });
     },
   });
 }
@@ -322,5 +324,12 @@ export function useGdprStatus() {
 }
 
 export function useRunGdprLifecycle() {
-  return useMutation({ mutationFn: () => adminApi.runGdprLifecycle() });
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => adminApi.runGdprLifecycle(),
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: ADMIN_KEYS.gdpr });
+      void client.invalidateQueries({ queryKey: ADMIN_KEYS.kpisRoot });
+    },
+  });
 }

@@ -41,7 +41,7 @@ def db(monkeypatch):
         return await body(FakeTransaction(fake))
 
     monkeypatch.setattr(lifecycle_lock, "_transact", transact)
-    admin_dashboard._kpi_cache = None
+    admin_dashboard.clear_kpi_cache()
     limiter.reset()  # the 3/hour GDPR limit is per process: each test starts fresh
     return fake
 
@@ -391,8 +391,178 @@ def test_the_kpi_endpoint_is_cached_for_a_short_while(db):
     first = client.get("/api/admin/kpis").json()
     _quote(db, "0001", "pending_review", 100.0, NOW)
     assert client.get("/api/admin/kpis").json() == first  # served from the 30 s cache
-    admin_dashboard._kpi_cache = None
+    admin_dashboard.clear_kpi_cache()
     assert client.get("/api/admin/kpis").json()["by_status"]["pending_review"] == 1
+
+
+async def test_kpis_range_sla_funnel_rooms_media_and_delivery_issues(db):
+    # Open quote aged 50h -> SLA breached, with current-version followup & active lock (<30m)
+    _quote(
+        db,
+        "sla1",
+        "in_review",
+        4200.0,
+        NOW - timedelta(hours=2),
+        version=2,
+        submitted_at=NOW - timedelta(hours=50),
+        client_followup={"version": 2, "requested_at": NOW - timedelta(hours=1), "count": 1},
+        review={"locked_by": "admin-a", "locked_at": NOW - timedelta(minutes=10)},
+        rooms=[{"room_type": "Bagno", "room_label": "Bagno principale"}, {"room_type": "Cucina"}],
+        media=[{"kind": "input_photo"}, {"kind": "render"}],
+    )
+    # Open quote aged 12h -> within SLA, EXPIRED lock (45m ago) and stale-version followup
+    _quote(
+        db,
+        "sla2",
+        "pending_review",
+        1800.0,
+        NOW - timedelta(hours=12),
+        version=3,
+        submitted_at=NOW - timedelta(hours=12),
+        client_followup={"version": 1, "requested_at": NOW - timedelta(days=2), "count": 1},
+        review={"locked_by": "admin-stale", "locked_at": NOW - timedelta(minutes=45)},
+        rooms=[{"room_type": "Bagno"}],
+        media=[{"kind": "video"}, {"kind": "link"}],
+    )
+    # Soft-deleted quote must NEVER pollute delivery issues, room distribution, or media activity
+    _quote(
+        db,
+        "del1",
+        "deleted",
+        5000.0,
+        NOW - timedelta(hours=1),
+        delivery_status="bounced",
+        rooms=[{"room_type": "Cantina"}],
+        media=[{"kind": "input_photo"}],
+    )
+    # Approved quote with 10h response time
+    _quote(
+        db,
+        "app1",
+        "approved",
+        6000.0,
+        NOW - timedelta(days=1),
+        submitted_at=NOW - timedelta(days=1, hours=10),
+        review={"approved_at": NOW - timedelta(days=1)},
+        rooms=[{"room_type": "Soggiorno"}],
+        media=[{"kind": "photo"}],
+    )
+    # Sent quote with 30h response time + bounced delivery issue
+    _quote(
+        db,
+        "snt1",
+        "sent",
+        9000.0,
+        NOW - timedelta(days=2),
+        submitted_at=NOW - timedelta(days=2, hours=30),
+        review={"approved_at": NOW - timedelta(days=2)},
+        delivery_status="bounced",
+    )
+    # Draft & rejected inside 7d
+    _quote(db, "drf1", "draft", 500.0, NOW - timedelta(days=1))
+    _quote(db, "rej1", "rejected", 700.0, NOW - timedelta(days=3))
+    # Old approved quote (45 days ago): excluded from 7d and 30d, included in 90d/all
+    _quote(
+        db,
+        "old1",
+        "approved",
+        20000.0,
+        NOW - timedelta(days=45),
+        submitted_at=NOW - timedelta(days=46),
+        review={"approved_at": NOW - timedelta(days=45)},
+    )
+
+    kpis_7d = await admin_kpis.compute_kpis(db, NOW, range_key="7d")
+    assert kpis_7d.range == "7d"
+    assert len(kpis_7d.series) == 7
+    assert kpis_7d.approved_value == 15000
+    assert kpis_7d.sla_breaches_48h == 1
+    assert [q.project_id for q in kpis_7d.priority_queue] == ["sla1", "sla2"]
+    assert kpis_7d.priority_queue[0].sla_breached is True
+    assert kpis_7d.priority_queue[0].has_followup is True
+    assert kpis_7d.priority_queue[0].locked_by == "admin-a"
+    assert "Bagno" in kpis_7d.priority_queue[0].room_summary
+    assert kpis_7d.priority_queue[1].sla_breached is False
+    assert kpis_7d.priority_queue[1].locked_by is None
+    assert kpis_7d.priority_queue[1].has_followup is False
+    assert kpis_7d.median_response_hours == 20.0  # median(10, 30)
+    assert kpis_7d.conversion_rate == 40.0  # 2 approved/sent out of 5 submitted
+    assert kpis_7d.funnel.drafts == 1
+    assert kpis_7d.funnel.submitted == 5
+    assert kpis_7d.funnel.approved == 2
+    assert kpis_7d.funnel.sent == 1
+    assert kpis_7d.funnel.rejected == 1
+    assert kpis_7d.delivery_issues_count == 1
+    assert "Cantina" not in [r.room_type for r in kpis_7d.room_distribution]
+    assert kpis_7d.room_distribution[0].room_type == "Bagno"
+    assert kpis_7d.room_distribution[0].count == 2
+    assert kpis_7d.media_activity.photos == 2
+    assert kpis_7d.media_activity.renders == 1
+    assert kpis_7d.media_activity.videos == 1
+    assert kpis_7d.media_activity.links == 1
+
+    kpis_90d = await admin_kpis.compute_kpis(db, NOW, range_key="90d")
+    assert len(kpis_90d.series) == 13
+    assert kpis_90d.approved_value == 35000
+
+
+async def test_kpis_honest_nulls_on_empty_or_partial_timestamps(db):
+    # Empty db
+    empty = await admin_kpis.compute_kpis(db, NOW, range_key="30d")
+    assert empty.median_response_hours is None
+    assert empty.conversion_rate is None
+    assert empty.priority_queue == []
+
+    # Approved quote missing submitted_at -> median still None, no ZeroDivisionError
+    _quote(db, "nostart", "approved", 1000.0, NOW, review={"approved_at": NOW})
+    partial = await admin_kpis.compute_kpis(db, NOW, range_key="30d")
+    assert partial.median_response_hours is None
+    assert partial.conversion_rate == 100.0
+
+
+def test_kpi_endpoint_caches_independently_per_range_and_validates_range(db):
+    client = _client()
+    assert client.get("/api/admin/kpis?range=1y").status_code == 422
+
+    first_7d = client.get("/api/admin/kpis?range=7d").json()
+    assert first_7d["range"] == "7d"
+    assert len(first_7d["series"]) == 7
+
+    _quote(db, "0099", "pending_review", 300.0, NOW)
+    # 7d still served from cache, 30d computes fresh
+    assert client.get("/api/admin/kpis?range=7d").json()["by_status"]["pending_review"] == 0
+    fresh_30d = client.get("/api/admin/kpis?range=30d").json()
+    assert fresh_30d["range"] == "30d"
+    assert fresh_30d["by_status"]["pending_review"] == 1
+
+
+def test_gdpr_status_reports_erasure_jobs_and_last_run_metadata(db, monkeypatch):
+    db.put("erasure_jobs", "j1", {"status": "running", "uid": "secret-u1"})
+    db.put("erasure_jobs", "j2", {"status": "failed", "uid": "secret-u2"})
+    db.put("erasure_jobs", "j3", {"status": "completed", "uid": "secret-u3"})
+    db.put("erasure_jobs", "j4", {"status": "completed", "uid": "secret-u4"})
+
+    before = _client().get("/api/admin/gdpr/status").json()
+    assert before["erasure_jobs"] == {"running": 1, "failed": 1, "completed": 2}
+    assert before["last_run"] is None
+    assert "secret-u" not in str(before)
+
+    _lifecycle_service(monkeypatch, LifecycleRunResult(warned=3, disabled=1, anonymized=0, retention=_RETENTION))
+    run_resp = _client().post("/api/admin/gdpr/lifecycle/run")
+    assert run_resp.status_code == 200
+
+    after = _client().get("/api/admin/gdpr/status").json()
+    assert after["last_run"] is not None
+    assert after["last_run"]["status"] == "ok"
+    assert after["last_run"]["warned"] == 3
+    assert after["last_run"]["disabled"] == 1
+    assert after["last_run"]["retention"] == _RETENTION_SUMMARY
+
+    # KPI gdpr_health reflects incomplete jobs (running + failed = 2) and last run status
+    admin_dashboard.clear_kpi_cache()
+    kpis = _client().get("/api/admin/kpis").json()
+    assert kpis["gdpr_health"]["incomplete_erasure_jobs"] == 2
+    assert kpis["gdpr_health"]["last_lifecycle_status"] == "ok"
 
 
 # ── GDPR ──────────────────────────────────────────────────────────────────────
@@ -454,6 +624,8 @@ def test_the_scheduler_run_reports_retention_too(db, monkeypatch):
 
     assert body["status"] == "partial_errors"
     assert body["retention"] == _RETENTION_SUMMARY
+    last_run = db.get_data("app_config", "gdpr_lifecycle_last_run")
+    assert last_run is not None and last_run["status"] == "partial_errors" and last_run["errors_count"] == 1
 
 
 def test_raw_error_text_never_reaches_the_browser(db, monkeypatch):

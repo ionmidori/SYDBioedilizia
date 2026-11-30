@@ -133,6 +133,13 @@ describe('PortfolioManager', () => {
     expect(screen.getByRole('dialog')).toHaveTextContent('Nuovo progetto');
     expect(screen.getByTestId('portfolio-title')).toHaveValue('');
   });
+
+  it('renders Skeleton grid while loading (zero Loader2 spinner)', () => {
+    mockList.mockReturnValue({ isPending: true, isError: false } as unknown as ReturnType<typeof useAdminPortfolio>);
+    render(<PortfolioManager />);
+    const skel = screen.getByRole('status', { name: 'Caricamento' });
+    expect(skel.querySelector('svg')).toBeNull();
+  });
 });
 
 describe('PortfolioForm', () => {

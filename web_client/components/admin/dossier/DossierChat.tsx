@@ -123,7 +123,7 @@ export function DossierChat({ projectId }: { projectId: string }) {
   return (
     <section
       id="chat-cliente"
-      className="bg-surface shadow-1 rounded-2xl p-4 border border-line space-y-3 scroll-mt-4"
+      className="bg-surface shadow-1 rounded-2xl p-4 border border-line space-y-3 scroll-mt-36"
       aria-labelledby="chat-cliente-title"
       data-testid="dossier-chat"
     >

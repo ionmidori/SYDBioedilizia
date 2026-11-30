@@ -143,6 +143,17 @@ async function installFakeBackend(page: import('@playwright/test').Page, overrid
     if (path === '/me') {
       return json(route, 200, { uid: 'admin-uid', email: 'e2e@syd.test', role: 'admin', mfa: false });
     }
+    if (path === '/kpis' && method === 'GET') {
+      return json(route, 200, {
+        by_status: { pending_review: f.status === 'pending_review' ? 1 : 0, in_review: f.status === 'in_review' ? 1 : 0 },
+        pending_value: 152.5,
+        pending_truncated: false,
+        weekly_approvals: [],
+        recent_approvals: [],
+        testimonials: { pending: 0, approved: 0, rejected: 0 },
+        generated_at: '2026-10-10T15:00:00Z',
+      });
+    }
     if (path === '/quotes' && method === 'GET') {
       return json(route, 200, {
         items: [

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, type ComponentType } from 'react';
-import { CheckCircle2, History, Loader2, Save } from 'lucide-react';
+import { CheckCircle2, History, Save } from 'lucide-react';
 
 import { CompanyHistoryPanel } from '@/components/admin/company/CompanyHistoryPanel';
 import { closestField } from '@/components/admin/company/fields';
@@ -17,6 +17,7 @@ import { ServicesTab } from '@/components/admin/company/tabs/ServicesTab';
 import { SiteVisitTab } from '@/components/admin/company/tabs/SiteVisitTab';
 import type { TabProps } from '@/components/admin/company/types';
 import { SaveDialog } from '@/components/admin/SaveDialog';
+import { Skeleton } from '@/components/ui/skeleton';
 import { useCompanyInfo, useSaveCompanyInfo } from '@/hooks/admin/use-admin';
 import { useUnsavedGuard } from '@/hooks/admin/use-unsaved-guard';
 import {
@@ -100,8 +101,20 @@ export function CompanyInfoEditor() {
 
     if (query.isPending) {
         return (
-            <div className="py-16 flex justify-center">
-                <Loader2 className="w-6 h-6 animate-spin text-primary-ink" aria-label="Caricamento" />
+            <div role="status" aria-label="Caricamento" className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-2">
+                        <Skeleton className="h-7 w-44 rounded-lg" />
+                        <Skeleton className="h-4 w-72 rounded" />
+                    </div>
+                    <Skeleton className="h-11 w-28 rounded-xl" />
+                </div>
+                <div className="flex gap-2 overflow-hidden">
+                    {Array.from({ length: 5 }, (_, i) => (
+                        <Skeleton key={i} className="h-11 w-24 rounded-xl shrink-0" />
+                    ))}
+                </div>
+                <Skeleton className="h-72 w-full rounded-2xl" />
             </div>
         );
     }
@@ -184,7 +197,7 @@ export function CompanyInfoEditor() {
                     type="button"
                     onClick={() => setHistoryOpen((open) => !open)}
                     aria-pressed={historyOpen}
-                    className="inline-flex min-h-11 items-center gap-1.5 px-3 py-2 rounded-xl border border-line text-sm hover:bg-surface cursor-pointer"
+                    className="inline-flex min-h-11 items-center gap-1.5 px-3 py-2 rounded-xl border border-line text-sm hover:bg-surface transition-colors touch-manipulation select-none cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                 >
                     <History className="w-4 h-4" aria-hidden /> Storico
                 </button>
@@ -211,7 +224,7 @@ export function CompanyInfoEditor() {
                     <span className="flex-1 min-w-[12rem]">
                         La scheda è stata modificata da un altro admin: le tue modifiche non salvate partono da una versione precedente.
                     </span>
-                    <button type="button" onClick={reload} className="min-h-11 px-3 py-1.5 rounded-lg border border-warning/40 hover:bg-warning-subtle cursor-pointer">
+                    <button type="button" onClick={reload} className="min-h-11 px-3 py-1.5 rounded-lg border border-warning/40 hover:bg-warning-subtle transition-colors touch-manipulation select-none cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring">
                         Scarta le mie modifiche e ricarica
                     </button>
                 </div>
@@ -228,7 +241,7 @@ export function CompanyInfoEditor() {
                             onClick={reload}
                             disabled={busy}
                             data-testid="company-discard"
-                            className="min-h-11 px-3 py-2 rounded-xl border border-line text-sm hover:bg-surface disabled:opacity-50 cursor-pointer"
+                            className="min-h-11 px-3 py-2 rounded-xl border border-line text-sm hover:bg-surface transition-colors touch-manipulation select-none disabled:opacity-50 cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                         >
                             Annulla modifiche
                         </button>
@@ -238,7 +251,7 @@ export function CompanyInfoEditor() {
                         onClick={startSave}
                         disabled={!unsaved || stale || busy}
                         data-testid="company-save"
-                        className="inline-flex min-h-11 items-center gap-1.5 px-4 py-2 rounded-xl bg-primary hover:bg-primary-hover text-on-primary text-sm font-medium transition-colors disabled:opacity-50 cursor-pointer"
+                        className="inline-flex min-h-11 items-center gap-1.5 px-4 py-2 rounded-xl bg-primary hover:bg-primary-hover text-on-primary text-sm font-medium transition-colors touch-manipulation select-none disabled:opacity-50 cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                     >
                         <Save className="w-4 h-4" aria-hidden />
                         Salva{dirty ? ` (${parts.length})` : ''}
