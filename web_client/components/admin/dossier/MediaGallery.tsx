@@ -32,7 +32,15 @@ const GROUPS: ReadonlyArray<{ title: string; kinds: ReadonlyArray<DossierMedia['
  * or revoked — the gallery asks the backend for a fresh one, once, then shows
  * a placeholder instead of looping.
  */
-export function MediaGallery({ projectId, media }: { projectId: string; media: DossierMedia[] }) {
+export function MediaGallery({
+  projectId,
+  media,
+  embedded = false,
+}: {
+  projectId: string;
+  media: DossierMedia[];
+  embedded?: boolean;
+}) {
   const [fresh, setFresh] = useState<Record<string, string>>({});
   const [broken, setBroken] = useState<Record<string, true>>({});
   // A ref, not state: two failing <img> events in one tick must not both refresh.
@@ -73,6 +81,13 @@ export function MediaGallery({ projectId, media }: { projectId: string; media: D
   );
 
   if (media.length === 0) {
+    if (embedded) {
+      return (
+        <div data-testid="gallery-empty">
+          <p className="text-sm text-ink-muted">Il cliente non ha allegato foto e non ci sono render.</p>
+        </div>
+      );
+    }
     return (
       <section className="bg-surface shadow-1 rounded-2xl p-4 border border-line" data-testid="gallery-empty">
         <h2 className="text-xs font-semibold uppercase tracking-wide text-primary-ink mb-2">Foto e render</h2>
@@ -89,9 +104,13 @@ export function MediaGallery({ projectId, media }: { projectId: string; media: D
     setOpenId(images[(openIndex + delta + images.length) % images.length].media_id);
   };
 
+  const Container = embedded ? 'div' : 'section';
   return (
-    <section className="bg-surface shadow-1 rounded-2xl p-4 border border-line space-y-4" data-testid="media-gallery">
-      <h2 className="text-xs font-semibold uppercase tracking-wide text-primary-ink">Foto e render</h2>
+    <Container
+      className={embedded ? 'space-y-4' : 'bg-surface shadow-1 rounded-2xl p-4 border border-line space-y-4'}
+      data-testid="media-gallery"
+    >
+      {!embedded && <h2 className="text-xs font-semibold uppercase tracking-wide text-primary-ink">Foto e render</h2>}
       {GROUPS.map((group) => {
         const items = media.filter((m) => group.kinds.includes(m.kind));
         if (items.length === 0) return null;
@@ -176,7 +195,7 @@ export function MediaGallery({ projectId, media }: { projectId: string; media: D
           )}
         </DialogContent>
       </Dialog>
-    </section>
+    </Container>
   );
 }
 

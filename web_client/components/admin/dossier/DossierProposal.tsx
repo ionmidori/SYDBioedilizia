@@ -24,6 +24,7 @@ interface Props {
   pending: boolean;
   /** Called with the proposal's `created_at`: the server refuses it if the chat replaced it since. */
   onApply: (proposalCreatedAt: string) => void;
+  embedded?: boolean;
 }
 
 /** Where the backend carries the lines of a quote made before the rooms (quote_carry_over.py). */
@@ -55,6 +56,7 @@ export function DossierProposal({
   disabledReason,
   pending,
   onApply,
+  embedded = false,
 }: Props) {
   const [confirming, setConfirming] = useState(false);
   if (!proposal || proposal.applied_at) return null;
@@ -82,16 +84,19 @@ export function DossierProposal({
   ];
   const total = computeTotals(proposal.items, vatRate).grandTotal;
 
+  const Container = embedded ? 'div' : 'section';
   return (
-    <section
-      className="bg-surface shadow-1 rounded-2xl p-4 border border-line space-y-3"
-      aria-labelledby="proposal-title"
+    <Container
+      className={embedded ? 'space-y-3' : 'bg-surface shadow-1 rounded-2xl p-4 border border-line space-y-3'}
+      aria-labelledby={embedded ? undefined : 'proposal-title'}
       data-testid="dossier-proposal"
     >
-      <h2 id="proposal-title" className="flex items-center gap-2 text-sm font-semibold text-primary-ink">
-        <Sparkles className="w-4 h-4" aria-hidden />
-        Proposta AI di revisione del {formatDateTime(proposal.created_at)}
-      </h2>
+      {!embedded && (
+        <h2 id="proposal-title" className="flex items-center gap-2 text-sm font-semibold text-primary-ink">
+          <Sparkles className="w-4 h-4" aria-hidden />
+          Proposta AI di revisione del {formatDateTime(proposal.created_at)}
+        </h2>
+      )}
       {proposal.summary && <p className="text-sm text-ink">{proposal.summary}</p>}
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
         <dt className="text-ink-muted">Voci</dt>
@@ -175,6 +180,6 @@ export function DossierProposal({
           Applica alla bozza
         </Button>
       )}
-    </section>
+    </Container>
   );
 }

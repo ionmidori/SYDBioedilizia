@@ -24,6 +24,7 @@ export function DossierNotices({
   reviewReason,
   error,
   onReload,
+  onJumpToChat,
 }: {
   notice: string | null;
   stale: boolean;
@@ -40,6 +41,7 @@ export function DossierNotices({
   reviewReason: string | null | undefined;
   error: unknown;
   onReload: () => void;
+  onJumpToChat?: () => void;
 }) {
   return (
     <div className="space-y-3">
@@ -120,7 +122,7 @@ export function DossierNotices({
           <span>
             Il cliente ha chiesto modifiche in chat il {formatDateTime(followup.requested_at)} (
             {followup.count === 1 ? '1 richiesta' : `${followup.count} richieste`}):{' '}
-            <a href="#chat-cliente" className="font-semibold underline">
+            <a href="#chat-cliente" onClick={onJumpToChat} className="font-semibold underline">
               leggi la chat
             </a>{' '}
             prima di approvare o inviare.

@@ -17,6 +17,7 @@ export function DossierTotalsPanel({
   estimate,
   onNotesChange,
   onVatChange,
+  embedded = false,
 }: {
   notes: string;
   vatPercent: number;
@@ -30,10 +31,12 @@ export function DossierTotalsPanel({
   estimate: PriceEstimate | null | undefined;
   onNotesChange: (next: string) => void;
   onVatChange: (next: number) => void;
+  embedded?: boolean;
 }) {
+  const Container = embedded ? 'div' : 'section';
   return (
-    <section
-      className="bg-surface shadow-1 rounded-2xl p-4 border border-line space-y-4"
+    <Container
+      className={embedded ? 'space-y-4' : 'bg-surface shadow-1 rounded-2xl p-4 border border-line space-y-4'}
       data-testid="totals-panel"
     >
       <label className="block space-y-1.5">
@@ -103,6 +106,6 @@ export function DossierTotalsPanel({
         </p>
       )}
       <p className="text-xs text-ink-subtle">Il server ricalcola i totali al salvataggio.</p>
-    </section>
+    </Container>
   );
 }

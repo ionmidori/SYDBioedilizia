@@ -51,7 +51,7 @@ function MessageList({ messages }: { messages: AdminChatMessage[] }) {
  * approving. The change the team has to read comes first; the chat before it
  * stays collapsed. The follow-up banner links here (`#chat-cliente`).
  */
-export function DossierChat({ projectId }: { projectId: string }) {
+export function DossierChat({ projectId, embedded = false }: { projectId: string; embedded?: boolean }) {
   const chat = useAdminChat(projectId);
   const [showOlder, setShowOlder] = useState(false);
 
@@ -117,6 +117,14 @@ export function DossierChat({ projectId }: { projectId: string }) {
         <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
         Caricamento della chat…
       </p>
+    );
+  }
+
+  if (embedded) {
+    return (
+      <div className="space-y-3" data-testid="dossier-chat">
+        {body}
+      </div>
     );
   }
 
