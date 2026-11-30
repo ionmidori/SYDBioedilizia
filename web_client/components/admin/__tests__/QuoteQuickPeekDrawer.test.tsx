@@ -136,4 +136,37 @@ describe('QuoteQuickPeekDrawer', () => {
     const fullLink = screen.getByRole('link', { name: /Apri Dossier completo/i });
     expect(fullLink).toHaveAttribute('href', '/admin/quotes/proj-1');
   });
+
+  it('uses submitted_at for SLA aging and renders a modal dialog with backdrop scrim', () => {
+    const sixHoursAgo = new Date(Date.now() - 6 * 3_600_000).toISOString();
+    const tenDaysAgo = new Date(Date.now() - 10 * 24 * 3_600_000).toISOString();
+    mockDossier.mockReturnValue({
+      isPending: false,
+      isError: false,
+      data: {
+        ...SAMPLE_DOSSIER,
+        quote: {
+          ...SAMPLE_DOSSIER.quote,
+          created_at: tenDaysAgo,
+          submitted_at: sixHoursAgo,
+        },
+      },
+    } as unknown as ReturnType<typeof useAdminDossier>);
+
+    render(
+      <AdminShellProvider>
+        <Trigger projectId="proj-1" />
+        <QuoteQuickPeekDrawer />
+      </AdminShellProvider>,
+    );
+
+    const trigger = screen.getByRole('button', { name: 'Apri anteprima' });
+    trigger.focus();
+    fireEvent.click(trigger);
+
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByTestId('quick-peek-overlay')).toBeInTheDocument();
+    expect(screen.getByText('6h')).toBeInTheDocument();
+    expect(screen.queryByText(/SLA/)).not.toBeInTheDocument();
+  });
 });

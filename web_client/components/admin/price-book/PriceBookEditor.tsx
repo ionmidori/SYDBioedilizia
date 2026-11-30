@@ -92,7 +92,7 @@ export function PriceBookEditor() {
 
   if (urlKey !== prevUrlKey) {
     setPrevUrlKey(urlKey);
-    setQuery(urlQuery);
+    if (query.trim() !== urlQuery) setQuery(urlQuery);
     setCategory(urlCategory);
   }
 
@@ -166,6 +166,7 @@ export function PriceBookEditor() {
     // Clear the filters so the line is on screen, go to its page, open its details if the error is there.
     setQuery('');
     setCategory('');
+    syncFiltersUrl('', '');
     setPage(Math.floor(problem.index / PAGE_SIZE));
     if (problem.inDetails) setOpenIndex(problem.index);
     focusAfterRender.current = '[data-testid="pb-row"] [aria-invalid="true"]';
@@ -236,17 +237,17 @@ export function PriceBookEditor() {
             type="button"
             onClick={() => setHistoryOpen((v) => !v)}
             aria-pressed={historyOpen}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-line text-sm hover:bg-surface cursor-pointer"
+            className="inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-xl border border-line text-sm hover:bg-surface transition-colors select-none touch-manipulation cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <History className="w-4 h-4" aria-hidden /> Storico
+            <History className="w-4 h-4" aria-hidden="true" /> Storico
           </button>
           <button
             type="button"
             onClick={exportCsv}
             data-testid="pb-export"
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-line text-sm hover:bg-surface cursor-pointer"
+            className="inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-xl border border-line text-sm hover:bg-surface transition-colors select-none touch-manipulation cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <Download className="w-4 h-4" aria-hidden /> Esporta CSV{dirty ? ' (versione salvata)' : ''}
+            <Download className="w-4 h-4" aria-hidden="true" /> Esporta CSV{dirty ? ' (versione salvata)' : ''}
           </button>
         </div>
       </div>
@@ -290,7 +291,11 @@ export function PriceBookEditor() {
             Il listino è stato modificato da un altro admin: le tue modifiche non salvate partono da una versione
             precedente.
           </span>
-          <button type="button" onClick={reload} className="px-3 py-1.5 rounded-lg border border-warning/40 hover:bg-warning-subtle cursor-pointer">
+          <button
+            type="button"
+            onClick={reload}
+            className="min-h-11 px-3 rounded-xl border border-warning/40 hover:bg-warning-subtle transition-colors select-none touch-manipulation cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          >
             Scarta le mie modifiche e ricarica
           </button>
         </div>
@@ -344,15 +349,16 @@ export function PriceBookEditor() {
             edit(next);
             setQuery('');
             setCategory('');
+            syncFiltersUrl('', '');
             setPage(0);
             setOpenIndex(0);
             focusAfterRender.current = '[data-testid="pb-sku-0"]';
           }}
           disabled={busy}
           data-testid="pb-add"
-          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-line text-sm hover:bg-surface disabled:opacity-50 cursor-pointer"
+          className="inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-xl border border-line text-sm hover:bg-surface transition-colors select-none touch-manipulation disabled:opacity-50 cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <Plus className="w-4 h-4" aria-hidden /> Aggiungi voce
+          <Plus className="w-4 h-4" aria-hidden="true" /> Aggiungi voce
         </button>
         <div className="ml-auto flex items-center gap-2">
           {dirty && (
@@ -361,7 +367,7 @@ export function PriceBookEditor() {
               onClick={reload}
               disabled={busy}
               data-testid="pb-discard"
-              className="px-3 py-2 rounded-xl border border-line text-sm hover:bg-surface disabled:opacity-50 cursor-pointer"
+              className="min-h-11 px-3.5 rounded-xl border border-line text-sm hover:bg-surface transition-colors select-none touch-manipulation disabled:opacity-50 cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
             >
               Annulla modifiche
             </button>
@@ -371,9 +377,9 @@ export function PriceBookEditor() {
             onClick={startSave}
             disabled={!dirty || stale || busy}
             data-testid="pb-save"
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary hover:bg-primary-hover text-on-primary transition-colors text-sm font-medium disabled:opacity-50 cursor-pointer"
+            className="inline-flex min-h-11 items-center gap-1.5 px-4 rounded-xl bg-primary hover:bg-primary-hover text-on-primary transition-colors text-sm font-medium select-none touch-manipulation disabled:opacity-50 cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <Save className="w-4 h-4" aria-hidden />
+            <Save className="w-4 h-4" aria-hidden="true" />
             Salva{dirty ? ` (${changes})` : ''}
           </button>
         </div>
@@ -434,7 +440,7 @@ export function PriceBookEditor() {
             type="button"
             onClick={() => setPage(currentPage - 1)}
             disabled={currentPage === 0}
-            className="px-3 py-1.5 rounded-lg border border-line hover:bg-surface disabled:opacity-40 cursor-pointer"
+            className="min-h-11 px-3.5 rounded-xl border border-line hover:bg-surface transition-colors select-none touch-manipulation disabled:opacity-40 cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           >
             Precedente
           </button>
@@ -445,7 +451,7 @@ export function PriceBookEditor() {
             type="button"
             onClick={() => setPage(currentPage + 1)}
             disabled={currentPage >= pageCount - 1}
-            className="px-3 py-1.5 rounded-lg border border-line hover:bg-surface disabled:opacity-40 cursor-pointer"
+            className="min-h-11 px-3.5 rounded-xl border border-line hover:bg-surface transition-colors select-none touch-manipulation disabled:opacity-40 cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           >
             Successiva
           </button>

@@ -27,6 +27,7 @@ export function ApprovalsTrendChart({
 }) {
   const [metric, setMetric] = React.useState<MetricMode>('value');
   const [activeIndex, setActiveIndex] = React.useState<number | null>(null);
+  const [focusedIndex, setFocusedIndex] = React.useState<number | null>(null);
 
   const primaryValues = React.useMemo(
     () => series.map((p) => (metric === 'value' ? p.approved_value : p.approved_count)),
@@ -189,7 +190,8 @@ export function ApprovalsTrendChart({
               const centerX = PAD_LEFT + slotWidth * index + slotWidth / 2;
               const x = centerX - barWidth / 2;
               const y = PAD_TOP + PLOT_H - barHeight;
-              const isHighlighted = activeIndex === index;
+              const isHighlighted = activeIndex === index || focusedIndex === index;
+              const isFocused = focusedIndex === index;
               const ariaLabel = `${point.label}: ${point.approved_count} approvati, ${formatEuro(point.approved_value)}, ${point.submitted_count} inviati`;
 
               return (
@@ -199,7 +201,14 @@ export function ApprovalsTrendChart({
                   tabIndex={0}
                   aria-label={ariaLabel}
                   onMouseEnter={() => setActiveIndex(index)}
-                  onFocus={() => setActiveIndex(index)}
+                  onFocus={() => {
+                    setFocusedIndex(index);
+                    setActiveIndex(index);
+                  }}
+                  onBlur={() => {
+                    setFocusedIndex((prev) => (prev === index ? null : prev));
+                    setActiveIndex((prev) => (prev === index ? null : prev));
+                  }}
                   onClick={() => onSelectBucket?.(point)}
                   onKeyDown={(event) => {
                     if (event.key === 'Enter' || event.key === ' ') {
@@ -219,6 +228,20 @@ export function ApprovalsTrendChart({
                     opacity={isHighlighted ? 0.55 : 0}
                     rx={6}
                   />
+                  {isFocused && (
+                    <rect
+                      data-testid="trend-chart-focus-ring"
+                      x={PAD_LEFT + slotWidth * index + 1}
+                      y={PAD_TOP + 1}
+                      width={Math.max(4, slotWidth - 2)}
+                      height={PLOT_H - 2}
+                      rx={6}
+                      fill="none"
+                      stroke="var(--role-ring)"
+                      strokeWidth={2}
+                      pointerEvents="none"
+                    />
+                  )}
                   {barHeight > 0 && (
                     <rect
                       x={x}

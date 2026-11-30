@@ -371,6 +371,11 @@ describe('PriceBookEditor', () => {
     fireEvent.change(screen.getByLabelText('Filtra per categoria'), { target: { value: 'Demolizioni' } });
     expect(replace).toHaveBeenCalledWith('/admin/price-book?category=Demolizioni&q=doccia', { scroll: false });
 
+    expect(screen.getByTestId('pb-export').className).toContain('min-h-11');
+    expect(screen.getByTestId('pb-add').className).toContain('min-h-11');
+    fireEvent.click(screen.getByTestId('pb-add'));
+    expect(replace).toHaveBeenLastCalledWith('/admin/price-book', { scroll: false });
+
     currentSearch = '';
     mockBook.mockReturnValue({ isPending: true, isError: false } as unknown as ReturnType<typeof usePriceBook>);
     rerender(<PriceBookEditor />);

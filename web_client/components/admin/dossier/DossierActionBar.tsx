@@ -90,7 +90,7 @@ export function DossierActionBar({
       <div
         role="toolbar"
         aria-label="Azioni sul preventivo"
-        className="sticky top-0 md:top-[60px] z-10 -mx-4 px-4 md:-mx-6 md:px-6 py-2.5 bg-canvas border-y border-line flex flex-wrap items-center gap-2"
+        className="md:sticky md:top-[60px] z-10 -mx-4 px-4 md:-mx-6 md:px-6 py-2.5 bg-canvas border-y border-line flex flex-wrap items-center gap-2"
       >
         {reviewable && !lockedByOther && !lockedByMe && (
           <ActionButton onClick={onClaim} disabled={busy} testId="btn-claim">

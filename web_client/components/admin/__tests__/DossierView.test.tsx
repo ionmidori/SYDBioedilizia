@@ -666,10 +666,11 @@ describe('DossierView — enterprise shell & skeleton polish', () => {
     expect(skel.querySelector('svg')).toBeNull();
   });
 
-  it('renders a sticky action bar with min-h-11 and touch-manipulation buttons', () => {
+  it('renders a desktop-sticky action bar (not overlapping mobile header) with min-h-11 buttons', () => {
     setup(dossier());
     const toolbar = screen.getByRole('toolbar', { name: 'Azioni sul preventivo' });
-    expect(toolbar.className).toContain('sticky');
+    expect(toolbar.className).toContain('md:sticky');
+    expect(toolbar.className.split(/\s+/)).not.toContain('sticky');
     const approveBtn = screen.getByTestId('btn-approve');
     expect(approveBtn.className).toContain('min-h-11');
     expect(approveBtn.className).toContain('touch-manipulation');

@@ -1,6 +1,7 @@
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 
+import { AdminDesktopHeader } from '../AdminDesktopHeader';
 import { AdminShellProvider } from '../AdminShellContext';
 import { AdminSidebar } from '../AdminSidebar';
 import { useAdminKpis } from '@/hooks/admin/use-admin';
@@ -9,7 +10,8 @@ import { setUnsaved } from '@/lib/admin/unsaved-guard';
 
 jest.mock('@/hooks/useAuth');
 jest.mock('@/hooks/admin/use-admin');
-jest.mock('next/navigation', () => ({ usePathname: () => '/admin/quotes/abc' }));
+let mockPath = '/admin/quotes/abc';
+jest.mock('next/navigation', () => ({ usePathname: () => mockPath }));
 
 const mockAuth = useAuth as jest.MockedFunction<typeof useAuth>;
 const mockKpis = useAdminKpis as jest.MockedFunction<typeof useAdminKpis>;
@@ -27,6 +29,7 @@ function renderSidebar() {
 describe('AdminSidebar', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockPath = '/admin/quotes/abc';
     document.cookie = 'syd_admin_sidebar=0; path=/';
     setUnsaved('sidebar-test', false);
     mockAuth.mockReturnValue({ logout: jest.fn() } as unknown as ReturnType<typeof useAuth>);
@@ -101,5 +104,17 @@ describe('AdminSidebar', () => {
     renderSidebar();
     expect(screen.getByRole('navigation', { name: 'Sezioni della console' })).toBeInTheDocument();
     expect(screen.getByTestId('admin-email')).toHaveTextContent('admin@syd.it');
+  });
+
+  it('AdminDesktopHeader queue badge uses high-contrast bg-primary-hover (WCAG AA)', () => {
+    mockPath = '/admin';
+    render(
+      <AdminShellProvider>
+        <AdminDesktopHeader />
+      </AdminShellProvider>,
+    );
+    const cta = screen.getByRole('link', { name: /Lavora coda/i });
+    expect(cta.innerHTML).toContain('bg-primary-hover');
+    expect(cta.innerHTML).not.toContain('bg-surface/20');
   });
 });

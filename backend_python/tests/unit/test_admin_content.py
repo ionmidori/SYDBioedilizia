@@ -396,29 +396,44 @@ def test_the_kpi_endpoint_is_cached_for_a_short_while(db):
 
 
 async def test_kpis_range_sla_funnel_rooms_media_and_delivery_issues(db):
-    # Open quote aged 50h -> SLA breached, with followup & active lock
+    # Open quote aged 50h -> SLA breached, with current-version followup & active lock (<30m)
     _quote(
         db,
         "sla1",
         "in_review",
         4200.0,
         NOW - timedelta(hours=2),
+        version=2,
         submitted_at=NOW - timedelta(hours=50),
-        client_followup_at=NOW - timedelta(hours=1),
-        review={"locked_by": "admin-a", "lock_expires_at": NOW + timedelta(minutes=20)},
-        rooms=[{"room_type": "Bagno", "label": "Bagno principale"}, {"room_type": "Cucina"}],
-        media=[{"kind": "photo"}, {"kind": "render"}],
+        client_followup={"version": 2, "requested_at": NOW - timedelta(hours=1), "count": 1},
+        review={"locked_by": "admin-a", "locked_at": NOW - timedelta(minutes=10)},
+        rooms=[{"room_type": "Bagno", "room_label": "Bagno principale"}, {"room_type": "Cucina"}],
+        media=[{"kind": "input_photo"}, {"kind": "render"}],
     )
-    # Open quote aged 12h -> within SLA
+    # Open quote aged 12h -> within SLA, EXPIRED lock (45m ago) and stale-version followup
     _quote(
         db,
         "sla2",
         "pending_review",
         1800.0,
         NOW - timedelta(hours=12),
+        version=3,
         submitted_at=NOW - timedelta(hours=12),
+        client_followup={"version": 1, "requested_at": NOW - timedelta(days=2), "count": 1},
+        review={"locked_by": "admin-stale", "locked_at": NOW - timedelta(minutes=45)},
         rooms=[{"room_type": "Bagno"}],
         media=[{"kind": "video"}, {"kind": "link"}],
+    )
+    # Soft-deleted quote must NEVER pollute delivery issues, room distribution, or media activity
+    _quote(
+        db,
+        "del1",
+        "deleted",
+        5000.0,
+        NOW - timedelta(hours=1),
+        delivery_status="bounced",
+        rooms=[{"room_type": "Cantina"}],
+        media=[{"kind": "input_photo"}],
     )
     # Approved quote with 10h response time
     _quote(
@@ -468,6 +483,8 @@ async def test_kpis_range_sla_funnel_rooms_media_and_delivery_issues(db):
     assert kpis_7d.priority_queue[0].locked_by == "admin-a"
     assert "Bagno" in kpis_7d.priority_queue[0].room_summary
     assert kpis_7d.priority_queue[1].sla_breached is False
+    assert kpis_7d.priority_queue[1].locked_by is None
+    assert kpis_7d.priority_queue[1].has_followup is False
     assert kpis_7d.median_response_hours == 20.0  # median(10, 30)
     assert kpis_7d.conversion_rate == 40.0  # 2 approved/sent out of 5 submitted
     assert kpis_7d.funnel.drafts == 1
@@ -476,6 +493,7 @@ async def test_kpis_range_sla_funnel_rooms_media_and_delivery_issues(db):
     assert kpis_7d.funnel.sent == 1
     assert kpis_7d.funnel.rejected == 1
     assert kpis_7d.delivery_issues_count == 1
+    assert "Cantina" not in [r.room_type for r in kpis_7d.room_distribution]
     assert kpis_7d.room_distribution[0].room_type == "Bagno"
     assert kpis_7d.room_distribution[0].count == 2
     assert kpis_7d.media_activity.photos == 2

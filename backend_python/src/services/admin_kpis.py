@@ -59,6 +59,7 @@ RECENT = 6
 PRIORITY_QUEUE_CAP = 6
 ROOMS_CAP = 6
 SLA_HOURS = 48.0
+LOCK_LEASE = timedelta(minutes=30)
 
 _GDPR_LAST_RUN_COLLECTION = "app_config"
 _GDPR_LAST_RUN_DOC = "gdpr_lifecycle_last_run"
@@ -124,21 +125,21 @@ async def record_lifecycle_run(
     sanitized_errors: list[str] | None = None,
 ) -> None:
     """Persist non-PII summary of the latest GDPR lifecycle pass (best-effort)."""
-    errors = sanitized_errors if sanitized_errors is not None else getattr(result, "errors", [])
-    retention_raw = getattr(result, "retention", None)
-    retention_dict = RetentionSummary.model_validate(retention_raw).model_dump() if retention_raw else None
-    payload: dict[str, Any] = {
-        "ran_at": now,
-        "status": "ok" if not getattr(result, "errors", []) else "partial_errors",
-        "warned": int(getattr(result, "warned", 0)),
-        "disabled": int(getattr(result, "disabled", 0)),
-        "anonymized": int(getattr(result, "anonymized", 0)),
-        "errors_count": len(errors),
-        "retention": retention_dict,
-    }
     try:
+        errors = sanitized_errors if sanitized_errors is not None else getattr(result, "errors", [])
+        retention_raw = getattr(result, "retention", None)
+        retention_dict = RetentionSummary.model_validate(retention_raw).model_dump() if retention_raw else None
+        payload: dict[str, Any] = {
+            "ran_at": now,
+            "status": "ok" if not getattr(result, "errors", []) else "partial_errors",
+            "warned": int(getattr(result, "warned", 0)),
+            "disabled": int(getattr(result, "disabled", 0)),
+            "anonymized": int(getattr(result, "anonymized", 0)),
+            "errors_count": len(errors),
+            "retention": retention_dict,
+        }
         await db.collection(_GDPR_LAST_RUN_COLLECTION).document(_GDPR_LAST_RUN_DOC).set(payload)
-    except (GoogleAPICallError, OSError, RuntimeError) as exc:
+    except (GoogleAPICallError, OSError, RuntimeError, ValidationError) as exc:
         logger.warning("Failed to persist GDPR last run metadata (%s)", type(exc).__name__)
 
 
@@ -214,14 +215,21 @@ def _quote_age_hours(quote: dict[str, Any], now: datetime) -> float:
 
 
 def _active_locked_by(quote: dict[str, Any], now: datetime) -> str | None:
+    """Mirrors `admin_quotes.py` 30-minute review lease using `review.locked_at`."""
     review = quote.get("review") or {}
     locked_by = review.get("locked_by")
     if not isinstance(locked_by, str) or not locked_by:
         return None
-    expires_at = _aware(review.get("lock_expires_at"))
-    if expires_at is not None and expires_at <= now.astimezone(UTC):
+    locked_at = _aware(review.get("locked_at"))
+    if locked_at is None or (now.astimezone(UTC) - locked_at.astimezone(UTC)) >= LOCK_LEASE:
         return None
     return locked_by
+
+
+def _has_active_followup(quote: dict[str, Any]) -> bool:
+    """True when `client_followup` matches the quote's current version (matches `useDossierController`)."""
+    followup = quote.get("client_followup")
+    return isinstance(followup, dict) and followup.get("version") == quote.get("version")
 
 
 def _room_summary(quote: dict[str, Any]) -> str:
@@ -362,7 +370,7 @@ async def compute_kpis(db: Any, now: datetime, range_key: KpiRange = "30d") -> A
                 grand_total=to_cents((quote.get("financials") or {}).get("grand_total") or 0),
                 age_hours=age,
                 sla_breached=breached,
-                has_followup=bool(quote.get("client_followup_at") or quote.get("pending_proposal")),
+                has_followup=_has_active_followup(quote),
                 locked_by=_active_locked_by(quote, now),
                 room_summary=_room_summary(quote),
             )
@@ -407,6 +415,8 @@ async def compute_kpis(db: Any, now: datetime, range_key: KpiRange = "30d") -> A
 
     for quote in period_quotes:
         status = quote.get("status")
+        if status == "deleted":
+            continue
         if status == "draft":
             drafts += 1
         elif status in ("pending_review", "in_review"):

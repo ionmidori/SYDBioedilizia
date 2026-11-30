@@ -22,10 +22,14 @@ describe('ApprovalsTrendChart', () => {
 
     const secondBar = screen.getByRole('button', { name: /23 Nov/i });
     fireEvent.focus(secondBar);
+    expect(screen.getByTestId('trend-chart-focus-ring')).toHaveAttribute('stroke', 'var(--role-ring)');
     const liveSummary = screen.getByTestId('trend-chart-tooltip');
     expect(liveSummary).toHaveTextContent('23 Nov');
     expect(liveSummary).toHaveTextContent('4 approvati');
     expect(liveSummary).toHaveTextContent(/28\.000/);
+
+    fireEvent.blur(secondBar);
+    expect(screen.queryByTestId('trend-chart-focus-ring')).not.toBeInTheDocument();
 
     fireEvent.click(volumeBtn);
     expect(volumeBtn).toHaveAttribute('aria-pressed', 'true');
