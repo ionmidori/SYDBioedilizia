@@ -10,6 +10,8 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
+from google.adk.events import Event
+from google.genai import types
 from src.adk.quote_step_plugin import QuoteStepPlugin
 from src.adk.session_context import CARD_PENDING_STATE_KEY, HOUSE_QUOTE_STATE_KEY, SESSION_CONTEXT_STATE_KEY
 from src.core.context import set_request_id
@@ -109,3 +111,52 @@ async def test_a_broken_session_never_stops_the_turn(caplog):
     context = SimpleNamespace(invocation_id=TURN, user_content=None, session=None)
     assert await QuoteStepPlugin().before_run_callback(invocation_context=context) is None
     assert _steps(caplog) == []
+
+
+# ── router_decision: how the router routed the turn (30 Nov 2026) ─────────────
+
+ROUTER = "syd_orchestrator"
+
+
+def _transfer(author: str, target: str) -> Event:
+    call = types.FunctionCall(id=f"t-{author}", name="transfer_to_agent", args={"agent_name": target})
+    return Event(invocation_id=TURN, author=author, content=types.Content(role="model", parts=[types.Part(function_call=call)]))
+
+
+def _routed(state: dict, events: list, words: str) -> SimpleNamespace:
+    return _context(state, events, words)
+
+
+def _routings(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [r for r in caplog.records if getattr(r, "event", None) == "router_decision"]
+
+
+async def test_the_router_answering_a_quote_change_itself_is_logged(caplog):
+    """29 Nov, 23:34: "cancella la cucina dal preventivo" answered by the router, no tool."""
+    caplog.set_level(logging.INFO)
+    events = [text_event(ROUTER, "Ho rimosso la Cucina dal preventivo.", TURN)]
+    await QuoteStepPlugin().after_run_callback(
+        invocation_context=_routed(_signed_in({"status": "in_review"}), events, "cancella la cucina dal preventivo")
+    )
+    [record] = _routings(caplog)
+    assert record.route_line is True
+    assert (record.router_transfers, record.handed_back, record.answered_by) == ([], [], ROUTER)
+
+
+async def test_a_hand_off_and_a_hand_back_are_logged(caplog):
+    caplog.set_level(logging.INFO)
+    events = [_transfer(ROUTER, "quote"), _transfer("quote", ROUTER), _transfer(ROUTER, "design"),
+              text_event("design", "Ecco il rendering.", TURN)]
+    await QuoteStepPlugin().after_run_callback(
+        invocation_context=_routed(_signed_in({}), events, "rifammi il rendering cambiando il colore")
+    )
+    [record] = _routings(caplog)
+    assert record.route_line is False
+    assert record.router_transfers == ["quote", "design"] and record.handed_back == ["quote"]
+    assert record.answered_by == "design"
+
+
+async def test_a_turn_without_session_facts_logs_no_routing(caplog):
+    caplog.set_level(logging.INFO)
+    await QuoteStepPlugin().after_run_callback(invocation_context=_routed({}, [], "ciao"))
+    assert _routings(caplog) == []
