@@ -72,7 +72,7 @@ MUST maintain 1:1 parity between Pydantic (Python) and TypeScript interfaces.
 
 ## ADK Settings (.env)
 - `ORCHESTRATOR_MODE=vertex_adk`
-- Chat agents share `LLM_TIMEOUT_SECONDS` / `LLM_RETRY_ATTEMPTS` (production 20 s × 2; a `ReadTimeout` is retried); the quote agent has its own `LLM_RETRY_ATTEMPTS_QUOTE` (default 3: its model sometimes stalls until the timeout, the retry answers in seconds — logs 16–30 Nov 2026)
+- Chat agents share `LLM_TIMEOUT_SECONDS` / `LLM_RETRY_ATTEMPTS` (production 20 s × 2, per attempt; a `ReadTimeout` before the response headers is retried, a stall after the first chunk is not); the quote agent has its own `LLM_RETRY_ATTEMPTS_QUOTE` (default 3, independent of `LLM_RETRY_ATTEMPTS`: to stop every retry set both to 1. Why: the quote model sometimes stalls until the timeout, the retry answers in seconds — logs 16–30 Nov 2026)
 - `ADK_LOCATION` does NOT select the Gemini region (only a tracing label). The Gemini backend is chosen by the
   google-genai client from `GOOGLE_GENAI_USE_VERTEXAI` / `GOOGLE_CLOUD_PROJECT` / `GOOGLE_CLOUD_LOCATION`;
   production uses `GOOGLE_CLOUD_LOCATION=global` (since 2026-11-20: `eu` is 10-20x slower for gemini-3.8-flash, but keeps data in the EU; europe-west1 does not serve Gemini 3.x) — see `deploy/gemini-vertex-eu.sh`
