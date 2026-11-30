@@ -232,7 +232,7 @@ def _room_summary(quote: dict[str, Any]) -> str:
     for room in rooms:
         if not isinstance(room, dict):
             continue
-        raw = room.get("label") or room.get("room_type") or room.get("name")
+        raw = room.get("room_label") or room.get("label") or room.get("room_type") or room.get("name")
         if isinstance(raw, str) and raw.strip():
             label = raw.strip()
             if label not in names:
@@ -439,7 +439,7 @@ async def compute_kpis(db: Any, now: datetime, range_key: KpiRange = "30d") -> A
         if isinstance(rooms, list):
             for room in rooms:
                 if isinstance(room, dict):
-                    rtype = room.get("room_type") or room.get("label")
+                    rtype = room.get("room_type") or room.get("room_label") or room.get("label")
                     if isinstance(rtype, str) and rtype.strip():
                         room_counter[rtype.strip()] += 1
 
@@ -449,7 +449,7 @@ async def compute_kpis(db: Any, now: datetime, range_key: KpiRange = "30d") -> A
                 if not isinstance(item, dict):
                     continue
                 kind = str(item.get("kind") or "").lower()
-                if kind == "photo":
+                if kind in ("photo", "input_photo"):
                     photos += 1
                 elif kind == "render":
                     renders += 1

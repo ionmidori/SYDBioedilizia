@@ -10,6 +10,7 @@ import { AdminDesktopHeader } from '@/components/admin/AdminDesktopHeader';
 import { AdminMobileHeader } from '@/components/admin/AdminMobileHeader';
 import { AdminShellProvider } from '@/components/admin/AdminShellContext';
 import { AdminSidebar } from '@/components/admin/AdminSidebar';
+import { QuoteQuickPeekDrawer } from '@/components/admin/QuoteQuickPeekDrawer';
 import { ScallopedPageTransition } from '@/components/ui/ScallopedPageTransition';
 import { useAdminMe } from '@/hooks/admin/use-admin';
 import { useAuth } from '@/hooks/useAuth';
@@ -70,6 +71,7 @@ export function AdminClientLayout({ children }: { children: React.ReactNode }) {
         </div>
       </div>
       <AdminCommandPalette />
+      <QuoteQuickPeekDrawer />
     </AdminShellProvider>
   );
 }
