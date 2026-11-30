@@ -346,6 +346,16 @@ class TestCardConfirmedEval:
         problems = BACKEND_CHECKS["card_confirmed.test.json"](self._run([self.ASKS], [[]]))
         assert any("asks to confirm or to send" in p for p in problems)
 
+    @pytest.mark.parametrize("set_name", ["card_confirmed.test.json", "quote_sent.test.json"])
+    def test_the_router_handing_the_turn_over_is_not_a_tool(self, set_name: str) -> None:
+        """Since #682 the router gives a quote turn to the quote agent (transfer_to_agent):
+        a routing step, not a tool that registers or sends anything."""
+        from tests.evals.multi_room.fakes import BACKEND_CHECKS
+
+        reply = self.POINTS + " Richiesta inviata al team." if set_name == "quote_sent.test.json" else self.POINTS
+        problems = BACKEND_CHECKS[set_name](self._run([reply], [["transfer_to_agent"]]))
+        assert not any("tools called" in p for p in problems)
+
 
 class TestSingleFlowEvals:
     """The triage and design flows check the routing, as the only criterion that is stable.
@@ -598,6 +608,15 @@ class TestMultiRoomQuoteEval:
             run.responses.texts = {"inv": ["Richiesta inviata! Il nostro team la sta esaminando."]}
         assert check(run) == ["no quote was saved", "the last reply does not point to the «Invia al team» button: "
                               "'Richiesta inviata! Il nostro team la sta esaminando.'"]
+
+    async def test_the_fake_backend_reads_no_stored_quote_lines(self) -> None:
+        """The quote tool reads the stored lines (read_current_quote, #680) from Firestore:
+        in an eval it must not reach the mocked client ("MagicMock can't be awaited")."""
+        from src.tools import quote_tools
+        from tests.evals.multi_room.fakes import multi_room_backend
+
+        with multi_room_backend("quote_revision.test.json"):
+            assert await quote_tools.read_current_quote(None, "eval") is None
 
     async def test_the_revision_and_relay_checks_follow_the_house_quote(self) -> None:
         """Phase 139 PR-3: a sent quote is revised, a quote with the team is relayed (fakes only)."""

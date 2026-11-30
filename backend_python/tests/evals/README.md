@@ -10,11 +10,18 @@ test suite or of CI.
 
 You need a Gemini backend and the ADK eval dependencies:
 
-- **Backend**: a valid `GOOGLE_API_KEY` in `backend_python/.env` (AI Studio), or
-  Vertex AI with your gcloud credentials (`gcloud auth application-default login`).
-  For Vertex, set the variables for the run only and blank the keys, so an
-  inactive key in `.env` is not used:
-  `GOOGLE_GENAI_USE_VERTEXAI=true GOOGLE_CLOUD_PROJECT=<project> GOOGLE_CLOUD_LOCATION=global GOOGLE_API_KEY= GEMINI_API_KEY= npm run eval:run:rooms`
+- **Backend**: Vertex AI with your gcloud credentials (`gcloud auth application-default login`),
+  like production. Set the variables for the run (or in `.env`) and blank the keys, so an
+  inactive AI Studio key in `.env` is not used:
+  `GOOGLE_GENAI_USE_VERTEXAI=true GOOGLE_CLOUD_PROJECT=<project> GOOGLE_CLOUD_LOCATION=global GOOGLE_API_KEY= GEMINI_API_KEY= npm run eval:run:rooms`.
+  An AI Studio `GOOGLE_API_KEY` still works, but serves other endpoints than production.
+- **Models**: `scripts/run-evals.mjs` reads the models of the production Cloud Run service
+  (`MODEL_*`, `THINKING_LEVEL_*`, `CHAT_MODEL_VERSION`; read-only `gcloud run services describe`)
+  and runs the agents with them; a variable set in the shell wins, `SYD_EVAL_LOCAL_MODELS=1`
+  keeps the `.env` models. Without it the quote agent and the InsightEngine fall back to
+  `CHAT_MODEL_VERSION` (flash-lite): on 30 Nov 2026 six sets failed for that alone.
+- **Scope**: run only the sets the change touches (`--file multi_room/<set>.test.json`),
+  not all of them: every set costs live model calls.
 - **Dependencies**: none to install by hand. The `npm run eval:run*` scripts go through
   `scripts/run-evals.mjs`, which keeps an own environment (`backend_python/.venv-eval`,
   Python 3.14) with the locked dependencies plus the ADK eval extra (not in the lock
