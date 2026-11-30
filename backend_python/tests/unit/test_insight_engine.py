@@ -640,7 +640,7 @@ class TestCallTimeout:
             patch.object(engine.client.aio.models, "generate_content", side_effect=generate),
             patch.object(insight_engine_module.settings, "INSIGHT_TIMEOUT_SECONDS", 0.05),
             patch.object(insight_engine_module.settings, "INSIGHT_RETRY_ATTEMPTS", 2),
-            pytest.raises(InsightEngineError),
+            pytest.raises(InsightEngineError, match="timed out 2 times"),
         ):
             await engine.analyze_project_for_quote([{"role": "user", "content": "bagno 6 mq"}])
         assert calls["n"] == 2

@@ -27,11 +27,13 @@ def without_courtesies(text: str) -> str:
     return ", ".join(c for c in (c.strip() for c in _CLAUSE.split(text)) if c and not _COURTESY.fullmatch(c))
 
 
-# "Togli la cucina", "elimina il bagno dal preventivo", "la cucina non la voglio più". Not
-# "non togliere la cucina" nor "non voglio più cambiare nulla" (a verb after "più").
+# "Togli la cucina", "elimina il bagno dal preventivo", "leva il paraschizzi", "senza
+# paraschizzi", "la cucina non la voglio più", "il top non mi interessa". Not "non togliere
+# la cucina" nor "non voglio più cambiare nulla" (a verb after "più") nor "levigatura".
 _REMOVAL = re.compile(
-    r"(?<!\bnon )\b(?:togli\w*|rimuov\w*|elimin\w*|cancell\w*)\b"
-    r"|\bnon\s+(?:l[aoie]\s+)?(?:voglio|serve)\s+più\b(?!\s+\w+(?:are|ere|ire)\b)",
+    r"(?<!\bnon )\b(?:togli\w*|rimuov\w*|elimin\w*|cancell\w*|lev(?:a|are|ate|alo|ala|ali|ale|iamo|o)|senza)\b"
+    r"|\bnon\s+(?:l[aoie]\s+)?(?:voglio|serve)\s+più\b(?!\s+\w+(?:are|ere|ire)\b)"
+    r"|\bnon\s+(?:mi|ci)\s+interessa(?:no)?\b",
     re.IGNORECASE,
 )
 

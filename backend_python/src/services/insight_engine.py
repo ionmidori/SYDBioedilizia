@@ -372,12 +372,13 @@ class InsightEngine:
                         model=self.model_name, contents=contents, config=config
                     )
                 return response, attempt
-            except TimeoutError:
+            except TimeoutError as exc:
+                timeout = settings.INSIGHT_TIMEOUT_SECONDS
                 if attempt == attempts:
-                    raise
+                    raise TimeoutError(f"Gemini call timed out {attempts} times ({timeout} s each)") from exc
                 logger.warning(
                     "[InsightEngine] Gemini call timed out: trying again.",
-                    extra={"attempt": attempt, "timeout_s": settings.INSIGHT_TIMEOUT_SECONDS},
+                    extra={"attempt": attempt, "timeout_s": timeout, "trace_id": current_trace_id()},
                 )
         raise AssertionError("unreachable: INSIGHT_RETRY_ATTEMPTS >= 1")
 

@@ -14,7 +14,7 @@ import pytest
 from src.schemas.quote import ManualWorkItem, QuoteItem, QuoteRoom
 from src.services.insight_engine import InsightAnalysis
 from src.services.quote_carry_over import CurrentQuote
-from src.services.quote_diff import adds_works
+from src.services.quote_diff import only_drops
 from src.services.quote_drafts import DraftSaveOutcome, DraftSaveResult
 from src.services.reply_reading import asks_removal
 from src.tools import quote_tools
@@ -126,7 +126,8 @@ async def test_a_proposal_adding_works_reaches_the_team():
 # ── Removal ───────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("words", ["Togli la cucina dal preventivo", "la cucina non la voglio più",
-                                   "elimina il bagno", "rimuovi tutto il secondo piano"])
+                                   "elimina il bagno", "rimuovi tutto il secondo piano", "leva il paraschizzi",
+                                   "la cucina senza paraschizzi", "il top non mi interessa"])
 def test_a_removal_is_read(words):
     assert asks_removal(words)
 
@@ -292,11 +293,34 @@ async def test_a_line_dropped_on_request_reaches_the_team():
     assert "CUC-TOP-002" not in {item.sku for item in proposal.built.quote.items}
 
 
-def test_adds_works_counts_new_lines_quantities_and_manual_works_only():
-    kitchen = [_line("CUC-TOP-002", "cucina1", 3)]
-    assert not adds_works(kitchen, [])  # only dropped
-    assert not adds_works(kitchen, [_line("CUC-TOP-002", "cucina1", 3).model_copy(update={"unit_price": 999})])
-    assert adds_works(kitchen, [_line("CUC-TOP-002", "cucina1", 4)])  # a new quantity
-    assert adds_works(kitchen, [*kitchen, _line("MUR-004", "cucina1", 2)])
+def test_only_drops_is_a_drop_without_any_addition():
+    kitchen = [_line("CUC-TOP-002", "cucina1", 3), _line("MUR-004", "cucina1", 2)]
+    top = [_line("CUC-TOP-002", "cucina1", 3)]
+    assert only_drops(kitchen, top)  # MUR-004 lost
+    assert not only_drops(kitchen, kitchen)  # identical: a finish may have changed
+    assert not only_drops(top, kitchen)  # a line added
+    assert not only_drops(kitchen, [_line("CUC-TOP-002", "cucina1", 4)])  # dropped one, changed another
+    assert not only_drops(top, [_line("CUC-TOP-002", "cucina1", 2.999999)])  # same work to the cent
+    assert only_drops(top, [_line("CUC-TOP-002", "cucina1", 3).model_copy(update={"unit_price": 999})], [], []) is False
     nicchia = ManualWorkItem(work="Nicchia (da valutare)", room_id="cucina1", origin="client_request")
-    assert adds_works(kitchen, kitchen, (), [nicchia]) and not adds_works(kitchen, kitchen, [nicchia], [nicchia])
+    assert only_drops(top, top, [nicchia], []) and not only_drops(top, top, [], [nicchia])
+
+
+async def test_an_identical_proposal_still_reaches_the_team():
+    """"Il top in quarzo invece che laminato": same SKU and quantity, a real change."""
+    same = await _built_for(KITCHEN_WORK, **AGAIN)
+    with _with(same, relay=True, analyses=KITCHEN_WORK, **_kitchen_chat("il top lo voglio in quarzo")) as mocks:
+        await _quote()
+    assert mocks["relay"].await_args.kwargs["proposal"] is not None
+
+
+async def test_the_slip_check_holds_when_the_team_takes_the_quote_meanwhile():
+    same = await _built_for(KITCHEN_WORK, **AGAIN)
+    current = CurrentQuote(items=[*same.items, _line("MUR-004", "cucina1", 2)], rooms=same.rooms,
+                           manual_work=same.manual_work, version=5)
+    with _with(current, relay=False, analyses=KITCHEN_WORK, **AGAIN) as mocks:
+        mocks["saved"].return_value = DraftSaveResult(DraftSaveOutcome.WITH_THE_TEAM, "in_review", "PRV-2026-0042", 5)
+        reply = await _quote()
+
+    mocks["relay"].assert_not_awaited()
+    assert "già nel preventivo" in reply
