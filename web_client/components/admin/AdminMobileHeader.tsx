@@ -10,6 +10,7 @@ import {
   Images,
   LogOut,
   Menu,
+  MessageSquareQuote,
   Search,
   ShieldCheck,
   Tag,
@@ -39,6 +40,7 @@ import { cn } from '@/lib/utils';
 import type { AdminMe } from '@/types/admin-quote';
 
 const SECONDARY_ICONS: Partial<Record<AdminNavRouteId, LucideIcon>> = {
+  testimonials: MessageSquareQuote,
   'price-book': Tag,
   company: Building2,
   portfolio: Images,
@@ -106,11 +108,19 @@ export function AdminMobileHeader({ me }: { me: AdminMe }) {
               <DropdownMenuSeparator />
               {ADMIN_SECONDARY_NAV_ITEMS.map((item) => {
                 const Icon = SECONDARY_ICONS[item.id];
+                const badgeCount = item.id === 'testimonials' ? pendingReviews : 0;
                 return (
                   <DropdownMenuItem key={item.id} asChild>
-                    <Link href={item.href} onClick={guardLink} className="flex items-center gap-2">
-                      {Icon && <Icon className="h-4 w-4" aria-hidden="true" />}
-                      <span>{item.label}</span>
+                    <Link href={item.href} onClick={guardLink} className="flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-2">
+                        {Icon && <Icon className="h-4 w-4" aria-hidden="true" />}
+                        <span>{item.label}</span>
+                      </span>
+                      {badgeCount > 0 && (
+                        <span className="rounded-full bg-warning-subtle px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-warning-ink">
+                          {badgeCount}
+                        </span>
+                      )}
                     </Link>
                   </DropdownMenuItem>
                 );
@@ -150,19 +160,19 @@ export function AdminMobileHeader({ me }: { me: AdminMe }) {
         ) : (
           <nav
             aria-label="Sezioni principali mobile"
-            className="relative grid grid-cols-3 rounded-xl bg-surface-muted p-1"
+            className="relative grid grid-cols-2 rounded-xl bg-surface-muted p-1"
           >
             {activeIndex >= 0 && (
               <span
                 aria-hidden="true"
                 data-testid="admin-mobile-segmented-indicator"
-                className="pointer-events-none absolute inset-y-1 left-1 w-[calc((100%-0.5rem)/3)] rounded-lg bg-surface border border-line/70 shadow-2xs transition-transform duration-200 ease-out motion-reduce:transition-none"
+                className="pointer-events-none absolute inset-y-1 left-1 w-[calc((100%-0.5rem)/2)] rounded-lg bg-surface border border-line/70 shadow-2xs transition-transform duration-200 ease-out motion-reduce:transition-none"
                 style={{ transform: `translateX(${activeIndex * 100}%)` }}
               />
             )}
             {ADMIN_MOBILE_TABS.map((tab, index) => {
               const isActive = index === activeIndex;
-              const count = tab.id === 'quotes' ? toWork : tab.id === 'testimonials' ? pendingReviews : 0;
+              const count = tab.id === 'quotes' ? toWork : 0;
               return (
                 <Link
                   key={tab.id}

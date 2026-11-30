@@ -2,6 +2,7 @@ import {
   ADMIN_MOBILE_TABS,
   ADMIN_NAV_GROUPS,
   ADMIN_NAV_ITEMS,
+  ADMIN_SECONDARY_NAV_ITEMS,
   computeAgeHours,
   formatAgeCompact,
   getSlaBadge,
@@ -10,7 +11,7 @@ import {
 } from '../admin-nav';
 
 describe('admin-nav canonical config and SLA helpers', () => {
-  it('defines all 7 canonical admin routes across 2 logical groups and 3 mobile tabs', () => {
+  it('defines all 7 canonical admin routes across 2 logical groups and 2 mobile primary tabs (with Recensioni in secondary Menu)', () => {
     expect(ADMIN_NAV_GROUPS).toHaveLength(2);
     expect(ADMIN_NAV_ITEMS.map((item) => item.href)).toEqual([
       '/admin',
@@ -21,7 +22,14 @@ describe('admin-nav canonical config and SLA helpers', () => {
       '/admin/portfolio',
       '/admin/gdpr',
     ]);
-    expect(ADMIN_MOBILE_TABS.map((t) => t.href)).toEqual(['/admin', '/admin/quotes', '/admin/testimonials']);
+    expect(ADMIN_MOBILE_TABS.map((t) => t.href)).toEqual(['/admin', '/admin/quotes']);
+    expect(ADMIN_SECONDARY_NAV_ITEMS.map((t) => t.href)).toEqual([
+      '/admin/testimonials',
+      '/admin/price-book',
+      '/admin/company',
+      '/admin/portfolio',
+      '/admin/gdpr',
+    ]);
   });
 
   it('matches active routes cleanly (exact for /admin, prefix for subsections)', () => {
