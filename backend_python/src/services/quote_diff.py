@@ -1,13 +1,37 @@
 """Line-item diff between two versions of a quote (admin edits, AI revisions)."""
 from __future__ import annotations
 
+from collections import Counter
+from collections.abc import Iterable
 from typing import Any
 
-from src.schemas.quote import RevisionChange
+from src.schemas.quote import ManualWorkItem, QuoteItem, RevisionChange
 
 
 def _summary(item: dict[str, Any]) -> dict[str, Any]:
     return {k: item.get(k) for k in ("description", "unit", "qty", "unit_price", "total")}
+
+
+def _works(items: Iterable[QuoteItem]) -> Counter[tuple[str | None, str, str]]:
+    """Lines by room, SKU and quantity (to the cent: 3.0 and 2.9999 are one work)."""
+    return Counter((item.room_id, item.sku, f"{item.qty:.2f}") for item in items)
+
+
+def only_drops(
+    before: Iterable[QuoteItem], after: Iterable[QuoteItem],
+    before_manual: Iterable[ManualWorkItem] = (), after_manual: Iterable[ManualWorkItem] = (),
+) -> bool:
+    """`after` drops at least one work of `before` and adds none: no new line (room,
+    SKU, quantity: a new quantity is a new work), no new hand-quoted work. Prices and
+    wording aside. An identical quote is not "only drops": a finish the client changed
+    can keep SKU and quantity (30 Nov 2026: a kitchen analysed again lost its 2 m² of
+    splashback, nobody asked it)."""
+    old, new = _works(before), _works(after)
+    old_manual = {(work.room_id, work.work) for work in before_manual}
+    new_manual = {(work.room_id, work.work) for work in after_manual}
+    adds = bool(new - old) or bool(new_manual - old_manual)
+    drops = bool(old - new) or bool(old_manual - new_manual)
+    return drops and not adds
 
 
 def diff_items(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> list[RevisionChange]:

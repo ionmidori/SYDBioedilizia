@@ -44,6 +44,7 @@ from src.services.intervention_expansion import (
 from src.services.pricing_service import PricingService
 from src.services.quote_build import BuiltDraft, UnitBuild, build_draft_keeping, price_book_units
 from src.services.quote_carry_over import CarriedSections, CurrentQuote
+from src.services.quote_diff import only_drops
 from src.services.quote_dossier import gather_dossier_inputs
 from src.services.quote_drafts import DraftSaveOutcome, read_current_quote, read_quote_status, save_ai_draft
 from src.services.quote_followup import FollowupResult, relay_client_request
@@ -1476,6 +1477,17 @@ async def suggest_quote_items_wrapper(
             summary = results[0].analysis.summary
             headline = f"**{summary}**"
 
+        def model_slip() -> bool:
+            """The proposal only drops lines of the team's quote and the client asked no
+            removal: the model's slip, not a request (30 Nov 2026, MUR-004)."""
+            return current_quote is not None and not removed and not asks_removal(words) and only_drops(
+                current_quote.items, built.quote.items, current_quote.manual_work, built.manual_work
+            )
+
+        def slip_reply() -> str:
+            logger.info("[QuoteTool] Nothing to change: the proposal only drops lines.")
+            return _no_change_reply([_room_label(r) for r in results if r.unit.section_id], quote_number)
+
         async def relay_proposal() -> FollowupResult | None:
             """The draft, as a revision proposal for the team (the quote is not written)."""
             return await relay_client_request(db, target_project_id, proposal=ProposalDraft(
@@ -1484,6 +1496,8 @@ async def suggest_quote_items_wrapper(
             ))
 
         if relay:
+            if model_slip():
+                return slip_reply()
             relayed = await relay_proposal()
             if relayed is not None:
                 return _relayed_reply(relayed)
@@ -1516,6 +1530,8 @@ async def suggest_quote_items_wrapper(
             # built as one for the team's quote (its archived rooms kept, D8).
             relay = True
             built, carried = draft(results, current_quote)
+            if model_slip():
+                return slip_reply()
             relayed = await relay_proposal()
             if relayed is None:
                 # The quote changed again: nothing was recorded, so nothing is claimed.

@@ -123,6 +123,14 @@ class Settings(BaseSettings):
     THINKING_LEVEL_VISION: str | None = Field(default="low")  # 3.8 Flash has no "minimal"
     THINKING_LEVEL_ARCHITECT: str | None = Field(default="low")
     THINKING_LEVEL_INSIGHT: str | None = Field(default=None)
+    # The InsightEngine call of the quote, bounded: on 30 Nov 2026 two analyses waited
+    # 78-80 s on Vertex `global` (usually 2-10 s). A timed-out call is tried again.
+    INSIGHT_TIMEOUT_SECONDS: float | None = Field(
+        default=25.0, gt=0, description="Per-attempt timeout of the InsightEngine call (None: no limit)."
+    )
+    INSIGHT_RETRY_ATTEMPTS: int = Field(
+        default=2, ge=1, description="Total attempts of the InsightEngine call when one times out."
+    )
     THINKING_LEVEL_SUMMARIZER: str | None = Field(default="low")
     # Per-call limits for the chat agents. Unset = SDK defaults (no timeout, no retry).
     LLM_TIMEOUT_SECONDS: float | None = Field(

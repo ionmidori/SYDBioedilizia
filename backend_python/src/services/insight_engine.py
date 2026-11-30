@@ -10,6 +10,7 @@ Pattern: fastapi-enterprise-patterns (Service Layer).
 
 Also returns completeness_score + missing_info for the guided questions.
 """
+import asyncio
 import logging
 import time
 from collections.abc import Sequence
@@ -20,6 +21,7 @@ from google.genai import types as genai_types
 from pydantic import BaseModel, Field, JsonValue, ValidationError, create_model, field_validator
 
 from src.core.chat_timing import current_trace_id
+from src.core.config import settings
 from src.core.models import ModelRole, build_thinking_config, get_genai_client, get_model_id, get_model_profile
 from src.schemas.assembly_library import (
     FORMULA_VARIABLES,
@@ -355,6 +357,30 @@ class InsightEngine:
     def __init__(self, model_name: str | None = None) -> None:
         self.model_name = model_name or get_model_id(ModelRole.INSIGHT)
         self.client = get_genai_client()
+
+    async def _generate(
+        self, contents: list[genai_types.Content], config: genai_types.GenerateContentConfig
+    ) -> tuple[genai_types.GenerateContentResponse, int]:
+        """The model call, each attempt bounded by INSIGHT_TIMEOUT_SECONDS and tried
+        again on a timeout (INSIGHT_RETRY_ATTEMPTS in all): the response and the
+        attempts it took. The last timeout is raised (TimeoutError)."""
+        attempts = settings.INSIGHT_RETRY_ATTEMPTS
+        for attempt in range(1, attempts + 1):
+            try:
+                async with asyncio.timeout(settings.INSIGHT_TIMEOUT_SECONDS):
+                    response = await self.client.aio.models.generate_content(
+                        model=self.model_name, contents=contents, config=config
+                    )
+                return response, attempt
+            except TimeoutError as exc:
+                timeout = settings.INSIGHT_TIMEOUT_SECONDS
+                if attempt == attempts:
+                    raise TimeoutError(f"Gemini call timed out {attempts} times ({timeout} s each)") from exc
+                logger.warning(
+                    "[InsightEngine] Gemini call timed out: trying again.",
+                    extra={"attempt": attempt, "timeout_s": timeout, "trace_id": current_trace_id()},
+                )
+        raise AssertionError("unreachable: INSIGHT_RETRY_ATTEMPTS >= 1")
 
     def _build_price_book_prompt(self) -> str:
         """
@@ -697,20 +723,17 @@ Analizza la conversazione e produci la risposta strutturata.
         started = time.perf_counter()
         duration_ms: float | None = None
         try:
-            response = await self.client.aio.models.generate_content(
-                model=self.model_name,
-                contents=[genai_types.Content(role="user", parts=parts)],
-                config=genai_types.GenerateContentConfig(
-                    temperature=0.1,
-                    response_mime_type="application/json",
-                    response_schema=response_schema,  # enums for packages, SKUs, measures
-                    # THINKING_LEVEL_INSIGHT from the registry when set, else a fixed budget.
-                    thinking_config=build_thinking_config(ModelRole.INSIGHT)
-                    or genai_types.ThinkingConfig(thinking_budget=_FALLBACK_THINKING_BUDGET),
-                ),
+            config = genai_types.GenerateContentConfig(
+                temperature=0.1,
+                response_mime_type="application/json",
+                response_schema=response_schema,  # enums for packages, SKUs, measures
+                # THINKING_LEVEL_INSIGHT from the registry when set, else a fixed budget.
+                thinking_config=build_thinking_config(ModelRole.INSIGHT)
+                or genai_types.ThinkingConfig(thinking_budget=_FALLBACK_THINKING_BUDGET),
             )
+            response, attempts = await self._generate([genai_types.Content(role="user", parts=parts)], config)
             duration_ms = _elapsed_ms(started)
-            timing.update(duration_ms=duration_ms, **_usage_counts(response))
+            timing.update(duration_ms=duration_ms, attempts=attempts, **_usage_counts(response))
 
             if not response.text:
                 logger.error("[InsightEngine] Empty response from Gemini.", extra={**timing, "outcome": "empty"})
