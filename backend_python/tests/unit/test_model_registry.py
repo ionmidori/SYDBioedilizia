@@ -33,7 +33,7 @@ BACKEND_ROOT = Path(__file__).resolve().parents[2]
 def clean_registry(monkeypatch):
     """Registry settings reset to 'nothing configured' except the fallback."""
     monkeypatch.setattr(settings, "CHAT_MODEL_VERSION", "fallback-model")
-    for role in ("ROUTER", "TRIAGE", "DESIGN", "QUOTE", "VISION", "ARCHITECT", "INSIGHT", "SUMMARIZER", "CHANGE_CHECK"):
+    for role in ("ROUTER", "TRIAGE", "DESIGN", "QUOTE", "VISION", "ARCHITECT", "INSIGHT", "SUMMARIZER", "CHANGE_CHECK", "ROOM_SCOPE"):
         monkeypatch.setattr(settings, f"MODEL_{role}", None)
         monkeypatch.setattr(settings, f"THINKING_LEVEL_{role}", None)
     monkeypatch.setattr(settings, "MODEL_IMAGE", "image-model")

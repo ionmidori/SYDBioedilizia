@@ -139,6 +139,13 @@ class Settings(BaseSettings):
     )
     THINKING_LEVEL_CHANGE_CHECK: str | None = Field(default="minimal")
     QUOTE_CHANGE_CHECK_TIMEOUT_SECONDS: float = Field(default=8.0, gt=0)
+    # Which rooms a message without a room talks about (src/services/quote_room_scope.py):
+    # fast model, minimal thinking, short timeout.
+    MODEL_ROOM_SCOPE: str | None = Field(
+        default=None, description="Room scope check of the quote. Falls back to CHAT_MODEL_VERSION."
+    )
+    THINKING_LEVEL_ROOM_SCOPE: str | None = Field(default="minimal")
+    QUOTE_ROOM_SCOPE_TIMEOUT_SECONDS: float = Field(default=8.0, gt=0)
     # Per-call limits for the chat agents. Unset = SDK defaults (no timeout, no retry).
     LLM_TIMEOUT_SECONDS: float | None = Field(
         default=30.0,
