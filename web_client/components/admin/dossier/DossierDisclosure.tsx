@@ -37,10 +37,10 @@ const HIGHLIGHT_STYLES: Record<NonNullable<DossierDisclosureProps['highlight']>,
 
 const INDEX_STYLES: Record<DisclosureLevel, string> = {
   section:
-    'inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-md bg-accent-subtle px-1.5 text-xs font-semibold tabular-nums text-accent',
+    'inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-md bg-primary-subtle px-1.5 text-xs font-semibold tabular-nums text-primary-ink',
   group:
-    'inline-flex h-5 min-w-7 shrink-0 items-center justify-center rounded bg-surface-subtle px-1.5 text-xs font-semibold tabular-nums text-ink-2',
-  item: 'shrink-0 text-xs font-semibold tabular-nums text-ink-3',
+    'inline-flex h-5 min-w-7 shrink-0 items-center justify-center rounded bg-surface-muted px-1.5 text-xs font-semibold tabular-nums text-ink-muted',
+  item: 'shrink-0 text-xs font-semibold tabular-nums text-ink-muted',
 };
 
 const TITLE_STYLES: Record<DisclosureLevel, string> = {
@@ -97,11 +97,11 @@ export function DossierDisclosure({
 
           <span className="flex shrink-0 items-center gap-2.5">
             {summary && (
-              <span className="text-xs text-ink-3 tabular-nums">{summary}</span>
+              <span className="text-xs text-ink-muted tabular-nums">{summary}</span>
             )}
             <ChevronDown
               className={cn(
-                'h-4 w-4 shrink-0 text-ink-3 transition-transform duration-150',
+                'h-4 w-4 shrink-0 text-ink-muted transition-transform duration-150',
                 open && 'rotate-180',
               )}
               aria-hidden="true"

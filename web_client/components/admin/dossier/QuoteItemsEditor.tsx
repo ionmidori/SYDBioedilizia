@@ -271,7 +271,7 @@ function RoomSection({
       highlight={hasError ? 'danger' : 'none'}
       summary={
         <span className="inline-flex items-center gap-2 tabular-nums">
-          <span className="hidden sm:inline text-ink-3">{countLabel} ·</span>
+          <span className="hidden sm:inline text-ink-muted">{countLabel} ·</span>
           <span data-testid={`room-subtotal-${room.room_id}`} className="font-semibold text-ink">
             {formatEuro(subtotal)}
           </span>
@@ -284,7 +284,7 @@ function RoomSection({
             onClick={onAdd}
             data-testid={`add-item-${room.room_id}`}
             aria-label={`Aggiungi una voce manuale a ${room.room_label}`}
-            className="inline-flex min-h-11 items-center gap-1 px-2.5 py-1 rounded-lg border border-line bg-surface text-xs font-medium text-ink hover:bg-surface-subtle touch-manipulation select-none cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex min-h-11 items-center gap-1 px-2.5 py-1 rounded-lg border border-line bg-surface text-xs font-medium text-ink hover:bg-surface-muted touch-manipulation select-none cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           >
             <Plus className="w-3.5 h-3.5" aria-hidden /> Voce
           </button>
@@ -342,7 +342,7 @@ function ItemRow({
         summary={
           <span className="inline-flex items-center gap-2 tabular-nums">
             {changed && <span className="text-[11px] font-medium text-warning-ink">modificata</span>}
-            {qtyDisplay && <span className="hidden sm:inline text-ink-3">{qtyDisplay} ·</span>}
+            {qtyDisplay && <span className="hidden sm:inline text-ink-muted">{qtyDisplay} ·</span>}
             <span className="font-semibold text-ink">{totalFormatted}</span>
           </span>
         }

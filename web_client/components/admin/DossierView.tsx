@@ -146,14 +146,14 @@ export function DossierView({ projectId }: { projectId: string }) {
       />
 
       <div className="flex items-center justify-between gap-3">
-        <p className="text-xs text-ink-3 tabular-nums">
+        <p className="text-xs text-ink-muted tabular-nums">
           {visibleSections.length} sezioni del preventivo
         </p>
         <button
           type="button"
           onClick={handleToggleAll}
           data-testid="dossier-toggle-all"
-          className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:bg-surface-subtle touch-manipulation select-none cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:bg-surface-muted touch-manipulation select-none cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
         >
           {outline.allExpanded ? (
             <>
@@ -178,7 +178,7 @@ export function DossierView({ projectId }: { projectId: string }) {
             summary={
               <span className="inline-flex items-center gap-2">
                 {data.project_name && (
-                  <span className="hidden sm:inline max-w-[16rem] truncate text-ink-2">
+                  <span className="hidden sm:inline max-w-[16rem] truncate text-ink-muted">
                     {data.project_name}
                   </span>
                 )}
@@ -354,7 +354,7 @@ export function DossierView({ projectId }: { projectId: string }) {
             testId="dossier-section-client"
             summary={
               <span className="inline-flex items-center gap-1.5 max-w-[11rem] truncate">
-                <span className="truncate text-ink-2">{c.clientName}</span>
+                <span className="truncate text-ink-muted">{c.clientName}</span>
                 {data.client_profile_changed && (
                   <span className="shrink-0 rounded-full bg-warning-subtle px-1.5 py-0.5 text-[10px] font-medium text-warning-ink">
                     Aggiornato
