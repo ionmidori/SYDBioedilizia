@@ -43,7 +43,7 @@ from src.services.intervention_expansion import (
 )
 from src.services.pricing_service import PricingService
 from src.services.quote_build import BuiltDraft, UnitBuild, build_draft_keeping, price_book_units
-from src.services.quote_carry_over import CarriedSections, CurrentQuote
+from src.services.quote_carry_over import CarriedSections, CurrentQuote, priced_labels
 from src.services.quote_change_check import QuoteChange, asks_quote_change
 from src.services.quote_diff import only_drops
 from src.services.quote_dossier import gather_dossier_inputs
@@ -1266,8 +1266,10 @@ def _earlier_client_words(history: list[dict[str, Any]]) -> list[str]:
 def _priced_labels(current: CurrentQuote) -> list[str]:
     """The sections the quote prices (a line or a hand-quoted work): the only ones
     "già nel preventivo" may name."""
-    priced = {item.room_id for item in current.items} | {work.room_id for work in current.manual_work}
-    return [room.room_label for room in current.rooms if room.room_id in priced]
+    return priced_labels(
+        [*(item.room_id for item in current.items), *(work.room_id for work in current.manual_work)],
+        ((room.room_id, room.room_label) for room in current.rooms),
+    )
 
 
 def _turn_room(history: list[dict[str, Any]], rooms: Sequence[RoomSchema]) -> str:
@@ -1390,11 +1392,14 @@ async def suggest_quote_items_wrapper(
         # nuovo la cucina"). A removal always goes on (its own rules below).
         # In doubt the client is asked what to change: no analysis, no proposal (decision of 30 Nov 2026).
         if current_quote is not None and not asks_removal(words):
+            chip_room = _turn_room(history, all_rooms)
             verdict = await asks_quote_change(
                 words, _last_reply(history), current_quote.items, current_quote.rooms, current_quote.manual_work,
-                recent=_earlier_client_words(history), room=_turn_room(history, all_rooms),
+                recent=_earlier_client_words(history), room=chip_room,
             )
-            rooms_named = _mentioned(_priced_labels(current_quote), words)
+            priced = _priced_labels(current_quote)
+            # "aggiungila" in the Cucina chip names the chip's room, when the quote prices it.
+            rooms_named = _mentioned(priced, words) or [label for label in priced if label == chip_room]
             if verdict is QuoteChange.NO_CHANGE:
                 return _no_change_reply(rooms_named, quote_number)
             if verdict is QuoteChange.UNCLEAR:

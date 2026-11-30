@@ -49,7 +49,7 @@ from src.schemas.quote import (
     RevisionRoomSpec,
 )
 from src.services.client_profile import build_client_snapshot, build_search_keys, get_client_profile
-from src.services.quote_carry_over import CurrentQuote
+from src.services.quote_carry_over import CurrentQuote, priced_labels
 from src.services.quote_diff import diff_items
 from src.services.quote_dossier import DossierInputs
 from src.services.quote_numbering import allocate_quote_number
@@ -112,12 +112,10 @@ def _priced_sections(data: dict[str, Any]) -> tuple[str, ...]:
     request = data.get("request")
     manual = request.get("manual_work") if isinstance(request, dict) else None
     works = [*_listed(data.get("items")), *_listed(manual)]
-    priced = {w.get("room_id") for w in works if isinstance(w.get("room_id"), str)}
-    labels = [
-        r.get("room_label") for r in _listed(data.get("rooms"))
-        if isinstance(r.get("room_id"), str) and r.get("room_id") in priced
-    ]
-    return tuple(dict.fromkeys(str(label) for label in labels if label))
+    return tuple(priced_labels(
+        (w.get("room_id") for w in works),
+        ((r.get("room_id"), r.get("room_label")) for r in _listed(data.get("rooms"))),
+    ))
 
 
 def _listed(value: Any) -> list[dict[str, Any]]:

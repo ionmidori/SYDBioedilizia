@@ -15,7 +15,7 @@ from src.services import quote_change_check, quote_step
 from src.services.card_event import CARD_CONFIRMED_TEXT
 from src.services.quote_change_check import QuoteChange, asks_quote_change
 from src.tools import quote_tools
-from tests.unit.test_quote_no_change import AGAIN, HOME_QUOTED, NO_KITCHEN_WORK, REMOVE, _with
+from tests.unit.test_quote_no_change import AGAIN, HOME_QUOTED, NO_KITCHEN_WORK, REMOVE, _kitchen_chat, _with
 from tests.unit.test_room_quote import _quote
 
 ITEMS = [QuoteItem(sku="CUC-TOP-002", description="Top in quarzo", unit="ml", qty=3, unit_price=100,
@@ -121,6 +121,14 @@ async def test_a_doubt_asks_the_client_and_analyses_nothing():
     mocks["saved"].assert_not_awaited()
     assert reply == ("Prima di preparare la modifica del preventivo **PRV-2026-0042** dimmi cosa vuoi cambiare "
                      "in **Cucina**: una misura, un materiale, un lavoro da aggiungere o da togliere.")
+
+
+async def test_a_doubt_in_a_room_chip_names_that_room():
+    """"aggiungila" typed in the Cucina chip: the question names the chip's room."""
+    with _with(HOME_QUOTED, relay=True, analyses=NO_KITCHEN_WORK, **_kitchen_chat("aggiungila")), \
+         patch.object(quote_tools, "asks_quote_change", AsyncMock(return_value=QuoteChange.UNCLEAR)):
+        reply = await _quote()
+    assert "dimmi cosa vuoi cambiare in **Cucina**:" in reply
 
 
 def test_a_doubt_without_a_named_room_asks_in_general():

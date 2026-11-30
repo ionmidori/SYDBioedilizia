@@ -12,6 +12,7 @@ the team's edits are kept; `build_draft` recomputes subtotals and totals.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from src.schemas.quote import ManualWorkItem, QuoteAiWarning, QuoteItem, QuoteRoom
@@ -24,6 +25,17 @@ LEGACY_CHECK = (
     "Righe della richiesta fatta prima delle stanze, riportate in «Richiesta precedente»: "
     "verifica che non siano doppioni delle stanze."
 )
+
+
+
+def priced_labels(work_room_ids: Iterable[object], rooms: Iterable[tuple[object, object]]) -> list[str]:
+    """The labels of the rooms that carry a line or a hand-quoted work (`work_room_ids`),
+    in the rooms' order, once each. Anything but a string id is skipped: the stored
+    quote is read raw for the agent's session line, and must never fail there."""
+    priced = {room_id for room_id in work_room_ids if isinstance(room_id, str)}
+    return list(dict.fromkeys(
+        str(label) for room_id, label in rooms if isinstance(room_id, str) and room_id in priced and label
+    ))
 
 
 @dataclass(frozen=True)

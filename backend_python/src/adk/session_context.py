@@ -72,6 +72,7 @@ CARD_PENDING_STATE_KEY = "syd_card_pending"
 CARD_EVENT_STATE_KEY = "syd_card_event"
 
 _ROOM_TEXT_MAX = 120
+_SECTIONS_SHOWN = 12  # rooms listed in the house quote line, then "e altre N"
 
 # Which part of the room playbook an agent reads, and the title the system gives it.
 PlaybookField = Literal["prompt_guidance", "vision_hints"]
@@ -157,11 +158,22 @@ def house_quote_line(entry: dict[str, Any]) -> str:
     if not entry:
         return "PREVENTIVO DELLA CASA: nessuno"
     number = _one_line(entry.get("quote_number")) or "senza numero"
-    sections = ", ".join(_one_line(s) for s in entry.get("priced_sections") or []) or "nessuna"
+    sections = _sections_text(entry)
     return (
         f"PREVENTIVO DELLA CASA: {number} · stato: {status_label_it(entry.get('status'))} · "
         f"rev. {int(entry.get('version') or 1)} · {PRICED_SECTIONS_MARKER}: {sections}"
     )
+
+
+def _sections_text(entry: dict[str, Any]) -> str:
+    """The priced rooms for the house quote line. "nessuna" only when the quote has no
+    line; lines without a room section, or a state written before the list: "n/d"."""
+    sections = entry.get("priced_sections")
+    if not sections:
+        return "nessuna" if sections is not None and entry.get("empty", True) else "n/d"
+    shown = ", ".join(_one_line(s) for s in sections[:_SECTIONS_SHOWN])
+    more = len(sections) - _SECTIONS_SHOWN
+    return f"{shown} e altre {more}" if more > 0 else shown
 
 
 def _one_line(text: Any) -> str:
