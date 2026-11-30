@@ -204,6 +204,50 @@ def test_build_draft_keeping_carries_untouched_sections_with_live_labels_in_room
     assert {i.sku for i in carried.items} == {"OLD-BAG", "OLD-1"}
 
 
+def _old_share(sku: str, qty: float, room_id: str | None, override: bool = False) -> QuoteItem:
+    return QuoteItem(sku=sku, description=sku, unit="cad", qty=qty, unit_price=100, total=to_cents(qty * 100),
+                     room_id=room_id, manual_override=override)
+
+
+def test_a_carried_project_wide_line_joins_the_new_one_instead_of_doubling_it() -> None:
+    """Revision 5 of a real quote: the bathroom's debris share (0.69 of a container) of the
+    request made before the rooms was carried beside the kitchen's container, so the
+    debris was quoted twice. The shares of the whole home fill one count of containers."""
+    current = CurrentQuote(
+        items=[_old("OLD-BAG", None), _old_share("SMAL-001", 0.69, None)], rooms=[], manual_work=[],
+    )
+    built, _ = build_draft_keeping(
+        PID, UID,
+        [_unit("cucina1", "Cucina", _line("CUC-TOP-002", "3", origin="extra"), _line("SMAL-001", "0.5", origin="extra"))],
+        ROOMS, to_quote=True, current=current, archived_room_ids=set(), keep_archived=False,
+        rest_of_home_quoted=False,
+    )
+
+    debris = [i for i in built.quote.items if i.sku == "SMAL-001"]
+    assert [(i.room_id, i.qty) for i in debris] == [(DEFAULT_ROOM_ID, 2.0)]  # 0.69 + 0.5 = 1.19 → 2
+    assert LEGACY_SECTION_LABEL in (debris[0].ai_reasoning or "")
+    assert "OLD-BAG" in {i.sku for i in built.quote.items if i.room_id == LEGACY_SECTION_ID}
+    assert built.quote.financials.subtotal == sum(
+        (to_cents(i.total) for i in built.quote.items), Decimal(0)
+    )
+
+
+def test_a_project_wide_line_the_team_edited_is_carried_as_it_is() -> None:
+    current = CurrentQuote(
+        items=[_old("OLD-BAG", None), _old_share("SMAL-001", 3, None, override=True)], rooms=[], manual_work=[],
+    )
+    built, _ = build_draft_keeping(
+        PID, UID,
+        [_unit("cucina1", "Cucina", _line("CUC-TOP-002", "3", origin="extra"), _line("SMAL-001", "0.5", origin="extra"))],
+        ROOMS, to_quote=True, current=current, archived_room_ids=set(), keep_archived=False,
+        rest_of_home_quoted=False,
+    )
+
+    assert sorted((i.room_id, i.qty) for i in built.quote.items if i.sku == "SMAL-001") == [
+        (DEFAULT_ROOM_ID, 1.0), (LEGACY_SECTION_ID, 3.0),
+    ]
+
+
 def test_build_draft_keeping_drops_an_archived_room_for_the_client() -> None:
     current = CurrentQuote(items=[_old("OLD-BAG", "bagno1")],
                            rooms=[QuoteRoom(room_id="bagno1", room_label="Bagno", room_type="bagno")], manual_work=[])
