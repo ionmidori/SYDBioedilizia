@@ -1,0 +1,123 @@
+"""The quick check "does the client's message change the quote?" before a new
+analysis (30 Nov 2026: "Aggiungi di nuovo la cucina al preventivo" became a
+proposal for the team twice). No real model call: the client is a fake."""
+import asyncio
+import logging
+from decimal import Decimal
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import httpx
+import pytest
+from src.schemas.quote import QuoteItem, QuoteRoom
+from src.services import quote_change_check
+from src.services.card_event import CARD_CONFIRMED_TEXT
+from src.services.quote_change_check import asks_quote_change
+from src.tools import quote_tools
+from tests.unit.test_quote_no_change import AGAIN, HOME_QUOTED, NO_KITCHEN_WORK, REMOVE, _with
+from tests.unit.test_room_quote import _quote
+
+ITEMS = [QuoteItem(sku="CUC-TOP-002", description="Top in quarzo", unit="ml", qty=3, unit_price=100,
+                   total=Decimal(300), room_id="cucina1")]
+ROOMS = [QuoteRoom(room_id="cucina1", room_label="Cucina", room_type="cucina")]
+
+
+def _client(text: str | None = None, *, error: BaseException | None = None, delay: float = 0) -> MagicMock:
+    async def generate(**_: object) -> MagicMock:
+        if delay:
+            await asyncio.sleep(delay)
+        if error is not None:
+            raise error
+        return MagicMock(text=text)
+
+    client = MagicMock()
+    client.aio.models.generate_content = AsyncMock(side_effect=generate)
+    return client
+
+
+async def _check(client: MagicMock, words: str = "Aggiungi di nuovo la cucina al preventivo") -> bool:
+    with patch.object(quote_change_check, "get_genai_client", return_value=client):
+        return await asks_quote_change(words, "Ecco il riepilogo.", ITEMS, ROOMS)
+
+
+async def test_no_change_is_read_from_the_model():
+    assert await _check(_client('{"changes_quote": false, "reason": "La cucina è già nel preventivo"}')) is False
+
+
+async def test_a_change_is_read_from_the_model():
+    assert await _check(_client('{"changes_quote": true, "reason": "Nuovo top"}'), "il top in quarzo") is True
+
+
+async def test_the_prompt_carries_the_works_without_prices():
+    client = _client('{"changes_quote": true, "reason": ""}')
+    await _check(client)
+    prompt = client.aio.models.generate_content.await_args.kwargs["contents"][0].parts[0].text
+    assert "Cucina: Top in quarzo (3 ml)" in prompt and "Ecco il riepilogo." in prompt
+    assert "100" not in prompt and "€" not in prompt
+
+
+@pytest.mark.parametrize("fault", [
+    {"error": httpx.ConnectError("down")},
+    {"text": "not json"},
+    {"text": None},
+])
+async def test_any_fault_lets_the_analysis_run(fault):
+    assert await _check(_client(**fault)) is True
+
+
+async def test_a_slow_check_lets_the_analysis_run():
+    with patch.object(quote_change_check.settings, "QUOTE_CHANGE_CHECK_TIMEOUT_SECONDS", 0.05):
+        assert await _check(_client('{"changes_quote": false, "reason": ""}', delay=1)) is True
+
+
+@pytest.mark.parametrize("words", ["", CARD_CONFIRMED_TEXT])
+async def test_a_card_signal_or_nothing_is_never_checked(words):
+    client = _client('{"changes_quote": false, "reason": ""}')
+    assert await _check(client, words) is True
+    client.aio.models.generate_content.assert_not_awaited()
+
+
+async def test_the_log_has_the_verdict_but_no_client_text(caplog):
+    caplog.set_level(logging.INFO)
+    await _check(_client('{"changes_quote": false, "reason": "Il cliente vuole la cucina"}'))
+    [record] = [r for r in caplog.records if getattr(r, "event", None) == "quote_change_check"]
+    assert (record.changes_quote, record.outcome) == (False, "ok")
+    assert "cucina" not in str(record.__dict__).lower()
+
+
+# ── In the quote tool ─────────────────────────────────────────────────────────
+
+async def test_no_change_ends_the_request_before_the_analysis():
+    """The real case: no analysis, no proposal, "già nel preventivo" (the room named)."""
+    with _with(HOME_QUOTED, relay=True, analyses=NO_KITCHEN_WORK, **AGAIN) as mocks, \
+         patch.object(quote_tools, "asks_quote_change", AsyncMock(return_value=False)) as check:
+        reply = await _quote()
+
+    mocks["analyze"].assert_not_awaited()
+    mocks["relay"].assert_not_awaited()
+    mocks["saved"].assert_not_awaited()
+    assert reply.startswith("**Cucina** è già nel preventivo (preventivo **PRV-2026-0042**)")
+    assert check.await_args.args[0] == "Aggiungi di nuovo la cucina al preventivo"
+
+
+async def test_a_removal_is_never_checked():
+    with _with(HOME_QUOTED, relay=True, analyses=NO_KITCHEN_WORK, **REMOVE), \
+         patch.object(quote_tools, "asks_quote_change", AsyncMock(return_value=False)) as check:
+        await _quote()
+    check.assert_not_awaited()
+
+
+async def test_without_a_quote_there_is_nothing_to_check():
+    with _with(None, relay=False, analyses=NO_KITCHEN_WORK, **AGAIN), \
+         patch.object(quote_tools, "asks_quote_change", AsyncMock(return_value=False)) as check:
+        await _quote()
+    check.assert_not_awaited()
+
+
+def test_the_reply_before_the_client_message_is_syd_s():
+    history = [
+        {"role": "user", "content": "bagno 6 mq"},
+        {"role": "assistant", "content": "Quanti mq di paraschizzi?"},
+        {"role": "user", "content": "2 mq"},
+    ]
+    assert quote_tools._last_reply(history) == "Quanti mq di paraschizzi?"
+    assert quote_tools._last_reply([{"role": "user", "content": "ciao"}]) == ""

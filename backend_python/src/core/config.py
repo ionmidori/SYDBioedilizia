@@ -132,6 +132,13 @@ class Settings(BaseSettings):
         default=2, ge=1, description="Total attempts of the InsightEngine call when one times out."
     )
     THINKING_LEVEL_SUMMARIZER: str | None = Field(default="low")
+    # The quick check "does this message change the quote?" before a new analysis
+    # (src/services/quote_change_check.py): fast model, minimal thinking, short timeout.
+    MODEL_CHANGE_CHECK: str | None = Field(
+        default=None, description="Quote change check. Falls back to CHAT_MODEL_VERSION."
+    )
+    THINKING_LEVEL_CHANGE_CHECK: str | None = Field(default="minimal")
+    QUOTE_CHANGE_CHECK_TIMEOUT_SECONDS: float = Field(default=8.0, gt=0)
     # Per-call limits for the chat agents. Unset = SDK defaults (no timeout, no retry).
     LLM_TIMEOUT_SECONDS: float | None = Field(
         default=30.0,

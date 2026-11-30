@@ -44,6 +44,7 @@ from src.services.intervention_expansion import (
 from src.services.pricing_service import PricingService
 from src.services.quote_build import BuiltDraft, UnitBuild, build_draft_keeping, price_book_units
 from src.services.quote_carry_over import CarriedSections, CurrentQuote
+from src.services.quote_change_check import asks_quote_change
 from src.services.quote_diff import only_drops
 from src.services.quote_dossier import gather_dossier_inputs
 from src.services.quote_drafts import DraftSaveOutcome, read_current_quote, read_quote_status, save_ai_draft
@@ -1238,11 +1239,23 @@ def _client_words(history: list[dict[str, Any]]) -> str:
     return next((str(m.get("content") or "") for m in reversed(history) if m.get("role") == "user"), "")
 
 
+def _mentioned(labels: Sequence[str], words: str) -> list[str]:
+    """The sections the client's words name."""
+    return [label for label in labels if re.search(rf"\b{re.escape(label)}\b", words, re.IGNORECASE)]
+
+
 def _named_in(labels: Sequence[str], words: str) -> list[str]:
     """The sections the client's words name; the only one when there is one
     ("toglila" in the room's chip)."""
-    named = [label for label in labels if re.search(rf"\b{re.escape(label)}\b", words, re.IGNORECASE)]
-    return named or (list(labels) if len(labels) == 1 else [])
+    return _mentioned(labels, words) or (list(labels) if len(labels) == 1 else [])
+
+
+def _last_reply(history: list[dict[str, Any]]) -> str:
+    """SYD's reply before the client's latest message ("" when there is none)."""
+    last_user = max((i for i, m in enumerate(history) if m.get("role") == "user"), default=len(history))
+    return next(
+        (str(m.get("content") or "") for m in reversed(history[:last_user]) if m.get("role") == "assistant"), ""
+    )
 
 
 def _which_room_reply(labels: Sequence[str]) -> str:
@@ -1341,6 +1354,15 @@ async def suggest_quote_items_wrapper(
             _rooms_to_quote(target_project_id, history), _stored_specs(target_project_id),
             read_current_quote(db, target_project_id),
         )
+        words = _client_words(history)
+        quote_number = current.quote_number if current is not None else None
+        # A quote exists: a message that changes nothing ends here, before an analysis that
+        # never gives the same lines twice (30 Nov 2026: two proposals for "aggiungi di
+        # nuovo la cucina"). A removal always goes on (its own rules below).
+        if current_quote is not None and not asks_removal(words) and not await asks_quote_change(
+            words, _last_reply(history), current_quote.items, current_quote.rooms, current_quote.manual_work
+        ):
+            return _no_change_reply(_mentioned([room.room_label for room in current_quote.rooms], words), quote_number)
         unassigned: list[QuoteAiWarning] = []
         if to_quote and stored_specs is not None:
             stored_specs, unassigned = _with_chat_confirmations(stored_specs, to_quote)
@@ -1412,11 +1434,9 @@ async def suggest_quote_items_wrapper(
             return ANALYSIS_FAILED_REPLY
         results = await _with_late_confirmations(results, target_project_id)
         results, left_out = _without_idle_rooms(results, round_)
-        quote_number = current.quote_number if current is not None else None
         # Sections the quote prices for which the analysis found no work: a removal if the
         # client asked one (the draft drops them), else a request that changes nothing.
         emptied = _already_quoted(results, current_quote) or []
-        words = _client_words(history)
         if emptied and not asks_removal(words):
             logger.info("[QuoteTool] Nothing to change: the sections are already quoted.", extra={"rooms": emptied})
             return _no_change_reply(emptied, quote_number)
