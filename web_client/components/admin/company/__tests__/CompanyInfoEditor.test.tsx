@@ -315,4 +315,11 @@ describe('CompanyInfoEditor', () => {
         expect(screen.getByTestId('company-save')).toBeDisabled();
         expect(phone()).toHaveValue(SEED_COMPANY_INFO.identity.phone);
     });
+
+    it('renders Skeleton while loading (zero Loader2 spinner)', () => {
+        mockInfo.mockReturnValue({ isPending: true, isError: false } as unknown as ReturnType<typeof useCompanyInfo>);
+        render(<CompanyInfoEditor />);
+        const skel = screen.getByRole('status', { name: 'Caricamento' });
+        expect(skel.querySelector('svg')).toBeNull();
+    });
 });

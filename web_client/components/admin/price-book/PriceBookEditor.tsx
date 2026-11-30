@@ -1,11 +1,13 @@
 'use client';
 
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, Download, History, Loader2, Plus, Save, Search } from 'lucide-react';
 
 import { SaveDialog } from '@/components/admin/SaveDialog';
 import { HistoryPanel } from '@/components/admin/price-book/HistoryPanel';
 import { PriceBookRow } from '@/components/admin/price-book/PriceBookRow';
+import { Skeleton } from '@/components/ui/skeleton';
 import { usePriceBook, useSavePriceBook } from '@/hooks/admin/use-admin';
 import { useUnsavedGuard } from '@/hooks/admin/use-unsaved-guard';
 import {
@@ -34,18 +36,49 @@ interface Draft {
   items: PriceBookItem[];
 }
 
+export function PriceBookSkeleton() {
+  return (
+    <div role="status" aria-label="Caricamento" className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="space-y-2">
+          <Skeleton className="h-7 w-40 rounded-lg" />
+          <Skeleton className="h-4 w-64 rounded" />
+        </div>
+        <div className="flex gap-2">
+          <Skeleton className="h-11 w-28 rounded-xl" />
+          <Skeleton className="h-11 w-32 rounded-xl" />
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Skeleton className="h-11 flex-1 min-w-[14rem] rounded-xl" />
+        <Skeleton className="h-11 w-44 rounded-xl" />
+        <Skeleton className="h-11 w-32 rounded-xl" />
+      </div>
+      {Array.from({ length: 5 }, (_, i) => (
+        <Skeleton key={i} className="h-16 w-full rounded-2xl" />
+      ))}
+    </div>
+  );
+}
+
 /**
  * The price list the AI quotes with. Every save is versioned (If-Match) and
  * recorded with who/when/why; prices reach new quotes within a minute.
  */
 export function PriceBookEditor() {
+  const router = useRouter();
+  const pathname = usePathname() ?? '/admin/price-book';
+  const searchParams = useSearchParams();
+  const urlQuery = searchParams.get('q') ?? '';
+  const urlCategory = searchParams.get('category') ?? '';
+
   const book = usePriceBook();
   const save = useSavePriceBook();
   const categoryListId = useId();
 
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [query, setQuery] = useState('');
-  const [category, setCategory] = useState('');
+  const [query, setQuery] = useState(urlQuery);
+  const [category, setCategory] = useState(urlCategory);
   const [page, setPage] = useState(0);
   const [openIndex, setOpenIndex] = useState<number | null>(null);
   const [showErrors, setShowErrors] = useState(false);
@@ -54,6 +87,19 @@ export function PriceBookEditor() {
   const [notice, setNotice] = useState<string | null>(null);
   // CSS selector to focus after the next render (a new row, the first bad field…).
   const focusAfterRender = useRef<string | null>(null);
+
+  useEffect(() => {
+    setQuery(urlQuery);
+    setCategory(urlCategory);
+  }, [urlQuery, urlCategory]);
+
+  const syncFiltersUrl = (nextCategory: string, nextQuery: string) => {
+    const params = new URLSearchParams();
+    if (nextCategory) params.set('category', nextCategory);
+    if (nextQuery.trim()) params.set('q', nextQuery.trim());
+    const qs = params.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  };
 
   const saved = useMemo(() => book.data?.items ?? [], [book.data]);
   const etag = book.data?.etag ?? '';
@@ -79,11 +125,7 @@ export function PriceBookEditor() {
   const savedBySku = useMemo(() => new Map(saved.map((i) => [i.sku, i])), [saved]);
 
   if (book.isPending) {
-    return (
-      <div className="py-16 flex justify-center">
-        <Loader2 className="w-6 h-6 animate-spin text-primary-ink" aria-label="Caricamento" />
-      </div>
-    );
+    return <PriceBookSkeleton />;
   }
   if (book.isError) {
     return (
@@ -261,12 +303,14 @@ export function PriceBookEditor() {
             id="pb-search"
             value={query}
             onChange={(e) => {
-              setQuery(e.target.value);
+              const next = e.target.value;
+              setQuery(next);
               setPage(0);
+              syncFiltersUrl(category, next);
             }}
             placeholder="Cerca per SKU, descrizione, categoria…"
             data-testid="pb-search"
-            className="w-full pl-9 pr-3 py-2 rounded-xl bg-surface border border-line text-base md:text-sm focus:outline-hidden focus:border-primary"
+            className="w-full min-h-11 pl-9 pr-3 py-2 rounded-xl bg-surface border border-line text-base md:text-sm focus:outline-hidden focus:ring-2 focus:ring-ring"
           />
         </div>
         <label className="sr-only" htmlFor="pb-category">
@@ -276,10 +320,12 @@ export function PriceBookEditor() {
           id="pb-category"
           value={category}
           onChange={(e) => {
-            setCategory(e.target.value);
+            const next = e.target.value;
+            setCategory(next);
             setPage(0);
+            syncFiltersUrl(next, query);
           }}
-          className="px-3 py-2 rounded-xl bg-surface border border-line text-base md:text-sm"
+          className="min-h-11 px-3 py-2 rounded-xl bg-surface border border-line text-base md:text-sm focus:outline-hidden focus:ring-2 focus:ring-ring"
         >
           <option value="">Tutte le categorie</option>
           {categories.map((c) => (

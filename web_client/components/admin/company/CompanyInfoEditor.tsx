@@ -17,6 +17,7 @@ import { ServicesTab } from '@/components/admin/company/tabs/ServicesTab';
 import { SiteVisitTab } from '@/components/admin/company/tabs/SiteVisitTab';
 import type { TabProps } from '@/components/admin/company/types';
 import { SaveDialog } from '@/components/admin/SaveDialog';
+import { Skeleton } from '@/components/ui/skeleton';
 import { useCompanyInfo, useSaveCompanyInfo } from '@/hooks/admin/use-admin';
 import { useUnsavedGuard } from '@/hooks/admin/use-unsaved-guard';
 import {
@@ -100,8 +101,20 @@ export function CompanyInfoEditor() {
 
     if (query.isPending) {
         return (
-            <div className="py-16 flex justify-center">
-                <Loader2 className="w-6 h-6 animate-spin text-primary-ink" aria-label="Caricamento" />
+            <div role="status" aria-label="Caricamento" className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-2">
+                        <Skeleton className="h-7 w-44 rounded-lg" />
+                        <Skeleton className="h-4 w-72 rounded" />
+                    </div>
+                    <Skeleton className="h-11 w-28 rounded-xl" />
+                </div>
+                <div className="flex gap-2 overflow-hidden">
+                    {Array.from({ length: 5 }, (_, i) => (
+                        <Skeleton key={i} className="h-11 w-24 rounded-xl shrink-0" />
+                    ))}
+                </div>
+                <Skeleton className="h-72 w-full rounded-2xl" />
             </div>
         );
     }

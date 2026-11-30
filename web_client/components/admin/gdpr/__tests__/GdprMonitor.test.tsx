@@ -114,4 +114,51 @@ describe('GdprMonitor', () => {
     expect(screen.getByTestId('gdpr-run')).toBeDisabled();
     expect(screen.getByText(/fino a un minuto/)).toBeInTheDocument();
   });
+
+  it('renders structural Skeleton while loading (zero Loader2 spinner)', () => {
+    mockStatus.mockReturnValue({ isPending: true, isError: false } as unknown as ReturnType<typeof useGdprStatus>);
+    mockRun.mockReturnValue(run as unknown as ReturnType<typeof useRunGdprLifecycle>);
+    render(<GdprMonitor />);
+    const skel = screen.getByRole('status', { name: 'Caricamento' });
+    expect(skel.querySelector('svg')).toBeNull();
+  });
+
+  it('shows real erasure_jobs counts and last_run metadata (or clean fallback when null)', () => {
+    mockStatus.mockReturnValue({
+      isPending: false,
+      isError: false,
+      data: {
+        ...STATUS,
+        erasure_jobs: { running: 1, failed: 2, completed: 8 },
+        last_run: {
+          ran_at: '2026-11-30T03:00:00Z',
+          status: 'partial_errors',
+          warned: 4,
+          disabled: 1,
+          anonymized: 0,
+          errors_count: 1,
+          retention: RETENTION,
+        },
+      },
+    } as unknown as ReturnType<typeof useGdprStatus>);
+    mockRun.mockReturnValue(run as unknown as ReturnType<typeof useRunGdprLifecycle>);
+    const { rerender } = render(<GdprMonitor />);
+
+    const jobs = screen.getByTestId('gdpr-erasure-jobs');
+    expect(jobs).toHaveTextContent('1');
+    expect(jobs).toHaveTextContent('2');
+    expect(jobs).toHaveTextContent('8');
+
+    const lastRun = screen.getByTestId('gdpr-last-run');
+    expect(lastRun).toHaveTextContent(/Parziale|errori parziali/i);
+    expect(lastRun).toHaveTextContent('4');
+
+    mockStatus.mockReturnValue({
+      isPending: false,
+      isError: false,
+      data: { ...STATUS, erasure_jobs: { running: 0, failed: 0, completed: 0 }, last_run: null },
+    } as unknown as ReturnType<typeof useGdprStatus>);
+    rerender(<GdprMonitor />);
+    expect(screen.getByTestId('gdpr-last-run')).toHaveTextContent(/Nessuna esecuzione registrata/i);
+  });
 });

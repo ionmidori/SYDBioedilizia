@@ -8,6 +8,13 @@ import { AdminApiError } from '@/lib/admin/admin-api';
 import { confirmLeave, LEAVE_MESSAGE } from '@/lib/admin/unsaved-guard';
 import type { PriceBookItem, PriceBookResponse } from '@/types/admin-price-book';
 
+const replace = jest.fn();
+let currentSearch = '';
+jest.mock('next/navigation', () => ({
+  useRouter: () => ({ replace }),
+  usePathname: () => '/admin/price-book',
+  useSearchParams: () => new URLSearchParams(currentSearch),
+}));
 jest.mock('@/hooks/admin/use-admin');
 const mockBook = usePriceBook as jest.MockedFunction<typeof usePriceBook>;
 const mockSave = useSavePriceBook as jest.MockedFunction<typeof useSavePriceBook>;
@@ -352,6 +359,23 @@ describe('PriceBookEditor', () => {
     expect(document.activeElement).toBe(screen.getByTestId('pb-sku-0'));
     fireEvent.click(screen.getByRole('button', { name: 'Elimina la voce NUOVO-001' }));
     expect(document.activeElement).toBe(screen.getByTestId('pb-add'));
+  });
+
+  it('syncs ?category=&q= URL params and renders Skeleton while loading', () => {
+    currentSearch = 'category=Bagno&q=doccia';
+    book();
+    const { rerender } = render(<PriceBookEditor />);
+    expect(screen.getByTestId('pb-search')).toHaveValue('doccia');
+    expect(screen.getAllByTestId('pb-row')).toHaveLength(1);
+
+    fireEvent.change(screen.getByLabelText('Filtra per categoria'), { target: { value: 'Demolizioni' } });
+    expect(replace).toHaveBeenCalledWith('/admin/price-book?category=Demolizioni&q=doccia', { scroll: false });
+
+    currentSearch = '';
+    mockBook.mockReturnValue({ isPending: true, isError: false } as unknown as ReturnType<typeof usePriceBook>);
+    rerender(<PriceBookEditor />);
+    const skel = screen.getByRole('status', { name: 'Caricamento' });
+    expect(skel.querySelector('svg')).toBeNull();
   });
 });
 
