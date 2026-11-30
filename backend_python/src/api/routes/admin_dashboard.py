@@ -12,15 +12,15 @@ from __future__ import annotations
 import time
 from collections import Counter
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from src.auth.admin import require_admin
 from src.core.config import settings
 from src.core.rate_limit import limiter
 from src.db.firebase_client import get_async_firestore_client
-from src.schemas.admin_content import AdminKpis, GdprPhase, GdprRunResult, GdprStatus, RetentionSummary
+from src.schemas.admin_content import AdminKpis, GdprPhase, GdprRunResult, GdprStatus, KpiRange, RetentionSummary
 from src.schemas.internal import UserSession
 from src.services.account_lifecycle_service import get_account_lifecycle_service
-from src.services.admin_kpis import compute_kpis
+from src.services.admin_kpis import compute_kpis, read_gdpr_health, record_lifecycle_run
 from src.services.audit import AuditAction, AuditResourceType, emit_audit_event
 from src.services.lifecycle_lock import lifecycle_lease
 from src.utils.datetime_utils import utc_now
@@ -28,7 +28,12 @@ from src.utils.datetime_utils import utc_now
 router = APIRouter(prefix="/api/admin", tags=["Admin — Dashboard"])
 
 _KPI_TTL_SECONDS = 30.0
-_kpi_cache: tuple[float, AdminKpis] | None = None
+_kpi_cache: dict[KpiRange, tuple[float, AdminKpis]] = {}
+
+
+def clear_kpi_cache() -> None:
+    """Clear the per-range KPI cache (used in tests)."""
+    _kpi_cache.clear()
 
 
 def sanitize_errors(errors: list[str]) -> list[str]:
@@ -42,15 +47,15 @@ def sanitize_errors(errors: list[str]) -> list[str]:
 @limiter.limit("60/minute")
 async def get_kpis(
     request: Request,  # pyright: ignore[reportUnusedParameter]  # required by slowapi
+    kpi_range: KpiRange = Query("30d", alias="range"),
     admin: UserSession = Depends(require_admin),  # pyright: ignore[reportUnusedParameter]
 ) -> AdminKpis:
-    """Counts per status, pending value, weekly approvals — cached for 30 s per instance."""
-    global _kpi_cache
-    cached = _kpi_cache
+    """Operational KPIs and period analytics — cached 30 s per range per instance."""
+    cached = _kpi_cache.get(kpi_range)
     if cached is not None and time.monotonic() - cached[0] < _KPI_TTL_SECONDS:
         return cached[1]
-    kpis = await compute_kpis(get_async_firestore_client(), utc_now())
-    _kpi_cache = (time.monotonic(), kpis)
+    kpis = await compute_kpis(get_async_firestore_client(), utc_now(), range_key=kpi_range)
+    _kpi_cache[kpi_range] = (time.monotonic(), kpis)
     return kpis
 
 
@@ -60,6 +65,7 @@ async def gdpr_status(
     request: Request,  # pyright: ignore[reportUnusedParameter]  # required by slowapi
     admin: UserSession = Depends(require_admin),  # pyright: ignore[reportUnusedParameter]
 ) -> GdprStatus:
+    erasure_jobs, last_run = await read_gdpr_health(get_async_firestore_client())
     return GdprStatus(
         phases=[
             GdprPhase(phase=1, months_inactive=settings.LIFECYCLE_WARN_MONTHS, action="Email di avviso inattività"),
@@ -69,6 +75,8 @@ async def gdpr_status(
             ),
         ],
         scheduler_secret_configured=bool(settings.LIFECYCLE_SECRET),
+        erasure_jobs=erasure_jobs,
+        last_run=last_run,
     )
 
 
@@ -79,8 +87,11 @@ async def run_gdpr_lifecycle(
     admin: UserSession = Depends(require_admin),
 ) -> GdprRunResult:
     """Run the inactivity pipeline now (it can take up to a minute on large user bases)."""
-    async with lifecycle_lease(get_async_firestore_client()):
+    db = get_async_firestore_client()
+    async with lifecycle_lease(db):
         result = await get_account_lifecycle_service().run_lifecycle_pass()
+    sanitized = sanitize_errors(result.errors)
+    await record_lifecycle_run(db, utc_now(), result, sanitized)
     emit_audit_event(
         AuditAction.GDPR_LIFECYCLE_RUN,
         AuditResourceType.SYSTEM,
@@ -98,6 +109,6 @@ async def run_gdpr_lifecycle(
         warned=result.warned,
         disabled=result.disabled,
         anonymized=result.anonymized,
-        errors=sanitize_errors(result.errors),
+        errors=sanitized,
         retention=RetentionSummary.model_validate(result.retention) if result.retention else None,
     )
