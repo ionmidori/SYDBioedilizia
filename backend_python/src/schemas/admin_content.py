@@ -211,6 +211,8 @@ class ModerateResponse(BaseModel):
 
 # ── KPIs ──────────────────────────────────────────────────────────────────────
 
+KpiRange = Literal["7d", "30d", "90d", "all"]
+
 
 class RecentApproval(BaseModel):
     project_id: str
@@ -225,6 +227,53 @@ class WeeklyApprovals(BaseModel):
     approvals: int
 
 
+class KpiSeriesPoint(BaseModel):
+    bucket_start: str  # ISO date (day for 7d, Monday for 30d/90d/all)
+    label: str
+    submitted_count: int = 0
+    approved_count: int = 0
+    approved_value: Money = Decimal("0.00")
+
+
+class QuoteFunnel(BaseModel):
+    drafts: int = 0
+    submitted: int = 0
+    approved: int = 0
+    sent: int = 0
+    rejected: int = 0
+
+
+class RoomDistributionItem(BaseModel):
+    room_type: str
+    count: int
+
+
+class MediaActivity(BaseModel):
+    photos: int = 0
+    renders: int = 0
+    videos: int = 0
+    links: int = 0
+
+
+class PriorityQueueItem(BaseModel):
+    project_id: str
+    quote_number: str | None = None
+    client_display_name: str | None = None
+    status: str
+    grand_total: Money = Decimal("0.00")
+    age_hours: float = 0.0
+    sla_breached: bool = False
+    has_followup: bool = False
+    locked_by: str | None = None
+    room_summary: str = ""
+
+
+class GdprHealth(BaseModel):
+    incomplete_erasure_jobs: int = 0
+    last_lifecycle_run_at: datetime | None = None
+    last_lifecycle_status: str | None = None
+
+
 class AdminKpis(BaseModel):
     by_status: dict[str, int]
     pending_value: Money
@@ -233,6 +282,19 @@ class AdminKpis(BaseModel):
     recent_approvals: list[RecentApproval]
     testimonials: TestimonialStats
     generated_at: datetime
+    range: KpiRange = "30d"
+    approved_value: Money = Decimal("0.00")
+    median_response_hours: float | None = None
+    conversion_rate: float | None = None
+    sla_breaches_48h: int = 0
+    period_truncated: bool = False
+    funnel: QuoteFunnel = Field(default_factory=QuoteFunnel)
+    series: list[KpiSeriesPoint] = Field(default_factory=list)
+    room_distribution: list[RoomDistributionItem] = Field(default_factory=list)
+    media_activity: MediaActivity = Field(default_factory=MediaActivity)
+    priority_queue: list[PriorityQueueItem] = Field(default_factory=list)
+    delivery_issues_count: int = 0
+    gdpr_health: GdprHealth = Field(default_factory=GdprHealth)
 
 
 # ── GDPR ──────────────────────────────────────────────────────────────────────
@@ -242,11 +304,6 @@ class GdprPhase(BaseModel):
     phase: int
     months_inactive: int
     action: str
-
-
-class GdprStatus(BaseModel):
-    phases: list[GdprPhase]
-    scheduler_secret_configured: bool
 
 
 class RetentionSummary(BaseModel):
@@ -263,6 +320,29 @@ class RetentionSummary(BaseModel):
     orphans_kept: int
     made_permanent: int
     truncated: bool
+
+
+class GdprErasureCounts(BaseModel):
+    running: int = 0
+    failed: int = 0
+    completed: int = 0
+
+
+class GdprLastRun(BaseModel):
+    ran_at: datetime
+    status: str
+    warned: int = 0
+    disabled: int = 0
+    anonymized: int = 0
+    errors_count: int = 0
+    retention: RetentionSummary | None = None
+
+
+class GdprStatus(BaseModel):
+    phases: list[GdprPhase]
+    scheduler_secret_configured: bool
+    erasure_jobs: GdprErasureCounts = Field(default_factory=GdprErasureCounts)
+    last_run: GdprLastRun | None = None
 
 
 class GdprRunResult(BaseModel):
