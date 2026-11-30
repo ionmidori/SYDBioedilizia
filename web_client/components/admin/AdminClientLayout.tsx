@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect } from 'react';
 import { ShieldAlert } from 'lucide-react';
 
+import { AdminCommandPalette } from '@/components/admin/AdminCommandPalette';
 import { AdminDesktopHeader } from '@/components/admin/AdminDesktopHeader';
 import { AdminMobileHeader } from '@/components/admin/AdminMobileHeader';
 import { AdminShellProvider } from '@/components/admin/AdminShellContext';
@@ -68,6 +69,7 @@ export function AdminClientLayout({ children }: { children: React.ReactNode }) {
           <main className="w-full max-w-7xl mx-auto flex-1 px-4 md:px-6 py-6">{children}</main>
         </div>
       </div>
+      <AdminCommandPalette />
     </AdminShellProvider>
   );
 }
