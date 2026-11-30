@@ -201,6 +201,17 @@ def test_the_title_says_the_checklist_is_for_that_room_only():
     assert "CHECKLIST TECNICA — BAGNO" in text and "se si parla di questa stanza" in text
 
 
+def test_a_checklist_never_holds_the_registration_back():
+    """Decision of 30 Nov 2026: with town, works and floor area the request is registered at
+    once; the open checklist points are asked in the same message, they do not block it
+    (evals guest_quote / logged_in_quote: the agent asked the plumbing instead of registering)."""
+    title = _quote(_state([], None))
+    assert "prima di generare il preventivo" not in title and "non ferma la registrazione" in title
+    assert "copri tutti i punti prima" not in MODE_B_SURVEYOR
+    assert "Minimo: 6-8 scambi" not in MODE_B_SURVEYOR
+    assert "la checklist non ferma la registrazione" in MODE_B_SURVEYOR
+
+
 def test_the_prompt_names_the_title_the_system_gives_the_checklist():
     assert "«CHECKLIST TECNICA — BAGNO»" in MODE_B_SURVEYOR
 

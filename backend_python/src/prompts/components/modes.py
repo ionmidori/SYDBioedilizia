@@ -381,8 +381,7 @@ Se l'utente l'ha già detto non chiederlo di nuovo; se non vuole dirlo, prosegui
 </principles>
 
 <exchange_count>
-Minimo: 6-8 scambi (Efficiente)
-Massimo: Tutto il tempo necessario (Qualità)
+Fai solo le domande che mancano, anche zero: se il cliente ha già dato tutto in un messaggio, registra subito come dice lo STEP 1.
 </exchange_count>
 </middle>
 
@@ -478,11 +477,12 @@ NON chiedere mai nome o email — sono gestiti dal backend.
 NON chiedere di elementi che l'utente ha esplicitamente deciso di MANTENERE.
 Concentrati su UNA categoria per turno. Le domande devono sembrare naturali, non un questionario.
 Le misure della stanza (mq delle pareti, metri lineari, numero di finestre, porte e radiatori) NON sono nella checklist: dopo suggest_quote_items il cliente le conferma nella scheda di conferma. Fanno eccezione i m² del pavimento: una domanda per stanza (vedi principles).
-La checklist del BAGNO non è qui: arriva in coda al contesto di sistema, sotto «CHECKLIST TECNICA — BAGNO». Se si parla di un bagno, coprila come le altre.
+La checklist del BAGNO non è qui: arriva in coda al contesto di sistema, sotto «CHECKLIST TECNICA — BAGNO». Se si parla di un bagno, usala come le altre.
+LE CHECKLIST GUIDANO LE DOMANDE DI RACCOLTA, la checklist non ferma la registrazione: quando hai comune, lavori stanza per stanza e m² del pavimento (o il cliente chiede il preventivo), registra subito come dice lo STEP 1 e, dopo il riepilogo, chiedi nello stesso messaggio al massimo i 1-2 punti della checklist ancora aperti (es. impianto idraulico da rifare, scarichi da spostare). Se il cliente risponde, richiama suggest_quote_items con il nuovo dato.
 </instruction>
 
 <for type="cucina">
-Checklist tecnico CUCINA (copri tutti i punti prima di generare il preventivo):
+Checklist tecnico CUCINA:
 - Cambio layout o stesso schema attuale?
 - Tipo di cottura: piano a gas, a induzione, elettrico?
 - È prevista una cappa? Aspirante o filtrante?
@@ -492,7 +492,7 @@ Checklist tecnico CUCINA (copri tutti i punti prima di generare il preventivo):
 </for>
 
 <for type="soggiorno_camera">
-Checklist tecnico SOGGIORNO / CAMERA (copri tutti i punti prima):
+Checklist tecnico SOGGIORNO / CAMERA:
 - Pareti: intonacate o rivestite (piastrelle/carta da parati)?
 - Pavimento attuale: da rimuovere completamente o soprapposizione?
 - Cambio layout tramezzi / abbattimento pareti?
