@@ -28,7 +28,7 @@ from src.services.insight_engine import (
 from src.services.intervention_expansion import MEASURE_QUESTIONS
 from src.services.pricing_service import PricingService
 from src.services.quote_drafts import DraftSaveOutcome, DraftSaveResult
-from src.services.quote_room_scope import MessageScope, RoomScopeKind
+from src.services.quote_room_scope import MessageScope, RoomScopeKind, RoomScopeUnavailable
 from src.services.quote_step import SEND_BUTTON
 from src.tools import quote_tools
 from src.tools.quote_tools import (
@@ -491,8 +491,73 @@ async def test_a_room_that_cannot_be_created_is_asked_about():
          patch.object(quote_tools, "select_room", AsyncMock(return_value=failed)):
         reply = await _quote()
 
-    assert reply.startswith("In quale stanza va questo lavoro: «Rifate anche il corridoio")
+    assert reply.startswith("Non riesco ad aggiungere la stanza **Corridoio**")
+    assert "numero massimo di stanze" in reply
     mocks["analyze"].assert_not_awaited()
+
+
+async def test_a_failed_scope_check_asks_to_retry_and_guesses_no_room():
+    history = [*HISTORY, {"role": "user", "content": UNCLEAR_WORK}]
+    with _project(history=history) as mocks, \
+         patch.object(quote_tools, "classify_room_scope", AsyncMock(side_effect=RoomScopeUnavailable("down"))):
+        reply = await _quote()
+
+    assert reply == quote_tools.ROOM_SCOPE_FAILED_REPLY
+    mocks["analyze"].assert_not_awaited()
+    mocks["saved"].assert_not_awaited()
+
+
+async def test_the_room_question_is_never_asked_twice():
+    """Asked "in quale stanza", the client's answer did not settle it: the work stays
+    background and the quote goes on (no loop)."""
+    asked = quote_tools._which_room_for_reply([UNCLEAR_WORK])
+    history = [*HISTORY, {"role": "user", "content": UNCLEAR_WORK},
+               {"role": "assistant", "content": asked}, {"role": "user", "content": "boh, vedi tu"}]
+    with _project(history=history) as mocks, _scoped({UNCLEAR_WORK: MessageScope(RoomScopeKind.UNCLEAR),
+                                                      "boh, vedi tu": MessageScope(RoomScopeKind.UNCLEAR)}):
+        reply = await _quote()
+
+    assert "In quale stanza" not in reply
+    mocks["analyze"].assert_awaited()
+
+
+async def test_site_works_go_to_every_room_without_a_question():
+    boiler = "Sostituiamo anche la caldaia."
+    history = [*HISTORY, {"role": "user", "content": boiler}]
+    with _project(history=history) as mocks, _scoped({boiler: MessageScope(RoomScopeKind.SITE)}):
+        reply = await _quote()
+
+    assert "quali altre stanze" not in reply
+    calls = _calls_by_room(mocks["analyze"])
+    assert boiler in _own_talk(calls["Bagno"][0]) and boiler in _own_talk(calls["Cucina"][0])
+
+
+async def test_a_place_of_an_old_message_is_not_created_again():
+    """Rooms are created only from the messages after the last quote call."""
+    history = [
+        *HISTORY, {"role": "user", "content": CORRIDOR},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "name": "suggest_quote_items"}]},
+        {"role": "tool", "tool_call_id": "c1", "content": "Ho registrato la richiesta."},
+        {"role": "user", "content": "Aggiungi la doccia nel bagno", "room_id": "bagno1"},
+    ]
+    with _project(history=history), \
+         _scoped({CORRIDOR: MessageScope(RoomScopeKind.ROOMS, (), ("Corridoio",))}), \
+         patch.object(quote_tools, "select_room", AsyncMock()) as select:
+        await _quote()
+
+    select.assert_not_awaited()
+
+
+async def test_a_cleared_room_is_not_brought_back_by_the_whole_home():
+    cleared = _room("sogg1", "Soggiorno", "soggiorno").model_copy(update={"cleared_at": utc_now()})
+    asked = quote_tools._other_rooms_reply(["Bagno", "Cucina"])
+    history = [*HISTORY, {"role": "user", "content": WHOLE},
+               {"role": "assistant", "content": asked}, {"role": "user", "content": "Solo quelle due."}]
+    with _project(rooms=[*ROOMS, cleared], history=history) as mocks, \
+         _scoped({WHOLE: MessageScope(RoomScopeKind.ALL)}):
+        await _quote()
+
+    assert "Soggiorno" not in _calls_by_room(mocks["analyze"])
 
 
 async def test_an_old_unclear_message_is_background_only():
@@ -1350,3 +1415,17 @@ async def test_a_room_with_works_but_missing_data_is_never_left_out():
 
     assert "**Cucina**: Quanti metri di top?" in reply
     mocks["saved"].assert_not_awaited()
+
+
+async def test_a_shared_measure_is_not_given_whole_to_each_room():
+    with _project() as mocks:
+        await _quote()
+    context, _ = _calls_by_room(mocks["analyze"])["Bagno"]
+    assert "non attribuirla per intero a questa stanza" in context
+
+
+def test_the_agent_relays_the_room_questions_word_for_word():
+    """The questions are asked once: the tool finds their words in SYD's last reply."""
+    from src.prompts.components.modes import ROOMS_PROTOCOL
+
+    assert "parola per parola" in ROOMS_PROTOCOL.split("per lavori su tutta la casa")[1].split("\n   - ")[0]

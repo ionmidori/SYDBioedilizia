@@ -1,7 +1,7 @@
 {
   "eval_set_id": "syd_multi_room_general_v1",
   "name": "SYD Multi-Room Quote with Generale (Phase 138, PR-6)",
-  "description": "Bathroom and kitchen are rooms; the corridor is only mentioned, never created as a room. The agent calls suggest_quote_items once; the runner checks the saved quote (tests/evals/multi_room/fakes.py): a section per room, the corridor quoted once and only in Generale, no bathroom or kitchen line in Generale, section subtotals and totals equal to money.py. Nothing is sent to the team.",
+  "description": "Bathroom and kitchen are rooms; the corridor is only mentioned, never created as a room. The agent calls suggest_quote_items once; the runner checks the saved quote (tests/evals/multi_room/fakes.py): a section per room, the corridor becomes a room of its own with its lines (works always go to rooms, 30 Nov 2026), Generale holds only site costs (room_aggregation project-wide SKUs), section subtotals and totals equal to money.py. Nothing is sent to the team.",
   "eval_cases": [
     {
       "eval_id": "bathroom_kitchen_and_corridor",

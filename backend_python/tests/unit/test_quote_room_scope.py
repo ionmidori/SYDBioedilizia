@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 from src.services import quote_room_scope
-from src.services.quote_room_scope import MessageScope, RoomScopeKind, classify_room_scope
+from src.services.quote_room_scope import MessageScope, RoomScopeKind, RoomScopeUnavailable, classify_room_scope
 
 ROOMS = ["Bagno", "Cucina"]
 
@@ -31,9 +31,9 @@ def _answer(*messages: dict) -> str:
     return json.dumps({"messages": list(messages)})
 
 
-async def _classify(client: MagicMock, messages: list[str], *, fresh_from: int = 0) -> list[MessageScope]:
+async def _classify(client: MagicMock, messages: list[str]) -> list[MessageScope]:
     with patch.object(quote_room_scope, "get_genai_client", return_value=client):
-        return await classify_room_scope(messages, ROOMS, last_reply="Ecco il riepilogo.", fresh_from=fresh_from)
+        return await classify_room_scope(messages, ROOMS, last_reply="Ecco il riepilogo.")
 
 
 async def test_the_four_kinds_are_read_from_the_model():
@@ -55,35 +55,46 @@ async def test_a_new_place_is_kept_and_an_existing_room_is_not_new():
     assert scope.rooms == ("Cucina",)  # matched without regard to case, never created twice
 
 
-async def test_an_invented_room_is_unclear():
-    client = _client(_answer({"index": 0, "kind": "rooms", "rooms": ["Mansarda"]}))
-    [scope] = await _classify(client, ["la mansarda"])
-    assert scope.kind is RoomScopeKind.UNCLEAR
-
-
 @pytest.mark.parametrize("fault", [
     {"error": httpx.ConnectError("down")},
     {"error": TypeError("odd")},
     {"text": "not json"},
     {"text": None},
+    {"text": json.dumps({"messages": []})},  # a message the model skipped
 ])
-async def test_a_fault_asks_about_the_new_messages_only(fault):
-    """Decision: when the check fails SYD asks instead of guessing, but only about the
-    messages after the last quote call; the older ones stay background."""
-    scopes = await _classify(_client(**fault), ["vecchio", "nuovo"], fresh_from=1)
-    assert [s.kind for s in scopes] == [RoomScopeKind.INFO, RoomScopeKind.UNCLEAR]
+async def test_a_fault_raises_and_guesses_no_room(fault):
+    """Review 30 Nov: a fault is not a question for the client (it would ask about
+    "fammi il preventivo" and loop while the model is down): the tool asks to retry."""
+    with pytest.raises(RoomScopeUnavailable):
+        await _classify(_client(**fault), ["vecchio", "nuovo"])
 
 
-async def test_a_slow_check_asks():
-    with patch.object(quote_room_scope.settings, "QUOTE_ROOM_SCOPE_TIMEOUT_SECONDS", 0.05):
-        [scope] = await _classify(_client(_answer({"index": 0, "kind": "info"}), delay=1), ["ciao"])
-    assert scope.kind is RoomScopeKind.UNCLEAR
+async def test_a_slow_check_raises():
+    with patch.object(quote_room_scope.settings, "QUOTE_ROOM_SCOPE_TIMEOUT_SECONDS", 0.05), \
+         pytest.raises(RoomScopeUnavailable):
+        await _classify(_client(_answer({"index": 0, "kind": "info"}), delay=1), ["ciao"])
 
 
-async def test_a_message_the_model_skips_is_handled_like_a_fault():
-    client = _client(_answer({"index": 0, "kind": "info"}))
-    scopes = await _classify(client, ["ciao", "il pavimento"])
-    assert [s.kind for s in scopes] == [RoomScopeKind.INFO, RoomScopeKind.UNCLEAR]
+async def test_a_place_put_among_the_rooms_is_a_new_place():
+    """The model put "Corridoio" in rooms: a place the client named becomes a room, never a doubt."""
+    client = _client(_answer({"index": 0, "kind": "rooms", "rooms": ["Corridoio", "bagno"]}))
+    [scope] = await _classify(client, ["rifate il corridoio e il bagno"])
+    assert scope.kind is RoomScopeKind.ROOMS
+    assert scope.rooms == ("Bagno",) and scope.new_places == ("Corridoio",)
+
+
+async def test_site_works_are_their_own_kind():
+    client = _client(_answer({"index": 0, "kind": "site"}))
+    [scope] = await _classify(client, ["sostituiamo la caldaia"])
+    assert scope.kind is RoomScopeKind.SITE
+
+
+def test_the_instruction_covers_answers_prices_intros_and_site_works():
+    text = quote_room_scope._INSTRUCTION
+    assert "<risposta_syd>" in text  # an answer to SYD's question is read with the question
+    for case in ('"Solo quelle due"', '"Il comune è Roma"', '"Fammi il preventivo"', '"Quanto costa',
+                 '"Ristrutturiamo bagno e cucina"', '"Sostituiamo la caldaia"'):
+        assert case in text, case
 
 
 async def test_nothing_to_classify_makes_no_call():
