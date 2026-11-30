@@ -20,6 +20,9 @@ describe('DossierDisclosure', () => {
 
     const trigger = screen.getByRole('button', { name: /1.*Cosa chiede il cliente/i });
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    // WAI-ARIA APG valid HTML5: heading wraps button (never heading inside button)
+    expect(trigger.closest('h2')).not.toBeNull();
+    expect(trigger.querySelector('h2, h3, h4')).toBeNull();
     expect(screen.getByText('1')).toBeInTheDocument();
     expect(screen.getByText('Cosa chiede il cliente')).toBeInTheDocument();
     expect(screen.getByText('2 lavori richiesti')).toBeInTheDocument();

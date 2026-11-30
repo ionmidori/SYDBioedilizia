@@ -30,6 +30,7 @@ import {
 } from '@/components/admin/quote-status';
 import { AdminApiError } from '@/lib/admin/admin-api';
 import { groupByRoom } from '@/lib/admin/quote-math';
+import { GENERAL_ROOM_ID } from '@/types/quote';
 
 /**
  * Quote review dossier orchestrator (composes always-visible operational chrome
@@ -79,12 +80,25 @@ export function DossierView({ projectId }: { projectId: string }) {
     (quote.request?.ai_warnings?.length ?? 0);
   const itemsErrorVisible = c.showErrors && c.itemErrors.size > 0;
   const vatErrorVisible = c.showErrors && c.vatInvalid;
-  const effectiveItemsOpen = outline.isSectionOpen('items') || itemsErrorVisible;
-  const effectiveTotalsOpen = outline.isSectionOpen('totals') || vatErrorVisible;
 
   const allRoomIds = groupByRoom(c.shownItems, quote.rooms ?? []).map(
     (group) => group.room.room_id,
   );
+
+  const handleSave = () => {
+    if (c.itemErrors.size > 0) {
+      const indices = [...c.itemErrors.keys()];
+      const hasRooms = (quote.rooms?.length ?? 0) > 0;
+      const roomIds = hasRooms
+        ? indices.map((idx) => c.shownItems[idx]?.room_id || GENERAL_ROOM_ID)
+        : [];
+      outline.revealItems(indices, roomIds);
+    }
+    if (c.vatInvalid) {
+      outline.setSectionOpen('totals', true);
+    }
+    actions.save();
+  };
 
   const handleToggleAll = () => {
     if (outline.allExpanded) {
@@ -140,7 +154,7 @@ export function DossierView({ projectId }: { projectId: string }) {
         hasLineErrors={c.hasLineErrors}
         onClaim={() => mutations.claim.mutate()}
         onRelease={() => mutations.release.mutate()}
-        onSave={actions.save}
+        onSave={handleSave}
         onDiscard={actions.reload}
         onOpenDialog={c.setDialog}
       />
@@ -238,13 +252,15 @@ export function DossierView({ projectId }: { projectId: string }) {
           <DossierDisclosure
             indexLabel={sectionNumber('items')}
             title="Voci del preventivo"
-            open={effectiveItemsOpen}
+            open={outline.isSectionOpen('items')}
             onOpenChange={(open) => outline.setSectionOpen('items', open)}
             testId="dossier-section-items"
             highlight={itemsErrorVisible ? 'danger' : 'none'}
             summary={
               <span>
-                {c.shownItems.length === 1 ? '1 voce' : `${c.shownItems.length} voci`} ·{' '}
+                <span className="hidden sm:inline">
+                  {c.shownItems.length === 1 ? '1 voce' : `${c.shownItems.length} voci`} ·{' '}
+                </span>
                 <span className="font-semibold text-ink">
                   {formatEuro(c.shownTotals.subtotal)}
                 </span>
@@ -313,7 +329,7 @@ export function DossierView({ projectId }: { projectId: string }) {
           <DossierDisclosure
             indexLabel={sectionNumber('totals')}
             title="Note e totali"
-            open={effectiveTotalsOpen}
+            open={outline.isSectionOpen('totals')}
             onOpenChange={(open) => outline.setSectionOpen('totals', open)}
             testId="dossier-section-totals"
             highlight={vatErrorVisible ? 'danger' : 'none'}
@@ -445,7 +461,9 @@ export function DossierView({ projectId }: { projectId: string }) {
         onPickItem={(item) => {
           const nextIndex = c.items.length;
           actions.touch({ items: [...c.items, item] });
-          outline.revealItem(nextIndex, item.room_id);
+          const targetRoomId =
+            (quote.rooms?.length ?? 0) > 0 ? (item.room_id ?? GENERAL_ROOM_ID) : null;
+          outline.revealItem(nextIndex, targetRoomId);
         }}
         onSent={actions.onSent}
         onReload={actions.reload}

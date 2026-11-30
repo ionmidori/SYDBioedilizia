@@ -78,42 +78,44 @@ export function DossierDisclosure({
   const content = (
     <>
       <div className="flex items-center gap-2">
-        <button
-          type="button"
-          aria-expanded={open}
-          aria-controls={panelId}
-          onClick={() => onOpenChange(!open)}
-          className={cn(
-            'flex min-h-11 min-w-0 flex-1 items-center justify-between gap-3 text-left',
-            'touch-manipulation select-none rounded-xl',
-            'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1',
-            level === 'section' ? 'px-5 py-3' : 'px-3 py-2.5',
-          )}
-        >
-          <span className="flex min-w-0 flex-1 items-center gap-2.5">
-            <span className={INDEX_STYLES[level]}>{indexLabel}</span>
-            <HeadingTag className={TITLE_STYLES[level]}>{title}</HeadingTag>
-          </span>
-
-          <span className="flex shrink-0 items-center gap-2.5">
-            {summary && (
-              <span className="text-xs text-ink-muted tabular-nums">{summary}</span>
+        <HeadingTag className="min-w-0 flex-1">
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={panelId}
+            onClick={() => onOpenChange(!open)}
+            className={cn(
+              'flex w-full min-h-11 min-w-0 items-center justify-between gap-2.5 text-left',
+              'touch-manipulation select-none rounded-xl',
+              'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1',
+              level === 'section' ? 'px-3.5 sm:px-5 py-3' : 'px-3 py-2.5',
             )}
-            <ChevronDown
-              className={cn(
-                'h-4 w-4 shrink-0 text-ink-muted transition-transform duration-150',
-                open && 'rotate-180',
+          >
+            <span className="flex min-w-0 flex-1 items-center gap-2.5">
+              <span className={INDEX_STYLES[level]}>{indexLabel}</span>
+              <span className={TITLE_STYLES[level]}>{title}</span>
+            </span>
+
+            <span className="flex shrink-0 items-center gap-2">
+              {summary && (
+                <span className="text-xs text-ink-muted tabular-nums">{summary}</span>
               )}
-              aria-hidden="true"
-            />
-          </span>
-        </button>
+              <ChevronDown
+                className={cn(
+                  'h-4 w-4 shrink-0 text-ink-muted transition-transform duration-150',
+                  open && 'rotate-180',
+                )}
+                aria-hidden="true"
+              />
+            </span>
+          </button>
+        </HeadingTag>
 
         {actions && (
           <div
             className={cn(
               'flex shrink-0 items-center gap-2',
-              level === 'section' ? 'pr-4' : 'pr-2.5',
+              level === 'section' ? 'pr-2.5 sm:pr-4' : 'pr-2.5',
             )}
           >
             {actions}

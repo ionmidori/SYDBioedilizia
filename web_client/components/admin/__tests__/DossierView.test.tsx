@@ -792,9 +792,14 @@ describe('DossierView — collapsible numbered outline', () => {
     expect(mocks.edit.mutate).not.toHaveBeenCalled();
     expect(screen.getByTestId('item-qty-0')).toBeInTheDocument();
     expect(screen.getByText('Quantità non valida')).toBeInTheDocument();
+
+    // Typing a valid quantity must NOT collapse the item or drop focus mid-typing
+    fireEvent.change(screen.getByTestId('item-qty-0'), { target: { value: '5' } });
+    expect(screen.getByTestId('item-qty-0')).toBeInTheDocument();
+    expect(screen.getByTestId('item-qty-0')).toHaveValue(5);
   });
 
-  it('auto-expands Note e totali when saving with an invalid VAT while collapsed', () => {
+  it('auto-expands Note e totali when saving with an invalid VAT while collapsed and keeps it open while typing a valid VAT', () => {
     setup(dossier());
 
     expandAll();
@@ -806,6 +811,38 @@ describe('DossierView — collapsible numbered outline', () => {
     expect(mocks.edit.mutate).not.toHaveBeenCalled();
     expect(screen.getByTestId('vat-percent')).toBeInTheDocument();
     expect(screen.getByText(/L'IVA deve essere tra 0 e 50%/)).toBeInTheDocument();
+
+    // Typing a valid VAT must keep Note e totali expanded
+    fireEvent.change(screen.getByTestId('vat-percent'), { target: { value: '22' } });
+    expect(screen.getByTestId('vat-percent')).toBeInTheDocument();
+    expect(screen.getByTestId('vat-percent')).toHaveValue(22);
+  });
+
+  it('picking an item from Dal listino on a multi-room quote auto-expands section 4, Generale room, and the new item', () => {
+    setup(
+      dossier(
+        {},
+        {
+          rooms: [{ room_id: 'bagno1', room_label: 'Bagno', room_type: 'bagno', room_subtotal: 125 }],
+          items: [
+            { sku: 'BAG-001', description: 'Rimozione sanitari', unit: 'pz', qty: 2, unit_price: 62.5, total: 125, manual_override: false, room_id: 'bagno1' },
+          ],
+        },
+      ),
+    );
+    m.usePriceBook.mockReturnValue({
+      isPending: false,
+      isError: false,
+      data: {
+        items: [{ sku: 'DEM-001', description: 'Demolizione tramezzi', unit: 'mq', unit_price: 25, category: 'Demolizioni', vat_agevolata: false, tags: [] }],
+      },
+    } as unknown as ReturnType<typeof m.usePriceBook>);
+
+    fireEvent.click(screen.getByTestId('add-from-price-book'));
+    fireEvent.click(screen.getByRole('button', { name: 'Aggiungi DEM-001' }));
+
+    expect(screen.getByTestId('item-price-1')).toBeInTheDocument();
+    expect(screen.getByTestId('item-price-1')).toHaveValue(25);
   });
 });
 

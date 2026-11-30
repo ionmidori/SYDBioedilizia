@@ -116,16 +116,21 @@ export function QuoteItemsEditor({
 
   const groups = groupByRoom(items, rooms);
   const sections = groups.map((group) => group.room);
+  const isControlledRooms = controlledOpenRooms !== undefined;
+  const isControlledItems = controlledOpenItems !== undefined;
 
   const renderRow = (index: number, indexLabel: string) => {
     const lineErrors = errors.get(index);
-    const isExpanded = openItems.has(index) || Boolean(lineErrors);
+    const isExpanded = isControlledItems
+      ? openItems.has(index)
+      : openItems.has(index) || Boolean(lineErrors);
     return (
       <ItemRow
         key={`${items[index].sku}-${index}`}
         item={items[index]}
         index={index}
         indexLabel={indexLabel}
+        headingLevel={groups.length > 0 ? 'h4' : 'h3'}
         open={isExpanded}
         onOpenChange={(nextOpen) => setItemOpen(index, nextOpen)}
         changed={isChangedLine(items[index], saved, index)}
@@ -158,7 +163,9 @@ export function QuoteItemsEditor({
           {groups.map((group, groupIdx) => {
             const roomNumber = `${sectionPrefix}.${groupIdx + 1}`;
             const hasRoomError = group.indices.some((idx) => errors.has(idx));
-            const isRoomExpanded = openRooms.has(group.room.room_id) || hasRoomError;
+            const isRoomExpanded = isControlledRooms
+              ? openRooms.has(group.room.room_id)
+              : openRooms.has(group.room.room_id) || hasRoomError;
             return (
               <RoomSection
                 key={group.room.room_id}
@@ -304,6 +311,7 @@ function ItemRow({
   item,
   index,
   indexLabel,
+  headingLevel,
   open,
   onOpenChange,
   changed,
@@ -316,6 +324,7 @@ function ItemRow({
   item: QuoteItem;
   index: number;
   indexLabel: string;
+  headingLevel: 'h3' | 'h4';
   open: boolean;
   onOpenChange: (open: boolean) => void;
   changed: boolean;
@@ -333,7 +342,7 @@ function ItemRow({
     <li data-testid="items-row" data-changed={changed || undefined}>
       <DossierDisclosure
         level="item"
-        headingLevel="h4"
+        headingLevel={headingLevel}
         indexLabel={indexLabel}
         title={item.description.trim() || 'Nuova voce'}
         open={open}

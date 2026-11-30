@@ -263,7 +263,8 @@ test.describe('SYD Control — dashboard, command palette & mobile shell', () =>
     await seg.getByRole('link', { name: /Preventivi/i }).click();
     await expect(page).toHaveURL(/\/admin\/quotes$/);
 
-    await seg.getByRole('link', { name: /Recensioni/i }).click();
+    await page.getByRole('button', { name: /Menu/i }).click();
+    await page.getByRole('menuitem', { name: /Recensioni/i }).click();
     await expect(page).toHaveURL(/\/admin\/testimonials$/);
 
     await page.getByRole('button', { name: /Menu/i }).click();
