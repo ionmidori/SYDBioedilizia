@@ -61,7 +61,7 @@ export function AdminDesktopHeader() {
             onClick={(event) => {
               if (!confirmLeave()) event.preventDefault();
             }}
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-primary px-3.5 text-xs font-semibold text-primary-fg hover:bg-primary-hover transition-colors select-none touch-manipulation focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-primary px-3.5 text-xs font-semibold text-on-primary hover:bg-primary-hover transition-colors select-none touch-manipulation focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           >
             <span>Lavora coda</span>
             <span className="rounded-md bg-surface/20 px-1.5 py-0.5 tabular-nums">{toWork}</span>
