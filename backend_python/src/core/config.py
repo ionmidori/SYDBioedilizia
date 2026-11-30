@@ -148,6 +148,12 @@ class Settings(BaseSettings):
     LLM_RETRY_ATTEMPTS: int | None = Field(
         default=2, description="Total attempts per model call (1 = no retry) for chat agents."
     )
+    # Production logs 16-30 Nov 2026: the quote model sometimes stays silent until the
+    # timeout and the retry answers in 2-18 s; a turn failed only when two attempts in a
+    # row stalled. A third attempt for the quote agent only (None = LLM_RETRY_ATTEMPTS).
+    LLM_RETRY_ATTEMPTS_QUOTE: int | None = Field(
+        default=3, ge=1, description="Total attempts per model call for the quote agent."
+    )
     LLM_MAX_OUTPUT_TOKENS: int | None = Field(
         default=None, description="Max output tokens for chat agents."
     )
