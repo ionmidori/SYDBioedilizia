@@ -212,7 +212,7 @@ _GUIDE: dict[QuoteStep, str] = {
     QuoteStep.AL_TEAM: (
         "il preventivo è già dal team. Se il cliente chiede modifiche, raccogli i lavori (i m² del pavimento una "
         f"volta, per una stanza nuova), poi {REGISTER_TOOL} le inoltra al team. Se {REGISTER_TOOL} ha risposto che "
-        "è già tutto nel preventivo e il cliente insiste senza dire cosa cambiare, ripetilo senza strumenti, non "
+        "è già tutto nel preventivo, o ha chiesto cosa vuole cambiare, e il cliente insiste senza dire cosa cambiare, ripetilo senza strumenti, non "
         "dire che la richiesta è stata segnalata e chiedigli cosa vuole modificare."
     ),
     QuoteStep.INOLTRO: (
@@ -226,6 +226,14 @@ _COLLECT_ON_DRAFT = (
     "il cliente cambia o aggiunge lavori alla richiesta già registrata: raccogli i dettagli che mancano, poi "
     f"{REGISTER_TOOL} la aggiorna. Poi la scheda ne mostra il riepilogo, da inviare col pulsante «{SEND_BUTTON}»."
 )
+# A quote exists: before a step that calls the tool, the SEZIONI rule of the quote prompt
+# (a priced room named without saying what to change is asked first; decision of 30 Nov 2026).
+_SECTIONS_FIRST = (
+    "Prima vale la regola SEZIONI: se il cliente nomina una stanza già in «sezioni:» senza dire cosa cambiare "
+    f"(né ora né nei messaggi precedenti, e non risponde a una tua domanda), chiedi cosa vuole cambiare senza "
+    f"strumenti e chiama {REGISTER_TOOL} nel turno della risposta."
+)
+_CALLS_ON_A_QUOTE = frozenset({QuoteStep.REGISTRA, QuoteStep.RACCOLTA, QuoteStep.AL_TEAM, QuoteStep.INOLTRO})
 _JUST_SENT = (
     f"il cliente ha appena inviato la richiesta al team con il pulsante «{SEND_BUTTON}» della scheda: confermalo in "
     "una frase (il team la esamina e il preventivo arriva via email dopo la revisione), senza strumenti; poi, come "
@@ -239,6 +247,8 @@ def step_guide(step: QuoteStep, action: str | None, *, quote_sent: bool = False,
     if quote_sent and step is QuoteStep.AL_TEAM:
         return _JUST_SENT
     guide = _COLLECT_ON_DRAFT if step is QuoteStep.RACCOLTA and action == _UPDATE else _GUIDE[step]
+    if action not in (None, "create") and step in _CALLS_ON_A_QUOTE:  # a quote exists
+        guide = f"{guide} {_SECTIONS_FIRST}"
     if step.value in _ASKS_PHONE and not is_guest:
         return f"{guide} {_PHONE_ONCE}"
     return guide

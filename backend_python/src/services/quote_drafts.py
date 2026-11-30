@@ -109,10 +109,20 @@ class QuoteStatusView:
 def _priced_sections(data: dict[str, Any]) -> tuple[str, ...]:
     """The labels of the stored quote's rooms that carry a line or a hand-quoted work.
     Read from the raw document: a malformed entry is skipped, never an error."""
-    works = [*(data.get("items") or []), *((data.get("request") or {}).get("manual_work") or [])]
-    priced = {w.get("room_id") for w in works if isinstance(w, dict)}
-    labels = [r.get("room_label") for r in data.get("rooms") or [] if isinstance(r, dict) and r.get("room_id") in priced]
+    request = data.get("request")
+    manual = request.get("manual_work") if isinstance(request, dict) else None
+    works = [*_listed(data.get("items")), *_listed(manual)]
+    priced = {w.get("room_id") for w in works if isinstance(w.get("room_id"), str)}
+    labels = [
+        r.get("room_label") for r in _listed(data.get("rooms"))
+        if isinstance(r.get("room_id"), str) and r.get("room_id") in priced
+    ]
     return tuple(dict.fromkeys(str(label) for label in labels if label))
+
+
+def _listed(value: Any) -> list[dict[str, Any]]:
+    """The dict entries of a stored list ([] for anything else)."""
+    return [entry for entry in value if isinstance(entry, dict)] if isinstance(value, list) else []
 
 
 def quote_doc_ref(db: Any, project_id: str) -> Any:

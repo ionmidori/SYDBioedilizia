@@ -476,3 +476,19 @@ def test_a_request_on_the_quote_routes_to_quote(words):
 ])
 def test_what_is_not_a_quote_request_stays_with_the_router(words):
     assert not quote_step_module.routes_to_quote(words)
+
+
+@pytest.mark.parametrize(("step", "action"), [
+    (QuoteStep.REGISTRA, "update"), (QuoteStep.RACCOLTA, "update"),
+    (QuoteStep.AL_TEAM, "relay"), (QuoteStep.INOLTRO, "relay"),
+])
+def test_a_step_that_calls_the_tool_on_a_quote_defers_to_the_sections_rule(step, action):
+    """Decision of 30 Nov: on an existing quote, a priced room named without saying what
+    to change is asked first; the step line, read last, must not order the tool."""
+    assert "SEZIONI" in quote_step_module.step_guide(step, action)
+
+
+def test_the_first_registration_has_no_sections_rule():
+    for action in (None, "create"):
+        for step in (QuoteStep.RACCOLTA, QuoteStep.REGISTRA):
+            assert "SEZIONI" not in quote_step_module.step_guide(step, action)

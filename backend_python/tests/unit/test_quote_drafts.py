@@ -286,6 +286,17 @@ async def test_read_quote_status_without_rooms_has_no_sections():
     assert (await read_quote_status(db, PID)).priced_sections == ()
 
 
+async def test_a_malformed_quote_still_reads_its_status():
+    """read_quote_status runs inside the submit and relay transactions: a corrupted
+    document must not break them over the sections."""
+    db = FakeDb()
+    _seed_sent(db)
+    db.docs[QUOTE_PATH]["request"] = "not a dict"
+    db.docs[QUOTE_PATH]["items"][0]["room_id"] = ["unhashable"]
+    db.docs[QUOTE_PATH]["rooms"] = [{"room_id": ["unhashable"], "room_label": "Bagno"}]
+    assert (await read_quote_status(db, PID)).priced_sections == ()
+
+
 async def test_read_quote_status_in_a_transaction():
     db = FakeDb()
     _seed_sent(db)
