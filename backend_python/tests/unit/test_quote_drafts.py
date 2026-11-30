@@ -263,6 +263,29 @@ async def test_read_quote_status_is_a_plain_read():
     assert await read_quote_status(db, PID) is None
 
 
+async def test_read_quote_status_names_the_priced_sections():
+    """The rooms with a line or a hand-quoted work, in the quote's order; a room
+    without works is not a section of the quote."""
+    db = FakeDb()
+    _seed_sent(db)
+    db.docs[QUOTE_PATH]["items"][0]["room_id"] = "bagno1"
+    db.docs[QUOTE_PATH]["rooms"] = [
+        {"room_id": "bagno1", "room_label": "Bagno", "room_type": "bagno"},
+        {"room_id": "studio1", "room_label": "Studio", "room_type": "studio"},
+        {"room_id": "cucina1", "room_label": "Cucina", "room_type": "cucina"},
+    ]
+    db.docs[QUOTE_PATH]["request"]["manual_work"] = [{"room_id": "cucina1", "room_label": "Cucina", "work": "Top"}]
+
+    assert (await read_quote_status(db, PID)).priced_sections == ("Bagno", "Cucina")
+
+
+async def test_read_quote_status_without_rooms_has_no_sections():
+    db = FakeDb()
+    _seed_sent(db)
+    db.docs[QUOTE_PATH]["items"].append("not a line")
+    assert (await read_quote_status(db, PID)).priced_sections == ()
+
+
 async def test_read_quote_status_in_a_transaction():
     db = FakeDb()
     _seed_sent(db)

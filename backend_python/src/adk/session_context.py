@@ -61,6 +61,8 @@ TURN_MESSAGE_STATE_KEY = "syd_turn_message"
 # Where the house quote stands ({} = no quote); None (or absent) when unknown:
 # it could not be read this turn, or the user is a guest.
 HOUSE_QUOTE_STATE_KEY = "syd_house_quote"
+# The word before the priced sections in the house quote line: the quote prompt names it.
+PRICED_SECTIONS_MARKER = "sezioni"
 # Whether the confirmation card of the draft still asks the client something, read
 # before the turn (no tool has written yet); None without a draft or when unread.
 # Not shown to the model: the quote step reads it (src/adk/quote_facts.py).
@@ -147,6 +149,7 @@ def house_quote_entry(view: QuoteStatusView | None) -> dict[str, Any]:
         "delivery_status": view.delivery_status,
         # Not shown to the model: a draft without lines is collected again, never sent (quote_step).
         "empty": view.empty,
+        "priced_sections": list(view.priced_sections),
     }
 
 
@@ -154,9 +157,10 @@ def house_quote_line(entry: dict[str, Any]) -> str:
     if not entry:
         return "PREVENTIVO DELLA CASA: nessuno"
     number = _one_line(entry.get("quote_number")) or "senza numero"
+    sections = ", ".join(_one_line(s) for s in entry.get("priced_sections") or []) or "nessuna"
     return (
         f"PREVENTIVO DELLA CASA: {number} · stato: {status_label_it(entry.get('status'))} · "
-        f"rev. {int(entry.get('version') or 1)}"
+        f"rev. {int(entry.get('version') or 1)} · {PRICED_SECTIONS_MARKER}: {sections}"
     )
 
 

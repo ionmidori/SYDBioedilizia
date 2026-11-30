@@ -101,6 +101,18 @@ class QuoteStatusView:
     precision: int | None = None
     # No line (a draft emptied by a full chat clear): nothing to send.
     empty: bool = False
+    # The rooms the quote prices (a line or a hand-quoted work), in its order: the quote
+    # agent asks what to change before re-analysing one of them.
+    priced_sections: tuple[str, ...] = ()
+
+
+def _priced_sections(data: dict[str, Any]) -> tuple[str, ...]:
+    """The labels of the stored quote's rooms that carry a line or a hand-quoted work.
+    Read from the raw document: a malformed entry is skipped, never an error."""
+    works = [*(data.get("items") or []), *((data.get("request") or {}).get("manual_work") or [])]
+    priced = {w.get("room_id") for w in works if isinstance(w, dict)}
+    labels = [r.get("room_label") for r in data.get("rooms") or [] if isinstance(r, dict) and r.get("room_id") in priced]
+    return tuple(dict.fromkeys(str(label) for label in labels if label))
 
 
 def quote_doc_ref(db: Any, project_id: str) -> Any:
@@ -301,6 +313,7 @@ async def read_quote_status(db: Any, project_id: str, *, transaction: Any | None
         sent_before=bool(data.get("sent_at")),
         precision=(data.get("estimate") or {}).get("precision"),
         empty=not data.get("items"),
+        priced_sections=_priced_sections(data),
     )
 
 
