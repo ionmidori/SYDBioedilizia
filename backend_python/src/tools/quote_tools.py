@@ -1241,7 +1241,7 @@ def _client_words(history: list[dict[str, Any]]) -> str:
 
 def _mentioned(labels: Sequence[str], words: str) -> list[str]:
     """The sections the client's words name."""
-    return [label for label in labels if re.search(rf"\b{re.escape(label)}\b", words, re.IGNORECASE)]
+    return [label for label in labels if re.search(rf"(?<!\w){re.escape(label)}(?!\w)", words, re.IGNORECASE)]
 
 
 def _named_in(labels: Sequence[str], words: str) -> list[str]:
@@ -1256,6 +1256,24 @@ def _last_reply(history: list[dict[str, Any]]) -> str:
     return next(
         (str(m.get("content") or "") for m in reversed(history[:last_user]) if m.get("role") == "assistant"), ""
     )
+
+
+def _earlier_client_words(history: list[dict[str, Any]]) -> list[str]:
+    """The client's messages before the latest one, oldest first."""
+    return [str(m.get("content") or "") for m in history if m.get("role") == "user"][:-1]
+
+
+def _priced_labels(current: CurrentQuote) -> list[str]:
+    """The sections the quote prices (a line or a hand-quoted work): the only ones
+    "già nel preventivo" may name."""
+    priced = {item.room_id for item in current.items} | {work.room_id for work in current.manual_work}
+    return [room.room_label for room in current.rooms if room.room_id in priced]
+
+
+def _turn_room(history: list[dict[str, Any]], rooms: Sequence[RoomSchema]) -> str:
+    """The room of the chip the client's latest message was typed in ("" for none)."""
+    room_id = next((m.get("room_id") for m in reversed(history) if m.get("role") == "user"), None)
+    return next((room.label for room in rooms if room.room_id == room_id), "")
 
 
 def _which_room_reply(labels: Sequence[str]) -> str:
@@ -1360,9 +1378,10 @@ async def suggest_quote_items_wrapper(
         # never gives the same lines twice (30 Nov 2026: two proposals for "aggiungi di
         # nuovo la cucina"). A removal always goes on (its own rules below).
         if current_quote is not None and not asks_removal(words) and not await asks_quote_change(
-            words, _last_reply(history), current_quote.items, current_quote.rooms, current_quote.manual_work
+            words, _last_reply(history), current_quote.items, current_quote.rooms, current_quote.manual_work,
+            recent=_earlier_client_words(history), room=_turn_room(history, all_rooms),
         ):
-            return _no_change_reply(_mentioned([room.room_label for room in current_quote.rooms], words), quote_number)
+            return _no_change_reply(_mentioned(_priced_labels(current_quote), words), quote_number)
         unassigned: list[QuoteAiWarning] = []
         if to_quote and stored_specs is not None:
             stored_specs, unassigned = _with_chat_confirmations(stored_specs, to_quote)
