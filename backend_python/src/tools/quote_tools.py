@@ -44,7 +44,7 @@ from src.services.intervention_expansion import (
 from src.services.pricing_service import PricingService
 from src.services.quote_build import BuiltDraft, UnitBuild, build_draft_keeping, price_book_units
 from src.services.quote_carry_over import CarriedSections, CurrentQuote
-from src.services.quote_change_check import asks_quote_change
+from src.services.quote_change_check import QuoteChange, asks_quote_change
 from src.services.quote_diff import only_drops
 from src.services.quote_dossier import gather_dossier_inputs
 from src.services.quote_drafts import DraftSaveOutcome, read_current_quote, read_quote_status, save_ai_draft
@@ -1377,10 +1377,10 @@ async def suggest_quote_items_wrapper(
         # A quote exists: a message that changes nothing ends here, before an analysis that
         # never gives the same lines twice (30 Nov 2026: two proposals for "aggiungi di
         # nuovo la cucina"). A removal always goes on (its own rules below).
-        if current_quote is not None and not asks_removal(words) and not await asks_quote_change(
+        if current_quote is not None and not asks_removal(words) and await asks_quote_change(
             words, _last_reply(history), current_quote.items, current_quote.rooms, current_quote.manual_work,
             recent=_earlier_client_words(history), room=_turn_room(history, all_rooms),
-        ):
+        ) is QuoteChange.NO_CHANGE:
             return _no_change_reply(_mentioned(_priced_labels(current_quote), words), quote_number)
         unassigned: list[QuoteAiWarning] = []
         if to_quote and stored_specs is not None:
