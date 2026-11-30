@@ -61,4 +61,18 @@ describe('ApprovalsTrendChart', () => {
     expect(container.innerHTML).not.toContain('NaN');
     expect(screen.getByText(/Nessun movimento registrato nel periodo/i)).toBeInTheDocument();
   });
+
+  it('deduplicates integer Y-axis ticks in Volume mode when max count is 1 or 2', () => {
+    const lowVolumeSeries: KpiSeriesPoint[] = [
+      { bucket_start: '2026-11-23', label: '23 Nov', submitted_count: 1, approved_count: 1, approved_value: 2000 },
+      { bucket_start: '2026-11-30', label: '30 Nov', submitted_count: 2, approved_count: 1, approved_value: 3000 },
+    ];
+    const { container } = render(<ApprovalsTrendChart series={lowVolumeSeries} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Volume' }));
+
+    const yTickTexts = Array.from(container.querySelectorAll('svg g > text[text-anchor="end"]')).map((n) =>
+      n.textContent?.trim(),
+    );
+    expect(yTickTexts).toEqual(['0', '1', '2']);
+  });
 });

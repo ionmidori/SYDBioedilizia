@@ -322,4 +322,15 @@ describe('CompanyInfoEditor', () => {
         const skel = screen.getByRole('status', { name: 'Caricamento' });
         expect(skel.querySelector('svg')).toBeNull();
     });
+
+    it('applies touch-manipulation and select-none on toolbar action buttons', () => {
+        infoQuery();
+        render(<CompanyInfoEditor />);
+        const historyBtn = screen.getByRole('button', { name: /Storico/ });
+        const saveBtn = screen.getByTestId('company-save');
+        expect(historyBtn.className).toContain('touch-manipulation');
+        expect(historyBtn.className).toContain('select-none');
+        expect(saveBtn.className).toContain('touch-manipulation');
+        expect(saveBtn.className).toContain('select-none');
+    });
 });

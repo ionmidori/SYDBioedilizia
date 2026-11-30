@@ -161,6 +161,7 @@ function CommandPaletteBody({ onClose }: { onClose: () => void }) {
   }, [normalized, effectiveDebounced, quoteSearch.data, navigate, onClose, queryClient]);
 
   const safeActiveIndex = entries.length === 0 ? 0 : Math.min(activeIndex, entries.length - 1);
+  const activeOptionId = entries[safeActiveIndex] ? `admin-cmd-opt-${entries[safeActiveIndex].id}` : undefined;
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'ArrowDown') {
@@ -179,11 +180,14 @@ function CommandPaletteBody({ onClose }: { onClose: () => void }) {
   const actionEntries = entries.filter((e) => e.group === 'actions');
   const quoteEntries = entries.filter((e) => e.group === 'quotes');
 
-  const renderGroup = (title: string, items: PaletteEntry[]) => {
+  const renderGroup = (groupId: string, title: string, items: PaletteEntry[]) => {
     if (items.length === 0) return null;
+    const labelId = `admin-cmd-group-${groupId}`;
     return (
-      <div className="py-1.5">
-        <p className="px-3 pb-1 text-xs font-medium text-ink-subtle select-none">{title}</p>
+      <div role="group" aria-labelledby={labelId} className="py-1.5">
+        <p id={labelId} className="px-3 pb-1 text-xs font-medium text-ink-subtle select-none">
+          {title}
+        </p>
         {items.map((item) => {
           const flatIndex = entries.indexOf(item);
           const isSelected = flatIndex === safeActiveIndex;
@@ -191,6 +195,7 @@ function CommandPaletteBody({ onClose }: { onClose: () => void }) {
           return (
             <button
               key={item.id}
+              id={`admin-cmd-opt-${item.id}`}
               type="button"
               role="option"
               aria-selected={isSelected}
@@ -231,11 +236,14 @@ function CommandPaletteBody({ onClose }: { onClose: () => void }) {
           role="combobox"
           aria-expanded="true"
           aria-controls="admin-command-listbox"
+          aria-activedescendant={activeOptionId}
           aria-label="Cerca sezione o preventivo"
           autoFocus
           value={query}
           onChange={(event) => {
-            setQuery(event.target.value);
+            const next = event.target.value;
+            setQuery(next);
+            if (next.trim().length < 2) setDebounced('');
             setActiveIndex(0);
           }}
           onKeyDown={handleKeyDown}
@@ -253,8 +261,8 @@ function CommandPaletteBody({ onClose }: { onClose: () => void }) {
         aria-label="Risultati ricerca rapida"
         className="flex-1 overflow-y-auto overscroll-contain p-2"
       >
-        {renderGroup('Sezioni', sectionEntries)}
-        {renderGroup('Azioni rapide', actionEntries)}
+        {renderGroup('sections', 'Sezioni', sectionEntries)}
+        {renderGroup('actions', 'Azioni rapide', actionEntries)}
 
         {effectiveDebounced.length >= 2 && quoteSearch.isPending && (
           <div className="px-3 py-2 space-y-2" aria-label="Ricerca preventivi in corso">
@@ -263,7 +271,7 @@ function CommandPaletteBody({ onClose }: { onClose: () => void }) {
           </div>
         )}
 
-        {renderGroup('Preventivi trovati', quoteEntries)}
+        {renderGroup('quotes', 'Preventivi trovati', quoteEntries)}
 
         {entries.length === 0 && !quoteSearch.isPending && (
           <p className="px-3 py-8 text-center text-sm text-ink-muted">

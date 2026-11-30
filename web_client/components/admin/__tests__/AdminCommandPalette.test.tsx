@@ -111,4 +111,41 @@ describe('AdminCommandPalette', () => {
       jest.useRealTimers();
     }
   });
+
+  it('tracks aria-activedescendant, exposes role="group" sections, and clears stale debounced query on short input', async () => {
+    jest.useFakeTimers();
+    try {
+      renderPalette();
+      fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+      const input = await screen.findByRole('combobox', { name: /Cerca sezione o preventivo/i });
+
+      // ARIA groups inside listbox + active descendant sync on keyboard navigation
+      const groups = screen.getAllByRole('group');
+      expect(groups.length).toBeGreaterThanOrEqual(2);
+      const firstId = input.getAttribute('aria-activedescendant');
+      expect(firstId).toBeTruthy();
+      expect(document.getElementById(firstId!)).toHaveAttribute('aria-selected', 'true');
+
+      fireEvent.keyDown(input, { key: 'ArrowDown' });
+      const secondId = input.getAttribute('aria-activedescendant');
+      expect(secondId).toBeTruthy();
+      expect(secondId).not.toBe(firstId);
+      expect(document.getElementById(secondId!)).toHaveAttribute('aria-selected', 'true');
+
+      // Clearing below 2 chars must flush debounced state so re-typing does not replay stale query before 300ms
+      fireEvent.change(input, { target: { value: 'PRV' } });
+      await act(async () => {
+        jest.advanceTimersByTime(320);
+      });
+      await waitFor(() => expect(adminApi.listQuotes).toHaveBeenCalledTimes(1));
+
+      (adminApi.listQuotes as jest.Mock).mockClear();
+      fireEvent.change(input, { target: { value: '' } });
+      fireEvent.change(input, { target: { value: 'XY' } });
+      // Before 300ms elapses, no stale "PRV" call should fire
+      expect(adminApi.listQuotes).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

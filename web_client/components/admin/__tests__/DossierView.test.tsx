@@ -532,6 +532,15 @@ describe('DossierView', () => {
       expect(screen.getByTestId('item-qty-0')).toHaveValue(10);
       expect(screen.getByTestId('dossier-total')).toHaveTextContent('152,50');
       expect(screen.queryByTestId('btn-discard')).not.toBeInTheDocument();
+
+      // unsaved guard must also clear when the quote is no longer editable
+      const confirm = jest.spyOn(window, 'confirm').mockReturnValue(false);
+      const back = screen.getByRole('link', { name: /Preventivi/ });
+      expect(back.className).toContain('hidden');
+      expect(back.className).toContain('md:inline-flex');
+      expect(fireEvent.click(back)).toBe(true);
+      expect(confirm).not.toHaveBeenCalled();
+      confirm.mockRestore();
     });
   });
 });

@@ -197,7 +197,7 @@ export function CompanyInfoEditor() {
                     type="button"
                     onClick={() => setHistoryOpen((open) => !open)}
                     aria-pressed={historyOpen}
-                    className="inline-flex min-h-11 items-center gap-1.5 px-3 py-2 rounded-xl border border-line text-sm hover:bg-surface cursor-pointer"
+                    className="inline-flex min-h-11 items-center gap-1.5 px-3 py-2 rounded-xl border border-line text-sm hover:bg-surface transition-colors touch-manipulation select-none cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                 >
                     <History className="w-4 h-4" aria-hidden /> Storico
                 </button>
@@ -224,7 +224,7 @@ export function CompanyInfoEditor() {
                     <span className="flex-1 min-w-[12rem]">
                         La scheda è stata modificata da un altro admin: le tue modifiche non salvate partono da una versione precedente.
                     </span>
-                    <button type="button" onClick={reload} className="min-h-11 px-3 py-1.5 rounded-lg border border-warning/40 hover:bg-warning-subtle cursor-pointer">
+                    <button type="button" onClick={reload} className="min-h-11 px-3 py-1.5 rounded-lg border border-warning/40 hover:bg-warning-subtle transition-colors touch-manipulation select-none cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring">
                         Scarta le mie modifiche e ricarica
                     </button>
                 </div>
@@ -241,7 +241,7 @@ export function CompanyInfoEditor() {
                             onClick={reload}
                             disabled={busy}
                             data-testid="company-discard"
-                            className="min-h-11 px-3 py-2 rounded-xl border border-line text-sm hover:bg-surface disabled:opacity-50 cursor-pointer"
+                            className="min-h-11 px-3 py-2 rounded-xl border border-line text-sm hover:bg-surface transition-colors touch-manipulation select-none disabled:opacity-50 cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                         >
                             Annulla modifiche
                         </button>
@@ -251,7 +251,7 @@ export function CompanyInfoEditor() {
                         onClick={startSave}
                         disabled={!unsaved || stale || busy}
                         data-testid="company-save"
-                        className="inline-flex min-h-11 items-center gap-1.5 px-4 py-2 rounded-xl bg-primary hover:bg-primary-hover text-on-primary text-sm font-medium transition-colors disabled:opacity-50 cursor-pointer"
+                        className="inline-flex min-h-11 items-center gap-1.5 px-4 py-2 rounded-xl bg-primary hover:bg-primary-hover text-on-primary text-sm font-medium transition-colors touch-manipulation select-none disabled:opacity-50 cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                     >
                         <Save className="w-4 h-4" aria-hidden />
                         Salva{dirty ? ` (${parts.length})` : ''}

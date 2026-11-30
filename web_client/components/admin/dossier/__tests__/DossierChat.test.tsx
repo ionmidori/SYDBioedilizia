@@ -66,7 +66,9 @@ describe('DossierChat', () => {
 
   it('is the target of the follow-up banner link', () => {
     const { container } = setup({ data: chat({ messages: [message('m1')] }) });
-    expect(container.querySelector('#chat-cliente')).not.toBeNull();
+    const target = container.querySelector('#chat-cliente');
+    expect(target).not.toBeNull();
+    expect(target?.className).toContain('scroll-mt-36');
   });
 
   it('shows the whole chat with a note when the start of the change is unknown', () => {

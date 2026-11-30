@@ -41,7 +41,7 @@ export function ApprovalsTrendChart({
   const hasData = series.some((p) => p.approved_value > 0 || p.approved_count > 0 || p.submitted_count > 0);
   const scale = React.useMemo(() => {
     const base = metric === 'volume' ? [...primaryValues, ...secondaryValues] : primaryValues;
-    return computeChartScale(base, 4);
+    return computeChartScale(base, 4, { integerOnly: metric === 'volume' });
   }, [metric, primaryValues, secondaryValues]);
 
   const secondaryMax = React.useMemo(() => {

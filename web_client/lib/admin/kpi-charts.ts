@@ -19,7 +19,11 @@ export interface ChartScale {
   ticks: number[];
 }
 
-export function computeChartScale(values: number[], tickCount = 4): ChartScale {
+export function computeChartScale(
+  values: number[],
+  tickCount = 4,
+  options?: { integerOnly?: boolean },
+): ChartScale {
   const finite = values.filter((v) => Number.isFinite(v) && v > 0);
   const rawMax = finite.length > 0 ? Math.max(...finite) : 0;
   if (rawMax <= 0) {
@@ -30,6 +34,19 @@ export function computeChartScale(values: number[], tickCount = 4): ChartScale {
   const niceFactor = normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10;
   const max = niceFactor * magnitude;
   const steps = Math.max(1, tickCount - 1);
+
+  if (options?.integerOnly) {
+    const intMax = Math.max(1, Math.ceil(max));
+    if (intMax <= steps) {
+      return {
+        max: intMax,
+        ticks: Array.from({ length: intMax + 1 }, (_, i) => i),
+      };
+    }
+    const rawTicks = Array.from({ length: steps + 1 }, (_, i) => Math.round((intMax * i) / steps));
+    return { max: intMax, ticks: Array.from(new Set(rawTicks)) };
+  }
+
   const ticks = Array.from({ length: steps + 1 }, (_, i) => Math.round(((max * i) / steps) * 100) / 100);
   return { max, ticks };
 }

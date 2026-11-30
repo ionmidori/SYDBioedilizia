@@ -31,12 +31,13 @@ export function DossierHeader({
 
   return (
     <div className="space-y-3">
+      {/* Mobile uses AdminMobileHeader's sticky "Torna ai Preventivi" bar; keep this back link on desktop only. */}
       <Link
         href="/admin/quotes"
         onClick={(event) => {
           if (!confirmLeave()) event.preventDefault();
         }}
-        className="inline-flex min-h-11 items-center gap-1.5 rounded-xl px-1 text-sm text-ink-muted hover:text-ink transition-colors select-none touch-manipulation focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+        className="hidden md:inline-flex min-h-11 items-center gap-1.5 rounded-xl px-1 text-sm text-ink-muted hover:text-ink transition-colors select-none touch-manipulation focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
       >
         <ArrowLeft className="w-4 h-4" aria-hidden="true" />
         <span>Preventivi</span>

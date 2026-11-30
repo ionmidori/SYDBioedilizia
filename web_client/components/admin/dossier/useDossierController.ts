@@ -73,7 +73,16 @@ export function useDossierController(projectId: string) {
   const activeDraft = draft && draft.savedAs && draft.savedAs === etag ? null : draft;
   const awaitingRefresh = !!activeDraft?.savedAs && dossier.isFetching;
   const items = activeDraft?.items ?? savedItems;
+  const review = quote?.review;
+  const lockedAt = review?.locked_at ? Date.parse(review.locked_at) : Number.NaN;
+  const lockActive = !!review?.locked_by && Number.isFinite(lockedAt) && now - lockedAt < LOCK_MINUTES * 60_000;
+  const lockedByMe = lockActive && review?.locked_by === me.data?.uid;
+  const lockedByOther = lockActive && !lockedByMe;
+  const reviewable = quote ? REVIEWABLE.includes(quote.status) : false;
+  const canEdit = reviewable && !lockedByOther;
+
   const hasUnsavedEdits =
+    canEdit &&
     activeDraft !== null &&
     (!itemsEqual(activeDraft.items, savedItems) ||
       activeDraft.notes !== savedNotes ||
@@ -91,14 +100,6 @@ export function useDossierController(projectId: string) {
   }
 
   const status = quote.status;
-  const review = quote.review;
-  const lockedAt = review?.locked_at ? Date.parse(review.locked_at) : Number.NaN;
-  const lockActive = !!review?.locked_by && Number.isFinite(lockedAt) && now - lockedAt < LOCK_MINUTES * 60_000;
-  const lockedByMe = lockActive && review?.locked_by === me.data?.uid;
-  const lockedByOther = lockActive && !lockedByMe;
-
-  const reviewable = REVIEWABLE.includes(status);
-  const canEdit = reviewable && !lockedByOther;
   const editable = canEdit && !awaitingRefresh;
   const draftShown = canEdit && activeDraft !== null;
   if (!editable && pickerOpen) setPickerOpen(false);
