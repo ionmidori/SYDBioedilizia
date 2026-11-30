@@ -13,9 +13,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from google.genai import errors as genai_errors
 from google.genai import types
+from pydantic import ValidationError
 from src.adk.model_factory import build_adk_model
 from src.core import models
-from src.core.config import settings
+from src.core.config import Settings, settings
 from src.core.models import (
     ModelRole,
     build_generate_content_config,
@@ -38,6 +39,7 @@ def clean_registry(monkeypatch):
     monkeypatch.setattr(settings, "MODEL_IMAGE", "image-model")
     monkeypatch.setattr(settings, "LLM_TIMEOUT_SECONDS", None)
     monkeypatch.setattr(settings, "LLM_RETRY_ATTEMPTS", None)
+    monkeypatch.setattr(settings, "LLM_RETRY_ATTEMPTS_QUOTE", None)
     monkeypatch.setattr(settings, "LLM_MAX_OUTPUT_TOKENS", None)
     return monkeypatch
 
@@ -103,6 +105,39 @@ def test_retry_only_for_transient_errors(clean_registry):
     assert set(retry.http_status_codes or []) == {408, 429, 500, 502, 503, 504}
     clean_registry.setattr(settings, "LLM_RETRY_ATTEMPTS", 1)
     assert build_retry_options(ModelRole.ROUTER) is None
+
+
+def test_the_quote_agent_has_its_own_attempts(clean_registry):
+    """Production logs 16-30 Nov 2026: the quote model sometimes stays silent and the
+    20 s attempt times out, the retry answers in 2-18 s; a turn failed only when two
+    attempts in a row stalled. The quote agent gets a third attempt, the others do not."""
+    clean_registry.setattr(settings, "LLM_TIMEOUT_SECONDS", 20.0)
+    clean_registry.setattr(settings, "LLM_RETRY_ATTEMPTS", 2)
+    clean_registry.setattr(settings, "LLM_RETRY_ATTEMPTS_QUOTE", 3)
+    assert build_retry_options(ModelRole.QUOTE).attempts == 3
+    assert build_adk_model(ModelRole.QUOTE).retry_options.attempts == 3
+    assert build_generate_content_config(ModelRole.QUOTE).http_options.timeout == 20000
+    for role in (ModelRole.ROUTER, ModelRole.TRIAGE, ModelRole.DESIGN):
+        assert build_retry_options(role).attempts == 2
+
+
+def test_without_a_quote_override_the_global_attempts_apply(clean_registry):
+    clean_registry.setattr(settings, "LLM_RETRY_ATTEMPTS", 2)
+    clean_registry.setattr(settings, "LLM_RETRY_ATTEMPTS_QUOTE", None)
+    assert build_retry_options(ModelRole.QUOTE).attempts == 2
+
+
+def test_one_attempt_turns_the_quote_retry_off_only(clean_registry):
+    clean_registry.setattr(settings, "LLM_RETRY_ATTEMPTS", 2)
+    clean_registry.setattr(settings, "LLM_RETRY_ATTEMPTS_QUOTE", 1)
+    assert build_retry_options(ModelRole.QUOTE) is None
+    assert build_retry_options(ModelRole.ROUTER) is not None
+
+
+def test_the_quote_attempts_default_and_bounds():
+    assert Settings.model_fields["LLM_RETRY_ATTEMPTS_QUOTE"].default == 3
+    with pytest.raises(ValidationError):
+        Settings(LLM_RETRY_ATTEMPTS_QUOTE=0)
 
 
 def test_adk_model_carries_id_and_retry(clean_registry):
