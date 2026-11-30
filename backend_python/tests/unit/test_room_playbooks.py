@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from src.adk.agents import design_agent, quote_agent, syd_orchestrator, triage_agent
 from src.adk.company_context import COMPANY_BLOCK_HEADER
-from src.adk.quote_gate import quote_agent_instruction
+from src.adk.quote_gate import orchestrator_instruction, quote_agent_instruction
 from src.adk.session_context import (
     ACTIVE_ROOM_STATE_KEY,
     ROOMS_STATE_KEY,
@@ -253,7 +253,7 @@ def test_the_room_name_is_data_it_is_never_copied_into_the_playbook_block():
 def test_the_triage_agent_has_its_own_instruction_and_the_others_keep_theirs():
     assert triage_agent.instruction is triage_agent_instruction
     assert design_agent.instruction is session_context_instruction
-    assert syd_orchestrator.instruction is session_context_instruction
+    assert syd_orchestrator.instruction is orchestrator_instruction
     assert quote_agent.instruction is quote_agent_instruction
 
 

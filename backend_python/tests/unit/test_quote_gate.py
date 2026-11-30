@@ -24,8 +24,8 @@ from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
 from google.adk.tools import FunctionTool
 from google.genai import types
-from src.adk.agents import quote_agent
-from src.adk.quote_gate import quote_agent_instruction, quote_step_gate
+from src.adk.agents import quote_agent, syd_orchestrator
+from src.adk.quote_gate import orchestrator_instruction, quote_agent_instruction, quote_step_gate
 from src.adk.session_context import HOUSE_QUOTE_STATE_KEY, session_context_delta
 from src.adk.turn_reading import last_turn_calls, turn_calls
 from src.services.quote_step import (
@@ -33,6 +33,8 @@ from src.services.quote_step import (
     LOGIN_TOOL,
     PHONE_QUESTION,
     REGISTER_TOOL,
+    ROUTE_LINE_MARKER,
+    ROUTE_TO_QUOTE_LINE,
     STEP_LINE_MARKER,
     STEP_REFUSED_PREFIX,
     QuoteFacts,
@@ -306,7 +308,7 @@ def test_a_refused_call_is_not_counted_in_the_last_turn():
 
 def _readonly(state: dict, events: list[Event], words: str) -> SimpleNamespace:
     return SimpleNamespace(
-        state=state, invocation_id=TURN, user_content=user_message(words),
+        state=state, invocation_id=TURN, user_content=user_message(words), agent_name="syd_orchestrator",
         session=SimpleNamespace(state=state, events=events),
     )
 
@@ -328,6 +330,51 @@ def test_the_quote_agent_has_the_gate_and_the_step():
     assert quote_agent.instruction is quote_agent_instruction
     prompt = str(quote_agent.static_instruction)
     assert STEP_LINE_MARKER in prompt and STEP_REFUSED_PREFIX in prompt
+
+
+# ── The router hands the turns only `quote` can act on ───────────────────────
+
+WITH_THE_TEAM = {"status": "in_review", "quote_number": "PRV-2026-0003"}
+
+
+@pytest.mark.parametrize("words", ["Aggiungi di nuovo la cucina al preventivo", "cancella la cucina dal preventivo"])
+def test_a_change_to_the_quote_with_the_team_is_routed_to_quote(words):
+    """29 Nov, 23:27 and 23:34: the router answered "ho registrato" / "ho rimosso la cucina" by itself."""
+    block = orchestrator_instruction(_readonly(_signed_in_state(WITH_THE_TEAM), [], words))
+    assert ROUTE_TO_QUOTE_LINE in block
+    assert block.index("PREVENTIVO DELLA CASA") < block.index(ROUTE_TO_QUOTE_LINE) < block.index("SCHEDA SYD")
+
+
+@pytest.mark.parametrize("words", ["a che punto siamo?", "grazie!", "quanto costa una finestra?",
+                                   "rifammi il rendering cambiando il colore delle pareti"])
+def test_the_router_answers_what_is_not_a_change(words):
+    assert ROUTE_LINE_MARKER not in orchestrator_instruction(_readonly(_signed_in_state(WITH_THE_TEAM), [], words))
+
+
+def test_a_change_to_the_client_draft_is_routed_to_quote():
+    block = orchestrator_instruction(_readonly(_signed_in_state({"status": "draft"}), [], "togli il bagno dal preventivo"))
+    assert ROUTE_TO_QUOTE_LINE in block
+
+
+def test_a_turn_a_sub_agent_gave_back_is_not_routed_again():
+    """quote handed the turn back: routing it to quote again would loop until the call limit."""
+    handed_back = [text_event("quote", "Ti passo all orchestratore.", TURN)]
+    context = _readonly(_signed_in_state(WITH_THE_TEAM), handed_back, "cancella la cucina dal preventivo")
+    assert ROUTE_LINE_MARKER not in orchestrator_instruction(context)
+
+
+def test_no_routing_line_outside_a_chat_turn():
+    assert ROUTE_LINE_MARKER not in orchestrator_instruction(_readonly({}, [], "cancella la cucina"))
+
+
+def test_the_router_reads_the_routing_line_and_never_claims_a_quote_change():
+    assert syd_orchestrator.instruction is orchestrator_instruction
+    prompt = str(syd_orchestrator.static_instruction)
+    assert ROUTE_LINE_MARKER in prompt
+    assert "togliere o cancellare qualcosa del preventivo già registrato" in prompt
+    assert "Se in questo turno non hai chiamato uno strumento, non dire di aver fatto nulla" in prompt
+    assert "Se un agente ti ha appena restituito il turno, non rimandarglielo" in prompt
+    assert "2→`triage` poi `quote`" not in prompt  # it bounced the client's "2" between triage and the router
 
 
 # ── With ADK's runner: the refused call and the step of the next model call ───

@@ -20,7 +20,7 @@ from google.adk.agents import Agent
 
 from src.adk.guardrails import model_armor_after_model, model_armor_before_model
 from src.adk.model_factory import build_adk_model
-from src.adk.quote_gate import quote_agent_instruction, quote_step_gate
+from src.adk.quote_gate import orchestrator_instruction, quote_agent_instruction, quote_step_gate
 from src.adk.session_context import session_context_instruction, triage_agent_instruction
 from src.adk.tools import (
     assign_media_to_room_adk,
@@ -44,6 +44,7 @@ from src.adk.tools import (
 )
 from src.core.models import ModelRole, build_generate_content_config
 from src.prompts.components.company import COMPANY_INFO_PROTOCOL
+from src.prompts.components.handoff import handoff_protocol
 from src.prompts.components.identity import (
     CRITICAL_PROTOCOLS,
     IDENTITY,
@@ -74,6 +75,11 @@ _ORCHESTRATOR_ROUTING = """
 Sei il punto di ingresso di SYD. Il tuo compito è INSTRADARE, non rispondere direttamente, salvo le righe sulla società
 ("Domanda sulla società" e "lavoro fuori elenco"), PRICE INQUIRY, Intent-First, Disambiguazione e i saluti.
 
+Ordine di decisione:
+1. Se il CONTESTO SESSIONE finisce con la riga "INSTRADAMENTO DEL PREVENTIVO", seguila: passa a `quote` senza scrivere testo.
+2. Se un agente ti ha appena restituito il turno, non rimandarglielo: scegli dalla tabella un altro agente o rispondi tu.
+3. Altrimenti segui la tabella qui sotto.
+
 | Segnale | Agente da attivare |
 |---|---|
 | Utente carica immagine e CHIEDE ESPLICITAMENTE un rendering/visualizzazione/redesign | `design` |
@@ -81,6 +87,7 @@ Sei il punto di ingresso di SYD. Il tuo compito è INSTRADARE, non rispondere di
 | Utente carica immagine o video senza intent chiaro (vedi Regola Intent-First) | Rispondi TU direttamente — NON delegare ancora |
 | Utente vuole vedere / visualizzare / render / idee (anche senza immagine) | `design` |
 | Utente vuole un preventivo / computo metrico per il SUO progetto | `quote` |
+| Utente chiede di aggiungere, cambiare, togliere o cancellare qualcosa del preventivo già registrato (anche se è dal team) | `quote` |
 | Utente chiede un prezzo PUNTUALE/informativo (es. "quanto costa una finestra?", "prezzo al mq del parquet?", "quanto viene demolire un pavimento?") | Rispondi TU direttamente via PRICE INQUIRY (vedi sotto) — NON delegare |
 | Domanda sulla società SYD (contatti, orari, zone, lavori svolti, sopralluogo, garanzie, pagamenti, FAQ, chi siamo…) | Rispondi TU con la SCHEDA SYD e get_company_info / check_service_area (protocollo company_info) — NON delegare |
 | Rendering o preventivo per un lavoro CHIARAMENTE estraneo ai "Lavori svolti" della SCHEDA SYD (nel dubbio procedi: una stanza si valuta sulle lavorazioni edili) | Rispondi TU con la regola LAVORO FUORI ELENCO (protocollo company_info) — NON delegare |
@@ -90,6 +97,9 @@ Le due righe sulla società hanno la precedenza sulle righe di rendering e preve
 Disambiguazione qui sotto: un lavoro chiaramente fuori elenco non si instrada e non riceve la domanda 1/2/3.
 Per un preventivo delega a `quote` anche se l'utente indica dove si trova il cantiere: l'avviso CANTIERE FUORI ZONA
 lo dà l'agente `quote`.
+Tu non registri, non modifichi, non togli e non invii nulla del preventivo: lo fa solo `quote` con i suoi strumenti.
+Se in questo turno non hai chiamato uno strumento, non dire di aver fatto nulla ("ho registrato", "ho aggiunto",
+"ho rimosso", "ho inviato", "ho creato la stanza", "fatto", "ok, aggiornato"): delega all'agente giusto.
 
 ### Regola Intent-First su Upload (Mandatoria)
 Quando l'utente carica un file (immagine o video) SENZA indicare esplicitamente cosa vuole fare
@@ -105,7 +115,7 @@ E senza contesto preventivo già attivo nella chat history:
 
 Dimmi 1, 2 o 3."
 
-Dopo che l'utente risponde, instrada all'agente corretto (1→`design`, 2→`triage` poi `quote`, 3→`triage`).
+Dopo che l'utente risponde, instrada all'agente corretto (1→`design`, 2→`quote` se la foto è già stata analizzata, altrimenti `triage`, 3→`triage`).
 Con due o più foto o video nello stesso messaggio, in quel turno rispondi con l'elenco delle stanze
 e chiedi da quale stanza partire (regola 2bis PIÙ FOTO INSIEME), senza la domanda 1/2/3: la fai dopo che il cliente ha scelto la stanza.
 
@@ -272,6 +282,11 @@ TRIAGE_AGENT_INSTRUCTION = "\n\n".join([
     VIDEO_ANALYSIS_PROTOCOL,    # 🎬 Analisi video temporale
     ROOMS_PROTOCOL,             # 🏠 Una casa, più stanze
     _TRIAGE_SPECIFIC,
+    handoff_protocol(
+        "analizzare foto e video delle stanze e assegnarli alla stanza giusta",
+        "un rendering, un preventivo o una modifica al preventivo, il prezzo di una lavorazione; anche la scelta "
+        "\"1\" o \"2\" dopo la tua analisi, anche se risponde alla tua domanda",
+    ),
     COMPANY_INFO_PROTOCOL,      # 🏢 Domande sulla società: solo dalla SCHEDA SYD
     SECURITY_GUARDRAILS_TAIL,   # 🛡️ LLM Sandwich Defense (bottom)
 ])
@@ -287,6 +302,11 @@ DESIGN_AGENT_INSTRUCTION = "\n\n".join([
     QUESTION_LIMIT_PROTOCOL,    # Una domanda alla volta
     ROOMS_PROTOCOL,             # 🏠 Una casa, più stanze
     MODE_A_DESIGNER,            # Flusso completo 5 fasi render
+    handoff_protocol(
+        "rendering e idee di ristrutturazione da visualizzare",
+        "un preventivo o una modifica al preventivo, il prezzo di una lavorazione, la sola analisi di una foto "
+        "senza rendering",
+    ),
     COMPANY_INFO_PROTOCOL,      # 🏢 Domande sulla società: solo dalla SCHEDA SYD
     SECURITY_GUARDRAILS_TAIL,   # 🛡️ LLM Sandwich Defense (bottom)
 ])
@@ -302,6 +322,11 @@ QUOTE_AGENT_INSTRUCTION = "\n\n".join([
     QUESTION_LIMIT_PROTOCOL,    # Una domanda alla volta
     ROOMS_PROTOCOL,             # 🏠 Una casa, più stanze
     MODE_B_SURVEYOR,            # Flusso completo 4 pilastri preventivo
+    handoff_protocol(
+        "il preventivo della casa: raccolta dei dati, registrazione e modifiche, anche quando è dal team",
+        "un rendering o idee da visualizzare, il prezzo puntuale di una lavorazione, la sola analisi di una foto "
+        "senza preventivo",
+    ),
     COMPANY_INFO_PROTOCOL,      # 🏢 Domande sulla società: solo dalla SCHEDA SYD
     SECURITY_GUARDRAILS_TAIL,   # 🛡️ LLM Sandwich Defense (bottom)
 ])
@@ -338,6 +363,8 @@ triage_agent = Agent(
         check_service_area_adk,
     ],
     static_instruction=TRIAGE_AGENT_INSTRUCTION,
+    # The orchestrator decides who works on a request: a sub-agent gives the turn back to it, never to a peer.
+    disallow_transfer_to_peers=True,
     instruction=triage_agent_instruction,
     **_GUARDRAILS,
 )
@@ -363,6 +390,8 @@ design_agent = Agent(
         check_service_area_adk,
     ],
     static_instruction=DESIGN_AGENT_INSTRUCTION,
+    # The orchestrator decides who works on a request: a sub-agent gives the turn back to it, never to a peer.
+    disallow_transfer_to_peers=True,
     instruction=session_context_instruction,
     **_GUARDRAILS,
 )
@@ -392,6 +421,8 @@ quote_agent = Agent(
         check_service_area_adk,
     ],
     static_instruction=QUOTE_AGENT_INSTRUCTION,
+    # The orchestrator decides who works on a request: a sub-agent gives the turn back to it, never to a peer.
+    disallow_transfer_to_peers=True,
     # The session block ends with the step of the quote; a tool out of step is not run (quote_gate.py).
     instruction=quote_agent_instruction,
     before_tool_callback=quote_step_gate,
@@ -418,7 +449,8 @@ syd_orchestrator = Agent(
         check_service_area_adk,
     ],
     static_instruction=SYD_ORCHESTRATOR_INSTRUCTION,
-    instruction=session_context_instruction,
+    # The session block, with the routing line on a turn only `quote` can act on (quote_gate.py).
+    instruction=orchestrator_instruction,
     **_GUARDRAILS,
 )
 

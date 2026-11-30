@@ -233,8 +233,8 @@ def session_context_instruction(
     orchestrator has written the session facts), then the SCHEDA SYD block,
     always. A callable instruction is not state-injected by ADK: room labels
     typed by the user and texts saved in the console stay plain data.
-    `step_line`: the step of the quote, closing the session block (quote agent
-    only, `src/adk/quote_gate.py`). `playbook_field`: the part of the room
+    `step_line`: the line closing the session block: the step of the quote for the
+    quote agent, the routing line for the router (`src/adk/quote_gate.py`). `playbook_field`: the part of the room
     playbook that closes the instruction (quote and triage agents)."""
     company = company_facts_block(CompanyInfoService.snapshot())
     state = context.state

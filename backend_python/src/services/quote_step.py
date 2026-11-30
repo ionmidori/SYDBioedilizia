@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from src.services.quote_state import ai_draft_action
-from src.services.reply_reading import without_courtesies
+from src.services.reply_reading import asks_removal, without_courtesies
 
 REGISTER_TOOL = "suggest_quote_items"
 LOGIN_TOOL = "request_login"
@@ -84,8 +84,10 @@ def asks_to_register(words: str) -> bool:
 
 
 def _asks_change(words: str) -> bool:
-    """"Non ho altro da aggiungere" closes the request: no change."""
-    return bool(_CHANGE.search(without_courtesies(words)))
+    """"Non ho altro da aggiungere" closes the request: no change. "Cancella la cucina" is one."""
+    words = without_courtesies(words)
+    # "Cancella la cucina dal preventivo" is a change; "elimina la foto sfocata" is not.
+    return bool(_CHANGE.search(words)) or (asks_removal(words) and bool(_QUOTE_OBJECT.search(words)))
 
 
 def _quote_login(f: QuoteFacts) -> bool:
@@ -246,6 +248,27 @@ def step_line(step: QuoteStep, action: str | None, *, quote_sent: bool = False, 
     """The step line of the quote agent's session block."""
     guide = step_guide(step, action, quote_sent=quote_sent, is_guest=is_guest)
     return f"{STEP_LINE_MARKER}: {step.value} — {guide}"
+
+
+# A turn only the `quote` agent can act on: the client asks to prepare or change the quote and
+# names it (29 Nov, 23:27 and 23:34: the router told "ho registrato" / "ho rimosso la cucina"
+# without any tool). Read from the words, not from the step: the step reads replies and
+# the turn before, fine to guide `quote` (a wrong step costs a question), too wide to move
+# a turn away from a price, company or rendering question.
+_QUOTE_WORD = re.compile(r"\bpreventiv\w*", re.IGNORECASE)
+ROUTE_LINE_MARKER = "INSTRADAMENTO DEL PREVENTIVO"
+ROUTE_TO_QUOTE_LINE = (
+    f"{ROUTE_LINE_MARKER}: il cliente chiede di preparare o di modificare il preventivo. Passa subito il turno "
+    "all'agente `quote` con transfer_to_agent, senza scrivere testo: solo `quote` registra, modifica o inoltra il "
+    "preventivo."
+)
+
+
+def routes_to_quote(words: str) -> bool:
+    """The client asks to prepare or change the quote, naming it (a question is no request)."""
+    if "?" in words or not _QUOTE_WORD.search(words):
+        return False
+    return asks_to_register(words) or _asks_change(words)
 
 
 def _refused(step: QuoteStep, why: str) -> str:

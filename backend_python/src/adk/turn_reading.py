@@ -141,3 +141,26 @@ def client_words(events: Sequence[Event], invocation_id: str, user_content: type
     if failed is None or failed.author != "user" or failed.content is None or not _has_video(failed.content):
         return ""
     return message_text(failed.content)
+
+
+TRANSFER_TOOL = "transfer_to_agent"
+
+
+def routing_of(events: Sequence[Event], invocation_id: str, router: str) -> dict[str, object]:
+    """Who worked on this turn: the agents the router handed it to, the ones that
+    gave it back, the router's other tools and who wrote the reply."""
+    turn = [e for e in events if e.invocation_id == invocation_id and e.author != "user"]
+    calls = [
+        (e.author, p.function_call)
+        for e in turn if e.content is not None
+        for p in e.content.parts or [] if p.function_call
+    ]
+    transfers = [(author, str((call.args or {}).get("agent_name") or "")) for author, call in calls
+                 if call.name == TRANSFER_TOOL]
+    writers = [e.author for e in turn if message_text(e.content)]
+    return {
+        "router_transfers": [target for author, target in transfers if author == router],
+        "handed_back": [author for author, target in transfers if author != router and target == router],
+        "router_tools": [call.name for author, call in calls if author == router and call.name != TRANSFER_TOOL],
+        "answered_by": writers[-1] if writers else None,
+    }
