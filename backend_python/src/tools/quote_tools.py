@@ -1310,6 +1310,17 @@ def _no_change_reply(labels: Sequence[str], quote_number: str | None) -> str:
     )
 
 
+def _which_change_reply(labels: Sequence[str], quote_number: str | None) -> str:
+    """The check cannot tell what the client wants changed: nothing written, nothing
+    relayed, the client is asked."""
+    reference = f" **{quote_number}**" if quote_number else ""
+    where = f" in {_joined(labels)}" if labels else ""
+    return (
+        f"Prima di preparare la modifica del preventivo{reference} dimmi cosa vuoi cambiare{where}: "
+        "una misura, un materiale, un lavoro da aggiungere o da togliere."
+    )
+
+
 def _already_quoted(results: list[_UnitResult], current: CurrentQuote | None) -> list[str] | None:
     """The labels of the analysed sections when the analysis proposes no work (and
     asks nothing) for sections the current quote already prices; None otherwise
@@ -1377,11 +1388,17 @@ async def suggest_quote_items_wrapper(
         # A quote exists: a message that changes nothing ends here, before an analysis that
         # never gives the same lines twice (30 Nov 2026: two proposals for "aggiungi di
         # nuovo la cucina"). A removal always goes on (its own rules below).
-        if current_quote is not None and not asks_removal(words) and await asks_quote_change(
-            words, _last_reply(history), current_quote.items, current_quote.rooms, current_quote.manual_work,
-            recent=_earlier_client_words(history), room=_turn_room(history, all_rooms),
-        ) is QuoteChange.NO_CHANGE:
-            return _no_change_reply(_mentioned(_priced_labels(current_quote), words), quote_number)
+        # In doubt the client is asked what to change: no analysis, no proposal (decision of 30 Nov 2026).
+        if current_quote is not None and not asks_removal(words):
+            verdict = await asks_quote_change(
+                words, _last_reply(history), current_quote.items, current_quote.rooms, current_quote.manual_work,
+                recent=_earlier_client_words(history), room=_turn_room(history, all_rooms),
+            )
+            named = _mentioned(_priced_labels(current_quote), words)
+            if verdict is QuoteChange.NO_CHANGE:
+                return _no_change_reply(named, quote_number)
+            if verdict is QuoteChange.UNCLEAR:
+                return _which_change_reply(named, quote_number)
         unassigned: list[QuoteAiWarning] = []
         if to_quote and stored_specs is not None:
             stored_specs, unassigned = _with_chat_confirmations(stored_specs, to_quote)

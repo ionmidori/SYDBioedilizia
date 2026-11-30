@@ -108,6 +108,27 @@ async def test_no_change_ends_the_request_before_the_analysis():
     assert check.await_args.args[0] == "Aggiungi di nuovo la cucina al preventivo"
 
 
+async def test_a_doubt_asks_the_client_and_analyses_nothing():
+    """Decision of 30 Nov: in doubt SYD asks what to change; nothing analysed,
+    written or relayed (the quote is with the team here)."""
+    with _with(HOME_QUOTED, relay=True, analyses=NO_KITCHEN_WORK, **AGAIN) as mocks, \
+         patch.object(quote_tools, "asks_quote_change", AsyncMock(return_value=QuoteChange.UNCLEAR)):
+        reply = await _quote()
+
+    mocks["analyze"].assert_not_awaited()
+    mocks["relay"].assert_not_awaited()
+    mocks["saved"].assert_not_awaited()
+    assert reply == ("Prima di preparare la modifica del preventivo **PRV-2026-0042** dimmi cosa vuoi cambiare "
+                     "in **Cucina**: una misura, un materiale, un lavoro da aggiungere o da togliere.")
+
+
+def test_a_doubt_without_a_named_room_asks_in_general():
+    assert quote_tools._which_change_reply([], None) == (
+        "Prima di preparare la modifica del preventivo dimmi cosa vuoi cambiare: "
+        "una misura, un materiale, un lavoro da aggiungere o da togliere."
+    )
+
+
 async def test_a_removal_is_never_checked():
     with _with(HOME_QUOTED, relay=True, analyses=NO_KITCHEN_WORK, **REMOVE), \
          patch.object(quote_tools, "asks_quote_change", AsyncMock(return_value=QuoteChange.NO_CHANGE)) as check:
