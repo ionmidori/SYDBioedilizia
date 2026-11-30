@@ -2,6 +2,7 @@
 media and messages, in parallel, then merged into sections ("Generale" last)."""
 import asyncio
 import json
+import re
 from contextlib import contextmanager
 from decimal import Decimal
 from typing import Any
@@ -27,6 +28,7 @@ from src.services.insight_engine import (
 from src.services.intervention_expansion import MEASURE_QUESTIONS
 from src.services.pricing_service import PricingService
 from src.services.quote_drafts import DraftSaveOutcome, DraftSaveResult
+from src.services.quote_room_scope import MessageScope, RoomScopeKind
 from src.services.quote_step import SEND_BUTTON
 from src.tools import quote_tools
 from src.tools.quote_tools import (
@@ -89,12 +91,14 @@ ANALYSES = {
     "Generale": InsightAnalysis(summary="Nient'altro", completeness_score=0.9, suggestions=[]),
 }
 GENERAL_MARKER = "Sezione da quotare: Generale"
+GENERAL_CONTEXT_HEADER = "## Contesto generale del progetto"
 
 
 def _unit_label(context: str) -> str:
     if GENERAL_MARKER in context:
         return "Generale"
-    return "Bagno" if "Stanza da quotare: Bagno" in context else "Cucina"
+    found = re.search(r"Stanza da quotare: (.+?) \(", context)
+    return found.group(1) if found else "Cucina"
 
 
 def _files_for_room(files: list[dict[str, Any]]):
@@ -183,7 +187,7 @@ async def test_each_room_is_analysed_on_its_own_messages_and_media():
         reply = await _quote()
 
     calls = _calls_by_room(mocks["analyze"])
-    assert set(calls) == {"Bagno", "Cucina", "Generale"}
+    assert set(calls) == {"Bagno", "Cucina"}
     bagno_context, bagno_media = calls["Bagno"]
     cucina_context, cucina_media = calls["Cucina"]
     assert "Nel bagno voglio la doccia" in bagno_context and "top in quarzo" not in bagno_context
@@ -388,99 +392,122 @@ async def test_a_chip_turn_reaches_its_room_before_it_is_saved():
     assert "Niente vasca" in calls["Bagno"][0] and "Niente vasca" not in calls["Cucina"][0]
 
 
-# ── "Generale": the rest of the home (Phase 138 PR-6) ─────────────────────────
+# ── Works always go to rooms; "Generale" keeps only site costs (30 Nov 2026) ──
 
 CORRIDOR = "Rifate anche il corridoio: parquet, circa 8 mq."
-HISTORY_WITH_CORRIDOR = [*HISTORY, {"role": "user", "content": CORRIDOR}]
-CORRIDOR_ANALYSES = {
-    **ANALYSES,
-    "Generale": InsightAnalysis(
-        summary="Corridoio in parquet", completeness_score=0.9,
-        suggestions=[_s("PAV-002", 8), _s("SC-002", 1)],
-    ),
-}
+BOTH = "Per entrambe le stanze serve lo smaltimento delle macerie."
+WHOLE = "Tinteggiamo tutta la casa."
+UNCLEAR_WORK = "Rifacciamo il pavimento."
+CORRIDOR_ROOM = _room("corr1", "Corridoio", "corridoio")
+CORRIDOR_ANALYSES = {**ANALYSES, "Corridoio": InsightAnalysis(
+    summary="Corridoio in parquet", completeness_score=0.9, suggestions=[_s("PAV-002", 8)],
+)}
 
 
-async def test_the_rest_of_the_home_is_one_more_unit_quoted_in_generale():
-    with _project(history=HISTORY_WITH_CORRIDOR, analyses=CORRIDOR_ANALYSES) as mocks:
-        reply = await _quote()
+@contextmanager
+def _scoped(scopes: dict[str, MessageScope]):
+    """The room-scope check answering by message text (INFO for any other message)."""
+    async def classify(messages, rooms, **_):
+        return [scopes.get(m, MessageScope(RoomScopeKind.INFO)) for m in messages]
 
-    context, media = _calls_by_room(mocks["analyze"])["Generale"]
-    # Its own messages (untagged or "Generale"), never a room's; the quoted rooms named as excluded.
-    assert CORRIDOR in context and "Ristrutturo casa" in context
-    assert "doccia" not in context and "top in quarzo" not in context
-    assert "stanze già quotate (Bagno, Cucina)" in context
-    assert media == [_path("f_vecchia")]  # the photos filed in Generale
-    # The other rooms are told that rooms never created belong to Generale.
-    assert "sezione Generale" in _calls_by_room(mocks["analyze"])["Bagno"][0]
+    with patch.object(quote_tools, "classify_room_scope", AsyncMock(side_effect=classify)) as check:
+        yield check
 
+
+def _own_talk(context: str) -> str:
+    """A room's own conversation, without the project-wide background."""
+    return context.split(GENERAL_CONTEXT_HEADER)[0]
+
+
+async def test_generale_is_never_analysed_the_rooms_quote_the_works():
+    with _project(history=[*HISTORY, {"role": "user", "content": CORRIDOR}]) as mocks, _scoped({}):
+        await _quote()
+
+    calls = _calls_by_room(mocks["analyze"])
+    assert set(calls) == {"Bagno", "Cucina"}
+    assert "sezione Generale" not in _own_talk(calls["Bagno"][0])  # no room is told Generale quotes works
+
+
+async def test_a_new_place_becomes_a_room_with_its_works():
+    created = ({"status": "success", "room_id": "corr1", "label": "Corridoio", "room_type": "corridoio",
+                "created": True}, [*ROOMS, CORRIDOR_ROOM])
+    history = [*HISTORY, {"role": "user", "content": CORRIDOR}]
+    with _project(history=history, analyses=CORRIDOR_ANALYSES) as mocks, \
+         _scoped({CORRIDOR: MessageScope(RoomScopeKind.ROOMS, (), ("Corridoio",))}), \
+         patch.object(quote_tools, "select_room", AsyncMock(return_value=created)) as select:
+        await _quote()
+
+    select.assert_awaited_once_with(PID, "Corridoio", "corridoio")
+    context, _ = _calls_by_room(mocks["analyze"])["Corridoio"]
+    assert CORRIDOR in _own_talk(context)
     quote = mocks["saved"].await_args.args[2]
-    general = {i.sku: i.qty for i in quote.items if i.room_id == DEFAULT_ROOM_ID}
-    assert general["PAV-002"] == 8.0 and general["SC-002"] == 1.0  # protection once for the home
-    assert not [i for i in quote.items if i.room_id == DEFAULT_ROOM_ID and i.sku.startswith(("BAG-", "CUC-"))]
-    assert sum_amounts(s.room_subtotal for s in quote.rooms) == quote.financials.subtotal
-    assert "**Generale** — Corridoio in parquet" in reply
+    assert {i.room_id for i in quote.items if i.sku == "PAV-002"} == {"corr1"}
 
 
-async def test_generale_with_nothing_to_quote_adds_no_section_and_stops_nothing():
-    analyses = {**ANALYSES, "Generale": InsightAnalysis(
-        summary="Niente", completeness_score=0.2, missing_info=["Altri ambienti?"], suggestions=[],
-    )}
-    with _project(analyses=analyses) as mocks:
+async def test_a_message_for_both_rooms_is_each_room_s_talk():
+    history = [*HISTORY, {"role": "user", "content": BOTH}]
+    with _project(history=history) as mocks, \
+         _scoped({BOTH: MessageScope(RoomScopeKind.ROOMS, ("Bagno", "Cucina"))}):
+        await _quote()
+
+    calls = _calls_by_room(mocks["analyze"])
+    assert BOTH in _own_talk(calls["Bagno"][0]) and BOTH in _own_talk(calls["Cucina"][0])
+
+
+async def test_a_whole_home_work_asks_once_which_other_rooms():
+    history = [*HISTORY, {"role": "user", "content": WHOLE}]
+    with _project(history=history) as mocks, _scoped({WHOLE: MessageScope(RoomScopeKind.ALL)}):
         reply = await _quote()
 
-    assert "Altri ambienti?" not in reply
-    quote = mocks["saved"].await_args.args[2]
-    assert {i.room_id for i in quote.items if i.sku == "PAV-002"} == set()
-    assert "Generale" not in mocks["saved"].await_args.args[3].summary
+    assert reply == ("Hai chiesto un lavoro su tutta la casa: oltre a **Bagno** e **Cucina**, quali altre "
+                     "stanze coinvolge? Dimmi i nomi e le aggiungo al preventivo.")
+    mocks["analyze"].assert_not_awaited()
+    mocks["saved"].assert_not_awaited()
+
+    asked = [*history, {"role": "assistant", "content": reply}, {"role": "user", "content": "Solo quelle due."}]
+    with _project(history=asked) as mocks, _scoped({WHOLE: MessageScope(RoomScopeKind.ALL)}):
+        await _quote()
+
+    calls = _calls_by_room(mocks["analyze"])
+    assert WHOLE in _own_talk(calls["Bagno"][0]) and WHOLE in _own_talk(calls["Cucina"][0])
 
 
-async def test_generale_short_of_data_asks_its_questions_like_a_room():
-    analyses = {**CORRIDOR_ANALYSES, "Generale": InsightAnalysis(
-        summary="Corridoio", completeness_score=0.4, missing_info=["Quanti mq ha il corridoio?"],
-        suggestions=[_s("PAV-002", 1)],
-    )}
-    with _project(history=HISTORY_WITH_CORRIDOR, analyses=analyses) as mocks:
+async def test_an_unclear_work_asks_which_room_and_analyses_nothing():
+    history = [*HISTORY, {"role": "user", "content": UNCLEAR_WORK}]
+    with _project(history=history) as mocks, _scoped({UNCLEAR_WORK: MessageScope(RoomScopeKind.UNCLEAR)}):
         reply = await _quote()
 
-    assert "**Generale**: Quanti mq ha il corridoio?" in reply
+    assert reply == ("In quale stanza va questo lavoro: «Rifacciamo il pavimento.»? Dimmi la stanza (o le "
+                     "stanze) e preparo il preventivo.")
+    mocks["analyze"].assert_not_awaited()
     mocks["saved"].assert_not_awaited()
 
 
-async def test_generale_is_not_analysed_without_its_own_talk_or_brief():
-    history = [m for m in HISTORY if m.get("room_id")]
-    with _project(history=history) as mocks:
-        await _quote()
-
-    assert set(_calls_by_room(mocks["analyze"])) == {"Bagno", "Cucina"}
-
-
-async def test_the_generale_brief_alone_is_worth_an_analysis():
-    generale = ROOMS[0].model_copy(update={"summary": "Corridoio da rifare in parquet, 8 mq"})
-    history = [m for m in HISTORY if m.get("room_id")]
-    with _project(rooms=[generale, *ROOMS[1:]], history=history, analyses=CORRIDOR_ANALYSES) as mocks:
-        await _quote()
-
-    context, _ = _calls_by_room(mocks["analyze"])["Generale"]
-    assert "Corridoio da rifare in parquet" in context
-
-
-async def test_generale_with_only_home_wide_lines_does_not_stop_the_quote():
-    """Protection or disposal for the whole home need no measure of the rest of
-    the home: their questions never stop the quote (eval, 29 Oct: 2 runs in 3)."""
-    analyses = {**ANALYSES, "Generale": InsightAnalysis(
-        summary="Protezioni", completeness_score=0.5, missing_info=["Quanti mq ha il resto della casa?"],
-        suggestions=[_s("SC-002", 1), _s("SMAL-001", 0.2)],
-    )}
-    with _project(analyses=analyses) as mocks:
+async def test_a_room_that_cannot_be_created_is_asked_about():
+    failed = ({"status": "error", "message": "Il progetto ha già il numero massimo di stanze"}, [])
+    history = [*HISTORY, {"role": "user", "content": CORRIDOR}]
+    with _project(history=history) as mocks, \
+         _scoped({CORRIDOR: MessageScope(RoomScopeKind.ROOMS, (), ("Corridoio",))}), \
+         patch.object(quote_tools, "select_room", AsyncMock(return_value=failed)):
         reply = await _quote()
 
-    assert "Quanti mq" not in reply
-    quote = mocks["saved"].await_args.args[2]
-    general = {i.sku: i.qty for i in quote.items if i.room_id == DEFAULT_ROOM_ID}
-    assert general["SC-002"] == 1.0 and general["SMAL-001"] == 2.0  # 0.4 + 0.5 + 0.2 → 2 containers
-    context, _ = _calls_by_room(mocks["analyze"])["Generale"]
-    assert "non fare domande" in context
+    assert reply.startswith("In quale stanza va questo lavoro: «Rifate anche il corridoio")
+    mocks["analyze"].assert_not_awaited()
+
+
+async def test_an_old_unclear_message_is_background_only():
+    """Asked only about the messages after the last quote call."""
+    history = [
+        *HISTORY, {"role": "user", "content": UNCLEAR_WORK},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "name": "suggest_quote_items"}]},
+        {"role": "tool", "tool_call_id": "c1", "content": "Ho registrato la richiesta."},
+        {"role": "user", "content": "Aggiungi la doccia nel bagno", "room_id": "bagno1"},
+    ]
+    with _project(history=history) as mocks, _scoped({UNCLEAR_WORK: MessageScope(RoomScopeKind.UNCLEAR)}):
+        reply = await _quote()
+
+    assert "In quale stanza" not in reply
+    mocks["analyze"].assert_awaited()
 
 
 # ── Phase 140 step 1: the code expands the model's spec ──────────────────────
@@ -643,7 +670,7 @@ async def test_the_spec_is_saved_on_each_room_with_the_extras_kept():
         await _quote()
 
     specs = _saved_specs(mocks["store"])
-    assert set(specs) == {"bagno1", "cucina1", DEFAULT_ROOM_ID}  # "Generale" too: its document exists
+    assert set(specs) == {"bagno1", "cucina1"}  # "Generale" is not analysed: works go to rooms (30 Nov 2026)
     spec = specs["bagno1"]
     assert spec.packages == [StoredPackage(assembly_id="ASM-BAGNO-FULL")]
     assert spec.measures == [StoredMeasure(name="mq", value=6.0, source="declared")]
@@ -689,7 +716,7 @@ async def test_the_disposal_share_is_asked_only_outside_the_chosen_packages():
         await _quote()
 
     calls = _calls_by_room(mocks["analyze"])
-    for label in ("Bagno", "Generale"):
+    for label in ("Bagno", "Cucina"):
         assert "solo se nessun pacchetto scelto lo comprende" in calls[label][0]
 
 
@@ -1144,7 +1171,7 @@ async def test_a_message_naming_one_room_is_that_room_s_talk_whatever_chip_it_wa
     bagno = _room_talk(calls["Bagno"][0], "Bagno")
     assert "doccia" in bagno and "11 metri quadri" in bagno and "top in quarzo" not in bagno
     assert "top in quarzo" in _room_talk(calls["Cucina"][0], "Cucina")
-    assert "11 metri quadri" not in calls["Generale"][0] and "top in quarzo" not in calls["Generale"][0]
+    assert "Generale" not in calls  # works go to rooms (30 Nov 2026)
 
 
 async def test_a_room_named_only_from_other_chips_is_quoted():
@@ -1188,7 +1215,7 @@ async def test_a_room_is_also_named_by_its_type_when_it_is_the_only_one():
     with _project(rooms=rooms, history=history) as mocks:
         await _quote()
 
-    assert "12 mq" in _room_talk(_calls_by_room(mocks["analyze"])["Cucina"][0], "Cucina di Anna")
+    assert "12 mq" in _room_talk(_calls_by_room(mocks["analyze"])["Cucina di Anna"][0], "Cucina di Anna")
 
 
 async def test_the_reply_says_which_value_was_used_and_where_the_new_one_waits():

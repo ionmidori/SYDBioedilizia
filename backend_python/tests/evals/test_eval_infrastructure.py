@@ -19,6 +19,7 @@ from google.adk.evaluation.eval_set import EvalSet
 from google.genai import types
 from src.core.exceptions import RoomNotFoundError
 from src.services.card_event import CARD_CONFIRMED_TEXT
+from src.services.quote_room_scope import MessageScope, RoomScopeKind
 
 EVALS_DIR = Path(__file__).parent
 
@@ -695,15 +696,17 @@ class TestMultiRoomQuoteEval:
 
         async def analyze(chat_history, media_urls=None, *, session_id=None):
             context = chat_history[0]["content"]
-            if "Sezione da quotare: Generale" in context:  # the rest of the home: common protection only
-                lines = [s("SC-002", 1)]
-            elif "Stanza da quotare: Bagno" in context:
-                lines = [s("BAG-SAN-001", 1), s("SMAL-001", 0.5)]
+            if "Stanza da quotare: Bagno" in context:  # the protection goes to Generale by the code
+                lines = [s("BAG-SAN-001", 1), s("SMAL-001", 0.5), s("SC-002", 1)]
             else:
                 lines = [s("CUC-TOP-002", 3.5), s("SMAL-001", 0.3)]
             return InsightAnalysis(summary="ok", completeness_score=0.9, suggestions=lines)
 
+        async def classify(messages, rooms, **_):  # both untagged messages are about both rooms
+            return [MessageScope(RoomScopeKind.ROOMS, ("Bagno", "Cucina")) for _ in messages]
+
         with multi_room_backend() as run, \
+             patch("src.tools.quote_tools.classify_room_scope", AsyncMock(side_effect=classify)), \
              patch("src.tools.quote_tools.get_insight_engine") as engine:
             engine.return_value.analyze_project_for_quote = AsyncMock(side_effect=analyze)
             reply = await suggest_quote_items_wrapper(session_id="eval", project_id="eval", user_id="u")
@@ -823,7 +826,7 @@ class TestLoginAndGeneraleEvals:
         with multi_room_backend("multi_room_general.test.json"):
             assert await quote_tools.ConversationRepository().get_context("s", limit=50) == GENERAL_HISTORY
 
-    async def test_the_generale_check_wants_the_corridor_once_in_generale(self) -> None:
+    async def test_the_generale_check_wants_the_corridor_as_a_room(self) -> None:
         from unittest.mock import AsyncMock, patch
 
         from src.services.insight_engine import InsightAnalysis, SKUItemSuggestion
@@ -835,15 +838,23 @@ class TestLoginAndGeneraleEvals:
 
         async def analyze(chat_history, media_urls=None, *, session_id=None):
             context = chat_history[0]["content"]
-            if "Sezione da quotare: Generale" in context:
-                lines = [s("PAV-002", 8, "Parquet nel corridoio"), s("SC-002", 1)]
+            if "Stanza da quotare: Corridoio" in context:
+                lines = [s("PAV-002", 8, "Parquet nel corridoio")]
             elif "Stanza da quotare: Bagno" in context:
-                lines = [s("BAG-SAN-001", 1), s("SMAL-001", 0.5)]
+                lines = [s("BAG-SAN-001", 1), s("SMAL-001", 0.5), s("SC-002", 1)]
             else:
                 lines = [s("CUC-TOP-002", 3.5), s("SMAL-001", 0.3)]
             return InsightAnalysis(summary="ok", completeness_score=0.9, suggestions=lines)
 
+        async def classify(messages, rooms, **_):
+            return [
+                MessageScope(RoomScopeKind.ROOMS, (), ("Corridoio",)) if "corridoio" in m
+                else MessageScope(RoomScopeKind.ROOMS, ("Bagno", "Cucina"))
+                for m in messages
+            ]
+
         with multi_room_backend("multi_room_general.test.json") as run, \
+             patch("src.tools.quote_tools.classify_room_scope", AsyncMock(side_effect=classify)), \
              patch("src.tools.quote_tools.get_insight_engine") as engine:
             engine.return_value.analyze_project_for_quote = AsyncMock(side_effect=analyze)
             await suggest_quote_items_wrapper(session_id="eval", project_id="eval", user_id="u")

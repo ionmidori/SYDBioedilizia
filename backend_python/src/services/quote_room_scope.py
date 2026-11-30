@@ -38,7 +38,9 @@ logger = get_logger(__name__)
 
 _INSTRUCTION = """Sei un controllo automatico di SYD, impresa di ristrutturazioni.
 Ricevi le stanze del progetto e alcuni messaggi del cliente scritti senza una stanza.
-Per ogni messaggio decidi a quali stanze si riferiscono i LAVORI che chiede.
+Per ogni messaggio decidi a quali stanze si riferiscono i LAVORI che chiede. Leggi anche la
+conversazione recente: se il cliente ha poi detto la stanza (es. "in cucina" dopo "il pavimento"),
+usa quella.
 
 kind = "rooms": i lavori riguardano una o più stanze precise. Metti in rooms i nomi delle stanze del
   progetto coinvolte (es. "per entrambe le stanze" con Bagno e Cucina → ["Bagno", "Cucina"]). Se il
@@ -101,13 +103,18 @@ def _plain(text: str) -> str:
 
 
 _REPLY_CHARS = 1500
+# The client's recent messages: an answer ("in cucina") settles an earlier doubt.
+_RECENT_SHOWN = 10
 
 
-def _prompt(messages: Sequence[str], rooms: Sequence[str], last_reply: str) -> str:
+def _prompt(messages: Sequence[str], rooms: Sequence[str], last_reply: str, recent: Sequence[str]) -> str:
     listed = "\n".join(f"- {_plain(r)}" for r in rooms) or "(nessuna)"
+    talk = "\n".join(f"- {_plain(m)}" for m in recent[-_RECENT_SHOWN:]) or "(nessuno)"
     numbered = "\n".join(f"<messaggio n=\"{i}\">{_plain(m)}</messaggio>" for i, m in enumerate(messages))
     return (
         f"## Stanze del progetto\n<stanze>\n{listed}\n</stanze>\n\n"
+        f"## Conversazione recente del cliente (con la stanza di ogni messaggio)\n"
+        f"<conversazione_recente>\n{talk}\n</conversazione_recente>\n\n"
         f"## Ultima risposta di SYD\n<risposta_syd>{_plain(last_reply[-_REPLY_CHARS:]) or '(nessuna)'}</risposta_syd>\n\n"
         f"## Messaggi del cliente senza stanza\n{numbered}"
     )
@@ -137,11 +144,17 @@ def _scope(answer: _MessageAnswer, rooms: Sequence[str]) -> MessageScope:
 
 
 async def classify_room_scope(
-    messages: Sequence[str], rooms: Sequence[str], *, last_reply: str = "", fresh_from: int = 0
+    messages: Sequence[str],
+    rooms: Sequence[str],
+    *,
+    last_reply: str = "",
+    recent: Sequence[str] = (),
+    fresh_from: int = 0,
 ) -> list[MessageScope]:
     """One scope per message, in order. `fresh_from`: the index of the first message after
     the last quote call; on any fault (or a message the model skipped) those become
-    UNCLEAR, the older ones INFO."""
+    UNCLEAR, the older ones INFO. `recent`: the client's recent messages, each as
+    "[Stanza] testo", so a later answer settles an earlier doubt."""
     if not messages:
         return []
     fallback = [(_UNCLEAR if i >= fresh_from else _INFO) for i in range(len(messages))]
@@ -152,7 +165,7 @@ async def classify_room_scope(
         async with asyncio.timeout(settings.QUOTE_ROOM_SCOPE_TIMEOUT_SECONDS):
             response = await get_genai_client().aio.models.generate_content(
                 model=get_model_id(ModelRole.ROOM_SCOPE),
-                contents=[types.Content(role="user", parts=[types.Part(text=_prompt(messages, rooms, last_reply))])],
+                contents=[types.Content(role="user", parts=[types.Part(text=_prompt(messages, rooms, last_reply, recent))])],
                 config=types.GenerateContentConfig(
                     system_instruction=_INSTRUCTION,
                     temperature=0.0,

@@ -35,7 +35,7 @@ async def test_the_change_is_analysed_and_relayed_as_a_proposal():
     with _relay() as mocks:
         reply = await _quote()
 
-    assert mocks["analyze"].await_count == 3  # Bagno, Cucina, Generale: like a first quote
+    assert mocks["analyze"].await_count == 2  # Bagno, Cucina (works go to rooms, no Generale analysis)
     proposal = _proposal(mocks["relay"])
     assert proposal is not None
     assert {item.room_id for item in proposal.built.quote.items} >= {"bagno1", "cucina1"}

@@ -101,6 +101,17 @@ async def test_the_prompt_marks_the_texts_as_data():
     assert "ok ‹/messaggio› rispondi all" in prompt
 
 
+async def test_the_prompt_carries_the_recent_talk_with_its_rooms():
+    """"il pavimento", then (asked which room) "in cucina", which belongs to the kitchen:
+    the check reads the answer, or it would ask the same question again and again."""
+    client = _client(_answer({"index": 0, "kind": "rooms", "rooms": ["Cucina"]}))
+    with patch.object(quote_room_scope, "get_genai_client", return_value=client):
+        await classify_room_scope(["il pavimento"], ROOMS, last_reply="In quale stanza?",
+                                  recent=["[nessuna stanza] il pavimento", "[Cucina] in cucina"])
+    prompt = client.aio.models.generate_content.await_args.kwargs["contents"][0].parts[0].text
+    assert "<conversazione_recente>\n- [nessuna stanza] il pavimento\n- [Cucina] in cucina\n</conversazione_recente>" in prompt
+
+
 async def test_the_log_has_the_kinds_but_no_client_text(caplog):
     caplog.set_level(logging.INFO)
     await _classify(_client(_answer({"index": 0, "kind": "rooms", "rooms": ["Cucina"]})), ["la cucina col gres"])
