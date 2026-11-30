@@ -26,6 +26,44 @@ const env = {
   UV_PYTHON: EVAL_PYTHON,
 };
 
+/**
+ * The models production runs with (MODEL_*, THINKING_LEVEL_*, CHAT_MODEL_VERSION of the
+ * Cloud Run service, read-only): an eval must test the agents with the models the
+ * clients get. On 30 Nov 2026 the quote agent and the InsightEngine ran on the local
+ * fallback (flash-lite) and six sets failed for that alone. A variable already set in
+ * the shell wins; SYD_EVAL_LOCAL_MODELS=1 skips the read (local .env models).
+ */
+function productionModels() {
+  if (process.env.SYD_EVAL_LOCAL_MODELS === "1") return {};
+  const result = spawnSync(
+    "gcloud",
+    [
+      "run", "services", "describe", process.env.SYD_EVAL_SERVICE ?? "syd-brain",
+      `--project=${process.env.SYD_EVAL_GCP_PROJECT ?? "chatbotluca-a8a73"}`,
+      `--region=${process.env.SYD_EVAL_REGION ?? "europe-west1"}`,
+      "--format=json",
+    ],
+    { encoding: "utf8", shell: process.platform === "win32" },
+  );
+  if (result.status !== 0) {
+    console.warn("[evals] production models not read (gcloud failed): local .env models are used.");
+    return {};
+  }
+  const vars = JSON.parse(result.stdout).spec.template.spec.containers[0].env ?? [];
+  const models = Object.fromEntries(
+    vars
+      .filter(({ name, value }) => value !== undefined && isModelSetting(name) && process.env[name] === undefined)
+      .map(({ name, value }) => [name, value]),
+  );
+  console.log(`[evals] production models: ${JSON.stringify(models)}`);
+  return models;
+}
+
+function isModelSetting(name) {
+  if (name.startsWith("MODEL_ARMOR_") || name.startsWith("MODEL_VALIDATION_")) return false;
+  return name.startsWith("MODEL_") || name.startsWith("THINKING_LEVEL_") || name === "CHAT_MODEL_VERSION";
+}
+
 function uv(args, { capture = false } = {}) {
   const result = spawnSync("uv", args, {
     cwd: backend,
@@ -56,6 +94,7 @@ uv([
   ".venv-eval",
   `google-adk[eval]==${adkVersion}`,
 ]);
+Object.assign(env, productionModels());
 uv([
   "run",
   "--no-sync",
