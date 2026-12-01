@@ -1,135 +1,69 @@
 'use client';
 
 import Link from 'next/link';
-import { useMemo, useState } from 'react';
-import { ArrowLeft, CheckCircle2, Loader2, Lock, MessageSquare, Save, TriangleAlert } from 'lucide-react';
+import { ChevronsDownUp, ChevronsUpDown, Search } from 'lucide-react';
 
-import { ApproveDialog } from '@/components/admin/dossier/ApproveDialog';
 import { ArchivedRooms } from '@/components/admin/dossier/ArchivedRooms';
-import { ClientCard, clientDisplayName, RequestCard } from '@/components/admin/dossier/DossierCards';
+import { ClientCard, RequestCard } from '@/components/admin/dossier/DossierCards';
 import { DeliveryLog } from '@/components/admin/dossier/DeliveryLog';
+import { DossierActionBar } from '@/components/admin/dossier/DossierActionBar';
 import { DossierChat } from '@/components/admin/dossier/DossierChat';
+import { DossierDialogs } from '@/components/admin/dossier/DossierDialogs';
+import { DossierDisclosure } from '@/components/admin/dossier/DossierDisclosure';
+import { DossierHeader } from '@/components/admin/dossier/DossierHeader';
+import { DossierNotices } from '@/components/admin/dossier/DossierNotices';
 import { DossierProposal } from '@/components/admin/dossier/DossierProposal';
-import { EstimateRange } from '@/components/admin/dossier/EstimateRange';
-import { ErrorBanner } from '@/components/admin/dossier/ErrorBanner';
+import { DossierSkeleton } from '@/components/admin/dossier/DossierSkeleton';
+import { DossierTotalsPanel } from '@/components/admin/dossier/DossierTotalsPanel';
 import { MediaGallery } from '@/components/admin/dossier/MediaGallery';
-import { PriceBookPicker } from '@/components/admin/dossier/PriceBookPicker';
 import { QuoteItemsEditor } from '@/components/admin/dossier/QuoteItemsEditor';
-import { ReasonDialog } from '@/components/admin/dossier/ReasonDialog';
 import { RevisionTimeline } from '@/components/admin/dossier/RevisionTimeline';
-import { SendDialog } from '@/components/admin/dossier/SendDialog';
-import { StatusChip } from '@/components/admin/StatusChip';
-import { DELIVERY_STATUS_CHIP, formatDateTime, formatEuro, QUOTE_STATUS_CHIP } from '@/components/admin/quote-status';
+import { useDossierController } from '@/components/admin/dossier/useDossierController';
 import {
-  useAdminDossier,
-  useAdminMe,
-  useApplyProposal,
-  useRestoreRevision,
-  useApproveQuote,
-  useClaimQuote,
-  useEditQuote,
-  useNow,
-  useRegeneratePdf,
-  useRejectQuote,
-  useReleaseQuote,
-  useReopenQuote,
-} from '@/hooks/admin/use-admin';
-import { useUnsavedGuard } from '@/hooks/admin/use-unsaved-guard';
+  useDossierOutline,
+  type DossierSectionKey,
+} from '@/components/admin/dossier/useDossierOutline';
+import {
+  DELIVERY_STATUS_CHIP,
+  formatEuro,
+  QUOTE_STATUS_CHIP,
+} from '@/components/admin/quote-status';
 import { AdminApiError } from '@/lib/admin/admin-api';
-import { confirmLeave } from '@/lib/admin/unsaved-guard';
-import { computeTotals, itemsEqual, lineTotal, validateItems } from '@/lib/admin/quote-math';
-import type { EditQuoteBody, SendQuoteResponse } from '@/types/admin-quote';
-import type { QuoteItem, QuoteStatus } from '@/types/quote';
-
-const REVIEWABLE: ReadonlyArray<QuoteStatus> = ['draft', 'pending_review', 'in_review'];
-/** Mirrors LOCK_LEASE in backend_python/src/services/admin_quotes.py. */
-const LOCK_MINUTES = 30;
-// A sent quote being worked on again: the client still has the earlier version.
-// draft/pending_review: a revision the client opened in the chat (Phase 139 PR-3).
-const SENT_BEFORE_STATUSES: ReadonlySet<QuoteStatus> = new Set(['draft', 'pending_review', 'in_review', 'approved']);
-// Where a change asked in the chat is relayed instead of written (quote_state "relay").
-const FOLLOWUP_STATUSES: ReadonlySet<QuoteStatus> = new Set(['pending_review', 'in_review', 'approved']);
+import { groupByRoom } from '@/lib/admin/quote-math';
+import { GENERAL_ROOM_ID } from '@/types/quote';
 
 /**
- * Unsaved edits, tied to the version they started from (the ETag).
- * `savedAs` is set once the server accepted them: the draft stays on screen
- * until the dossier carries that ETag, so a save never flashes the old values.
- */
-interface Draft {
-  baseEtag: string;
-  savedAs: string | null;
-  items: QuoteItem[];
-  notes: string;
-  vatPercent: number;
-}
-
-const toPercent = (rate: number): number => Math.round(rate * 10000) / 100;
-
-/**
- * The dossier of one quote: who asked, what for, the photos and renders, the
- * draft lines — and the decision (edit, approve or reject, then send).
- *
- * Writes are guarded by the ETag the dossier came with (If-Match): if someone
- * else changed the quote meanwhile, the server answers 409 and this view asks
- * for a reload instead of overwriting their work.
+ * Quote review dossier orchestrator (composes always-visible operational chrome
+ * plus a numbered, collapsed-by-default outline of every section and 3-level
+ * room/item hierarchy).
  */
 export function DossierView({ projectId }: { projectId: string }) {
-  const dossier = useAdminDossier(projectId);
-  const me = useAdminMe();
-  const now = useNow(60_000);
+  const c = useDossierController(projectId);
+  const hasPendingProposal = Boolean(
+    c.ready && c.data.proposal && !c.data.proposal.applied_at,
+  );
+  const visibleSections: DossierSectionKey[] = [
+    'request',
+    'media',
+    'chat',
+    'items',
+    ...(hasPendingProposal ? (['proposal'] as const) : []),
+    'totals',
+    'client',
+    'revisions',
+    'deliveries',
+  ];
+  const outline = useDossierOutline(visibleSections.length);
 
-  const claim = useClaimQuote(projectId);
-  const release = useReleaseQuote(projectId);
-  const edit = useEditQuote(projectId);
-  const approve = useApproveQuote(projectId);
-  const reject = useRejectQuote(projectId);
-  const reopen = useReopenQuote(projectId);
-  const regenerate = useRegeneratePdf(projectId);
-  const applyProposal = useApplyProposal(projectId);
-  const restoreRevision = useRestoreRevision(projectId);
-
-  const [draft, setDraft] = useState<Draft | null>(null);
-  const [showErrors, setShowErrors] = useState(false);
-  const [dialog, setDialog] = useState<'approve' | 'reject' | 'reopen' | 'revise' | 'send' | null>(null);
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [pdfPreviewUrl, setPdfPreviewUrl] = useState<string | null>(null);
-
-  const quote = dossier.data?.quote;
-  const etag = dossier.data?.etag ?? '';
-  const savedItems = useMemo(() => quote?.items ?? [], [quote]);
-  const savedNotes = quote?.admin_notes ?? '';
-  const savedVat = toPercent(quote?.financials.vat_rate ?? 0.22);
-
-  // A draft the server already accepted disappears when the dossier catches up.
-  const activeDraft = draft && draft.savedAs && draft.savedAs === etag ? null : draft;
-  const awaitingRefresh = !!activeDraft?.savedAs && dossier.isFetching;
-
-  const items = activeDraft?.items ?? savedItems;
-  const hasUnsavedEdits =
-    activeDraft !== null &&
-    (!itemsEqual(activeDraft.items, savedItems) || activeDraft.notes !== savedNotes || activeDraft.vatPercent !== savedVat);
-  // Closing the tab, reloading or using the console menu asks first while edits are unsaved.
-  useUnsavedGuard('dossier', hasUnsavedEdits);
-  const notes = activeDraft?.notes ?? savedNotes;
-  const vatPercent = activeDraft?.vatPercent ?? savedVat;
-
-  const itemErrors = useMemo(() => validateItems(items), [items]);
-  const vatInvalid = !Number.isFinite(vatPercent) || vatPercent < 0 || vatPercent > 50;
-  const totals = useMemo(() => computeTotals(items, vatInvalid ? 0 : vatPercent / 100), [items, vatPercent, vatInvalid]);
-
-  if (dossier.isPending) {
-    return (
-      <div className="py-16 flex justify-center">
-        <Loader2 className="w-6 h-6 animate-spin text-primary-ink" aria-label="Caricamento" />
-      </div>
-    );
-  }
-  if (dossier.isError || !quote) {
-    const notFound = dossier.error instanceof AdminApiError && dossier.error.status === 404;
+  if (!c.ready) {
+    if (c.dossier.isPending) return <DossierSkeleton />;
+    const notFound =
+      c.dossier.error instanceof AdminApiError && c.dossier.error.status === 404;
     return (
       <div role="alert" className="py-10 text-center space-y-3">
-        <p className="text-sm text-danger-ink">{notFound ? 'Preventivo non trovato.' : 'Impossibile caricare il preventivo.'}</p>
+        <p className="text-sm text-danger-ink">
+          {notFound ? 'Preventivo non trovato.' : 'Impossibile caricare il preventivo.'}
+        </p>
         <Link href="/admin/quotes" className="text-sm text-primary-ink hover:underline">
           Torna ai preventivi
         </Link>
@@ -137,617 +71,403 @@ export function DossierView({ projectId }: { projectId: string }) {
     );
   }
 
-  // ── Derived state ──────────────────────────────────────────────────────────
-  const status = quote.status;
-  const review = quote.review;
-  const lockedAt = review?.locked_at ? Date.parse(review.locked_at) : Number.NaN;
-  const lockActive =
-    !!review?.locked_by && Number.isFinite(lockedAt) && now - lockedAt < LOCK_MINUTES * 60_000;
-  const lockedByMe = lockActive && review?.locked_by === me.data?.uid;
-  const lockedByOther = lockActive && !lockedByMe;
+  const { data, quote, status, mutations, actions } = c;
+  const sectionNumber = (key: DossierSectionKey) =>
+    String(visibleSections.indexOf(key) + 1);
 
-  const reviewable = REVIEWABLE.includes(status);
-  const canEdit = reviewable && !lockedByOther;
-  // Edits only exist while the quote is editable: once it is not (rejected,
-  // locked by someone else…) the saved version is what is shown.
-  // While a save settles (its refetch not yet here) nothing can be edited: typing now would build on stale data.
-  const editable = canEdit && !awaitingRefresh;
-  const draftShown = canEdit && activeDraft !== null;
-  // The price book search closes with the editor (and does not pop back open when editing resumes).
-  if (!editable && pickerOpen) setPickerOpen(false);
-  const stale = draftShown && !awaitingRefresh && activeDraft.baseEtag !== etag;
-  const dirty =
-    draftShown &&
-    (!itemsEqual(activeDraft.items, savedItems) ||
-      activeDraft.notes !== savedNotes ||
-      activeDraft.vatPercent !== savedVat);
-  const shownItems = draftShown ? items : savedItems;
-  const shownNotes = draftShown ? notes : savedNotes;
-  const shownVat = draftShown ? vatPercent : savedVat;
-  const shownTotals = draftShown
-    ? totals
-    : {
-        subtotal: quote.financials.subtotal,
-        vatAmount: quote.financials.vat_amount,
-        grandTotal: quote.financials.grand_total,
-      };
-  const hasLineErrors = draftShown && (itemErrors.size > 0 || vatInvalid);
-  const busy =
-    awaitingRefresh ||
-    claim.isPending ||
-    release.isPending ||
-    edit.isPending ||
-    applyProposal.isPending ||
-    restoreRevision.isPending ||
-    approve.isPending ||
-    reject.isPending ||
-    reopen.isPending;
+  const manualChecksCount =
+    (quote.request?.manual_work?.length ?? 0) +
+    (quote.request?.ai_warnings?.length ?? 0);
+  const itemsErrorVisible = c.showErrors && c.itemErrors.size > 0;
+  const vatErrorVisible = c.showErrors && c.vatInvalid;
 
-  const approvedRevision = review?.approved_revision ?? null;
-  const pdfReady =
-    !!quote.pdf_blob_path && (approvedRevision === null || quote.pdf_revision === approvedRevision);
+  const allRoomIds = groupByRoom(c.shownItems, quote.rooms ?? []).map(
+    (group) => group.room.room_id,
+  );
 
-  // A quote that was already sent: who got it and when (the latest delivery that went out).
-  const lastSent = [...dossier.data.deliveries]
-    .filter((d) => d.status !== 'failed' && d.status !== 'queued')
-    .sort((a, b) => (b.sent_at ?? b.created_at ?? '').localeCompare(a.sent_at ?? a.created_at ?? ''))[0];
-  const sentAt = quote.sent_at ?? lastSent?.sent_at ?? null;
-  const alreadySent = !!sentAt;
-  // Asked on the version on screen, while the team still has it: once the team
-  // changed the quote, or sent it, the request was taken into account.
-  const followup =
-    quote.client_followup?.version === quote.version && FOLLOWUP_STATUSES.has(status) ? quote.client_followup : null;
-  const sentTo = lastSent?.to ?? quote.client_snapshot?.email ?? 'il cliente';
-  const statusChip = QUOTE_STATUS_CHIP[status];
-  const deliveryChip = DELIVERY_STATUS_CHIP[quote.delivery_status];
-  const quoteNumber = quote.quote_number ?? 'Senza numero';
-  const clientName = clientDisplayName(quote.client_snapshot);
-
-  // ── Actions ────────────────────────────────────────────────────────────────
-  const touch = (patch: Partial<Pick<Draft, 'items' | 'notes' | 'vatPercent'>>) =>
-    setDraft({
-      // Built on the version the server returned for the previous save, if its refetch has not arrived yet.
-      baseEtag: activeDraft?.savedAs ?? activeDraft?.baseEtag ?? etag,
-      savedAs: null,
-      items: activeDraft?.items ?? savedItems,
-      notes: activeDraft?.notes ?? savedNotes,
-      vatPercent: activeDraft?.vatPercent ?? savedVat,
-      ...patch,
-    });
-
-  const resetErrors = () => {
-    for (const mutation of [claim, release, edit, applyProposal, restoreRevision, approve, reject, reopen, regenerate])
-      mutation.reset();
-  };
-
-  const reload = () => {
-    setDraft(null);
-    setShowErrors(false);
-    setNotice(null);
-    resetErrors();
-    void dossier.refetch();
-  };
-
-  const save = () => {
-    if (!activeDraft || stale || busy) return;
-    if (hasLineErrors) {
-      setShowErrors(true);
-      return;
+  const handleSave = () => {
+    if (c.itemErrors.size > 0) {
+      const indices = [...c.itemErrors.keys()];
+      const hasRooms = (quote.rooms?.length ?? 0) > 0;
+      const roomIds = hasRooms
+        ? indices.map((idx) => c.shownItems[idx]?.room_id || GENERAL_ROOM_ID)
+        : [];
+      outline.revealItems(indices, roomIds);
     }
-    const body: EditQuoteBody = {};
-    if (!itemsEqual(activeDraft.items, savedItems)) body.items = activeDraft.items.map((i) => ({ ...i, total: lineTotal(i) }));
-    if (activeDraft.notes !== savedNotes) body.admin_notes = activeDraft.notes;
-    if (activeDraft.vatPercent !== savedVat) body.vat_rate = activeDraft.vatPercent / 100;
-    setNotice(null);
-    edit.mutate(
-      { etag, body },
-      {
-        onSuccess: (result) => {
-          // Keep showing the saved edits until the refetched dossier carries the new ETag.
-          setDraft((prev) => (prev ? { ...prev, savedAs: result.etag } : prev));
-          setShowErrors(false);
-          setNotice(`Modifiche salvate: nuova revisione ${result.version}.`);
-        },
-      },
-    );
+    if (c.vatInvalid) {
+      outline.setSectionOpen('totals', true);
+    }
+    actions.save();
   };
 
-  // The proposal (or a restored revision) replaces the draft: unsaved edits must be saved or dropped first.
-  const proposalBlocker = !reviewable
-    ? 'Riapri il preventivo per modificarlo'
-    : lockedByOther
-      ? 'Il preventivo è in revisione da un altro admin'
-      : draftShown
-        ? 'Salva o annulla prima le modifiche'
-        : undefined;
-
-  const applyAiProposal = (proposalCreatedAt: string) => {
-    if (busy || proposalBlocker) return;
-    setNotice(null);
-    applyProposal.mutate({ etag, proposalCreatedAt }, {
-      onSuccess: (result) => setNotice(`Proposta AI applicata alla bozza: nuova revisione ${result.version}.`),
-    });
-  };
-
-  const restore = (version: number) => {
-    if (busy || proposalBlocker) return;
-    setNotice(null);
-    restoreRevision.mutate({ etag, version }, {
-      onSuccess: (result) => setNotice(`Revisione ${version} ripristinata: nuova revisione ${result.version}.`),
-    });
-  };
-
-  const onSent = (result: SendQuoteResponse, to: string) => {
-    setDialog(null);
-    const outcome = result.duplicate
-      ? 'Questo invio era già stato registrato.'
-      : result.delivery_status === 'queued'
-        ? `Email messa in coda per ${to}: partirà a breve.`
-        : `Email inviata a ${to}.`;
-    setNotice(outcome);
+  const handleToggleAll = () => {
+    if (outline.allExpanded) {
+      outline.collapseAll();
+    } else {
+      outline.expandAll(visibleSections, allRoomIds, c.shownItems.length);
+    }
   };
 
   return (
     <article className="space-y-5" data-testid="dossier-view">
-      <Link
-        href="/admin/quotes"
-        onClick={(event) => {
-          if (!confirmLeave()) event.preventDefault();
-        }}
-        className="inline-flex items-center gap-1.5 text-sm text-ink-muted hover:text-ink"
-      >
-        <ArrowLeft className="w-4 h-4" aria-hidden /> Preventivi
-      </Link>
-
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <h1 className="text-2xl font-semibold tabular-nums text-primary-ink" data-testid="dossier-number">
-          {quoteNumber}
-        </h1>
-        <span className="text-lg text-ink" data-testid="dossier-client">
-          {clientName}
-        </span>
-        <StatusChip label={statusChip.label} className={statusChip.className} testId="dossier-status" />
-        {deliveryChip && <StatusChip label={deliveryChip.label} className={deliveryChip.className} testId="dossier-delivery" />}
-        <span className="ml-auto text-xl font-semibold tabular-nums" data-testid="dossier-total">
-          {formatEuro(dirty ? totals.grandTotal : quote.financials.grand_total)}
-        </span>
-      </header>
-
-      {/* ── Notices ─────────────────────────────────────────────────────────── */}
-      {notice && (
-        <p
-          role="status"
-          data-testid="notice"
-          className="flex items-center gap-2 rounded-xl border border-success/30 bg-success-subtle px-4 py-3 text-sm text-success-ink"
-        >
-          <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden /> {notice}
-        </p>
-      )}
-      {stale && (
-        <div
-          role="alert"
-          data-testid="stale-banner"
-          className="flex flex-wrap items-center gap-3 rounded-xl border border-warning/30 bg-warning-subtle px-4 py-3 text-sm text-warning-ink"
-        >
-          <span className="flex-1 min-w-[12rem]">
-            Modificato da un altro admin: le tue modifiche non salvate partono da una versione precedente.
-          </span>
-          <button type="button" onClick={reload} className="px-3 py-1.5 rounded-lg border border-warning/40 hover:bg-warning-subtle cursor-pointer">
-            Scarta le mie modifiche e ricarica
-          </button>
-        </div>
-      )}
-      {lockedByOther && (
-        <p role="status" data-testid="locked-banner" className="flex items-center gap-2 rounded-xl border border-info/30 bg-info-subtle px-4 py-3 text-sm text-info-ink">
-          <Lock className="w-4 h-4 shrink-0" aria-hidden /> In revisione da un altro admin: puoi consultarlo ma non modificarlo.
-        </p>
-      )}
-      {(status === 'approved' || status === 'sent') && !pdfReady && (
-        <div role="alert" data-testid="pdf-missing" className="flex flex-wrap items-center gap-3 rounded-xl border border-warning/30 bg-warning-subtle px-4 py-3 text-sm text-warning-ink">
-          <span className="flex-1 min-w-[12rem]">Il PDF della revisione approvata non è disponibile.</span>
-          <button
-            type="button"
-            disabled={regenerate.isPending}
-            onClick={() => regenerate.mutate(undefined, { onSuccess: (r) => setPdfPreviewUrl(r.pdf_preview_url ?? null) })}
-            className="px-3 py-1.5 rounded-lg border border-warning/40 hover:bg-warning-subtle disabled:opacity-50 cursor-pointer"
-          >
-            {regenerate.isPending ? 'Generazione…' : 'Rigenera il PDF'}
-          </button>
-        </div>
-      )}
-      {status === 'approved' && pdfReady && pdfPreviewUrl && (
-        <p className="text-sm">
-          <a href={pdfPreviewUrl} target="_blank" rel="noopener noreferrer" data-testid="pdf-preview-link" className="text-primary-ink hover:underline">
-            Apri l&apos;anteprima del PDF approvato
-          </a>{' '}
-          <span className="text-ink-muted">(il link vale 15 minuti)</span>
-        </p>
-      )}
-      {followup && (
-        <p
-          role="status"
-          data-testid="client-followup-banner"
-          className="flex items-start gap-2 rounded-xl border border-info/30 bg-info-subtle px-4 py-3 text-sm text-info-ink"
-        >
-          <MessageSquare className="w-4 h-4 mt-0.5 shrink-0 text-info-ink" aria-hidden />
-          <span>
-            Il cliente ha chiesto modifiche in chat il {formatDateTime(followup.requested_at)} (
-            {followup.count === 1 ? '1 richiesta' : `${followup.count} richieste`}):{' '}
-            <a href="#chat-cliente" className="font-semibold underline">
-              leggi la chat
-            </a>{' '}
-            prima di approvare o inviare.
-          </span>
-        </p>
-      )}
-      {alreadySent && SENT_BEFORE_STATUSES.has(status) && (
-        <p
-          role="status"
-          data-testid="sent-before-banner"
-          className="flex items-start gap-2 rounded-xl border border-warning/30 bg-warning-subtle px-4 py-3 text-sm text-warning-ink"
-        >
-          <TriangleAlert className="w-4 h-4 mt-0.5 shrink-0 text-warning-ink" aria-hidden />
-          <span>
-            Questo preventivo era già stato inviato a {sentTo} il {formatDateTime(sentAt)}: il cliente ha ancora quella
-            versione. Stai lavorando a una nuova revisione, che arriverà al cliente solo dopo l&apos;approvazione e un
-            nuovo invio.
-          </span>
-        </p>
-      )}
-      {review?.reason && (status === 'rejected' || status === 'in_review') && (
-        <p className="text-sm text-ink-muted" data-testid="review-reason">
-          Ultimo motivo registrato: {review.reason}
-        </p>
-      )}
-      <ErrorBanner
-        error={claim.error ?? release.error ?? edit.error ?? applyProposal.error ?? restoreRevision.error ?? regenerate.error}
-        onReload={reload}
+      <DossierHeader
+        quoteNumber={c.quoteNumber}
+        clientName={c.clientName}
+        statusChip={QUOTE_STATUS_CHIP[status]}
+        deliveryChip={DELIVERY_STATUS_CHIP[quote.delivery_status]}
+        grandTotal={c.dirty ? c.totals.grandTotal : quote.financials.grand_total}
       />
 
-      {/* ── Actions ─────────────────────────────────────────────────────────── */}
-      <div className="flex flex-wrap items-center gap-2" role="toolbar" aria-label="Azioni sul preventivo">
-        {reviewable && !lockedByOther && !lockedByMe && (
-          <ActionButton onClick={() => claim.mutate()} disabled={busy} testId="btn-claim">
-            Prendi in carico
-          </ActionButton>
-        )}
-        {reviewable && lockedByMe && (
-          <ActionButton onClick={() => release.mutate()} disabled={busy} testId="btn-release">
-            Rilascia
-          </ActionButton>
-        )}
-        {canEdit && dirty && (
-          <ActionButton onClick={save} disabled={busy || stale} primary testId="btn-save">
-            {edit.isPending ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden /> : <Save className="w-4 h-4" aria-hidden />}
-            Salva modifiche
-          </ActionButton>
-        )}
-        {draftShown && (
-          <ActionButton onClick={reload} disabled={busy} testId="btn-discard">
-            Annulla modifiche
-          </ActionButton>
-        )}
-        {canEdit && (
-          <ActionButton
-            onClick={() => setDialog('approve')}
-            disabled={busy || dirty || stale || shownItems.length === 0}
-            primary={!dirty}
-            testId="btn-approve"
-            title={dirty ? 'Salva prima le modifiche' : shownItems.length === 0 ? 'Aggiungi almeno una voce' : undefined}
-          >
-            Approva
-          </ActionButton>
-        )}
-        {canEdit && (
-          <ActionButton onClick={() => setDialog('reject')} disabled={busy} danger testId="btn-reject">
-            Rifiuta
-          </ActionButton>
-        )}
-        {(status === 'approved' || status === 'sent') && (
-          <ActionButton onClick={() => setDialog('send')} disabled={busy || !pdfReady} primary testId="btn-send">
-            {status === 'sent' ? 'Invia di nuovo' : 'Invia al cliente'}
-          </ActionButton>
-        )}
-        {status === 'sent' && (
-          <ActionButton onClick={() => setDialog('revise')} disabled={busy} testId="btn-revise">
-            Rivedi preventivo
-          </ActionButton>
-        )}
-        {(status === 'approved' || status === 'rejected') && (
-          <ActionButton onClick={() => setDialog('reopen')} disabled={busy} testId="btn-reopen">
-            Riapri per modificare
-          </ActionButton>
-        )}
-        {canEdit && dirty && showErrors && hasLineErrors && (
-          <span role="alert" className="text-sm text-danger-ink">
-            Correggi i campi evidenziati prima di salvare.
-          </span>
-        )}
-      </div>
-      {canEdit && dirty && !stale && (
-        <p className="text-xs text-ink-muted">Hai modifiche non salvate: salvale per poter approvare.</p>
-      )}
+      <DossierNotices
+        notice={c.notice}
+        stale={c.stale}
+        lockedByOther={c.lockedByOther}
+        status={status}
+        pdfReady={c.pdfReady}
+        pdfPreviewUrl={c.pdfPreviewUrl}
+        regeneratePending={mutations.regenerate.isPending}
+        onRegeneratePdf={actions.regeneratePdf}
+        followup={c.followup}
+        alreadySent={!!c.sentAt}
+        sentTo={c.sentTo}
+        sentAt={c.sentAt}
+        reviewReason={c.review?.reason}
+        error={c.bannerError}
+        onReload={actions.reload}
+        onJumpToChat={() => outline.setSectionOpen('chat', true)}
+      />
 
-      {/* ── Content ─────────────────────────────────────────────────────────── */}
+      <DossierActionBar
+        status={status}
+        reviewable={c.reviewable}
+        canEdit={c.canEdit}
+        lockedByMe={c.lockedByMe}
+        lockedByOther={c.lockedByOther}
+        draftShown={c.draftShown}
+        dirty={c.dirty}
+        stale={c.stale}
+        busy={c.busy}
+        editPending={mutations.edit.isPending}
+        itemCount={c.shownItems.length}
+        pdfReady={c.pdfReady}
+        showErrors={c.showErrors}
+        hasLineErrors={c.hasLineErrors}
+        onClaim={() => mutations.claim.mutate()}
+        onRelease={() => mutations.release.mutate()}
+        onSave={handleSave}
+        onDiscard={actions.reload}
+        onOpenDialog={c.setDialog}
+      />
+
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-xs text-ink-muted tabular-nums">
+          {visibleSections.length} sezioni del preventivo
+        </p>
+        <button
+          type="button"
+          onClick={handleToggleAll}
+          data-testid="dossier-toggle-all"
+          className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:bg-surface-muted touch-manipulation select-none cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {outline.allExpanded ? (
+            <>
+              <ChevronsDownUp className="h-3.5 w-3.5" aria-hidden="true" /> Comprimi tutto
+            </>
+          ) : (
+            <>
+              <ChevronsUpDown className="h-3.5 w-3.5" aria-hidden="true" /> Espandi tutto
+            </>
+          )}
+        </button>
+      </div>
+
       <div className="grid lg:grid-cols-3 gap-4 items-start">
-        <div className="lg:col-span-2 space-y-4 min-w-0">
-          <RequestCard request={quote.request} projectName={dossier.data.project_name} createdAt={quote.created_at} />
-          <ArchivedRooms rooms={dossier.data.archived_rooms} />
-          <MediaGallery projectId={projectId} media={dossier.data.media} />
-          <DossierProposal
-            proposal={dossier.data.proposal}
-            quoteVersion={quote.version}
-            quoteRooms={quote.rooms}
-            quoteItems={savedItems}
-            vatRate={quote.financials.vat_rate}
-            canApply={!busy && proposalBlocker === undefined}
-            disabledReason={proposalBlocker}
-            pending={applyProposal.isPending}
-            onApply={applyAiProposal}
-          />
-          <DossierChat projectId={projectId} />
-          <QuoteItemsEditor
-            items={shownItems}
-            saved={savedItems}
-            errors={showErrors ? itemErrors : new Map()}
-            readOnly={!editable}
-            onChange={(next) => touch({ items: next })}
-            onPickFromPriceBook={() => setPickerOpen(true)}
-            rooms={quote.rooms}
-          />
-          <section className="bg-surface shadow-1 rounded-2xl p-4 border border-line space-y-4" data-testid="totals-panel">
-            <label className="block space-y-1.5">
-              <span className="text-xs font-semibold uppercase tracking-wide text-primary-ink">
-                Note per il cliente <span className="normal-case font-normal text-ink-muted">(compaiono nel PDF)</span>
+        <div className="lg:col-span-2 space-y-3 min-w-0">
+          <DossierDisclosure
+            indexLabel={sectionNumber('request')}
+            title="Cosa chiede il cliente"
+            open={outline.isSectionOpen('request')}
+            onOpenChange={(open) => outline.setSectionOpen('request', open)}
+            testId="dossier-section-request"
+            summary={
+              <span className="inline-flex items-center gap-2">
+                {data.project_name && (
+                  <span className="hidden sm:inline max-w-[16rem] truncate text-ink-muted">
+                    {data.project_name}
+                  </span>
+                )}
+                {manualChecksCount > 0 && (
+                  <span className="rounded-full bg-warning-subtle px-2 py-0.5 text-[11px] font-medium text-warning-ink">
+                    {manualChecksCount === 1
+                      ? '1 verifica'
+                      : `${manualChecksCount} verifiche`}
+                  </span>
+                )}
               </span>
-              <textarea
-                value={shownNotes}
-                disabled={!editable}
-                onChange={(e) => touch({ notes: e.target.value })}
-                rows={3}
-                maxLength={4000}
-                data-testid="admin-notes"
-                className="w-full rounded-xl bg-surface border border-line px-3 py-2 text-base md:text-sm focus:outline-hidden focus:border-primary disabled:opacity-60"
+            }
+          >
+            <div className="space-y-4">
+              <RequestCard
+                request={quote.request}
+                projectName={data.project_name}
+                createdAt={quote.created_at}
+                embedded
               />
-            </label>
-            <dl className="ml-auto max-w-xs space-y-1.5 text-sm">
-              <div className="flex justify-between gap-4">
-                <dt className="text-ink-muted">Imponibile</dt>
-                <dd className="tabular-nums" data-testid="totals-subtotal">{formatEuro(shownTotals.subtotal)}</dd>
-              </div>
-              <div className="flex justify-between items-center gap-4">
-                <dt className="text-ink-muted">
-                  <label htmlFor="vat-percent">IVA %</label>
-                </dt>
-                <dd className="flex items-center gap-2">
-                  <input
-                    id="vat-percent"
-                    type="number"
-                    inputMode="decimal"
-                    step="any"
-                    min={0}
-                    max={50}
-                    value={Number.isFinite(shownVat) ? shownVat : ''}
-                    disabled={!editable}
-                    onChange={(e) => touch({ vatPercent: e.target.value === '' ? Number.NaN : Number(e.target.value) })}
-                    aria-invalid={draftShown && vatInvalid}
-                    data-testid="vat-percent"
-                    className="w-20 rounded-lg bg-surface border border-line px-2 py-1 text-right text-base md:text-sm tabular-nums disabled:opacity-60"
-                  />
-                  <span className="tabular-nums w-24 text-right" data-testid="totals-vat">{formatEuro(shownTotals.vatAmount)}</span>
-                </dd>
-              </div>
-              <div className="flex justify-between gap-4 border-t border-line pt-1.5 text-base font-semibold">
-                <dt>Totale</dt>
-                <dd className="tabular-nums" data-testid="totals-grand">{formatEuro(shownTotals.grandTotal)}</dd>
-              </div>
-              {dirty && (
-                <div className="flex justify-between gap-4 text-xs text-ink-muted">
-                  <dt>Versione salvata</dt>
-                  <dd className="tabular-nums">{formatEuro(quote.financials.grand_total)}</dd>
-                </div>
-              )}
-            </dl>
-            <EstimateRange estimate={quote.estimate} />
-            {vatInvalid && showErrors && <p role="alert" className="text-sm text-danger-ink">L&apos;IVA deve essere tra 0 e 50%.</p>}
-            <p className="text-xs text-ink-subtle">Il server ricalcola i totali al salvataggio.</p>
-          </section>
+              <ArchivedRooms rooms={data.archived_rooms} />
+            </div>
+          </DossierDisclosure>
+
+          <DossierDisclosure
+            indexLabel={sectionNumber('media')}
+            title="Foto e render"
+            open={outline.isSectionOpen('media')}
+            onOpenChange={(open) => outline.setSectionOpen('media', open)}
+            testId="dossier-section-media"
+            summary={
+              data.media.length === 0 ? 'Nessun file' : `${data.media.length} file`
+            }
+          >
+            <MediaGallery projectId={projectId} media={data.media} embedded />
+          </DossierDisclosure>
+
+          <DossierDisclosure
+            id="chat-cliente"
+            className="scroll-mt-36"
+            indexLabel={sectionNumber('chat')}
+            title="Chat del cliente"
+            open={outline.isSectionOpen('chat')}
+            onOpenChange={(open) => outline.setSectionOpen('chat', open)}
+            testId="dossier-section-chat"
+            summary={
+              c.followup ? (
+                <span className="rounded-full bg-info-subtle px-2 py-0.5 text-[11px] font-medium text-info-ink">
+                  Aggiornamento
+                </span>
+              ) : undefined
+            }
+          >
+            <DossierChat projectId={projectId} embedded />
+          </DossierDisclosure>
+
+          <DossierDisclosure
+            indexLabel={sectionNumber('items')}
+            title="Voci del preventivo"
+            open={outline.isSectionOpen('items')}
+            onOpenChange={(open) => outline.setSectionOpen('items', open)}
+            testId="dossier-section-items"
+            highlight={itemsErrorVisible ? 'danger' : 'none'}
+            summary={
+              <span>
+                <span className="hidden sm:inline">
+                  {c.shownItems.length === 1 ? '1 voce' : `${c.shownItems.length} voci`} ·{' '}
+                </span>
+                <span className="font-semibold text-ink">
+                  {formatEuro(c.shownTotals.subtotal)}
+                </span>
+              </span>
+            }
+            actions={
+              c.editable ? (
+                <button
+                  type="button"
+                  onClick={() => c.setPickerOpen(true)}
+                  data-testid="add-from-price-book"
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-primary-subtle border border-primary/25 px-3 py-1.5 text-xs font-medium text-primary-ink hover:bg-primary hover:text-on-primary transition-colors touch-manipulation select-none cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <Search className="h-3.5 w-3.5" aria-hidden="true" /> Dal listino
+                </button>
+              ) : undefined
+            }
+          >
+            <QuoteItemsEditor
+              items={c.shownItems}
+              saved={c.savedItems}
+              errors={c.showErrors ? c.itemErrors : new Map()}
+              readOnly={!c.editable}
+              onChange={(next) => actions.touch({ items: next })}
+              rooms={quote.rooms}
+              sectionPrefix={sectionNumber('items')}
+              openRooms={outline.openRooms}
+              onRoomOpenChange={outline.setRoomOpen}
+              openItems={outline.openItems}
+              onItemOpenChange={outline.setItemOpen}
+              embedded
+            />
+          </DossierDisclosure>
+
+          {hasPendingProposal && data.proposal && (
+            <DossierDisclosure
+              indexLabel={sectionNumber('proposal')}
+              title="Proposta AI"
+              open={outline.isSectionOpen('proposal')}
+              onOpenChange={(open) => outline.setSectionOpen('proposal', open)}
+              testId="dossier-section-proposal"
+              summary={
+                <span className="inline-flex items-center gap-2">
+                  <span>Rev. {data.proposal.based_on_version}</span>
+                  <span className="rounded-full bg-info-subtle px-2 py-0.5 text-[11px] font-medium text-info-ink">
+                    Da applicare
+                  </span>
+                </span>
+              }
+            >
+              <DossierProposal
+                proposal={data.proposal}
+                quoteVersion={quote.version}
+                quoteRooms={quote.rooms}
+                quoteItems={c.savedItems}
+                vatRate={quote.financials.vat_rate}
+                canApply={!c.busy && c.proposalBlocker === undefined}
+                disabledReason={c.proposalBlocker}
+                pending={mutations.applyProposal.isPending}
+                onApply={actions.applyAiProposal}
+                embedded
+              />
+            </DossierDisclosure>
+          )}
+
+          <DossierDisclosure
+            indexLabel={sectionNumber('totals')}
+            title="Note e totali"
+            open={outline.isSectionOpen('totals')}
+            onOpenChange={(open) => outline.setSectionOpen('totals', open)}
+            testId="dossier-section-totals"
+            highlight={vatErrorVisible ? 'danger' : 'none'}
+            summary={
+              <span>
+                Totale{' '}
+                <span className="font-semibold text-ink">
+                  {formatEuro(c.shownTotals.grandTotal)}
+                </span>{' '}
+                · IVA {Number.isFinite(c.shownVat) ? `${c.shownVat}%` : '—'}
+              </span>
+            }
+          >
+            <DossierTotalsPanel
+              notes={c.shownNotes}
+              vatPercent={c.shownVat}
+              editable={c.editable}
+              draftShown={c.draftShown}
+              dirty={c.dirty}
+              vatInvalid={c.vatInvalid}
+              showErrors={c.showErrors}
+              totals={c.shownTotals}
+              savedGrandTotal={quote.financials.grand_total}
+              estimate={quote.estimate}
+              onNotesChange={(next) => actions.touch({ notes: next })}
+              onVatChange={(next) => actions.touch({ vatPercent: next })}
+              embedded
+            />
+          </DossierDisclosure>
         </div>
 
-        <div className="space-y-4 min-w-0">
-          <ClientCard client={quote.client_snapshot} live={dossier.data.client_live} profileChanged={dossier.data.client_profile_changed} />
-          <RevisionTimeline
-            projectId={projectId}
-            revisions={dossier.data.revisions}
-            approvedRevision={approvedRevision}
-            rooms={quote.rooms}
-            currentVersion={quote.version}
-            canRestore={!busy && proposalBlocker === undefined}
-            restoreDisabledReason={proposalBlocker}
-            restoringVersion={restoreRevision.isPending ? (restoreRevision.variables?.version ?? null) : null}
-            onRestore={restore}
-          />
-          <DeliveryLog deliveries={dossier.data.deliveries} />
+        <div className="space-y-3 min-w-0">
+          <DossierDisclosure
+            indexLabel={sectionNumber('client')}
+            title="Cliente"
+            open={outline.isSectionOpen('client')}
+            onOpenChange={(open) => outline.setSectionOpen('client', open)}
+            testId="dossier-section-client"
+            summary={
+              <span className="inline-flex items-center gap-1.5 max-w-[11rem] truncate">
+                <span className="truncate text-ink-muted">{c.clientName}</span>
+                {data.client_profile_changed && (
+                  <span className="shrink-0 rounded-full bg-warning-subtle px-1.5 py-0.5 text-[10px] font-medium text-warning-ink">
+                    Aggiornato
+                  </span>
+                )}
+              </span>
+            }
+          >
+            <ClientCard
+              client={quote.client_snapshot}
+              live={data.client_live}
+              profileChanged={data.client_profile_changed}
+              embedded
+            />
+          </DossierDisclosure>
+
+          <DossierDisclosure
+            indexLabel={sectionNumber('revisions')}
+            title="Revisioni"
+            open={outline.isSectionOpen('revisions')}
+            onOpenChange={(open) => outline.setSectionOpen('revisions', open)}
+            testId="dossier-section-revisions"
+            summary={`${data.revisions.length} rev.`}
+          >
+            <RevisionTimeline
+              projectId={projectId}
+              revisions={data.revisions}
+              approvedRevision={c.approvedRevision}
+              rooms={quote.rooms}
+              currentVersion={quote.version}
+              canRestore={!c.busy && c.proposalBlocker === undefined}
+              restoreDisabledReason={c.proposalBlocker}
+              restoringVersion={
+                mutations.restoreRevision.isPending
+                  ? (mutations.restoreRevision.variables?.version ?? null)
+                  : null
+              }
+              onRestore={actions.restore}
+              embedded
+            />
+          </DossierDisclosure>
+
+          <DossierDisclosure
+            indexLabel={sectionNumber('deliveries')}
+            title="Invii al cliente"
+            open={outline.isSectionOpen('deliveries')}
+            onOpenChange={(open) => outline.setSectionOpen('deliveries', open)}
+            testId="dossier-section-deliveries"
+            summary={
+              data.deliveries.length === 1
+                ? '1 invio'
+                : `${data.deliveries.length} invii`
+            }
+          >
+            <DeliveryLog deliveries={data.deliveries} embedded />
+          </DossierDisclosure>
         </div>
       </div>
 
-      <PriceBookPicker
-        open={pickerOpen && editable}
-        onOpenChange={setPickerOpen}
-        onPick={(item) => touch({ items: [...items, item] })}
-      />
-
-      {/* ── Dialogs ─────────────────────────────────────────────────────────── */}
-      <ApproveDialog
-        open={dialog === 'approve'}
-        onOpenChange={(open) => {
-          setDialog(open ? 'approve' : null);
-          if (!open) approve.reset();
-        }}
-        quoteNumber={quoteNumber}
-        clientName={clientName}
-        version={quote.version}
-        itemCount={savedItems.length}
-        grandTotal={quote.financials.grand_total}
-        pending={approve.isPending}
-        error={approve.error}
-        onReload={() => {
-          setDialog(null);
-          reload();
-        }}
-        onConfirm={() =>
-          approve.mutate(etag, {
-            onSuccess: (result) => {
-              setDialog(null);
-              setPdfPreviewUrl(result.pdf_preview_url ?? null);
-              setNotice(
-                result.pdf_ready === false
-                  ? `Preventivo approvato (revisione ${result.version}), ma il PDF non è stato generato: usa «Rigenera il PDF».`
-                  : `Preventivo approvato (revisione ${result.version}). Ora puoi inviarlo al cliente.`,
-              );
-            },
-          })
-        }
-      />
-      <ReasonDialog
-        open={dialog === 'reject'}
-        onOpenChange={(open) => {
-          setDialog(open ? 'reject' : null);
-          if (!open) reject.reset();
-        }}
-        title="Rifiutare il preventivo?"
-        description="Il preventivo passa allo stato «Rifiutato». Potrai riaprirlo in seguito."
-        confirmLabel="Rifiuta"
-        destructive
-        pending={reject.isPending}
-        error={reject.error}
-        onReload={() => {
-          setDialog(null);
-          reload();
-        }}
-        onConfirm={(reason) =>
-          reject.mutate(reason, {
-            onSuccess: () => {
-              setDialog(null);
-              setDraft(null);
-              setNotice('Preventivo rifiutato.');
-            },
-          })
-        }
-      />
-      <ReasonDialog
-        open={dialog === 'reopen'}
-        onOpenChange={(open) => {
-          setDialog(open ? 'reopen' : null);
-          if (!open) reopen.reset();
-        }}
-        title="Riaprire il preventivo?"
-        description="Torna «In revisione» e potrai modificarlo: dovrai approvarlo di nuovo prima di inviarlo."
-        confirmLabel="Riapri"
-        pending={reopen.isPending}
-        error={reopen.error}
-        onReload={() => {
-          setDialog(null);
-          reload();
-        }}
-        onConfirm={(reason) =>
-          reopen.mutate(reason, {
-            onSuccess: () => {
-              setDialog(null);
-              setPdfPreviewUrl(null);
-              setNotice('Preventivo riaperto: ora è in revisione.');
-            },
-          })
-        }
-      />
-      <ReasonDialog
-        open={dialog === 'revise'}
-        onOpenChange={(open) => {
-          setDialog(open ? 'revise' : null);
-          if (!open) reopen.reset();
-        }}
-        title="Rivedere un preventivo già inviato?"
-        description="Torna «In revisione» e potrai modificarlo: dovrai approvarlo e inviarlo di nuovo."
-        confirmLabel="Rivedi e crea nuova revisione"
-        pending={reopen.isPending}
-        error={reopen.error}
-        notice={
-          <>
-            <p className="font-medium">Attenzione: questo preventivo è già stato inviato al cliente.</p>
-            <p>
-              {sentAt
-                ? `Inviato a ${sentTo} il ${formatDateTime(sentAt)}.`
-                : `L'invio a ${sentTo} risulta avviato ma non confermato: controlla lo storico invii.`}{' '}
-              Rivederlo crea una <strong>nuova revisione</strong> (rev.{' '}
-              {quote.version + 1}) del preventivo {quoteNumber}: il cliente conserva la versione che ha già ricevuto finché
-              non approvi e invii quella nuova.
-            </p>
-          </>
-        }
-        noticeTestId="revise-warning"
-        onReload={() => {
-          setDialog(null);
-          reload();
-        }}
-        onConfirm={(reason) =>
-          reopen.mutate(reason, {
-            onSuccess: () => {
-              setDialog(null);
-              setPdfPreviewUrl(null);
-              setNotice(
-                'Preventivo riaperto in revisione. Il cliente ha ancora la versione già inviata: servono approvazione e un nuovo invio.',
-              );
-            },
-          })
-        }
-      />
-      <SendDialog
+      <DossierDialogs
         projectId={projectId}
-        open={dialog === 'send'}
-        onOpenChange={(open) => setDialog(open ? 'send' : null)}
-        pdfPreviewUrl={pdfPreviewUrl}
-        onSent={onSent}
-        onReload={() => {
-          setDialog(null);
-          reload();
+        dialog={c.dialog}
+        setDialog={c.setDialog}
+        pickerOpen={c.pickerOpen}
+        setPickerOpen={c.setPickerOpen}
+        editable={c.editable}
+        quoteNumber={c.quoteNumber}
+        clientName={c.clientName}
+        version={quote.version}
+        itemCount={c.savedItems.length}
+        grandTotal={quote.financials.grand_total}
+        sentAt={c.sentAt}
+        sentTo={c.sentTo}
+        pdfPreviewUrl={c.pdfPreviewUrl}
+        approvePending={mutations.approve.isPending}
+        approveError={mutations.approve.error}
+        onApproveReset={() => mutations.approve.reset()}
+        onApproveConfirm={actions.confirmApprove}
+        rejectPending={mutations.reject.isPending}
+        rejectError={mutations.reject.error}
+        onRejectReset={() => mutations.reject.reset()}
+        onRejectConfirm={actions.confirmReject}
+        reopenPending={mutations.reopen.isPending}
+        reopenError={mutations.reopen.error}
+        onReopenReset={() => mutations.reopen.reset()}
+        onReopenConfirm={actions.confirmReopen}
+        onReviseConfirm={actions.confirmRevise}
+        onPickItem={(item) => {
+          const nextIndex = c.items.length;
+          actions.touch({ items: [...c.items, item] });
+          const targetRoomId =
+            (quote.rooms?.length ?? 0) > 0 ? (item.room_id ?? GENERAL_ROOM_ID) : null;
+          outline.revealItem(nextIndex, targetRoomId);
         }}
+        onSent={actions.onSent}
+        onReload={actions.reload}
       />
     </article>
-  );
-}
-
-function ActionButton({
-  children,
-  onClick,
-  disabled,
-  primary,
-  danger,
-  testId,
-  title,
-}: {
-  children: React.ReactNode;
-  onClick: () => void;
-  disabled?: boolean;
-  primary?: boolean;
-  danger?: boolean;
-  testId: string;
-  title?: string;
-}) {
-  const tone = primary
-    ? 'bg-primary hover:bg-primary-hover text-on-primary font-medium border-transparent transition-colors'
-    : danger
-      ? 'border-danger/40 bg-surface text-danger-ink hover:bg-danger-subtle transition-colors'
-      : 'border-line bg-surface hover:bg-primary-subtle hover:text-primary-ink hover:border-primary/40 transition-colors';
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      title={title}
-      data-testid={testId}
-      className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border text-sm disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${tone}`}
-    >
-      {children}
-    </button>
   );
 }

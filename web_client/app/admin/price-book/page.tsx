@@ -1,9 +1,14 @@
+import { Suspense } from 'react';
 import type { Metadata } from 'next';
 
-import { PriceBookEditor } from '@/components/admin/price-book/PriceBookEditor';
+import { PriceBookEditor, PriceBookSkeleton } from '@/components/admin/price-book/PriceBookEditor';
 
-export const metadata: Metadata = { title: 'Listino prezzi | Console admin SYD' };
+export const metadata: Metadata = { title: 'Listino prezzi | SYD Control' };
 
 export default function AdminPriceBookPage() {
-  return <PriceBookEditor />;
+  return (
+    <Suspense fallback={<PriceBookSkeleton />}>
+      <PriceBookEditor />
+    </Suspense>
+  );
 }

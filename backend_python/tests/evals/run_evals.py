@@ -128,8 +128,7 @@ async def _evaluate(path: Path, agent_name: str | None, num_runs: int) -> object
     if problems:
         raise AssertionError(f"{path.name}: " + "; ".join(problems))
     logger.info(
-        f"{path.name}: backend check passed (renders {len(run.renders.sources)}, quotes {len(run.quotes.quotes)}, "
-        f"submissions {len(run.submissions.after_quotes)})"
+        f"{path.name}: backend check passed (renders {len(run.renders.sources)}, quotes {len(run.quotes.quotes)})"
     )
     return result
 

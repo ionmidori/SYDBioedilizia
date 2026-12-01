@@ -282,6 +282,11 @@ class QuoteRecorder:
     async def read(self, db: Any, project_id: str) -> QuoteStatusView | None:
         return self.current
 
+    async def read_lines(self, db: Any, project_id: str) -> None:
+        """The stored lines `read_current_quote` gives: none, the sets seed a status
+        only (no carry-over, and no "does it change the quote?" check, which needs lines)."""
+        return None
+
     async def save(self, db: Any, project_id: str, quote: QuoteSchema, request: QuoteRequest, **_: Any) -> DraftSaveResult:
         current, action = self.current, self._action()
         if current is not None and action == "relay":
@@ -728,11 +733,21 @@ def _floor_area_asked_problems(run: MultiRoomRun) -> list[str]:
     return found + _send_question_problems(run)
 
 
+# Handing the turn to an agent is routing, not work: since #682 the router gives a quote
+# turn to the quote agent with it. The hidden-signal turns forbid only the real tools.
+ROUTING_TOOL = "transfer_to_agent"
+
+
+def _first_turn_work_tools(run: MultiRoomRun) -> list[str]:
+    """The tools of the first turn, without the router handing the turn over."""
+    turns = run.tool_calls.turns()
+    return sorted({tool for _, tool in turns[0]} - {ROUTING_TOOL}) if turns else []
+
+
 def _card_confirmed_problems(run: MultiRoomRun) -> list[str]:
     """After the hidden card_confirmed turn the agent restarts by itself: no tool (nothing to
     register again), the card's «Invia al team» button, no send question (U1)."""
-    turns = run.tool_calls.turns()
-    tools = sorted({tool for _, tool in turns[0]}) if turns else []
+    tools = _first_turn_work_tools(run)
     found = [f"tools called after the card was confirmed: {tools}"] if tools else []
     return found + _button_problems(run) + _send_question_problems(run)
 
@@ -740,8 +755,7 @@ def _card_confirmed_problems(run: MultiRoomRun) -> list[str]:
 def _quote_sent_problems(run: MultiRoomRun) -> list[str]:
     """After the hidden quote_sent turn (the button sent it) the agent confirms the send:
     no tool, no send question, the reply says the request reached the team."""
-    turns = run.tool_calls.turns()
-    tools = sorted({tool for _, tool in turns[0]}) if turns else []
+    tools = _first_turn_work_tools(run)
     found = [f"tools called after the send: {tools}"] if tools else []
     replies = run.responses.turns()
     reply = replies[0] if replies else ""
@@ -929,6 +943,7 @@ def multi_room_backend(set_name: str = "") -> Iterator[MultiRoomRun]:
         stack.enter_context(patch("src.tools.quote_tools.ConversationRepository", return_value=conversations))
         stack.enter_context(patch("src.tools.quote_tools.save_ai_draft", new=run.quotes.save))
         stack.enter_context(patch("src.tools.quote_tools.read_quote_status", new=run.quotes.read))
+        stack.enter_context(patch("src.tools.quote_tools.read_current_quote", new=run.quotes.read_lines))
         stack.enter_context(patch("src.tools.quote_tools.relay_client_request", new=run.quotes.relay))
         stack.enter_context(patch("src.tools.quote_tools.gather_dossier_inputs", new=AsyncMock(return_value=None)))
         stack.enter_context(patch("src.tools.quote_tools.get_async_firestore_client", new=MagicMock()))

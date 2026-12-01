@@ -81,6 +81,10 @@ async function installFakeBackend(page: Page): Promise<Fake> {
           week_start: `2026-08-${String(10 + i * 7).padStart(2, '0')}`,
           approvals: i === 7 ? 4 : i === 5 ? 1 : 0,
         })),
+        series: [
+          { bucket_start: '2026-09-28', label: '28 Set', submitted_count: 2, approved_count: 1, approved_value: 488 },
+          { bucket_start: '2026-10-05', label: '05 Ott', submitted_count: 5, approved_count: 4, approved_value: 1952 },
+        ],
         recent_approvals: [
           { project_id: 'proj-e2e', quote_number: 'PRV-2026-0001', client_display_name: 'Mario Rossi', grand_total: 488 },
         ],
@@ -162,7 +166,7 @@ test.describe('admin console — dashboard and price book', () => {
     await expect(page.getByTestId('kpi-to-work')).toHaveText('3'); // pending_review + in_review
     await expect(page.getByTestId('kpi-approved')).toHaveText('5'); // approved + sent
     await expect(page.getByTestId('kpi-pending-value')).toContainText('1234,50');
-    await expect(page.getByTestId('weekly-bars')).toBeVisible();
+    await expect(page.getByTestId('trend-chart-tooltip')).toBeVisible();
     await expect(page.getByTestId('recent-approvals')).toContainText('PRV-2026-0001');
 
     await page.getByRole('link', { name: 'Listino' }).click();

@@ -5,6 +5,13 @@ import { TestimonialModeration } from '../TestimonialModeration';
 import { useAdminTestimonials, useModerateTestimonial } from '@/hooks/admin/use-admin';
 import type { AdminTestimonial } from '@/types/admin-content';
 
+const replace = jest.fn();
+let currentSearch = '';
+jest.mock('next/navigation', () => ({
+  useRouter: () => ({ replace }),
+  usePathname: () => '/admin/testimonials',
+  useSearchParams: () => new URLSearchParams(currentSearch),
+}));
 jest.mock('@/hooks/admin/use-admin');
 const mockList = useAdminTestimonials as jest.MockedFunction<typeof useAdminTestimonials>;
 const mockModerate = useModerateTestimonial as jest.MockedFunction<typeof useModerateTestimonial>;
@@ -22,6 +29,7 @@ function load(items: AdminTestimonial[], stats = { pending: 2, approved: 5, reje
 describe('TestimonialModeration', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    currentSearch = '';
     moderate.error = null;
     moderate.isPending = false;
     mockModerate.mockReturnValue(moderate as unknown as ReturnType<typeof useModerateTestimonial>);
@@ -90,5 +98,20 @@ describe('TestimonialModeration', () => {
     for (const button of [...screen.getAllByTestId('review-approve'), ...screen.getAllByTestId('review-reject')]) {
       expect(button).toBeDisabled();
     }
+  });
+
+  it('syncs ?status= URL param and renders Skeleton while loading', () => {
+    currentSearch = 'status=approved';
+    load([]);
+    const { rerender } = render(<TestimonialModeration />);
+    expect(mockList).toHaveBeenLastCalledWith('approved');
+
+    fireEvent.click(screen.getByTestId('tab-rejected'));
+    expect(replace).toHaveBeenCalledWith('/admin/testimonials?status=rejected', { scroll: false });
+
+    mockList.mockReturnValue({ isPending: true, isError: false } as unknown as ReturnType<typeof useAdminTestimonials>);
+    rerender(<TestimonialModeration />);
+    const skel = screen.getByRole('status', { name: 'Caricamento' });
+    expect(skel.querySelector('svg')).toBeNull();
   });
 });

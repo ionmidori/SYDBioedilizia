@@ -135,6 +135,10 @@ export type ModerateResponse = z.infer<typeof moderateResponseSchema>;
 
 // ── KPIs ─────────────────────────────────────────────────────────────────────
 
+export const KPI_RANGES = ['7d', '30d', '90d', 'all'] as const;
+export const kpiRangeSchema = z.enum(KPI_RANGES);
+export type KpiRange = z.infer<typeof kpiRangeSchema>;
+
 export const recentApprovalSchema = z.object({
   project_id: z.string(),
   quote_number: z.string().nullable().optional(),
@@ -150,6 +154,59 @@ export const weeklyApprovalsSchema = z.object({
 });
 export type WeeklyApprovals = z.infer<typeof weeklyApprovalsSchema>;
 
+export const kpiSeriesPointSchema = z.object({
+  bucket_start: z.string(),
+  label: z.string(),
+  submitted_count: z.number().default(0),
+  approved_count: z.number().default(0),
+  approved_value: z.number().default(0),
+});
+export type KpiSeriesPoint = z.infer<typeof kpiSeriesPointSchema>;
+
+export const quoteFunnelSchema = z.object({
+  drafts: z.number().default(0),
+  submitted: z.number().default(0),
+  approved: z.number().default(0),
+  sent: z.number().default(0),
+  rejected: z.number().default(0),
+});
+export type QuoteFunnel = z.infer<typeof quoteFunnelSchema>;
+
+export const roomDistributionItemSchema = z.object({
+  room_type: z.string(),
+  count: z.number(),
+});
+export type RoomDistributionItem = z.infer<typeof roomDistributionItemSchema>;
+
+export const mediaActivitySchema = z.object({
+  photos: z.number().default(0),
+  renders: z.number().default(0),
+  videos: z.number().default(0),
+  links: z.number().default(0),
+});
+export type MediaActivity = z.infer<typeof mediaActivitySchema>;
+
+export const priorityQueueItemSchema = z.object({
+  project_id: z.string(),
+  quote_number: z.string().nullable().optional(),
+  client_display_name: z.string().nullable().optional(),
+  status: z.string(),
+  grand_total: z.number().default(0),
+  age_hours: z.number().default(0),
+  sla_breached: z.boolean().default(false),
+  has_followup: z.boolean().default(false),
+  locked_by: z.string().nullable().optional(),
+  room_summary: z.string().default(''),
+});
+export type PriorityQueueItem = z.infer<typeof priorityQueueItemSchema>;
+
+export const gdprHealthSchema = z.object({
+  incomplete_erasure_jobs: z.number().default(0),
+  last_lifecycle_run_at: z.string().nullable().default(null),
+  last_lifecycle_status: z.string().nullable().default(null),
+});
+export type GdprHealth = z.infer<typeof gdprHealthSchema>;
+
 export const adminKpisSchema = z.object({
   by_status: z.record(z.string(), z.number()),
   pending_value: z.number(),
@@ -158,6 +215,23 @@ export const adminKpisSchema = z.object({
   recent_approvals: z.array(recentApprovalSchema),
   testimonials: testimonialStatsSchema,
   generated_at: z.string(),
+  range: kpiRangeSchema.default('30d'),
+  approved_value: z.number().default(0),
+  median_response_hours: z.number().nullable().default(null),
+  conversion_rate: z.number().nullable().default(null),
+  sla_breaches_48h: z.number().default(0),
+  period_truncated: z.boolean().default(false),
+  funnel: quoteFunnelSchema.default({ drafts: 0, submitted: 0, approved: 0, sent: 0, rejected: 0 }),
+  series: z.array(kpiSeriesPointSchema).default([]),
+  room_distribution: z.array(roomDistributionItemSchema).default([]),
+  media_activity: mediaActivitySchema.default({ photos: 0, renders: 0, videos: 0, links: 0 }),
+  priority_queue: z.array(priorityQueueItemSchema).default([]),
+  delivery_issues_count: z.number().default(0),
+  gdpr_health: gdprHealthSchema.default({
+    incomplete_erasure_jobs: 0,
+    last_lifecycle_run_at: null,
+    last_lifecycle_status: null,
+  }),
 });
 export type AdminKpis = z.infer<typeof adminKpisSchema>;
 
@@ -168,12 +242,6 @@ export const gdprPhaseSchema = z.object({
   months_inactive: z.number(),
   action: z.string(),
 });
-
-export const gdprStatusSchema = z.object({
-  phases: z.array(gdprPhaseSchema),
-  scheduler_secret_configured: z.boolean(),
-});
-export type GdprStatus = z.infer<typeof gdprStatusSchema>;
 
 /** What the retention phase erased. With `orphans_applied` false the orphan purge is off and `orphans` is what it would erase. */
 export const retentionSummarySchema = z.object({
@@ -186,6 +254,32 @@ export const retentionSummarySchema = z.object({
   truncated: z.boolean(),
 });
 export type RetentionSummary = z.infer<typeof retentionSummarySchema>;
+
+export const gdprErasureCountsSchema = z.object({
+  running: z.number().default(0),
+  failed: z.number().default(0),
+  completed: z.number().default(0),
+});
+export type GdprErasureCounts = z.infer<typeof gdprErasureCountsSchema>;
+
+export const gdprLastRunSchema = z.object({
+  ran_at: z.string(),
+  status: z.string(),
+  warned: z.number().default(0),
+  disabled: z.number().default(0),
+  anonymized: z.number().default(0),
+  errors_count: z.number().default(0),
+  retention: retentionSummarySchema.nullable().default(null),
+});
+export type GdprLastRun = z.infer<typeof gdprLastRunSchema>;
+
+export const gdprStatusSchema = z.object({
+  phases: z.array(gdprPhaseSchema),
+  scheduler_secret_configured: z.boolean(),
+  erasure_jobs: gdprErasureCountsSchema.default({ running: 0, failed: 0, completed: 0 }),
+  last_run: gdprLastRunSchema.nullable().default(null),
+});
+export type GdprStatus = z.infer<typeof gdprStatusSchema>;
 
 export const gdprRunResultSchema = z.object({
   status: z.string(),

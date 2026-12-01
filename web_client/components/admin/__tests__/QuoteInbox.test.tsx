@@ -1,10 +1,19 @@
 import React from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 
+import { AdminShellProvider, useAdminShell } from '@/components/admin/AdminShellContext';
 import { QuoteInbox } from '../QuoteInbox';
 import { useAdminQuotes } from '@/hooks/admin/use-admin';
 import type { AdminQuoteListItem } from '@/types/admin-quote';
 
+const replace = jest.fn();
+let currentSearch = '';
+
+jest.mock('next/navigation', () => ({
+  useRouter: () => ({ replace }),
+  usePathname: () => '/admin/quotes',
+  useSearchParams: () => new URLSearchParams(currentSearch),
+}));
 jest.mock('@/hooks/admin/use-admin');
 const mockQuotes = useAdminQuotes as jest.MockedFunction<typeof useAdminQuotes>;
 
@@ -41,12 +50,25 @@ function result(items: AdminQuoteListItem[], extra: Record<string, unknown> = {}
   } as unknown as ReturnType<typeof useAdminQuotes>);
 }
 
-describe('QuoteInbox', () => {
-  beforeEach(() => jest.clearAllMocks());
+function QuickPeekProbe() {
+  const { quickPeekProjectId } = useAdminShell();
+  return <span data-testid="inbox-peek-probe">{quickPeekProjectId ?? 'none'}</span>;
+}
 
-  it('shows who asked, for what and how much — never a raw id as title', () => {
+describe('QuoteInbox', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    currentSearch = '';
+  });
+
+  it('shows who asked, for what, SLA aging badge, Quick-Peek button, and zero transition-all', () => {
     result([row()]);
-    render(<QuoteInbox />);
+    render(
+      <AdminShellProvider>
+        <QuoteInbox />
+        <QuickPeekProbe />
+      </AdminShellProvider>,
+    );
     const item = screen.getByTestId('inbox-row');
     expect(within(item).getByTestId('inbox-number')).toHaveTextContent('PRV-2026-0001');
     expect(within(item).getByTestId('inbox-client')).toHaveTextContent('Mario Rossi');
@@ -54,7 +76,20 @@ describe('QuoteInbox', () => {
     expect(item).toHaveTextContent('Pittura cucina');
     expect(item).toHaveTextContent('816,91');
     expect(within(item).getByTestId('inbox-status')).toHaveTextContent('Da revisionare');
+    expect(within(item).getByTestId('inbox-sla')).toHaveTextContent(/SLA/);
     expect(within(item).getByRole('link')).toHaveAttribute('href', '/admin/quotes/p1');
+    expect(item.innerHTML).not.toContain('transition-all');
+
+    fireEvent.click(within(item).getByRole('button', { name: /Anteprima/i }));
+    expect(screen.getByTestId('inbox-peek-probe')).toHaveTextContent('p1');
+  });
+
+  it('renders Skeleton rows while loading (zero Loader2 spinner)', () => {
+    mockQuotes.mockReturnValue({ isPending: true, isError: false } as unknown as ReturnType<typeof useAdminQuotes>);
+    render(<QuoteInbox />);
+    const loader = screen.getByTestId('inbox-loading');
+    expect(loader).toHaveAttribute('role', 'status');
+    expect(loader.querySelector('svg')).toBeNull();
   });
 
   it('labels guests and quotes without data clearly', () => {
@@ -70,14 +105,18 @@ describe('QuoteInbox', () => {
     expect(screen.getByTestId('inbox-row')).toHaveTextContent('Email rimbalzata');
   });
 
-  it('starts on the open quotes and switches filter by tab', () => {
+  it('initializes from URL ?status=&q= and syncs tab & search changes via router.replace', () => {
+    currentSearch = 'status=approved&q=Rossi';
     result([]);
     render(<QuoteInbox />);
-    expect(mockQuotes).toHaveBeenLastCalledWith({ status: 'open', q: undefined });
+    expect(mockQuotes).toHaveBeenLastCalledWith({ status: 'approved', q: 'Rossi' });
+
     fireEvent.click(screen.getByRole('tab', { name: 'Inviati' }));
-    expect(mockQuotes).toHaveBeenLastCalledWith({ status: 'sent', q: undefined });
+    expect(mockQuotes).toHaveBeenLastCalledWith({ status: 'sent', q: 'Rossi' });
+    expect(replace).toHaveBeenCalledWith('/admin/quotes?status=sent&q=Rossi', { scroll: false });
+
     fireEvent.click(screen.getByRole('tab', { name: 'Tutti' }));
-    expect(mockQuotes).toHaveBeenLastCalledWith({ status: undefined, q: undefined });
+    expect(mockQuotes).toHaveBeenLastCalledWith({ status: undefined, q: 'Rossi' });
   });
 
   it('searches on submit, not on every keystroke', () => {
@@ -88,6 +127,7 @@ describe('QuoteInbox', () => {
     expect(mockQuotes).toHaveBeenLastCalledWith({ status: 'open', q: undefined });
     fireEvent.submit(screen.getByRole('search'));
     expect(mockQuotes).toHaveBeenLastCalledWith({ status: 'open', q: 'PRV-2026-0001' });
+    expect(replace).toHaveBeenCalledWith('/admin/quotes?q=PRV-2026-0001', { scroll: false });
     expect(screen.getByTestId('inbox-empty')).toHaveTextContent('PRV-2026-0001');
   });
 

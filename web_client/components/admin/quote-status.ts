@@ -1,35 +1,30 @@
-/** Italian labels + chip styles for review and delivery states (admin console). */
+/** Italian labels + semantic StatusBadge tones for review and delivery states (admin console). */
+import type { StatusBadgeTone } from '@/components/ui/status-badge';
 import type { DeliveryRecordStatus, QuoteDeliveryStatus, QuoteStatus } from '@/types/quote';
 
-interface Chip {
+export interface StatusMeta {
   label: string;
-  className: string;
+  tone: StatusBadgeTone;
 }
 
-const AMBER = 'text-warning-ink bg-warning-subtle border-warning/25';
-const BLUE = 'text-info-ink bg-info-subtle border-info/25';
-const GREEN = 'text-success-ink bg-success-subtle border-success/25';
-const RED = 'text-danger-ink bg-danger-subtle border-danger/25';
-const GREY = 'text-ink-muted bg-surface border-line';
-
-export const QUOTE_STATUS_CHIP: Record<QuoteStatus, Chip> = {
-  draft: { label: 'Bozza non inviata', className: GREY },
-  pending_review: { label: 'Da revisionare', className: AMBER },
-  in_review: { label: 'In revisione', className: BLUE },
-  approved: { label: 'Approvato', className: GREEN },
-  sent: { label: 'Inviato', className: GREEN },
-  rejected: { label: 'Rifiutato', className: RED },
-  deleted: { label: 'Eliminato', className: GREY },
+export const QUOTE_STATUS_CHIP: Record<QuoteStatus, StatusMeta> = {
+  draft: { label: 'Bozza non inviata', tone: 'neutral' },
+  pending_review: { label: 'Da revisionare', tone: 'warning' },
+  in_review: { label: 'In revisione', tone: 'info' },
+  approved: { label: 'Approvato', tone: 'success' },
+  sent: { label: 'Inviato', tone: 'success' },
+  rejected: { label: 'Rifiutato', tone: 'danger' },
+  deleted: { label: 'Eliminato', tone: 'neutral' },
 };
 
-export const DELIVERY_STATUS_CHIP: Record<QuoteDeliveryStatus | DeliveryRecordStatus, Chip | null> = {
+export const DELIVERY_STATUS_CHIP: Record<QuoteDeliveryStatus | DeliveryRecordStatus, StatusMeta | null> = {
   none: null,
-  queued: { label: 'Email in coda', className: AMBER },
-  sent: { label: 'Email inviata', className: BLUE },
-  delivered: { label: 'Email consegnata', className: GREEN },
-  bounced: { label: 'Email rimbalzata', className: RED },
-  complained: { label: 'Segnalata come spam', className: RED },
-  failed: { label: 'Invio fallito', className: RED },
+  queued: { label: 'Email in coda', tone: 'warning' },
+  sent: { label: 'Email inviata', tone: 'info' },
+  delivered: { label: 'Email consegnata', tone: 'success' },
+  bounced: { label: 'Email rimbalzata', tone: 'danger' },
+  complained: { label: 'Segnalata come spam', tone: 'danger' },
+  failed: { label: 'Invio fallito', tone: 'danger' },
 };
 
 /** Inbox filters (tab → backend `status` query). */

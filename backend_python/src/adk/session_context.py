@@ -61,6 +61,8 @@ TURN_MESSAGE_STATE_KEY = "syd_turn_message"
 # Where the house quote stands ({} = no quote); None (or absent) when unknown:
 # it could not be read this turn, or the user is a guest.
 HOUSE_QUOTE_STATE_KEY = "syd_house_quote"
+# The word before the priced sections in the house quote line: the quote prompt names it.
+PRICED_SECTIONS_MARKER = "sezioni"
 # Whether the confirmation card of the draft still asks the client something, read
 # before the turn (no tool has written yet); None without a draft or when unread.
 # Not shown to the model: the quote step reads it (src/adk/quote_facts.py).
@@ -70,11 +72,12 @@ CARD_PENDING_STATE_KEY = "syd_card_pending"
 CARD_EVENT_STATE_KEY = "syd_card_event"
 
 _ROOM_TEXT_MAX = 120
+_SECTIONS_SHOWN = 12  # rooms listed in the house quote line, then "e altre N"
 
 # Which part of the room playbook an agent reads, and the title the system gives it.
 PlaybookField = Literal["prompt_guidance", "vision_hints"]
 _PLAYBOOK_TITLE: dict[PlaybookField, str] = {
-    "prompt_guidance": "## CHECKLIST TECNICA — {room} (guida del sistema: se si parla di questa stanza, copri tutti i punti prima di generare il preventivo)",
+    "prompt_guidance": "## CHECKLIST TECNICA — {room} (guida del sistema: se si parla di questa stanza, usala per le domande di raccolta come dice «LE CHECKLIST GUIDANO LE DOMANDE»)",
     "vision_hints": "## DA GUARDARE NELLA FOTO — {room} (guida del sistema)",
 }
 # Without an active room the playbooks come from the rooms of the project: more than two is noise.
@@ -147,6 +150,7 @@ def house_quote_entry(view: QuoteStatusView | None) -> dict[str, Any]:
         "delivery_status": view.delivery_status,
         # Not shown to the model: a draft without lines is collected again, never sent (quote_step).
         "empty": view.empty,
+        "priced_sections": list(view.priced_sections),
     }
 
 
@@ -154,10 +158,22 @@ def house_quote_line(entry: dict[str, Any]) -> str:
     if not entry:
         return "PREVENTIVO DELLA CASA: nessuno"
     number = _one_line(entry.get("quote_number")) or "senza numero"
+    sections = _sections_text(entry)
     return (
         f"PREVENTIVO DELLA CASA: {number} · stato: {status_label_it(entry.get('status'))} · "
-        f"rev. {int(entry.get('version') or 1)}"
+        f"rev. {int(entry.get('version') or 1)} · {PRICED_SECTIONS_MARKER}: {sections}"
     )
+
+
+def _sections_text(entry: dict[str, Any]) -> str:
+    """The priced rooms for the house quote line. "nessuna" only when the quote has no
+    line; lines without a room section, or a state written before the list: "n/d"."""
+    sections = entry.get("priced_sections")
+    if not sections:
+        return "nessuna" if sections is not None and entry.get("empty", True) else "n/d"
+    shown = ", ".join(_one_line(s) for s in sections[:_SECTIONS_SHOWN])
+    more = len(sections) - _SECTIONS_SHOWN
+    return f"{shown} e altre {more}" if more > 0 else shown
 
 
 def _one_line(text: Any) -> str:

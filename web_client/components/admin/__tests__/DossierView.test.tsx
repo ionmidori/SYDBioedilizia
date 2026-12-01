@@ -92,6 +92,10 @@ function setup(data: QuoteDossier, meUid = 'admin-1') {
   return render(<DossierView projectId="p1" />);
 }
 
+function expandAll() {
+  fireEvent.click(screen.getByTestId('dossier-toggle-all'));
+}
+
 describe('DossierView', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -103,9 +107,10 @@ describe('DossierView', () => {
     expect(screen.getByTestId('dossier-number')).toHaveTextContent('PRV-2026-0001');
     expect(screen.getByTestId('dossier-client')).toHaveTextContent('Mario Rossi');
     expect(screen.getByTestId('dossier-status')).toHaveTextContent('Da revisionare');
+    expect(screen.getByTestId('dossier-total')).toHaveTextContent('152,50');
+    expandAll();
     expect(screen.getByTestId('request-summary')).toHaveTextContent('Ridipingere il bagno di 6 mq');
     expect(screen.getByTestId('client-card')).toHaveTextContent('mario@example.it');
-    expect(screen.getByTestId('dossier-total')).toHaveTextContent('152,50');
     expect(screen.getByTestId('gallery-empty')).toBeInTheDocument();
   });
 
@@ -131,6 +136,7 @@ describe('DossierView', () => {
         },
       }),
     );
+    expandAll();
     // Headings, so a screen-reader user can jump to them.
     expect(screen.getByRole('heading', { name: 'Da quotare a mano' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Da verificare' })).toBeInTheDocument();
@@ -148,6 +154,7 @@ describe('DossierView', () => {
 
   it('shows the price range computed from the sources of the measures, with its precision and policy', () => {
     setup(dossier({}, { estimate: { low: 1100, high: 1400, precision: 90, policy_version: '1.0.0' } }));
+    expandAll();
     const range = screen.getByTestId('estimate-range');
     expect(range).toHaveTextContent('Forbice');
     expect(range).toHaveTextContent('1100,00');
@@ -161,17 +168,20 @@ describe('DossierView', () => {
     ['a precision without the range (what the client gets)', { estimate: { precision: 90 } }],
   ])('shows no range with %s', (_label, quote) => {
     setup(dossier({}, quote));
+    expandAll();
     expect(screen.queryByTestId('estimate-range')).not.toBeInTheDocument();
   });
 
   it('shows neither block when the draft has nothing to quote by hand or to check', () => {
     setup(dossier({}, { request: { summary: 'Ridipingere', manual_work: [], ai_warnings: [] } }));
+    expandAll();
     expect(screen.queryByTestId('request-manual-work')).not.toBeInTheDocument();
     expect(screen.queryByTestId('request-ai-warnings')).not.toBeInTheDocument();
   });
 
   it('keeps Approve off while edits are unsaved, then saves only what changed with the ETag', () => {
     setup(dossier());
+    expandAll();
     expect(screen.getByTestId('btn-approve')).toBeEnabled();
 
     fireEvent.change(screen.getByTestId('item-qty-0'), { target: { value: '20' } });
@@ -189,6 +199,7 @@ describe('DossierView', () => {
 
   it('refuses to save invalid lines and says which', () => {
     setup(dossier());
+    expandAll();
     fireEvent.change(screen.getByTestId('item-qty-0'), { target: { value: '' } });
     fireEvent.click(screen.getByTestId('btn-save'));
     expect(mocks.edit.mutate).not.toHaveBeenCalled();
@@ -206,6 +217,7 @@ describe('DossierView', () => {
 
   it('does not let a newer version overwrite unsaved work: warns and blocks saving', () => {
     const { rerender } = setup(dossier());
+    expandAll();
     fireEvent.change(screen.getByTestId('item-qty-0'), { target: { value: '20' } });
     // another admin saved meanwhile: the dossier now carries a newer ETag
     m.useAdminDossier.mockReturnValue({
@@ -221,6 +233,7 @@ describe('DossierView', () => {
 
   it('is read-only while another admin holds the review lock', () => {
     setup(dossier({}, { status: 'in_review', review: { locked_by: 'admin-2', locked_at: new Date().toISOString() } }));
+    expandAll();
     expect(screen.getByTestId('locked-banner')).toBeInTheDocument();
     expect(screen.getByTestId('item-qty-0')).toBeDisabled();
     expect(screen.queryByTestId('btn-approve')).not.toBeInTheDocument();
@@ -229,6 +242,7 @@ describe('DossierView', () => {
   it('ignores an expired lock', () => {
     const old = new Date(Date.now() - 31 * 60_000).toISOString();
     setup(dossier({}, { status: 'in_review', review: { locked_by: 'admin-2', locked_at: old } }));
+    expandAll();
     expect(screen.queryByTestId('locked-banner')).not.toBeInTheDocument();
     expect(screen.getByTestId('item-qty-0')).toBeEnabled();
   });
@@ -245,6 +259,7 @@ describe('DossierView', () => {
         },
       ),
     );
+    expandAll();
     expect(screen.getByTestId('btn-send')).toBeEnabled();
     expect(screen.getByTestId('btn-reopen')).toBeInTheDocument();
     expect(screen.queryByTestId('btn-approve')).not.toBeInTheDocument();
@@ -264,6 +279,7 @@ describe('DossierView', () => {
         client_live: { display_name: 'Mario Bianchi', email: 'nuova@example.it', phone: null },
       }),
     );
+    expandAll();
     expect(screen.getByTestId('profile-changed')).toHaveTextContent('nuova@example.it');
   });
 
@@ -279,11 +295,13 @@ describe('DossierView', () => {
     fireEvent.click(screen.getByTestId('add-from-price-book'));
     fireEvent.click(screen.getByRole('button', { name: 'Aggiungi DEM-001' }));
 
+    // Section 4 and the newly added item auto-expand
     expect(screen.getAllByTestId('items-row')).toHaveLength(2);
     expect(screen.getByTestId('item-price-1')).toHaveValue(25);
     expect(screen.getByTestId('btn-save')).toBeEnabled();
     expect(screen.getByTestId('btn-approve')).toBeDisabled(); // unsaved: save first
     // 10 x 12.50 + 1 x 25 = 150 + 22% VAT
+    fireEvent.click(within(screen.getByTestId('dossier-section-totals')).getByRole('button'));
     expect(screen.getByTestId('totals-grand')).toHaveTextContent('183,00');
   });
 
@@ -305,6 +323,7 @@ describe('DossierView', () => {
 
     it('shows the client chat in the dossier', () => {
       setup(dossier({}, { status: 'in_review', client_followup: followup }));
+      fireEvent.click(within(screen.getByTestId('dossier-section-chat')).getByRole('button'));
       expect(screen.getByTestId('dossier-chat')).toBeInTheDocument();
       expect(m.useAdminChat).toHaveBeenCalledWith('p1');
     });
@@ -345,6 +364,7 @@ describe('DossierView', () => {
 
     it('offers to revise a sent quote, and nothing else that would change it', () => {
       setup(sent());
+      expandAll();
       expect(screen.getByTestId('btn-revise')).toBeEnabled();
       expect(screen.queryByTestId('btn-approve')).not.toBeInTheDocument();
       expect(screen.queryByTestId('btn-reopen')).not.toBeInTheDocument();
@@ -422,6 +442,7 @@ describe('DossierView', () => {
 
     it('an edit typed right after a save builds on the saved version: no false conflict when the refetch lands', () => {
       const { rerender } = setup(dossier());
+      expandAll();
       mocks.edit.mutate.mockImplementation((_vars, options) => options.onSuccess({ version: 3, etag: '"v3"' }));
       fireEvent.change(screen.getByTestId('item-qty-0'), { target: { value: '20' } });
       fireEvent.click(screen.getByTestId('btn-save'));
@@ -440,6 +461,7 @@ describe('DossierView', () => {
 
     it('nothing can be edited while the refetch after a save is on its way', () => {
       const { rerender } = setup(dossier());
+      expandAll();
       mocks.edit.mutate.mockImplementation((_vars, options) => options.onSuccess({ version: 3, etag: '"v3"' }));
       fireEvent.change(screen.getByTestId('item-qty-0'), { target: { value: '20' } });
       fireEvent.click(screen.getByTestId('btn-save'));
@@ -472,6 +494,7 @@ describe('DossierView', () => {
 
   it('asks before leaving through the back link while edits are unsaved', () => {
     setup(dossier());
+    expandAll();
     const confirm = jest.spyOn(window, 'confirm').mockReturnValue(false);
     const back = screen.getByRole('link', { name: /Preventivi/ });
     expect(fireEvent.click(back)).toBe(true); // nothing unsaved: free to go
@@ -494,6 +517,7 @@ describe('DossierView', () => {
 
     it('keeps the saved edits on screen, with no false conflict, until the refetched dossier arrives', () => {
       const { rerender } = setup(dossier());
+      expandAll();
       mocks.edit.mutate.mockImplementation((_vars, options) => options.onSuccess({ version: 3, etag: '"v3"' }));
 
       fireEvent.change(screen.getByTestId('item-qty-0'), { target: { value: '20' } });
@@ -524,6 +548,7 @@ describe('DossierView', () => {
 
     it('does not show unsaved edits once the quote is no longer editable', () => {
       const { rerender } = setup(dossier());
+      expandAll();
       fireEvent.change(screen.getByTestId('item-qty-0'), { target: { value: '99' } });
 
       // rejected meanwhile (same ETag): the read-only view shows the saved version
@@ -532,6 +557,15 @@ describe('DossierView', () => {
       expect(screen.getByTestId('item-qty-0')).toHaveValue(10);
       expect(screen.getByTestId('dossier-total')).toHaveTextContent('152,50');
       expect(screen.queryByTestId('btn-discard')).not.toBeInTheDocument();
+
+      // unsaved guard must also clear when the quote is no longer editable
+      const confirm = jest.spyOn(window, 'confirm').mockReturnValue(false);
+      const back = screen.getByRole('link', { name: /Preventivi/ });
+      expect(back.className).toContain('hidden');
+      expect(back.className).toContain('md:inline-flex');
+      expect(fireEvent.click(back)).toBe(true);
+      expect(confirm).not.toHaveBeenCalled();
+      confirm.mockRestore();
     });
   });
 });
@@ -569,6 +603,7 @@ describe('DossierView — AI revision proposal', () => {
 
   it('applies the proposal with the dossier ETag after the confirmation', () => {
     setup(dossier({ proposal: PROPOSAL }, { rooms: [] }));
+    expandAll();
     const panel = screen.getByTestId('dossier-proposal');
     fireEvent.click(within(panel).getByRole('button', { name: 'Applica alla bozza' }));
     fireEvent.click(within(panel).getByRole('button', { name: 'Conferma' }));
@@ -582,11 +617,13 @@ describe('DossierView — AI revision proposal', () => {
     setup(
       dossier({ proposal: PROPOSAL }, { rooms: [], status: 'in_review', review: { locked_by: 'admin-2', locked_at: new Date().toISOString() } }),
     );
+    expandAll();
     expect(within(screen.getByTestId('dossier-proposal')).getByRole('button', { name: 'Applica alla bozza' })).toBeDisabled();
   });
 
   it('shows no panel without a proposal', () => {
     setup(dossier());
+    expect(screen.queryByTestId('dossier-section-proposal')).not.toBeInTheDocument();
     expect(screen.queryByTestId('dossier-proposal')).not.toBeInTheDocument();
   });
 });
@@ -599,6 +636,7 @@ describe('DossierView — rooms the client cleared (D8)', () => {
 
   it('names each room the client cleared from the chat, with the date', () => {
     setup(dossier({ archived_rooms: [{ room_id: 'bagno1', label: 'Bagno', cleared_at: '2026-11-20T10:00:00Z' }] }));
+    expandAll();
     const panel = screen.getByRole('region', { name: 'Stanze archiviate dal cliente' });
     expect(within(panel).getByText('Bagno')).toBeInTheDocument();
     expect(within(panel).getByText(/20\/11\/2026|20 nov/i)).toBeInTheDocument();
@@ -607,6 +645,7 @@ describe('DossierView — rooms the client cleared (D8)', () => {
 
   it('shows nothing when no room was cleared', () => {
     setup(dossier());
+    expandAll();
     expect(screen.queryByRole('region', { name: 'Stanze archiviate dal cliente' })).not.toBeInTheDocument();
   });
 });
@@ -628,6 +667,7 @@ describe('DossierView — restore a revision', () => {
       (_vars: unknown, options: { onSuccess: (r: { version: number }) => void }) => options.onSuccess({ version: 3 }),
     );
     setup(dossier({ revisions: REVISIONS }));
+    expandAll();
     const timeline = screen.getByTestId('revision-timeline');
     fireEvent.click(within(timeline).getByRole('button', { name: /Rev\. 1/ }));
     fireEvent.click(within(timeline).getByRole('button', { name: 'Ripristina questa revisione' }));
@@ -641,8 +681,197 @@ describe('DossierView — restore a revision', () => {
     setup(
       dossier({ revisions: REVISIONS }, { status: 'in_review', review: { locked_by: 'admin-2', locked_at: new Date().toISOString() } }),
     );
+    expandAll();
     const timeline = screen.getByTestId('revision-timeline');
     fireEvent.click(within(timeline).getByRole('button', { name: /Rev\. 1/ }));
     expect(within(timeline).getByRole('button', { name: 'Ripristina questa revisione' })).toBeDisabled();
+  });
+});
+
+describe('DossierView — collapsible numbered outline', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    Object.values(mocks).forEach((mock) => Object.assign(mock, mutation()));
+  });
+
+  it('starts with all sections collapsed, showing sequential numbers and compact summaries while hiding inner details', () => {
+    setup(dossier());
+
+    expect(screen.getByTestId('dossier-section-request')).toHaveTextContent('1');
+    expect(screen.getByTestId('dossier-section-request')).toHaveTextContent('Cosa chiede il cliente');
+    expect(screen.getByTestId('dossier-section-media')).toHaveTextContent('2');
+    expect(screen.getByTestId('dossier-section-chat')).toHaveTextContent('3');
+    expect(screen.getByTestId('dossier-section-items')).toHaveTextContent('4');
+    expect(screen.getByTestId('dossier-section-totals')).toHaveTextContent('5');
+    expect(screen.getByTestId('dossier-section-client')).toHaveTextContent('6');
+    expect(screen.getByTestId('dossier-section-revisions')).toHaveTextContent('7');
+    expect(screen.getByTestId('dossier-section-deliveries')).toHaveTextContent('8');
+
+    // Inner details are hidden while collapsed
+    expect(screen.queryByTestId('request-summary')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('gallery-empty')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('dossier-chat')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('item-qty-0')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('admin-notes')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('client-name')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('revision-timeline')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('delivery-log')).not.toBeInTheDocument();
+  });
+
+  it('toggles every section, room, and item with Espandi tutto / Comprimi tutto', () => {
+    setup(
+      dossier(
+        {},
+        {
+          rooms: [
+            { room_id: 'bagno1', room_label: 'Bagno', room_type: 'bagno', room_subtotal: 125 },
+            { room_id: 'cucina1', room_label: 'Cucina', room_type: 'cucina', room_subtotal: 0 },
+          ],
+          items: [
+            { sku: 'BAG-001', description: 'Rimozione sanitari', unit: 'pz', qty: 2, unit_price: 62.5, total: 125, manual_override: false, room_id: 'bagno1' },
+          ],
+        },
+      ),
+    );
+
+    const toggle = screen.getByTestId('dossier-toggle-all');
+    expect(toggle).toHaveTextContent('Espandi tutto');
+    fireEvent.click(toggle);
+
+    expect(toggle).toHaveTextContent('Comprimi tutto');
+    expect(screen.getByTestId('request-summary')).toBeInTheDocument();
+    expect(screen.getByTestId('item-qty-0')).toBeInTheDocument();
+    expect(screen.getByTestId('admin-notes')).toBeInTheDocument();
+    expect(screen.getByTestId('client-name')).toBeInTheDocument();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveTextContent('Espandi tutto');
+    expect(screen.queryByTestId('item-qty-0')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('request-summary')).not.toBeInTheDocument();
+  });
+
+  it('clicking "leggi la chat" in the follow-up banner auto-expands section 3 Chat del cliente', () => {
+    setup(
+      dossier(
+        {},
+        {
+          status: 'in_review',
+          client_followup: { requested_at: '2026-10-12T08:30:00Z', count: 1, version: 2 },
+        },
+      ),
+    );
+
+    expect(screen.queryByTestId('dossier-chat')).not.toBeInTheDocument();
+    expect(screen.getByTestId('dossier-section-chat')).toHaveAttribute('id', 'chat-cliente');
+
+    const banner = screen.getByTestId('client-followup-banner');
+    fireEvent.click(within(banner).getByRole('link', { name: 'leggi la chat' }));
+    expect(screen.getByTestId('dossier-chat')).toBeInTheDocument();
+  });
+
+  it('auto-expands section 4, room, and offending item when saving with a hidden invalid item', () => {
+    setup(
+      dossier(
+        {},
+        {
+          rooms: [{ room_id: 'bagno1', room_label: 'Bagno', room_type: 'bagno', room_subtotal: 125 }],
+          items: [
+            { sku: 'BAG-001', description: 'Rimozione sanitari', unit: 'pz', qty: 2, unit_price: 62.5, total: 125, manual_override: false, room_id: 'bagno1' },
+          ],
+        },
+      ),
+    );
+
+    // Open -> invalidate -> collapse all -> click Save
+    expandAll();
+    fireEvent.change(screen.getByTestId('item-qty-0'), { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('dossier-toggle-all'));
+    expect(screen.queryByTestId('item-qty-0')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('btn-save'));
+    expect(mocks.edit.mutate).not.toHaveBeenCalled();
+    expect(screen.getByTestId('item-qty-0')).toBeInTheDocument();
+    expect(screen.getByText('Quantità non valida')).toBeInTheDocument();
+
+    // Typing a valid quantity must NOT collapse the item or drop focus mid-typing
+    fireEvent.change(screen.getByTestId('item-qty-0'), { target: { value: '5' } });
+    expect(screen.getByTestId('item-qty-0')).toBeInTheDocument();
+    expect(screen.getByTestId('item-qty-0')).toHaveValue(5);
+  });
+
+  it('auto-expands Note e totali when saving with an invalid VAT while collapsed and keeps it open while typing a valid VAT', () => {
+    setup(dossier());
+
+    expandAll();
+    fireEvent.change(screen.getByTestId('vat-percent'), { target: { value: '99' } });
+    fireEvent.click(screen.getByTestId('dossier-toggle-all'));
+    expect(screen.queryByTestId('vat-percent')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('btn-save'));
+    expect(mocks.edit.mutate).not.toHaveBeenCalled();
+    expect(screen.getByTestId('vat-percent')).toBeInTheDocument();
+    expect(screen.getByText(/L'IVA deve essere tra 0 e 50%/)).toBeInTheDocument();
+
+    // Typing a valid VAT must keep Note e totali expanded
+    fireEvent.change(screen.getByTestId('vat-percent'), { target: { value: '22' } });
+    expect(screen.getByTestId('vat-percent')).toBeInTheDocument();
+    expect(screen.getByTestId('vat-percent')).toHaveValue(22);
+  });
+
+  it('picking an item from Dal listino on a multi-room quote auto-expands section 4, Generale room, and the new item', () => {
+    setup(
+      dossier(
+        {},
+        {
+          rooms: [{ room_id: 'bagno1', room_label: 'Bagno', room_type: 'bagno', room_subtotal: 125 }],
+          items: [
+            { sku: 'BAG-001', description: 'Rimozione sanitari', unit: 'pz', qty: 2, unit_price: 62.5, total: 125, manual_override: false, room_id: 'bagno1' },
+          ],
+        },
+      ),
+    );
+    m.usePriceBook.mockReturnValue({
+      isPending: false,
+      isError: false,
+      data: {
+        items: [{ sku: 'DEM-001', description: 'Demolizione tramezzi', unit: 'mq', unit_price: 25, category: 'Demolizioni', vat_agevolata: false, tags: [] }],
+      },
+    } as unknown as ReturnType<typeof m.usePriceBook>);
+
+    fireEvent.click(screen.getByTestId('add-from-price-book'));
+    fireEvent.click(screen.getByRole('button', { name: 'Aggiungi DEM-001' }));
+
+    expect(screen.getByTestId('item-price-1')).toBeInTheDocument();
+    expect(screen.getByTestId('item-price-1')).toHaveValue(25);
+  });
+});
+
+describe('DossierView — enterprise shell & skeleton polish', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    Object.values(mocks).forEach((mock) => Object.assign(mock, mutation()));
+  });
+
+  it('renders a structural DossierSkeleton while pending (zero Loader2 spinner)', () => {
+    m.useAdminDossier.mockReturnValue({ isPending: true, isError: false } as unknown as ReturnType<
+      typeof m.useAdminDossier
+    >);
+    m.useAdminMe.mockReturnValue({ data: { uid: 'admin-1', email: 'a@syd.it', role: 'admin', mfa: false } } as ReturnType<
+      typeof m.useAdminMe
+    >);
+    render(<DossierView projectId="p1" />);
+    const skel = screen.getByTestId('dossier-skeleton');
+    expect(skel).toHaveAttribute('role', 'status');
+    expect(skel.querySelector('svg')).toBeNull();
+  });
+
+  it('renders a desktop-sticky action bar (not overlapping mobile header) with min-h-11 buttons', () => {
+    setup(dossier());
+    const toolbar = screen.getByRole('toolbar', { name: 'Azioni sul preventivo' });
+    expect(toolbar.className).toContain('md:sticky');
+    expect(toolbar.className.split(/\s+/)).not.toContain('sticky');
+    const approveBtn = screen.getByTestId('btn-approve');
+    expect(approveBtn.className).toContain('min-h-11');
+    expect(approveBtn.className).toContain('touch-manipulation');
   });
 });

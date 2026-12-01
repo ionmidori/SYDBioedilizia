@@ -35,6 +35,7 @@ import {
   type AdminKpis,
   type GdprRunResult,
   type GdprStatus,
+  type KpiRange,
   type ModerateBody,
   type ModerateResponse,
   type PortfolioImageUploaded,
@@ -90,6 +91,14 @@ export class AdminApiError extends Error {
   /** 401/403: not signed in, not an admin, or MFA missing. */
   get isAccessDenied(): boolean {
     return this.status === 401 || this.status === 403;
+  }
+
+  /**
+   * No App Check token (iPhone: reCAPTCHA failing) and a sign-in older than the
+   * backend allows for admin routes: signing in again lets the admin through.
+   */
+  get needsRecentLogin(): boolean {
+    return this.errorCode === 'APP_CHECK_FAILED' && this.detail.reason === 'recent_login_required';
   }
 }
 
@@ -229,7 +238,8 @@ export const adminApi = {
       jsonInit('POST', body, { 'Idempotency-Key': idempotencyKey }),
     ),
 
-  getKpis: (): Promise<AdminKpis> => request('/kpis', adminKpisSchema),
+  getKpis: (range?: KpiRange): Promise<AdminKpis> =>
+    request(range ? `/kpis?range=${encodeURIComponent(range)}` : '/kpis', adminKpisSchema),
 
   getPriceBook: (): Promise<PriceBookResponse> => request('/price-book', priceBookResponseSchema),
 

@@ -45,6 +45,7 @@ class ModelRole(StrEnum):
     ARCHITECT = "architect"
     INSIGHT = "insight"
     SUMMARIZER = "summarizer"
+    CHANGE_CHECK = "change_check"
     IMAGE = "image"
 
 
@@ -83,9 +84,16 @@ def get_model_profile(role: ModelRole) -> ModelProfile:
         model=model,
         thinking_level=thinking.lower() if thinking else None,
         timeout_seconds=settings.LLM_TIMEOUT_SECONDS if is_chat else None,
-        retry_attempts=settings.LLM_RETRY_ATTEMPTS if is_chat else None,
+        retry_attempts=_retry_attempts(role) if is_chat else None,
         max_output_tokens=settings.LLM_MAX_OUTPUT_TOKENS if is_chat else None,
     )
+
+
+def _retry_attempts(role: ModelRole) -> int | None:
+    """The quote agent's own attempts when set (`LLM_RETRY_ATTEMPTS_QUOTE`), else the chat ones."""
+    if role is ModelRole.QUOTE and settings.LLM_RETRY_ATTEMPTS_QUOTE is not None:
+        return settings.LLM_RETRY_ATTEMPTS_QUOTE
+    return settings.LLM_RETRY_ATTEMPTS
 
 
 def get_model_id(role: ModelRole) -> str:

@@ -29,12 +29,13 @@ from src.services.price_range import PricedLine, estimate, load_price_range_poli
 from src.services.pricing_service import PricingService
 from src.services.quote_carry_over import (
     LEGACY_SECTION_ID,
+    LEGACY_SECTION_LABEL,
     NOTHING_CARRIED,
     CarriedSections,
     CurrentQuote,
     sections_to_carry,
 )
-from src.services.room_aggregation import aggregate_rooms, room_sections, with_subtotals
+from src.services.room_aggregation import aggregate_rooms, load_rules, room_sections, with_subtotals
 
 logger = get_logger(__name__)
 
@@ -145,10 +146,16 @@ def build_draft(
     ]
     quote = PricingService.create_quote_from_skus(project_id, user_id, sku_list)
     if to_quote:
-        items = aggregate_rooms(quote.items, {r.room_id: r.label for r in rooms})
+        # A carried project-wide line (debris, site costs) joins the new ones: appended as it
+        # is, it would be quoted twice. The team's edits stay as they are.
+        project_wide = load_rules().project_wide_skus
+        joined = [i for i in carried.items if i.sku in project_wide and not i.manual_override]
+        kept = [i for i in carried.items if i.sku not in project_wide or i.manual_override]
+        labels = {r.room_id: r.label for r in rooms} | {LEGACY_SECTION_ID: LEGACY_SECTION_LABEL}
+        items = aggregate_rooms([*quote.items, *joined], labels)
         sections = room_sections(rooms, items)
         if not carried.empty:
-            items = [*items, *carried.items]
+            items = [*items, *kept]
             sections = with_subtotals(_in_room_order([*sections, *carried.rooms], rooms), items)
         quote = quote.model_copy(update={
             "items": items,

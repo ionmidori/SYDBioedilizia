@@ -43,7 +43,9 @@ from src.services.intervention_expansion import (
 )
 from src.services.pricing_service import PricingService
 from src.services.quote_build import BuiltDraft, UnitBuild, build_draft_keeping, price_book_units
-from src.services.quote_carry_over import CarriedSections, CurrentQuote
+from src.services.quote_carry_over import CarriedSections, CurrentQuote, priced_labels
+from src.services.quote_change_check import QuoteChange, asks_quote_change
+from src.services.quote_diff import only_drops
 from src.services.quote_dossier import gather_dossier_inputs
 from src.services.quote_drafts import DraftSaveOutcome, read_current_quote, read_quote_status, save_ai_draft
 from src.services.quote_followup import FollowupResult, relay_client_request
@@ -1237,11 +1239,43 @@ def _client_words(history: list[dict[str, Any]]) -> str:
     return next((str(m.get("content") or "") for m in reversed(history) if m.get("role") == "user"), "")
 
 
+def _mentioned(labels: Sequence[str], words: str) -> list[str]:
+    """The sections the client's words name."""
+    return [label for label in labels if re.search(rf"(?<!\w){re.escape(label)}(?!\w)", words, re.IGNORECASE)]
+
+
 def _named_in(labels: Sequence[str], words: str) -> list[str]:
     """The sections the client's words name; the only one when there is one
     ("toglila" in the room's chip)."""
-    named = [label for label in labels if re.search(rf"\b{re.escape(label)}\b", words, re.IGNORECASE)]
-    return named or (list(labels) if len(labels) == 1 else [])
+    return _mentioned(labels, words) or (list(labels) if len(labels) == 1 else [])
+
+
+def _last_reply(history: list[dict[str, Any]]) -> str:
+    """SYD's reply before the client's latest message ("" when there is none)."""
+    last_user = max((i for i, m in enumerate(history) if m.get("role") == "user"), default=len(history))
+    return next(
+        (str(m.get("content") or "") for m in reversed(history[:last_user]) if m.get("role") == "assistant"), ""
+    )
+
+
+def _earlier_client_words(history: list[dict[str, Any]]) -> list[str]:
+    """The client's messages before the latest one, oldest first."""
+    return [str(m.get("content") or "") for m in history if m.get("role") == "user"][:-1]
+
+
+def _priced_labels(current: CurrentQuote) -> list[str]:
+    """The sections the quote prices (a line or a hand-quoted work): the only ones
+    "già nel preventivo" may name."""
+    return priced_labels(
+        [*(item.room_id for item in current.items), *(work.room_id for work in current.manual_work)],
+        ((room.room_id, room.room_label) for room in current.rooms),
+    )
+
+
+def _turn_room(history: list[dict[str, Any]], rooms: Sequence[RoomSchema]) -> str:
+    """The room of the chip the client's latest message was typed in ("" for none)."""
+    room_id = next((m.get("room_id") for m in reversed(history) if m.get("role") == "user"), None)
+    return next((room.label for room in rooms if room.room_id == room_id), "")
 
 
 def _which_room_reply(labels: Sequence[str]) -> str:
@@ -1275,6 +1309,17 @@ def _no_change_reply(labels: Sequence[str], quote_number: str | None) -> str:
     return (
         f"{what}: non c'è nulla da modificare. Dimmi cosa vuoi cambiare (una misura, un materiale, "
         "un lavoro da aggiungere o da togliere) e preparo la modifica."
+    )
+
+
+def _which_change_reply(labels: Sequence[str], quote_number: str | None) -> str:
+    """The check cannot tell what the client wants changed: nothing written, nothing
+    relayed, the client is asked."""
+    reference = f" **{quote_number}**" if quote_number else ""
+    where = f" in {_joined(labels)}" if labels else ""
+    return (
+        f"Prima di preparare la modifica del preventivo{reference} dimmi cosa vuoi cambiare{where}: "
+        "una misura, un materiale, un lavoro da aggiungere o da togliere."
     )
 
 
@@ -1340,6 +1385,25 @@ async def suggest_quote_items_wrapper(
             _rooms_to_quote(target_project_id, history), _stored_specs(target_project_id),
             read_current_quote(db, target_project_id),
         )
+        words = _client_words(history)
+        quote_number = current.quote_number if current is not None else None
+        # A quote exists: a message that changes nothing ends here, before an analysis that
+        # never gives the same lines twice (30 Nov 2026: two proposals for "aggiungi di
+        # nuovo la cucina"). A removal always goes on (its own rules below).
+        # In doubt the client is asked what to change: no analysis, no proposal (decision of 30 Nov 2026).
+        if current_quote is not None and not asks_removal(words):
+            chip_room = _turn_room(history, all_rooms)
+            verdict = await asks_quote_change(
+                words, _last_reply(history), current_quote.items, current_quote.rooms, current_quote.manual_work,
+                recent=_earlier_client_words(history), room=chip_room,
+            )
+            priced = _priced_labels(current_quote)
+            # "aggiungila" in the Cucina chip names the chip's room, when the quote prices it.
+            rooms_named = _mentioned(priced, words) or [label for label in priced if label == chip_room]
+            if verdict is QuoteChange.NO_CHANGE:
+                return _no_change_reply(rooms_named, quote_number)
+            if verdict is QuoteChange.UNCLEAR:
+                return _which_change_reply(rooms_named, quote_number)
         unassigned: list[QuoteAiWarning] = []
         if to_quote and stored_specs is not None:
             stored_specs, unassigned = _with_chat_confirmations(stored_specs, to_quote)
@@ -1411,11 +1475,9 @@ async def suggest_quote_items_wrapper(
             return ANALYSIS_FAILED_REPLY
         results = await _with_late_confirmations(results, target_project_id)
         results, left_out = _without_idle_rooms(results, round_)
-        quote_number = current.quote_number if current is not None else None
         # Sections the quote prices for which the analysis found no work: a removal if the
         # client asked one (the draft drops them), else a request that changes nothing.
         emptied = _already_quoted(results, current_quote) or []
-        words = _client_words(history)
         if emptied and not asks_removal(words):
             logger.info("[QuoteTool] Nothing to change: the sections are already quoted.", extra={"rooms": emptied})
             return _no_change_reply(emptied, quote_number)
@@ -1476,6 +1538,17 @@ async def suggest_quote_items_wrapper(
             summary = results[0].analysis.summary
             headline = f"**{summary}**"
 
+        def model_slip() -> bool:
+            """The proposal only drops lines of the team's quote and the client asked no
+            removal: the model's slip, not a request (30 Nov 2026, MUR-004)."""
+            return current_quote is not None and not removed and not asks_removal(words) and only_drops(
+                current_quote.items, built.quote.items, current_quote.manual_work, built.manual_work
+            )
+
+        def slip_reply() -> str:
+            logger.info("[QuoteTool] Nothing to change: the proposal only drops lines.")
+            return _no_change_reply([_room_label(r) for r in results if r.unit.section_id], quote_number)
+
         async def relay_proposal() -> FollowupResult | None:
             """The draft, as a revision proposal for the team (the quote is not written)."""
             return await relay_client_request(db, target_project_id, proposal=ProposalDraft(
@@ -1484,6 +1557,8 @@ async def suggest_quote_items_wrapper(
             ))
 
         if relay:
+            if model_slip():
+                return slip_reply()
             relayed = await relay_proposal()
             if relayed is not None:
                 return _relayed_reply(relayed)
@@ -1516,6 +1591,8 @@ async def suggest_quote_items_wrapper(
             # built as one for the team's quote (its archived rooms kept, D8).
             relay = True
             built, carried = draft(results, current_quote)
+            if model_slip():
+                return slip_reply()
             relayed = await relay_proposal()
             if relayed is None:
                 # The quote changed again: nothing was recorded, so nothing is claimed.

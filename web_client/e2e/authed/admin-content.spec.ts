@@ -77,6 +77,17 @@ async function installFakeBackend(page: Page): Promise<Fake> {
     const method = request.method();
 
     if (path === '/me') return json(route, 200, { uid: 'admin-uid', email: 'e2e@syd.test', role: 'admin', mfa: false });
+    if (path === '/kpis' && method === 'GET') {
+      return json(route, 200, {
+        by_status: { pending_review: 1, in_review: 0 },
+        pending_value: 2500,
+        pending_truncated: false,
+        weekly_approvals: [],
+        recent_approvals: [],
+        testimonials: stats(),
+        generated_at: '2026-10-10T15:00:00Z',
+      });
+    }
 
     if (path === '/testimonials' && method === 'GET') {
       const status = url.searchParams.get('status');
@@ -127,6 +138,8 @@ async function installFakeBackend(page: Page): Promise<Fake> {
           { phase: 3, months_inactive: 24, action: 'Dati personali anonimizzati' },
         ],
         scheduler_secret_configured: true,
+        erasure_jobs: { running: 0, failed: 0, completed: 3 },
+        last_run: null,
       });
     }
     if (path === '/gdpr/lifecycle/run' && method === 'POST') {

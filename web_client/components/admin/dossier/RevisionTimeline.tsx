@@ -5,6 +5,7 @@ import { ChevronDown, Loader2 } from 'lucide-react';
 
 import { formatDateTime, formatEuro } from '@/components/admin/quote-status';
 import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
 import { useAdminRevision } from '@/hooks/admin/use-admin';
 import { cn } from '@/lib/utils';
 import type { RevisionSummary } from '@/types/admin-quote';
@@ -33,6 +34,7 @@ export function RevisionTimeline({
   restoreDisabledReason,
   restoringVersion,
   onRestore,
+  embedded = false,
 }: {
   projectId: string;
   revisions: RevisionSummary[];
@@ -47,14 +49,19 @@ export function RevisionTimeline({
   /** The revision being restored, while the request runs. */
   restoringVersion: number | null;
   onRestore: (version: number) => void;
+  embedded?: boolean;
 }) {
   const roomLabels = new Map(rooms.map((room) => [room.room_id, room.room_label]));
   const [openVersion, setOpenVersion] = useState<number | null>(null);
   const ordered = [...revisions].sort((a, b) => b.version - a.version);
+  const Container = embedded ? 'div' : 'section';
 
   return (
-    <section className="bg-surface shadow-1 rounded-2xl p-4 border border-line" data-testid="revision-timeline">
-      <h2 className="text-xs font-semibold uppercase tracking-wide text-primary-ink mb-3">Revisioni</h2>
+    <Container
+      className={embedded ? undefined : 'bg-surface shadow-1 rounded-2xl p-4 border border-line'}
+      data-testid="revision-timeline"
+    >
+      {!embedded && <h2 className="text-xs font-semibold uppercase tracking-wide text-primary-ink mb-3">Revisioni</h2>}
       {ordered.length === 0 ? (
         <p className="text-sm text-ink-muted">Nessuna revisione registrata.</p>
       ) : (
@@ -67,7 +74,7 @@ export function RevisionTimeline({
                   type="button"
                   aria-expanded={open}
                   onClick={() => setOpenVersion(open ? null : revision.version)}
-                  className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-surface-muted/70 transition-colors cursor-pointer"
+                  className="w-full min-h-11 flex items-center gap-2 rounded-xl px-2.5 py-2 text-left text-sm hover:bg-surface-muted/70 transition-colors select-none touch-manipulation cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <span className="font-semibold tabular-nums text-primary-ink">Rev. {revision.version}</span>
                   <span className="text-ink-muted">{ACTOR_LABEL[revision.actor_kind] ?? revision.actor_kind}</span>
@@ -96,7 +103,7 @@ export function RevisionTimeline({
           })}
         </ol>
       )}
-    </section>
+    </Container>
   );
 }
 
@@ -136,6 +143,7 @@ function RestoreRevision({
         <div className="flex gap-2">
           <Button
             size="sm"
+            className="min-h-11 touch-manipulation select-none"
             disabled={pending || !canRestore}
             aria-describedby={describedBy}
             onClick={() => {
@@ -145,7 +153,12 @@ function RestoreRevision({
           >
             Conferma
           </Button>
-          <Button size="sm" variant="secondary" onClick={() => setConfirming(false)}>
+          <Button
+            size="sm"
+            variant="secondary"
+            className="min-h-11 touch-manipulation select-none"
+            onClick={() => setConfirming(false)}
+          >
             Annulla
           </Button>
         </div>
@@ -158,6 +171,7 @@ function RestoreRevision({
       <Button
         size="sm"
         variant="secondary"
+        className="min-h-11 touch-manipulation select-none"
         disabled={pending || !canRestore}
         title={canRestore ? undefined : disabledReason}
         aria-describedby={describedBy}
@@ -192,7 +206,12 @@ function RevisionDetail({
           Totale IVA inclusa: <span className="tabular-nums font-medium">{formatEuro(revision.grand_total)}</span>
         </p>
       )}
-      {detail.isPending && <Loader2 className="w-4 h-4 animate-spin text-primary-ink" aria-label="Caricamento" />}
+      {detail.isPending && (
+        <div role="status" aria-label="Caricamento" className="space-y-1.5 py-1">
+          <Skeleton className="h-3.5 w-3/4 rounded" />
+          <Skeleton className="h-3.5 w-1/2 rounded" />
+        </div>
+      )}
       {detail.isError && (
         <p role="alert" className="text-danger-ink">
           Impossibile caricare il dettaglio.

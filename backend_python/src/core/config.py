@@ -123,7 +123,22 @@ class Settings(BaseSettings):
     THINKING_LEVEL_VISION: str | None = Field(default="low")  # 3.8 Flash has no "minimal"
     THINKING_LEVEL_ARCHITECT: str | None = Field(default="low")
     THINKING_LEVEL_INSIGHT: str | None = Field(default=None)
+    # The InsightEngine call of the quote, bounded: on 30 Nov 2026 two analyses waited
+    # 78-80 s on Vertex `global` (usually 2-10 s). A timed-out call is tried again.
+    INSIGHT_TIMEOUT_SECONDS: float | None = Field(
+        default=25.0, gt=0, description="Per-attempt timeout of the InsightEngine call (None: no limit)."
+    )
+    INSIGHT_RETRY_ATTEMPTS: int = Field(
+        default=2, ge=1, description="Total attempts of the InsightEngine call when one times out."
+    )
     THINKING_LEVEL_SUMMARIZER: str | None = Field(default="low")
+    # The quick check "does this message change the quote?" before a new analysis
+    # (src/services/quote_change_check.py): fast model, minimal thinking, short timeout.
+    MODEL_CHANGE_CHECK: str | None = Field(
+        default=None, description="Quote change check. Falls back to CHAT_MODEL_VERSION."
+    )
+    THINKING_LEVEL_CHANGE_CHECK: str | None = Field(default="minimal")
+    QUOTE_CHANGE_CHECK_TIMEOUT_SECONDS: float = Field(default=8.0, gt=0)
     # Per-call limits for the chat agents. Unset = SDK defaults (no timeout, no retry).
     LLM_TIMEOUT_SECONDS: float | None = Field(
         default=30.0,
@@ -132,6 +147,13 @@ class Settings(BaseSettings):
     )
     LLM_RETRY_ATTEMPTS: int | None = Field(
         default=2, description="Total attempts per model call (1 = no retry) for chat agents."
+    )
+    # Production logs 16-30 Nov 2026: the quote model sometimes stays silent until the
+    # timeout and the retry answers in 2-18 s; a turn failed only when two attempts in a
+    # row stalled. A third attempt for the quote agent only. It does not follow
+    # LLM_RETRY_ATTEMPTS: to stop every retry set both to 1 (None, from code only, falls back).
+    LLM_RETRY_ATTEMPTS_QUOTE: int | None = Field(
+        default=3, ge=1, description="Total attempts per model call for the quote agent."
     )
     LLM_MAX_OUTPUT_TOKENS: int | None = Field(
         default=None, description="Max output tokens for chat agents."
@@ -206,6 +228,16 @@ class Settings(BaseSettings):
 
     # Feature Flags (App Check enabled by default for production safety)
     ENABLE_APP_CHECK: bool = Field(default=True, description="Enable Firebase App Check (set to false for local dev)")
+    APP_CHECK_FALLBACK_ADMIN_MAX_AUTH_AGE_SECONDS: int = Field(
+        default=900, ge=60, le=86400,
+        description="Admin routes without an App Check token (iPhone: reCAPTCHA failing) need a "
+                    "sign-in at most this old (step-up, Firebase 'recent sign-in required').",
+    )
+    APP_CHECK_FALLBACK_CHAT_EXTRA_COST: int = Field(
+        default=2, ge=0, le=29,
+        description="Extra hits per chat turn of a signed-in user without App Check: with the "
+                    "30/minute limit, 2 gives 10 turns a minute (a third of the attested rate).",
+    )
     # Orchestration backend (ADK-only since Phase 4 — LangGraph decommissioned)
     ORCHESTRATOR_MODE: str = Field(
         default="vertex_adk",

@@ -185,6 +185,15 @@ describe('describeApiError', () => {
         expect(msg).toMatch(/verifica di sicurezza/i);
     });
 
+    it('asks for a fresh sign-in when the backend wants a recent login', () => {
+        const msg = describeApiError({
+            error_code: 'APP_CHECK_FAILED',
+            message: 'Recent sign-in required',
+            detail: { reason: 'recent_login_required' },
+        });
+        expect(msg).toMatch(/accedi di nuovo/i);
+    });
+
     it('keeps other backend messages', () => {
         expect(describeApiError({ error_code: 'NOT_FOUND', message: 'Progetto non trovato' }))
             .toBe('Progetto non trovato');
