@@ -16,14 +16,18 @@ export const THEME_SUFFIX = '.tokens.json';
 
 const REF = /^\{([^}]+)\}$/;
 const TONE_EXT = 'syd.tone';
-// A token file is JSON from disk: these keys would reach Object.prototype through the merge.
-const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-
+// A token file is JSON from disk: `__proto__`, `constructor` and `prototype`
+// would reach Object.prototype through the merge. The checks are written out
+// inline (not through a Set) and the merge only descends into the target's OWN
+// properties: the form CodeQL's js/prototype-pollution-utility recognises as a
+// guard (alert #59 stayed open with the Set-based check of #606).
 function deepMerge(target, source) {
-    for (const [key, value] of Object.entries(source)) {
-        if (UNSAFE_KEYS.has(key)) continue;
-        if (value && typeof value === 'object' && !Array.isArray(value) && target[key] && typeof target[key] === 'object') {
-            deepMerge(target[key], value);
+    for (const key of Object.keys(source)) {
+        if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+        const value = source[key];
+        const into = Object.prototype.hasOwnProperty.call(target, key) ? target[key] : undefined;
+        if (value && typeof value === 'object' && !Array.isArray(value) && into && typeof into === 'object') {
+            deepMerge(into, value);
         } else {
             target[key] = value;
         }
