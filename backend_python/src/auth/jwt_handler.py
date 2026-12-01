@@ -148,7 +148,8 @@ async def verify_token(req: Request) -> UserSession:
             email=decoded_token.get("email"),
             is_authenticated=True,
             is_anonymous=(decoded_token.get("firebase", {}).get("sign_in_provider") == "anonymous"),
-            claims=decoded_token
+            claims=decoded_token,
+            app_check_tier=getattr(req.state, "app_check_tier", None),
         )
 
         # Expose uid for identity-aware rate limiting (src/core/rate_limit.py).

@@ -92,6 +92,14 @@ export class AdminApiError extends Error {
   get isAccessDenied(): boolean {
     return this.status === 401 || this.status === 403;
   }
+
+  /**
+   * No App Check token (iPhone: reCAPTCHA failing) and a sign-in older than the
+   * backend allows for admin routes: signing in again lets the admin through.
+   */
+  get needsRecentLogin(): boolean {
+    return this.errorCode === 'APP_CHECK_FAILED' && this.detail.reason === 'recent_login_required';
+  }
 }
 
 async function toError(response: Response): Promise<AdminApiError> {

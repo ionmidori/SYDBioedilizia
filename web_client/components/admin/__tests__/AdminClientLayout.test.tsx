@@ -68,6 +68,21 @@ describe('AdminClientLayout', () => {
     expect(screen.queryByText('contenuto riservato')).not.toBeInTheDocument();
   });
 
+  it('asks for a fresh sign-in when the device cannot attest (iPhone), not "reserved area"', () => {
+    auth({ uid: 'u' });
+    me({
+      isError: true,
+      error: new AdminApiError(403, 'APP_CHECK_FAILED', 'Recent sign-in required', {
+        reason: 'recent_login_required',
+      }),
+    });
+    renderShell();
+    const panel = screen.getByTestId('admin-access-denied');
+    expect(panel).toHaveTextContent('Accedi di nuovo');
+    expect(panel).not.toHaveTextContent('Accesso riservato');
+    expect(screen.queryByText('contenuto riservato')).not.toBeInTheDocument();
+  });
+
   it('distinguishes an outage from a denial', () => {
     auth({ uid: 'u' });
     me({ isError: true, error: new AdminApiError(502, 'HTTP_502', 'down') });

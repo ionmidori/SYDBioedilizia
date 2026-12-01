@@ -14,9 +14,10 @@ interface FetchOptions extends RequestInit {
  * Safari on iPhone failed every token request (reCAPTCHA), and the request went
  * out without a header: the dashboard showed "Missing App Check token". One retry
  * with a forced refresh; if that fails too, `X-AppCheck-Error` carries the SDK
- * error code so the backend log says WHY the token is missing.
+ * error code so the backend log says WHY the token is missing. Shared with the
+ * chat transport (`hooks/useChatTransport.ts`): every backend call behaves alike.
  */
-async function getAppCheckHeader(): Promise<Record<string, string>> {
+export async function getAppCheckHeader(): Promise<Record<string, string>> {
     if (!appCheck) {
         console.error('[ApiClient] ❌ Header Injection Blocked: appCheck instance is null. Site key might be missing.');
         return { 'X-AppCheck-Error': 'no-instance' };
@@ -43,7 +44,11 @@ async function getAppCheckHeader(): Promise<Record<string, string>> {
  * read in technical terms.
  */
 export function describeApiError(error: unknown): string {
-    const body = error as { error_code?: unknown; message?: unknown } | null | undefined;
+    const body = error as { error_code?: unknown; message?: unknown; detail?: unknown } | null | undefined;
+    const reason = (body?.detail as { reason?: unknown } | null | undefined)?.reason;
+    if (body?.error_code === 'APP_CHECK_FAILED' && reason === 'recent_login_required') {
+        return 'Per sicurezza, da questo dispositivo serve un accesso recente. Esci e accedi di nuovo.';
+    }
     if (body?.error_code === 'APP_CHECK_FAILED') {
         return 'La verifica di sicurezza del browser non è riuscita. Ricarica la pagina; se il problema continua, disattiva i blocchi dei contenuti per questo sito.';
     }
