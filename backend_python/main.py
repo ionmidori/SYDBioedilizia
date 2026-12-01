@@ -333,7 +333,7 @@ class GlobalErrorCatcherMiddleware:
 # 🔒 App Check Middleware (Raw ASGI — no BaseHTTPMiddleware buffering)
 # ⚠️  Uses raw ASGI protocol to avoid buffering StreamingResponse for /chat/stream
 from src.core.exceptions import AppCheckError
-from src.middleware.app_check import validate_app_check_token
+from src.middleware.app_check import charge_unattested, validate_app_check_token
 from src.middleware.idempotency import IdempotencyMiddleware
 
 
@@ -771,6 +771,13 @@ async def chat_stream(
         except Exception as e:  # noqa: BLE001
             logger.warning(f"Failed to apply multimodal rate limit penalty: {e}")
             # Non-blocking: we continue even if penalty fails to avoid crashing the whole stream
+
+    # 🛡️ No device attestation (iPhone: reCAPTCHA failing), admitted by a strong
+    # account: a third of the attested chat rate (src/middleware/app_check.py).
+    charge_unattested(
+        request, f"{chat_stream.__module__}.{chat_stream.__name__}",
+        cost=settings.APP_CHECK_FALLBACK_CHAT_EXTRA_COST,
+    )
 
     logger.info(
         "Chat stream request received. Starting StreamingResponse.",

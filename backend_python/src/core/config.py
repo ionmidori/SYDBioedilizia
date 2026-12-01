@@ -228,6 +228,16 @@ class Settings(BaseSettings):
 
     # Feature Flags (App Check enabled by default for production safety)
     ENABLE_APP_CHECK: bool = Field(default=True, description="Enable Firebase App Check (set to false for local dev)")
+    APP_CHECK_FALLBACK_ADMIN_MAX_AUTH_AGE_SECONDS: int = Field(
+        default=900, ge=60, le=86400,
+        description="Admin routes without an App Check token (iPhone: reCAPTCHA failing) need a "
+                    "sign-in at most this old (step-up, Firebase 'recent sign-in required').",
+    )
+    APP_CHECK_FALLBACK_CHAT_EXTRA_COST: int = Field(
+        default=2, ge=0, le=29,
+        description="Extra hits per chat turn of a signed-in user without App Check: with the "
+                    "30/minute limit, 2 gives 10 turns a minute (a third of the attested rate).",
+    )
     # Orchestration backend (ADK-only since Phase 4 — LangGraph decommissioned)
     ORCHESTRATOR_MODE: str = Field(
         default="vertex_adk",

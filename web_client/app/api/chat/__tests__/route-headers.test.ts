@@ -76,6 +76,39 @@ describe('POST /api/chat proxy header forwarding', () => {
     expect(forwardedHeaders['X-Forwarded-For']).toBe('203.0.113.10');
   });
 
+  it('forwards why the browser has no App Check token, and its User-Agent (backend diagnosis)', async () => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      body: 'stream-body',
+      headers: { getSetCookie: () => [] },
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    await POST(makeChatRequest({
+      'X-AppCheck-Error': 'appCheck/throttled',
+      'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X)',
+    }));
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const forwardedHeaders = init.headers as Record<string, string>;
+    expect(forwardedHeaders['X-AppCheck-Error']).toBe('appCheck/throttled');
+    expect(forwardedHeaders['User-Agent']).toBe('Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X)');
+  });
+
+  it('cuts an oversized diagnostic header instead of forwarding it whole', async () => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      body: 'stream-body',
+      headers: { getSetCookie: () => [] },
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    await POST(makeChatRequest({ 'X-AppCheck-Error': 'x'.repeat(500) }));
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect((init.headers as Record<string, string>)['X-AppCheck-Error']).toHaveLength(80);
+  });
+
   it('omits X-Forwarded-For when absent', async () => {
     const fetchMock = jest.fn().mockResolvedValue({
       ok: true,

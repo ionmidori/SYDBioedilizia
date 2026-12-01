@@ -39,6 +39,7 @@ export function AdminClientLayout({ children }: { children: React.ReactNode }) {
 
   if (me.isError) {
     const denied = me.error instanceof AdminApiError && me.error.isAccessDenied;
+    const reauth = me.error instanceof AdminApiError && me.error.needsRecentLogin;
     return (
       <main
         data-testid="admin-access-denied"
@@ -46,9 +47,13 @@ export function AdminClientLayout({ children }: { children: React.ReactNode }) {
       >
         <div className="max-w-md text-center space-y-4 bg-surface shadow-1 rounded-2xl p-8 border border-line">
           <ShieldAlert className="w-10 h-10 mx-auto text-primary-ink" aria-hidden />
-          <h1 className="text-xl font-semibold">{denied ? 'Accesso riservato' : 'Console non raggiungibile'}</h1>
+          <h1 className="text-xl font-semibold">
+            {reauth ? 'Accedi di nuovo' : denied ? 'Accesso riservato' : 'Console non raggiungibile'}
+          </h1>
           <p className="text-sm text-ink-muted">
-            {denied
+            {reauth
+              ? 'Su questo dispositivo la verifica di sicurezza del browser non è disponibile: per la console serve un accesso recente. Esci e accedi di nuovo.'
+              : denied
               ? 'Questa area è riservata agli amministratori. Se il ruolo ti è stato assegnato da poco, esci e accedi di nuovo.'
               : 'Il server non ha risposto. Riprova tra qualche istante.'}
           </p>

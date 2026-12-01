@@ -105,11 +105,29 @@ describe('useChatTransport — App Check', () => {
         });
     });
 
-    it('still sends the request when App Check fails', async () => {
+    it('still sends the request when App Check fails, saying why (backend log on iPhone)', async () => {
         process.env.NEXT_PUBLIC_ENABLE_APP_CHECK = 'true';
-        mockGetAppCheckToken.mockRejectedValue(new Error('app check down'));
+        mockGetAppCheckToken.mockRejectedValue(
+            Object.assign(new Error('throttled'), { code: 'appCheck/throttled' })
+        );
 
-        await expect(resolveHeaders()).resolves.toEqual({ Authorization: 'Bearer tok-123' });
+        await expect(resolveHeaders()).resolves.toEqual({
+            Authorization: 'Bearer tok-123',
+            'X-AppCheck-Error': 'appCheck/throttled',
+        });
+    });
+
+    it('retries once with a forced refresh before giving up, like the other backend calls', async () => {
+        process.env.NEXT_PUBLIC_ENABLE_APP_CHECK = 'true';
+        mockGetAppCheckToken
+            .mockRejectedValueOnce(new Error('first attempt'))
+            .mockResolvedValueOnce({ token: 'ac-retry' });
+
+        await expect(resolveHeaders()).resolves.toEqual({
+            Authorization: 'Bearer tok-123',
+            'X-Firebase-AppCheck': 'ac-retry',
+        });
+        expect(mockGetAppCheckToken).toHaveBeenLastCalledWith(expect.anything(), true);
     });
 });
 

@@ -6,13 +6,14 @@ Uses feature flag (ENABLE_APP_CHECK) for safe rollback.
 
 Security Features:
 - Validates tokens via Firebase Admin SDK
-- Blocks requests without valid tokens (when enabled)
+- Blocks requests without valid tokens (when enabled), unless the identity they
+  carry places them in a trust tier (below)
 - Logs telemetry for monitoring
-- Graceful degradation if Firebase is unreachable
 """
 
 import logging
 import re
+from typing import Any
 
 from fastapi import Request
 from firebase_admin import app_check
@@ -20,6 +21,8 @@ from firebase_admin.exceptions import FirebaseError
 from src.auth.jwt_handler import _verify_id_token_cached
 from src.core.config import settings
 from src.core.exceptions import AppCheckError
+from src.core.rate_limit import charge_extra
+from src.core.trust_tiers import TIER_ACCOUNT, TIER_ATTESTED, TIER_GUEST, TIER_WEAK_ACCOUNT
 from src.db.firebase_client import init_firebase
 
 logger = logging.getLogger(__name__)
@@ -27,38 +30,70 @@ logger = logging.getLogger(__name__)
 # Feature flag - Set to "true" in production after monitoring phase
 ENABLE_APP_CHECK = settings.ENABLE_APP_CHECK
 
+# ── Trust tiers ──────────────────────────────────────────────────────────────
+# Device attestation (App Check) is a layer ON TOP of identity, not a
+# replacement for it (Firebase App Check docs). reCAPTCHA v3 scores Safari on
+# iPhone low (firebase-js-sdk #9135; iOS 26 freezes the User-Agent): the token
+# exchange answers 403, the SDK stops asking for a day, and every call of that
+# device went out without a token — the chat answered "Missing App Check token".
+# A request without a token is therefore placed by the identity it carries:
+#
+#   attested  valid App Check token: everything, full rates.
+#   account   strong identity without attestation — verified email AND a
+#             linked Google or Apple identity (however it signed in, a passkey
+#             too): every route, chat at a reduced rate (main.py), admin powers
+#             only after a recent sign-in (src/auth/admin.py, step-up).
+#   weak      any other account (password only — a verified throwaway mailbox
+#             is cheap —, passkey on such an account): its own dashboard reads
+#             only (_WEAK_ACCOUNT_ROUTES).
+#   guest     anonymous: only the claim ticket that lets its login start.
+#
+# A PRESENT but invalid App Check token is never rescued: that is a forged or
+# tampered client, not a device that could not attest.
+# Read-only routes an unverified (but non-anonymous) account may use without App
+# Check: the user's own data, each route still checks ownership.
+_WEAK_ACCOUNT_ROUTES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("GET", re.compile(r"/api/projects/[^/]+")),
+    ("GET", re.compile(r"/api/quote/user/[^/]+")),
+    ("GET", re.compile(r"/api/quote/[^/]+")),
+    ("GET", re.compile(r"/api/quote/[^/]+/pdf")),
+    ("GET", re.compile(r"/api/quote/[^/]+/history")),
+    ("POST", re.compile(r"/api/guest-claim")),
+    ("GET", re.compile(r"/api/me/chat")),
+)
 
-# Client-area calls a signed-in user may make WITHOUT an App Check token.
-# Safari on iPhone never produced one (reCAPTCHA failing on the device), so
-# every dashboard call was answered 403 "Missing App Check token". Only the
-# user's own read-only data (each route still checks ownership) plus the guest
-# claim; chat, renders, uploads and writes stay strict. The flag lets an
-# anonymous user in: only the claim ticket, which the guest asks for before
-# signing in (a proof for its own uid, nothing else) — without it the login
-# could not start on those devices.
-_AUTH_FALLBACK_ROUTES: tuple[tuple[str, re.Pattern[str], bool], ...] = (
-    ("GET", re.compile(r"/api/projects/[^/]+"), False),
-    ("GET", re.compile(r"/api/quote/user/[^/]+"), False),
-    # The house's quote and its PDF (Phase 139 dashboard): reads, owner-checked.
-    ("GET", re.compile(r"/api/quote/[^/]+"), False),
-    ("GET", re.compile(r"/api/quote/[^/]+/pdf"), False),
-    ("GET", re.compile(r"/api/quote/[^/]+/history"), False),  # Phase 139 PR-3, owner-checked
-    ("POST", re.compile(r"/api/guest-claim"), False),
-    ("POST", re.compile(r"/api/guest-claim/ticket"), True),
-    ("GET", re.compile(r"/api/me/chat"), False),
+# The guest asks for its claim ticket before signing in (a proof for its own
+# uid, nothing else): without it the login could not start on those devices.
+_ANONYMOUS_ROUTES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("POST", re.compile(r"/api/guest-claim/ticket")),
 )
 
 
-def _auth_fallback(method: str, path: str) -> bool | None:
-    """None: no fallback on this route; else whether an anonymous user gets it."""
-    for m, pattern, anonymous_ok in _AUTH_FALLBACK_ROUTES:
-        if method == m and pattern.fullmatch(path):
-            return anonymous_ok
-    return None
+def _matches(routes: tuple[tuple[str, re.Pattern[str]], ...], method: str, path: str) -> bool:
+    return any(method == m and pattern.fullmatch(path) for m, pattern in routes)
 
 
-async def _verified_uid(request: Request, *, allow_anonymous: bool) -> str | None:
-    """uid of a verified Firebase user (non-anonymous unless allowed), or None."""
+# Providers whose account costs a real identity (a phone-verified Google
+# account, an Apple ID): what a script cannot mint by the thousand.
+_STRONG_PROVIDERS = frozenset({"google.com", "apple.com"})
+
+
+def _is_strong_identity(decoded: dict[str, Any]) -> bool:
+    """Verified email AND a linked Google or Apple identity.
+
+    `firebase.identities` lists every provider linked to the user, whatever it
+    signed in with: a passkey sign-in (custom token) of a Google account stays
+    strong, a passkey on a throwaway account does not.
+    """
+    firebase = decoded.get("firebase", {})
+    if firebase.get("sign_in_provider") == "anonymous" or decoded.get("email_verified") is not True:
+        return False
+    identities = firebase.get("identities")
+    return isinstance(identities, dict) and bool(_STRONG_PROVIDERS & identities.keys())
+
+
+async def _verified_identity(request: Request) -> dict[str, Any] | None:
+    """Decoded Firebase ID token of this project, or None."""
     auth_header = request.headers.get("Authorization", "")
     if not auth_header.startswith("Bearer "):
         return None
@@ -73,9 +108,16 @@ async def _verified_uid(request: Request, *, allow_anonymous: bool) -> str | Non
     expected_aud = settings.GOOGLE_CLOUD_PROJECT or settings.FIREBASE_PROJECT_ID
     if expected_aud and decoded.get("aud") != expected_aud:
         return None
-    if not allow_anonymous and decoded.get("firebase", {}).get("sign_in_provider") == "anonymous":
-        return None
-    return decoded.get("uid")
+    return decoded
+
+
+def _fallback_tier(decoded: dict[str, Any], method: str, path: str) -> str | None:
+    """Tier granted to an unattested request with this identity on this route, or None."""
+    if decoded.get("firebase", {}).get("sign_in_provider") == "anonymous":
+        return TIER_GUEST if _matches(_ANONYMOUS_ROUTES, method, path) else None
+    if _is_strong_identity(decoded):
+        return TIER_ACCOUNT
+    return TIER_WEAK_ACCOUNT if _matches(_WEAK_ACCOUNT_ROUTES, method, path) else None
 
 
 async def validate_app_check_token(request: Request) -> dict | None:
@@ -83,7 +125,9 @@ async def validate_app_check_token(request: Request) -> dict | None:
     Validate App Check token from request headers.
 
     In Monitoring Mode (ENABLE_APP_CHECK=False), it logs the result but never blocks.
-    In Strict Mode (ENABLE_APP_CHECK=True), it raises AppCheckError for invalid/missing tokens.
+    In Strict Mode (ENABLE_APP_CHECK=True), it raises AppCheckError for invalid/missing
+    tokens, unless the request's identity places it in a trust tier (module docstring).
+    The tier is left on `request.state.app_check_tier` for the routes (chat rate).
     """
     app_check_token = request.headers.get("X-Firebase-AppCheck")
     # request.client is Optional (None for some ASGI/test transports); resolve once.
@@ -95,6 +139,7 @@ async def validate_app_check_token(request: Request) -> dict | None:
         try:
             init_firebase()
             decoded_token = app_check.verify_token(app_check_token)
+            request.state.app_check_tier = TIER_ATTESTED
             logger.info(f"[App Check] ✅ Valid token from {client_host}")
         except Exception as e:  # noqa: BLE001
             # Handles: InvalidTokenError, ExpiredSignatureError, InvalidAudienceError, etc.
@@ -104,24 +149,26 @@ async def validate_app_check_token(request: Request) -> dict | None:
     # Enforcement Logic
     if ENABLE_APP_CHECK:
         if not app_check_token:
-            anonymous_ok = _auth_fallback(request.method, request.url.path)
-            if anonymous_ok is not None:
-                uid = await _verified_uid(request, allow_anonymous=anonymous_ok)
-                if uid:
-                    logger.warning(
-                        "[App Check] Missing token, allowed for signed-in user",
-                        extra={"event": "app_check_auth_fallback", "uid": uid,
-                               "path": request.url.path,
-                               "user_agent": request.headers.get("User-Agent", "")[:200]},
-                    )
-                    return None
-            # X-AppCheck-Error: why the browser has no token (SDK error code,
-            # set by web_client/lib/api-client.ts) — the diagnosis on iPhone.
+            # X-AppCheck-Error: why the browser has no token (SDK error code, set by
+            # web_client/lib/api-client.ts) — the diagnosis on iPhone.
+            diagnosis = {
+                "client_error": request.headers.get("X-AppCheck-Error", "")[:80],
+                "user_agent": request.headers.get("User-Agent", "")[:200],
+                "path": request.url.path,
+            }
+            decoded = await _verified_identity(request)
+            tier = _fallback_tier(decoded, request.method, request.url.path) if decoded else None
+            if tier:
+                request.state.app_check_tier = tier
+                logger.warning(
+                    "[App Check] Missing token, allowed by identity",
+                    extra={"event": "app_check_auth_fallback", "tier": tier,
+                           "uid": decoded.get("uid") if decoded else None, **diagnosis},
+                )
+                return None
             logger.warning(
                 f"[App Check] [STRICT] Missing token from {client_host}",
-                extra={"event": "app_check_missing",
-                       "client_error": request.headers.get("X-AppCheck-Error", "")[:80],
-                       "user_agent": request.headers.get("User-Agent", "")[:200]},
+                extra={"event": "app_check_missing", **diagnosis},
             )
             raise AppCheckError("Missing App Check token", detail={"reason": "missing_header"})
 
@@ -131,6 +178,17 @@ async def validate_app_check_token(request: Request) -> dict | None:
             raise AppCheckError("Invalid App Check token", detail={"reason": "verification_failed"})
 
     return decoded_token
+
+
+def charge_unattested(request: Request, endpoint_key: str, cost: int) -> None:
+    """Charge `cost` extra hits on `endpoint_key` to a request admitted by identity alone.
+
+    An account without device attestation keeps working, at a reduced rate: the
+    signal that would tell a script from a phone is missing. Raises
+    RateLimitExceeded (429) when the caller's bucket is exhausted.
+    """
+    if cost and getattr(request.state, "app_check_tier", None) == TIER_ACCOUNT:
+        charge_extra(request, endpoint_key, cost)
 
 
 def get_app_check_status() -> dict:

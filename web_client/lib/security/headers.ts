@@ -18,7 +18,7 @@ export const COMMON_SECURITY_HEADERS: readonly SecurityHeaderEntry[] = [
 ];
 
 /**
- * Forward trusted App Check and client IP headers from a Next.js Route Handler
+ * Forward App Check (token + diagnosis), User-Agent and client IP headers from a Next.js Route Handler
  * request onto the upstream Python backend header map.
  */
 export function appendBackendForwardHeaders(
@@ -28,6 +28,16 @@ export function appendBackendForwardHeaders(
   const appCheckToken = incoming.get('X-Firebase-AppCheck');
   if (appCheckToken) {
     target['X-Firebase-AppCheck'] = appCheckToken;
+  }
+  // Diagnosis only (the backend logs them next to an App Check refusal): why the
+  // browser has no token, and which browser it is. Bounded, never trusted.
+  const appCheckError = incoming.get('X-AppCheck-Error');
+  if (appCheckError) {
+    target['X-AppCheck-Error'] = appCheckError.slice(0, 80);
+  }
+  const userAgent = incoming.get('User-Agent');
+  if (userAgent) {
+    target['User-Agent'] = userAgent.slice(0, 300);
   }
   const forwardedFor = incoming.get('x-forwarded-for')?.split(',')[0]?.trim();
   if (forwardedFor) {

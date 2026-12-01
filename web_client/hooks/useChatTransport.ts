@@ -1,8 +1,8 @@
 import { useCallback, useMemo } from 'react';
 import { DefaultChatTransport, type UIMessage as Message } from 'ai';
-import { getToken } from 'firebase/app-check';
 import { useAuth } from '@/hooks/useAuth';
-import { auth, appCheck } from '@/lib/firebase';
+import { auth } from '@/lib/firebase';
+import { getAppCheckHeader } from '@/lib/api-client';
 import { getMessageText } from '@/lib/chat/messages';
 import { logger } from '@/lib/logger';
 
@@ -46,32 +46,27 @@ export function useChatTransport({
         return refreshToken();
     }, [refreshToken]);
 
-    const getAppCheckToken = useCallback(async (): Promise<string | null> => {
-        if (process.env.NEXT_PUBLIC_ENABLE_APP_CHECK !== 'true' || !appCheck) return null;
-        try {
-            const result = await getToken(appCheck, false);
-            return result.token || null;
-        } catch (err) {
-            console.error('[ChatProvider] App Check token error:', err);
-            return null;
-        }
+    // Same helper as fetchWithAuth: one retry with a forced refresh, and when no
+    // token comes `X-AppCheck-Error` tells the backend log why (iPhone: low
+    // reCAPTCHA score, throttle, timeout). The request goes out either way: the
+    // backend decides what an unattested request may do.
+    const getAppCheckHeaders = useCallback(async (): Promise<Record<string, string>> => {
+        if (process.env.NEXT_PUBLIC_ENABLE_APP_CHECK !== 'true') return {};
+        return getAppCheckHeader();
     }, []);
 
     const resolveHeaders = useCallback(async (): Promise<Record<string, string>> => {
-        const headers: Record<string, string> = {};
         // Independent: fetched in parallel.
-        const [token, appCheckToken] = await Promise.all([getBearerToken(), getAppCheckToken()]);
+        const [token, appCheckHeaders] = await Promise.all([getBearerToken(), getAppCheckHeaders()]);
+        const headers: Record<string, string> = {};
 
         if (token) {
             headers['Authorization'] = `Bearer ${token}`;
         } else {
             console.warn('[ChatProvider] ⚠️ No token available for Authorization header — request may fail with 401');
         }
-        if (appCheckToken) {
-            headers['X-Firebase-AppCheck'] = appCheckToken;
-        }
-        return headers;
-    }, [getBearerToken, getAppCheckToken]);
+        return { ...headers, ...appCheckHeaders };
+    }, [getBearerToken, getAppCheckHeaders]);
 
     // NOTE: DefaultChatTransport does NOT accept `body` as a function.
     // Dynamic body fields must be injected via `prepareSendMessagesRequest`.

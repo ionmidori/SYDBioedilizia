@@ -15,6 +15,9 @@ class UserSession(BaseModel):
     is_anonymous: bool = False # 🔥 Added for Guest Mode
     is_debug_user: bool = False
     claims: dict[str, Any] = Field(default_factory=dict)
+    # Trust tier set by the App Check middleware (src/core/trust_tiers.py);
+    # None when App Check is not enforced.
+    app_check_tier: str | None = None
 
     @property
     def is_guest(self) -> bool:
