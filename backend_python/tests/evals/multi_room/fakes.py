@@ -356,9 +356,10 @@ class QuoteRecorder:
         if not corridor_rooms:
             found.append("no section for the corridor")
         project_wide = load_rules().project_wide_skus
-        # The corridor's works; a site cost that names it (disposal, protection) stays in Generale.
-        corridor = [i for i in quote.items
-                    if "corridoio" in (i.ai_reasoning or "").lower() and i.sku not in project_wide]
+        # The corridor's works: the lines of its section, or a line elsewhere that names it; a
+        # site cost that names it (disposal, protection) stays in Generale.
+        corridor = [i for i in quote.items if i.sku not in project_wide and (
+            i.room_id in corridor_rooms or "corridoio" in (i.ai_reasoning or "").lower())]
         if not corridor:
             found.append("no line for the corridor")
         found += [f"corridor line {i.sku} in {i.room_id}" for i in corridor if i.room_id not in corridor_rooms]
