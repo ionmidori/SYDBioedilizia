@@ -211,13 +211,14 @@ _GUIDE: dict[QuoteStep, str] = {
     ),
     QuoteStep.AL_TEAM: (
         "il preventivo è già dal team. Se il cliente chiede modifiche, raccogli i lavori (i m² del pavimento una "
-        f"volta, per una stanza nuova), poi {REGISTER_TOOL} le inoltra al team. Se {REGISTER_TOOL} ha risposto che "
+        f"volta, per una stanza nuova), poi {REGISTER_TOOL} prepara la modifica e la invia il cliente con "
+        f"«{SEND_BUTTON}» sulla scheda (mai a parole in chat). Se {REGISTER_TOOL} ha risposto che "
         "è già tutto nel preventivo, o ha chiesto cosa vuole cambiare, e il cliente insiste senza dire cosa cambiare, ripetilo senza strumenti, non "
         "dire che la richiesta è stata segnalata e chiedigli cosa vuole modificare."
     ),
     QuoteStep.INOLTRO: (
-        f"il cliente chiede una modifica a un preventivo già dal team: {REGISTER_TOOL} la inoltra (riporta la sua "
-        "risposta). Se non l'hai ancora chiamato in questo turno e la modifica porta una stanza nuova di cui non "
+        f"il cliente chiede una modifica a un preventivo già dal team: {REGISTER_TOOL} la prepara e la invia il "
+        f"cliente con «{SEND_BUTTON}» sulla scheda (riporta la sua risposta). Se non l'hai ancora chiamato in questo turno e la modifica porta una stanza nuova di cui non "
         "conosci i m² del pavimento, chiedili prima, una volta, e fermati: lo chiami nel turno della risposta, "
         "anche se il cliente non li sa."
     ),

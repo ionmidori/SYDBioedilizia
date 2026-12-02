@@ -954,7 +954,7 @@ def multi_room_backend(set_name: str = "") -> Iterator[MultiRoomRun]:
         stack.enter_context(patch("src.tools.quote_tools.save_ai_draft", new=run.quotes.save))
         stack.enter_context(patch("src.tools.quote_tools.read_quote_status", new=run.quotes.read))
         stack.enter_context(patch("src.tools.quote_tools.read_current_quote", new=run.quotes.read_lines))
-        stack.enter_context(patch("src.tools.quote_tools.relay_client_request", new=run.quotes.relay))
+        stack.enter_context(patch("src.tools.quote_tools.stage_proposal", new=run.quotes.relay))
         stack.enter_context(patch("src.tools.quote_tools.gather_dossier_inputs", new=AsyncMock(return_value=None)))
         stack.enter_context(patch("src.tools.quote_tools.get_async_firestore_client", new=MagicMock()))
         stack.enter_context(patch("src.services.pricing_service.PricingService.ensure_fresh", new=AsyncMock()))

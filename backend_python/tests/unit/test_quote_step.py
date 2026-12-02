@@ -492,3 +492,17 @@ def test_the_first_registration_has_no_sections_rule():
     for action in (None, "create"):
         for step in (QuoteStep.RACCOLTA, QuoteStep.REGISTRA):
             assert "SEZIONI" not in quote_step_module.step_guide(step, action)
+
+
+@pytest.mark.parametrize("step", [QuoteStep.AL_TEAM, QuoteStep.INOLTRO])
+def test_a_change_with_the_admin_is_sent_by_the_client_s_button(step):
+    """Decision of 2 Dec 2026: the tool prepares the change, the client sends it with the card."""
+    guide = quote_step_module.step_guide(step, "relay")
+    assert "inoltra" not in guide and f"«{quote_step_module.SEND_BUTTON}»" in guide
+
+
+def test_the_prompt_says_the_client_sends_the_change():
+    from src.prompts.components.modes import MODE_B_SURVEYOR
+
+    assert "INOLTRA" not in MODE_B_SURVEYOR
+    assert "la invia il cliente con il pulsante" in MODE_B_SURVEYOR
