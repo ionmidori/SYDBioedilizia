@@ -345,16 +345,26 @@ class QuoteRecorder:
         return found
 
     def general_problems(self) -> list[str]:
-        """Phase 138 PR-6: why the corridor (never a room) is not quoted once, in
-        Generale, or the sections do not add up (money.py)."""
+        """Works always go to rooms (30 Nov 2026): the corridor, named but never created,
+        becomes a room with its own lines; Generale keeps only the site costs; the
+        sections add up (money.py)."""
         found = self.problems()
         if not self.quotes:
             return found
         quote = self.quotes[-1]
-        corridor = [i for i in quote.items if "corridoio" in (i.ai_reasoning or "").lower()]
+        corridor_rooms = {r.room_id for r in quote.rooms if "corridoio" in r.room_label.lower()}
+        if not corridor_rooms:
+            found.append("no section for the corridor")
+        project_wide = load_rules().project_wide_skus
+        # The corridor's works: the lines of its section, or a line elsewhere that names it; a
+        # site cost that names it (disposal, protection) stays in Generale.
+        corridor = [i for i in quote.items if i.sku not in project_wide and (
+            i.room_id in corridor_rooms or "corridoio" in (i.ai_reasoning or "").lower())]
         if not corridor:
             found.append("no line for the corridor")
-        found += [f"corridor line {i.sku} in {i.room_id}" for i in corridor if i.room_id != DEFAULT_ROOM_ID]
+        found += [f"corridor line {i.sku} in {i.room_id}" for i in corridor if i.room_id not in corridor_rooms]
+        found += [f"work line {i.sku} in Generale" for i in quote.items
+                  if i.room_id == DEFAULT_ROOM_ID and i.sku not in project_wide]
         if sum_amounts(s.room_subtotal for s in quote.rooms) != quote.financials.subtotal:
             found.append("section subtotals do not add up to the subtotal")
         if quote.financials != PricingService.calculate_financials(quote.items):

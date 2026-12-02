@@ -46,6 +46,7 @@ class ModelRole(StrEnum):
     INSIGHT = "insight"
     SUMMARIZER = "summarizer"
     CHANGE_CHECK = "change_check"
+    ROOM_SCOPE = "room_scope"
     IMAGE = "image"
 
 

@@ -56,15 +56,20 @@ def _reply_text(content: str) -> str:
     return str(decoded.get("result", "")) if isinstance(decoded, dict) else content
 
 
-def last_round(history: list[dict[str, Any]], owner: Mapping[int, str | None]) -> LastRound | None:
-    """The last quote call of the history (None: there was none). `owner` is the
-    room of each message by `id(message)` (`room_mentions.message_rooms`)."""
+def last_quote_call_index(history: list[dict[str, Any]]) -> int | None:
+    """The position of the last quote call's reply in the history (None: there was none)."""
     calls = _quote_call_ids(history)
-    last = next(
+    return next(
         (i for i in range(len(history) - 1, -1, -1)
          if history[i].get("role") == "tool" and history[i].get("tool_call_id") in calls),
         None,
     )
+
+
+def last_round(history: list[dict[str, Any]], owner: Mapping[int, str | None]) -> LastRound | None:
+    """The last quote call of the history (None: there was none). `owner` is the
+    room of each message by `id(message)` (`room_mentions.message_rooms`)."""
+    last = last_quote_call_index(history)
     if last is None:
         return None
     reply = _reply_text(str(history[last].get("content") or ""))

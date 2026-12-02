@@ -74,6 +74,11 @@ def _reset_genai_client_cache():
     get_genai_client.cache_clear()
 
 
+def _every_message(scope):
+    """The room-scope check answering the same scope for every message."""
+    return lambda messages, *_, **__: [scope] * len(messages)
+
+
 @pytest.fixture(autouse=True)
 def _orchestrator_without_rooms():
     """A chat turn (and a quote) reads the project's rooms, looks up its media and
@@ -104,6 +109,13 @@ def _orchestrator_without_rooms():
                 # every message changes it (tests/unit/test_quote_change_check.py drives it).
                 if hasattr(module, "asks_quote_change"):
                     stack.enter_context(patch.object(module, "asks_quote_change", new=AsyncMock(return_value=module.QuoteChange.CHANGE)))
+                # The quick "which rooms is it about?" call: never made in tests, no message is
+                # reassigned (tests/unit/test_quote_room_scope.py and test_room_quote.py drive it).
+                if hasattr(module, "classify_room_scope"):
+                    info = module.MessageScope(module.RoomScopeKind.INFO)
+                    stack.enter_context(patch.object(module, "classify_room_scope", new=AsyncMock(
+                        side_effect=_every_message(info)
+                    )))
         yield
 
 

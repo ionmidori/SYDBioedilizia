@@ -22,8 +22,9 @@ from src.repositories.spec_store import CHAT_SPEC_KEY, chat_on_card, get_spec_st
 from src.schemas.assembly_library import AssemblyLibrary
 from src.schemas.intervention_spec import RoomInterventionSpec, StoredAdminCheck
 from src.schemas.quote import ManualWorkItem, QuoteAiWarning, QuoteRequest
-from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, PhotoEstimate, RoomSchema
+from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, ROOM_TYPES, PhotoEstimate, RoomSchema
 from src.services.assembly_library import load_library
+from src.services.card_event import CARD_EVENT_TEXTS
 from src.services.insight_engine import InsightAnalysis, InsightEngineError, SKUItemSuggestion, get_insight_engine
 from src.services.intervention_expansion import (
     MAIN_MEASURES,
@@ -50,6 +51,7 @@ from src.services.quote_dossier import gather_dossier_inputs
 from src.services.quote_drafts import DraftSaveOutcome, read_current_quote, read_quote_status, save_ai_draft
 from src.services.quote_followup import FollowupResult, relay_client_request
 from src.services.quote_proposal import ProposalDraft
+from src.services.quote_room_scope import MessageScope, RoomScopeKind, RoomScopeUnavailable, classify_room_scope
 from src.services.quote_state import ai_draft_action
 from src.services.quote_step import NEEDS_DETAILS, SEND_BUTTON
 from src.services.reply_reading import asks_removal
@@ -69,8 +71,8 @@ from src.services.spec_confirmation import (
     same_confirmations,
     unassigned_note,
 )
-from src.tools.quote_rounds import LastRound, gate_line, last_round
-from src.tools.room_tools import brief_lines, room_of
+from src.tools.quote_rounds import LastRound, gate_line, last_quote_call_index, last_round
+from src.tools.room_tools import brief_lines, room_of, select_room
 from src.utils.datetime_utils import utc_now
 from src.utils.download import MediaUnavailableError, download_session_media, session_media_path
 from src.vision.measure_room import (
@@ -626,58 +628,16 @@ def _room_scope(room: RoomSchema, others: list[str]) -> str:
         f"## Stanza da quotare: {room.label} ({room.room_type})\n"
         "Quota SOLO i lavori di questa stanza: quelli dei suoi messaggi, delle sue foto e, nel contesto "
         "generale, quelli che la riguardano chiaramente. NON quotare i lavori delle altre stanze"
-        f"{other_rooms}: hanno un'analisi propria. Gli ambienti citati ma non creati come stanza "
-        "(es. corridoio, ingresso) li quota la sezione Generale: non includerli qui.\n"
-        "Lavori comuni a tutta la casa (quadro elettrico, caldaia, protezioni, ponteggio): proponili se "
-        "servono anche a questa stanza, vengono contati una sola volta nella sezione Generale.\n"
+        f"{other_rooms}: hanno un'analisi propria. Un lavoro chiesto per questa stanza insieme ad altre "
+        "(es. «per entrambe le stanze», «tutta la casa») quotalo qui per la parte di questa stanza, con le "
+        "sue misure: se la misura detta è di tutta la casa o di più stanze insieme, non attribuirla per intero "
+        "a questa stanza, usa quella di questa stanza o chiedila.\n"
+        "Oneri comuni a tutta la casa (quadro elettrico, caldaia, protezioni, ponteggio): proponili se "
+        "servono anche a questa stanza, il sistema li conta una sola volta per tutta la casa.\n"
         f"Smaltimento macerie {rules.container_sku}: per i pacchetti scelti lo calcola il backend. Tra le voci "
         "singole proponilo solo se nessun pacchetto scelto lo comprende e ci sono demolizioni: come quantità "
         f"indica la frazione di un container da {rules.container_capacity_mc:f} m³ riempita dalle macerie di "
         "QUESTA stanza (es. 0.4)."
-    )
-
-
-def _general_scope(quoted: list[str]) -> str:
-    rules = load_rules()
-    return (
-        f"## Sezione da quotare: {DEFAULT_ROOM_LABEL} (il resto della casa)\n"
-        "Quota SOLO: i lavori degli ambienti citati ma NON creati come stanza (es. corridoio, ingresso, "
-        "ripostiglio) e i lavori comuni a tutta la casa che non appartengono a una stanza (protezioni, "
-        "ponteggio, impianti generali, pratiche).\n"
-        f"NON quotare i lavori delle stanze già quotate ({', '.join(quoted)}): hanno un'analisi propria, "
-        "anche quando ne parlano i messaggi qui sotto. Per un lavoro su tutta la casa (es. tinteggiatura) "
-        "quota solo la parte fuori da quelle stanze.\n"
-        "Se non resta nulla da quotare non proporre voci: è normale. Se il resto della casa non ha lavori "
-        "propri, non fare domande su di esso (nessuna informazione mancante).\n"
-        f"Smaltimento macerie {rules.container_sku}: per i pacchetti scelti lo calcola il backend. Tra le voci "
-        "singole proponilo solo se nessun pacchetto scelto lo comprende e ci sono demolizioni: come quantità "
-        f"indica la frazione di un container da {rules.container_capacity_mc:f} m³ riempita dalle macerie del "
-        "resto della casa (es. 0.2)."
-    )
-
-
-async def _general_unit(
-    general: list[dict[str, Any]], generale_room: RoomSchema | None, quoted: list[str], project_id: str
-) -> _QuoteUnit | None:
-    """The rest of the home: messages without a room or in "Generale", the
-    "generale" brief and the photos filed there. None when the chat has nothing
-    of its own for it (no such user message, no brief)."""
-    brief = _brief_block(generale_room) if generale_room else ""
-    if not brief and not any(m.get("role") == "user" for m in general):
-        return None
-    files = await get_room_repository().files_for_room(project_id, DEFAULT_ROOM_ID)  # newest first
-    media = [f for f in files if f.get("type") in ("image", "video")][:_QUOTE_MEDIA_MAX]
-    messages = general[-_ROOM_HISTORY_MESSAGES:]
-    context = (
-        _general_scope(quoted)
-        + brief
-        + _extract_vision_context(messages)
-        + "\n\n## Conversazione sul resto della casa\n"
-        + build_chat_summary(messages)
-    )
-    logger.info("[QuoteTool] General context ready.", extra={"messages": len(messages), "media": len(media)})
-    return _QuoteUnit(
-        room=None, context=context, media=[_file_ref(f) for f in reversed(media)], general=True
     )
 
 
@@ -1312,6 +1272,130 @@ def _no_change_reply(labels: Sequence[str], quote_number: str | None) -> str:
     )
 
 
+_SNIPPET_CHARS = 160
+# The two room questions are asked once: their words are looked for in SYD's last reply
+# (the agent relays the tool's question word for word, modes.py rule 0).
+OTHER_ROOMS_QUESTION = "quali altre stanze coinvolge"
+WHICH_ROOM_QUESTION = "In quale stanza"
+# Messages without a room the room-scope check reads (the newest).
+_ROOM_SCOPE_MESSAGES = 12
+
+# The room-scope check failed: nothing written or relayed, no room guessed.
+ROOM_SCOPE_FAILED_REPLY = (
+    "Non sono riuscito a capire a quali stanze si riferiscono i lavori che mi hai descritto, quindi non ho "
+    "registrato nulla e il nostro team non ha ricevuto niente. Riprova tra qualche minuto chiedendomelo di nuovo."
+)
+
+
+def _which_room_for_reply(texts: Sequence[str]) -> str:
+    """Works whose room cannot be told: nothing analysed, written or relayed."""
+    quoted = ", ".join(f"«{' '.join(t.split())[:_SNIPPET_CHARS]}»" for t in texts)
+    what = "va questo lavoro" if len(texts) == 1 else "vanno questi lavori"
+    return f"{WHICH_ROOM_QUESTION} {what}: {quoted}? Dimmi la stanza (o le stanze) e preparo il preventivo."
+
+
+def _other_rooms_reply(labels: Sequence[str]) -> str:
+    """A work on the whole home: the rooms of the chat may not be all of them (asked once)."""
+    return (
+        f"Hai chiesto un lavoro su tutta la casa: oltre a {_joined(labels)}, {OTHER_ROOMS_QUESTION}? "
+        "Dimmi i nomi e le aggiungo al preventivo."
+    )
+
+
+def _room_not_created_reply(place: str, reason: str) -> str:
+    """A place the client named could not become a room: nothing analysed, the cause said."""
+    return (
+        f"Non riesco ad aggiungere la stanza **{place}**: {reason.rstrip('.')}. Dimmi in quale stanza già "
+        "presente va il lavoro, o toglila dalla richiesta, e preparo il preventivo."
+    )
+
+
+def _place_type(place: str) -> str:
+    """The room type a new place's name says ("Corridoio" → corridoio), else "altro"."""
+    words = place.casefold()
+    return next((t for t in ROOM_TYPES if t != "altro" and t in words), "altro")
+
+
+@dataclass
+class _Routed:
+    """Where the messages without a room go: each room's extra talk, the rooms of the
+    project (with the ones created) and the rooms to analyse that were not."""
+    named: dict[str, list[dict[str, Any]]]
+    rooms: list[RoomSchema]
+    rooms_to_add: list[RoomSchema]
+
+
+async def _route_unassigned(
+    history: list[dict[str, Any]],
+    owner: Mapping[int, str | None],
+    all_rooms: list[RoomSchema],
+    to_quote: Sequence[RoomSchema],
+    project_id: str,
+) -> _Routed | str:
+    """The client's messages sent without a room and naming no single room, read by the
+    room-scope check: given to the rooms they are about (a place a new message names
+    becomes a room), to every room for the whole home (asked once which other rooms) or
+    the whole site, or a question when their room cannot be told (asked once). Only the
+    messages after the last quote call are asked about or create rooms. A room the client
+    cleared is never brought back. Returns the client reply instead when it asks."""
+    candidates = [
+        m for m in history
+        if m.get("role") == "user" and owner.get(id(m)) in (None, DEFAULT_ROOM_ID)
+        and str(m.get("content") or "").strip() and m.get("content") not in CARD_EVENT_TEXTS.values()
+    ][-_ROOM_SCOPE_MESSAGES:]
+    quoting = {r.room_id for r in to_quote}
+    rooms = [r for r in all_rooms if r.room_id != DEFAULT_ROOM_ID and (r.cleared_at is None or r.room_id in quoting)]
+    if not candidates or not rooms:
+        return _Routed({}, all_rooms, [])
+    last_call = last_quote_call_index(history)
+    position = {id(m): i for i, m in enumerate(history)}
+    fresh = [last_call is None or position[id(m)] > last_call for m in candidates]
+    labels = {r.room_id: r.label for r in all_rooms}
+    recent = [
+        f"[{labels.get(owner.get(id(m)) or '', 'nessuna stanza')}] {m.get('content')}"
+        for m in history if m.get("role") == "user"
+    ]
+    last_reply = _last_reply(history)
+    try:
+        scopes: list[MessageScope] = await classify_room_scope(
+            [str(m.get("content")) for m in candidates], [r.label for r in rooms],
+            last_reply=last_reply, recent=recent,
+        )
+    except RoomScopeUnavailable:
+        return ROOM_SCOPE_FAILED_REPLY
+    pairs = list(zip(candidates, scopes, fresh, strict=True))
+    unclear = [str(m.get("content")) for m, s, f in pairs if f and s.kind is RoomScopeKind.UNCLEAR]
+    if unclear and WHICH_ROOM_QUESTION not in last_reply:
+        return _which_room_for_reply(unclear)
+    if any(f and s.kind is RoomScopeKind.ALL for _, s, f in pairs) and OTHER_ROOMS_QUESTION not in last_reply:
+        return _other_rooms_reply([r.label for r in rooms])
+    named: dict[str, list[dict[str, Any]]] = {}
+    by_label = {r.label: r for r in rooms}
+    added: list[RoomSchema] = []
+    for m, scope, is_fresh in pairs:
+        if scope.kind is not RoomScopeKind.ROOMS:
+            continue
+        for place in scope.new_places if is_fresh else ():
+            result, listed = await select_room(project_id, place, _place_type(place))
+            room = next((r for r in listed if r.room_id == result.get("room_id")), None)
+            if result.get("status") != "success" or room is None:
+                return _room_not_created_reply(place, str(result.get("message") or "errore"))
+            all_rooms = listed
+            by_label[room.label] = room
+            rooms.append(room)
+            added.append(room)
+            named.setdefault(room.room_id, []).append(m)
+        for label in scope.rooms:
+            named.setdefault(by_label[label].room_id, []).append(m)
+            added.append(by_label[label])
+    for m, scope, _ in pairs:
+        if scope.kind in (RoomScopeKind.ALL, RoomScopeKind.SITE):
+            for room in rooms:
+                named.setdefault(room.room_id, []).append(m)
+            added.extend(rooms)
+    return _Routed(named, all_rooms, list({r.room_id: r for r in added}.values()))
+
+
 def _which_change_reply(labels: Sequence[str], quote_number: str | None) -> str:
     """The check cannot tell what the client wants changed: nothing written, nothing
     relayed, the client is asked."""
@@ -1362,9 +1446,9 @@ async def suggest_quote_items_wrapper(
     A project with rooms gets one quote with a section per room: every room is
     analysed on its own (its messages, photos, measures and render), in parallel,
     and the rooms are merged by `room_aggregation` (project-wide lines in "Generale").
-    The rest of the home (messages without a room, places never created as a
-    room, the "generale" brief) is one more unit, quoted in "Generale" without
-    the rooms already quoted.
+    Works always go to rooms (30 Nov 2026): the messages without a room are given to
+    the rooms they are about by `_route_unassigned` (a place they name becomes a
+    room, a doubt is asked); "Generale" is not analysed, it keeps the site costs.
 
     `turn_message`: the client's message of this turn (see `with_turn_message`).
     """
@@ -1413,6 +1497,7 @@ async def suggest_quote_items_wrapper(
         failure: BaseExceptionGroup | None = None
         results: list[_UnitResult] = []
         round_: LastRound | None = None
+        # No Generale analysis any more (works go to rooms): its stored lines are carried over.
         rest_of_home_quoted = False
         try:
             if to_quote:
@@ -1426,6 +1511,16 @@ async def suggest_quote_items_wrapper(
                 for m in history:
                     if owner[id(m)] != m.get("room_id") or m is turn_message:
                         named.setdefault(owner[id(m)], []).append(m)
+                # Works always go to rooms (30 Nov 2026): a message without a room is given to the
+                # rooms it is about, a place it names becomes a room, a doubt is asked.
+                routed = await _route_unassigned(history, owner, all_rooms, to_quote, target_project_id)
+                if isinstance(routed, str):
+                    return routed
+                all_rooms = routed.rooms
+                for room_id, messages in routed.named.items():
+                    own = named.setdefault(room_id, [])
+                    own.extend(m for m in messages if all(m is not o for o in own))
+                to_quote = [*to_quote, *(r for r in routed.rooms_to_add if r.room_id not in {t.room_id for t in to_quote})]
                 order = {m["id"]: i for i, m in enumerate(history) if m.get("id")}
                 semaphore = asyncio.Semaphore(_ROOM_ANALYSIS_CONCURRENCY)
 
@@ -1440,25 +1535,9 @@ async def suggest_quote_items_wrapper(
                             unit, session_id, target_project_id, stored_specs, persist_specs=not relay
                         )
 
-                async def analyse_rest_of_home() -> _UnitResult | None:
-                    generale = next((r for r in all_rooms if r.room_id == DEFAULT_ROOM_ID), None)
-                    async with semaphore:
-                        unit = await _general_unit(general, generale, [r.label for r in to_quote], target_project_id)
-                        if unit is None:
-                            return None
-                        return await _analyse(
-                            unit, session_id, target_project_id, stored_specs, persist_specs=not relay
-                        )
-
                 async with asyncio.TaskGroup() as group:
                     tasks = [group.create_task(analyse_room(room)) for room in to_quote]
-                    rest_of_home = group.create_task(analyse_rest_of_home())
                 results = [task.result() for task in tasks]
-                # "Generale" with nothing to quote adds no section and stops nothing.
-                rest = rest_of_home.result()
-                rest_of_home_quoted = rest is not None and bool(rest.proposed_lines)
-                if rest is not None and (rest.proposed_lines or rest.expansion.manual_work):
-                    results.append(rest)
             else:
                 unit = await _single_unit(history, session_id)
                 results = [
