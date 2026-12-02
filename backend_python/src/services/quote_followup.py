@@ -20,6 +20,8 @@ from typing import Any
 from google.cloud.firestore_v1 import async_transactional
 
 from src.core.config import settings
+from src.core.exceptions import ProposalNotPendingError, QuoteNoLongerWithAdminError
+from src.schemas.admin_quote import QuoteProposal
 from src.services.email import outbox
 from src.services.email_templates import admin_client_followup_email, digest_from_quote
 from src.services.quote_drafts import quote_doc_ref
@@ -28,6 +30,11 @@ from src.services.quote_state import ai_draft_action, status_label_it
 from src.utils.datetime_utils import utc_now
 
 logger = logging.getLogger(__name__)
+
+# The change waiting for the client's confirmation (private_data/quote_proposal_pending).
+PENDING_PROPOSAL_DOC = "quote_proposal_pending"
+# _send_tx's outbox id when the quote left the admin's hands: the staged change was dropped.
+_DROPPED = "__dropped__"
 
 
 @dataclass(frozen=True)
@@ -72,6 +79,20 @@ async def relay_tx(
         return None, None
 
     version = int(quote.get("version") or 1)
+    # A proposal carrying lines read on an older version stays on it: "Applica" then
+    # refuses it (outdated) instead of reverting what the team changed meanwhile.
+    stored = to_proposal(proposal, version=proposal.based_on_version or version, now=now)
+    return await _record_tx(transaction, db, project_id, now, quote=quote, stored=stored)
+
+
+async def _record_tx(
+    transaction: Any, db: Any, project_id: str, now: datetime, *, quote: dict[str, Any], stored: QuoteProposal
+) -> tuple[FollowupResult, str | None]:
+    """Record the request on the quote, store the proposal for the admin and queue the
+    admin email (once per version and status). The quote was read in `transaction`."""
+    ref = quote_doc_ref(db, project_id)
+    status = quote.get("status")
+    version = int(quote.get("version") or 1)
     previous = quote.get("client_followup") or {}
     count = int(previous.get("count") or 0) + 1 if previous.get("version") == version else 1
     # One email per version and status; the id proposals always had (a plain request
@@ -81,9 +102,6 @@ async def relay_tx(
     already_emailed = (await out_ref.get(transaction=transaction)).exists
 
     transaction.update(ref, {"client_followup": {"requested_at": now, "count": count, "version": version}})
-    # A proposal carrying lines read on an older version stays on it: "Applica" then
-    # refuses it (outdated) instead of reverting what the team changed meanwhile.
-    stored = to_proposal(proposal, version=proposal.based_on_version or version, now=now)
     transaction.set(proposal_ref(db, project_id), proposal_payload(stored))
     result = FollowupResult(str(status), quote.get("quote_number"), notified=False)
     if already_emailed:
@@ -104,6 +122,76 @@ async def relay_tx(
         ),
     )
     return FollowupResult(result.status, result.quote_number, notified=True), out_ref.id
+
+
+@dataclass(frozen=True)
+class ProposalStaged:
+    """A change waiting for the client's confirmation (nothing reached the admin)."""
+    status: str
+    quote_number: str | None
+
+
+def pending_ref(db: Any, project_id: str) -> Any:
+    """The change the chat analysed, waiting for the client's button (decision of 2 Dec 2026)."""
+    return db.collection("projects").document(project_id).collection("private_data").document(PENDING_PROPOSAL_DOC)
+
+
+async def _stage_tx(
+    transaction: Any, db: Any, project_id: str, now: datetime, *, proposal: ProposalDraft
+) -> ProposalStaged | None:
+    ref = quote_doc_ref(db, project_id)
+    snap = await ref.get(transaction=transaction)
+    quote: dict[str, Any] = (snap.to_dict() or {}) if snap.exists else {}
+    if not snap.exists or ai_draft_action(quote.get("status"), quote.get("delivery_status")) != "relay":
+        return None
+    version = int(quote.get("version") or 1)
+    stored = to_proposal(proposal, version=proposal.based_on_version or version, now=now)
+    transaction.set(pending_ref(db, project_id), proposal_payload(stored))
+    return ProposalStaged(str(quote.get("status")), quote.get("quote_number"))
+
+
+async def stage_proposal(
+    db: Any, project_id: str, *, proposal: ProposalDraft, now: datetime | None = None
+) -> ProposalStaged | None:
+    """Keep the change the chat analysed until the client sends it with the card's button:
+    no request recorded, no email. Replaces a change already waiting. None when the
+    quote is not with the admin any more (the caller drafts instead)."""
+    when = now or utc_now()
+    return await _transact(db, lambda tx: _stage_tx(tx, db, project_id, when, proposal=proposal))
+
+
+async def _send_tx(transaction: Any, db: Any, project_id: str, now: datetime) -> tuple[FollowupResult, str | None]:
+    pending = pending_ref(db, project_id)
+    quote_snap = await quote_doc_ref(db, project_id).get(transaction=transaction)
+    pending_snap = await pending.get(transaction=transaction)
+    if not pending_snap.exists:
+        raise ProposalNotPendingError()
+    quote: dict[str, Any] = (quote_snap.to_dict() or {}) if quote_snap.exists else {}
+    if not quote_snap.exists or ai_draft_action(quote.get("status"), quote.get("delivery_status")) != "relay":
+        transaction.delete(pending)
+        return FollowupResult(str(quote.get("status")), quote.get("quote_number"), notified=False), _DROPPED
+    # Sent now: the admin's "Applica" matches this creation time.
+    staged = QuoteProposal.model_validate(pending_snap.to_dict() or {}).model_copy(update={"created_at": now})
+    result, queued_id = await _record_tx(transaction, db, project_id, now, quote=quote, stored=staged)
+    transaction.delete(pending)
+    return result, queued_id
+
+
+async def send_pending_proposal(db: Any, project_id: str, now: datetime | None = None) -> FollowupResult:
+    """The client pressed the card's button: the change waiting for it reaches the admin
+    (proposal, request recorded, one email per version and status). Raises
+    ProposalNotPendingError when nothing waits, QuoteNoLongerWithAdminError (and drops the
+    change) when the admin sent or rejected the quote meanwhile."""
+    when = now or utc_now()
+    result, queued_id = await _transact(db, lambda tx: _send_tx(tx, db, project_id, when))
+    if queued_id == _DROPPED:
+        raise QuoteNoLongerWithAdminError()
+    if queued_id:
+        await outbox.dispatch_soon(db, queued_id, when)
+    # The quote number only: the project id is the chat session id (an access token).
+    logger.info("Client change sent to the admin.", extra={"quote_number": result.quote_number,
+                                                            "notified": result.notified})
+    return result
 
 
 async def relay_client_request(
