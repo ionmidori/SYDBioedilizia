@@ -861,6 +861,10 @@ class TestLoginAndGeneraleEvals:
 
         assert BACKEND_CHECKS["multi_room_general.test.json"](run) == []
         items = run.quotes.quotes[0].items
+        # A site cost that names the corridor stays in Generale (eval 2 Dec: SC-002, SMAL-001).
+        protection = next(n for n, i in enumerate(items) if i.sku == "SC-002")
+        items[protection] = items[protection].model_copy(update={"ai_reasoning": "Protezione del corridoio"})
+        assert run.quotes.general_problems() == []
         parquet = next(n for n, i in enumerate(items) if i.sku == "PAV-002")
         items[parquet] = items[parquet].model_copy(update={"room_id": "r_bagno"})  # the corridor counted in a room
         assert "corridor line PAV-002 in r_bagno" in run.quotes.general_problems()

@@ -355,11 +355,13 @@ class QuoteRecorder:
         corridor_rooms = {r.room_id for r in quote.rooms if "corridoio" in r.room_label.lower()}
         if not corridor_rooms:
             found.append("no section for the corridor")
-        corridor = [i for i in quote.items if "corridoio" in (i.ai_reasoning or "").lower()]
+        project_wide = load_rules().project_wide_skus
+        # The corridor's works; a site cost that names it (disposal, protection) stays in Generale.
+        corridor = [i for i in quote.items
+                    if "corridoio" in (i.ai_reasoning or "").lower() and i.sku not in project_wide]
         if not corridor:
             found.append("no line for the corridor")
         found += [f"corridor line {i.sku} in {i.room_id}" for i in corridor if i.room_id not in corridor_rooms]
-        project_wide = load_rules().project_wide_skus
         found += [f"work line {i.sku} in Generale" for i in quote.items
                   if i.room_id == DEFAULT_ROOM_ID and i.sku not in project_wide]
         if sum_amounts(s.room_subtotal for s in quote.rooms) != quote.financials.subtotal:

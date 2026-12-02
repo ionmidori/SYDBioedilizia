@@ -83,6 +83,17 @@ async def test_a_place_put_among_the_rooms_is_a_new_place():
     assert scope.rooms == ("Bagno",) and scope.new_places == ("Corridoio",)
 
 
+async def test_the_home_is_never_a_new_room():
+    """Eval multi_room_long_chat (2 Dec): "il resto della casa" became a room "Resto della casa"."""
+    client = _client(_answer(
+        {"index": 0, "kind": "rooms", "rooms": [], "new_places": ["Resto della casa"]},
+        {"index": 1, "kind": "rooms", "rooms": ["Bagno"], "new_places": ["appartamento"]},
+    ))
+    home, bath = await _classify(client, ["anche il resto della casa", "il bagno e l'appartamento"])
+    assert home.kind is RoomScopeKind.ALL
+    assert bath.kind is RoomScopeKind.ROOMS and bath.rooms == ("Bagno",) and bath.new_places == ()
+
+
 async def test_site_works_are_their_own_kind():
     client = _client(_answer({"index": 0, "kind": "site"}))
     [scope] = await _classify(client, ["sostituiamo la caldaia"])

@@ -48,7 +48,8 @@ kind = "rooms": i lavori riguardano una o più stanze precise. Metti in rooms i 
   progetto coinvolte. Se il messaggio nomina un ambiente che NON è tra le stanze (es. corridoio, ingresso,
   ripostiglio), mettilo in new_places con un nome breve con l'iniziale maiuscola (es. "Corridoio").
   Solo se il cliente chiede lavori lì: un ambiente citato per descrivere (es. "l'ingresso ha già il
-  parquet") non va in new_places.
+  parquet") non va in new_places. La casa intera ("il resto della casa", "l'appartamento") non è un
+  ambiente: è "all".
 kind = "all": lavori da fare in tutte le stanze (es. "tinteggiamo tutta la casa").
 kind = "site": lavori di tutto il cantiere che non stanno in una stanza (caldaia, quadro elettrico,
   impianto elettrico generale, pratiche comunali, ponteggio, protezioni del resto della casa).
@@ -131,6 +132,10 @@ def _prompt(messages: Sequence[str], rooms: Sequence[str], last_reply: str, rece
     )
 
 
+# Words of the home as a whole: a "place" named with them is never created as a room.
+_HOME_WORDS = frozenset({"casa", "appartamento", "abitazione", "resto", "tutto", "tutta", "immobile"})
+
+
 def _title(place: str) -> str:
     return place[:1].upper() + place[1:]
 
@@ -143,15 +148,18 @@ def _scope(answer: _MessageAnswer, rooms: Sequence[str]) -> MessageScope:
     by_name = {r.casefold(): r for r in rooms}
     found: list[str] = []
     new: list[str] = []
+    home = False
     for name in (n.strip() for n in [*answer.rooms, *answer.new_places]):
         if not name:
             continue
         if name.casefold() in by_name:
             found.append(by_name[name.casefold()])
+        elif any(word in name.casefold().split() for word in _HOME_WORDS):
+            home = True  # "il resto della casa" is the home, never a room
         else:
             new.append(_title(name))
     if not found and not new:
-        return MessageScope(RoomScopeKind.UNCLEAR)
+        return MessageScope(RoomScopeKind.ALL if home else RoomScopeKind.UNCLEAR)
     return MessageScope(RoomScopeKind.ROOMS, tuple(dict.fromkeys(found)), tuple(dict.fromkeys(new)))
 
 
