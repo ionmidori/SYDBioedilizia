@@ -33,6 +33,7 @@ from src.services.audit import AuditAction, AuditResourceType, emit_audit_event
 from src.services.email import outbox
 from src.services.email_templates import admin_new_requests_email, digest_from_quote
 from src.services.quote_drafts import quote_doc_ref
+from src.services.quote_followup import send_pending_proposal
 from src.services.quote_state import QuoteEvent, QuoteStatus, transition
 from src.utils.datetime_utils import utc_now
 
@@ -142,3 +143,16 @@ async def submit_project_quote(
     # The quote number only: the project id is the chat session id (an access token).
     logger.info("Quote submitted to the team.", extra={"quote_number": result.quote_number})
     return result
+
+
+async def submit_pending_proposal(user_id: str, project_id: str, *, now: datetime | None = None) -> SubmissionResult:
+    """The client pressed the card's button: the change waiting for the client's confirmation
+    reaches the admin (quote_followup.send_pending_proposal, decision of 2 Dec 2026).
+
+    Raises ResourceNotFound / PermissionDenied (project), ProposalNotPendingError (nothing
+    waits), QuoteNoLongerWithAdminError (the admin sent or rejected the quote meanwhile)."""
+    db = get_async_firestore_client()
+    await _verify_owner(db, user_id, project_id)
+    result = await send_pending_proposal(db, project_id, now=now)
+    return SubmissionResult(project_id=project_id, status=result.status, quote_number=result.quote_number,
+                            duplicate=False)

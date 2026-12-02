@@ -46,7 +46,7 @@ from src.services.client_quote_view import (
     serves_sent_copy,
 )
 from src.services.quote_state import QuoteEvent, transition
-from src.services.quote_submission import submit_project_quote
+from src.services.quote_submission import submit_pending_proposal, submit_project_quote
 from src.utils.datetime_utils import utc_now
 
 logger = logging.getLogger(__name__)
@@ -450,6 +450,37 @@ async def submit_quote(
     if user_session.is_guest:
         raise PermissionDenied(message="Sign in to send the quote request.")
     result = await submit_project_quote(user_session.uid, project_id, idempotency_key=idempotency_key)
+    return QuoteSubmitResponse(
+        project_id=result.project_id,
+        status=result.status,
+        quote_number=result.quote_number,
+        duplicate=result.duplicate,
+    )
+
+
+@router.post(
+    "/{project_id}/proposal/submit",
+    response_model=QuoteSubmitResponse,
+    summary="Send the change waiting for the client's confirmation",
+)
+@limiter.limit("10/hour")
+async def submit_proposal(
+    request: Request,  # pyright: ignore[reportUnusedParameter]  # required by slowapi
+    project_id: str = _PROJECT_ID,
+    idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
+    user_session: UserSession = Depends(verify_token),
+) -> QuoteSubmitResponse:
+    """
+    A change asked in the chat while the admin has the quote waits for the client's
+    button (decision of 2 Dec 2026): this sends it. Only the project's owner, with a
+    registered account; 404 when nothing waits, 409 when the quote changed meanwhile
+    (the change is dropped). The admin gets one email per quote version and status.
+    """
+    if not idempotency_key or not 8 <= len(idempotency_key) <= 128:
+        raise IdempotencyKeyRequiredError()
+    if user_session.is_guest:
+        raise PermissionDenied(message="Sign in to send the change.")
+    result = await submit_pending_proposal(user_session.uid, project_id)
     return QuoteSubmitResponse(
         project_id=result.project_id,
         status=result.status,

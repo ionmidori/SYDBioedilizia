@@ -61,7 +61,10 @@ def quote_agent_instruction(context: ReadonlyContext) -> str:
     if state.get(SESSION_CONTEXT_STATE_KEY):
         try:
             facts = quote_facts(context.session.events, context.invocation_id, context.user_content, state)
-            line = step_line(quote_step(facts), _action(facts), quote_sent=facts.quote_sent, is_guest=facts.is_guest)
+            line = step_line(
+                quote_step(facts), _action(facts), quote_sent=facts.quote_sent, change_sent=facts.change_sent,
+                is_guest=facts.is_guest,
+            )
         except _READ_ERRORS as e:
             logger.warning(f"[QuoteGate] Step line not computed: {type(e).__name__}")
     return session_context_instruction(context, step_line=line, playbook_field="prompt_guidance")

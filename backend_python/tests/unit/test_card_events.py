@@ -25,6 +25,8 @@ from src.services.card_event import (
     CARD_CONFIRMED_EVENT,
     CARD_CONFIRMED_TEXT,
     CARD_EVENT_TEXTS,
+    PROPOSAL_SENT_EVENT,
+    PROPOSAL_SENT_TEXT,
     QUOTE_SENT_EVENT,
     QUOTE_SENT_TEXT,
 )
@@ -44,7 +46,7 @@ _BODY = {
     "sessionId": "my-chat",
     "messages": [{"id": "m1", "role": "user", "content": "qualsiasi testo del client"}],
 }
-EVENTS = [CARD_CONFIRMED_EVENT, QUOTE_SENT_EVENT]
+EVENTS = [CARD_CONFIRMED_EVENT, QUOTE_SENT_EVENT, PROPOSAL_SENT_EVENT]
 
 BASE = QuoteFacts(
     is_guest=False, quote_status="draft", delivery_status=None, card_pending=False,
@@ -66,7 +68,8 @@ def test_the_request_refuses_any_other_event():
 
 
 def test_every_event_has_its_fixed_text():
-    assert CARD_EVENT_TEXTS == {CARD_CONFIRMED_EVENT: CARD_CONFIRMED_TEXT, QUOTE_SENT_EVENT: QUOTE_SENT_TEXT}
+    assert CARD_EVENT_TEXTS == {CARD_CONFIRMED_EVENT: CARD_CONFIRMED_TEXT, QUOTE_SENT_EVENT: QUOTE_SENT_TEXT,
+                                PROPOSAL_SENT_EVENT: PROPOSAL_SENT_TEXT}
 
 
 # ── The route: a signal is not a message of the chat ──────────────────────────
@@ -142,12 +145,23 @@ def test_the_send_signal_is_with_the_team():
     assert quote_step(facts) is QuoteStep.AL_TEAM
 
 
-@pytest.mark.parametrize(("event", "card_confirmed", "quote_sent"), [
-    (CARD_CONFIRMED_EVENT, True, False), (QUOTE_SENT_EVENT, False, True), (None, False, False),
+@pytest.mark.parametrize(("event", "card_confirmed", "quote_sent", "change_sent"), [
+    (CARD_CONFIRMED_EVENT, True, False, False), (QUOTE_SENT_EVENT, False, True, False),
+    (PROPOSAL_SENT_EVENT, False, True, True), (None, False, False, False),
 ])
-def test_the_facts_read_the_signal_from_the_session_state(event, card_confirmed, quote_sent):
+def test_the_facts_read_the_signal_from_the_session_state(event, card_confirmed, quote_sent, change_sent):
     facts = quote_facts([], "inv", user_message("ciao"), {CARD_EVENT_STATE_KEY: event})
-    assert (facts.card_confirmed, facts.quote_sent) == (card_confirmed, quote_sent)
+    assert (facts.card_confirmed, facts.quote_sent, facts.change_sent) == (card_confirmed, quote_sent, change_sent)
+
+
+def test_a_sent_change_is_confirmed_without_tools():
+    """After the button sent a change (decision of 2 Dec 2026): a confirmation, no tool."""
+    from src.services.quote_step import REGISTER_TOOL, step_guide, step_refusal
+
+    guide = step_guide(QuoteStep.AL_TEAM, "relay", quote_sent=True, change_sent=True)
+    assert "riceverai il preventivo aggiornato via email" in guide and "senza strumenti" in guide
+    assert step_refusal(QuoteStep.AL_TEAM, REGISTER_TOOL, registered_this_turn=False, is_guest=False,
+                        quote_sent=True) is not None
 
 
 # ── The tools never read it as the client's message ───────────────────────────
