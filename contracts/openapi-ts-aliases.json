@@ -1,0 +1,11 @@
+{
+    "description": "Backend OpenAPI schema name -> web_client TS type name, where they differ. Read by scripts/contract-diff.mjs (npm run contract:diff).",
+    "aliases": {
+        "ProjectDocument": "Project",
+        "QuoteHistoryResponse": "QuoteHistory",
+        "QuoteListItemResponse": "QuoteListItem",
+        "QuotePdfUrlResponse": "QuotePdfUrl",
+        "QuoteSchema": "Quote",
+        "RoomSchema": "Room"
+    }
+}

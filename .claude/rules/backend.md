@@ -45,6 +45,7 @@ All raw ASGI (never `BaseHTTPMiddleware`: it buffers `/chat/stream`). Order guar
 
 ## Firebase Schema ("Golden Sync")
 MUST maintain 1:1 parity between Pydantic (Python) and TypeScript interfaces.
+- Check it with `npm run contract:diff`: builds the OpenAPI spec in-process (`app.openapi()`, no server, no model call) and reports fields and enum values that differ from `web_client/types` (zod schemas included); `--strict` adds required/optional/null mismatches. Report-only, nothing is generated. Schema/type pairs with different names: `contracts/openapi-ts-aliases.json`
 - `users/{uid}`, `projects/{projectId}`, `sessions/{sessionId}/messages`, `leads/{leadId}`
 - Row-level security on `userId` field (all writes require auth)
 
