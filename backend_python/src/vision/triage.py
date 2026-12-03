@@ -29,7 +29,7 @@ Return ONLY a valid JSON object matching this schema:
 }
 """
 
-async def analyze_image_triage(image_data: bytes) -> dict[str, Any]:
+async def analyze_image_triage(image_data: bytes, mime_type: str = "image/jpeg") -> dict[str, Any]:
     """
     Perform initial triage analysis on an interior space image.
     Uses google-genai SDK with Gemini 3 Flash.
@@ -46,7 +46,7 @@ async def analyze_image_triage(image_data: bytes) -> dict[str, Any]:
                     types.Content(role="user",
                         parts=[
                             types.Part(text=TRIAGE_PROMPT),
-                            types.Part(inline_data=types.Blob(mime_type="image/jpeg", data=image_data)),
+                            types.Part(inline_data=types.Blob(mime_type=mime_type, data=image_data)),
                         ]
                     )
                 ],
@@ -115,7 +115,7 @@ async def analyze_media_triage(media_data: bytes, mime_type: str, metadata: dict
 
     # Route based on MIME type
     if mime_type.startswith("image/"):
-        return await analyze_image_triage(media_data)
+        return await analyze_image_triage(media_data, mime_type=mime_type)
 
     elif mime_type.startswith("video/"):
         # Import video module only when needed (avoid circular imports)

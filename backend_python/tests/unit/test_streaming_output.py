@@ -34,9 +34,9 @@ LONG = "Per rifare il pavimento servono queste lavorazioni principali: rimozione
 async def test_guard_holds_back_a_trailing_window_and_the_token_being_written():
     guard = StreamingOutputGuard()
     released = guard.feed(LONG + "parola_in_corso")
-    # Released text ends on a word boundary and stays >= 120 chars behind.
+    # Released text ends on a word boundary and stays >= 36 chars behind (fast adaptive holdback).
     assert released.endswith(" ")
-    assert len(LONG) + len("parola_in_corso") - len(released) >= 120
+    assert len(LONG) + len("parola_in_corso") - len(released) >= 36
     assert guard.finish() == (LONG + "parola_in_corso")[len(released):]
     assert guard.emitted == LONG + "parola_in_corso"
 

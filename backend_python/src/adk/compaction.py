@@ -34,8 +34,9 @@ from google.api_core.exceptions import GoogleAPIError
 from google.genai import errors as genai_errors
 
 from src.adk.model_factory import build_adk_model
+from src.core.chat_timing import record_genai_usage
 from src.core.config import settings
-from src.core.models import ModelRole
+from src.core.models import ModelRole, get_model_id
 from src.prompts.components.compaction import COMPACTION_PROMPT_TEMPLATE
 
 logger = logging.getLogger(__name__)
@@ -61,11 +62,20 @@ class RoomAwareEventSummarizer(LlmEventSummarizer):
         except (genai_errors.APIError, GoogleAPIError, httpx.HTTPError) as exc:
             outcome, event = f"error:{type(exc).__name__}", None
         else:
+            raw_event = event
             compaction = event.actions.compaction if event is not None else None
             content = compaction.compacted_content if compaction is not None else None
             summary_chars = sum(len(p.text or "") for p in (content.parts or [])) if content else 0
             if not summary_chars:
                 outcome, event = "empty", None
+            if raw_event is not None and getattr(raw_event, "usage_metadata", None) is not None:
+                record_genai_usage(
+                    "compaction",
+                    get_model_id(ModelRole.SUMMARIZER),
+                    (time.perf_counter() - started) * 1000,
+                    raw_event,
+                )
+        duration_ms = (time.perf_counter() - started) * 1000
         log = logger.info if outcome == "ok" else logger.warning
         log(
             "[ADK] History compaction",
@@ -74,7 +84,7 @@ class RoomAwareEventSummarizer(LlmEventSummarizer):
                 "outcome": outcome,
                 "events": len(events),
                 "summary_chars": summary_chars,
-                "duration_ms": round((time.perf_counter() - started) * 1000),
+                "duration_ms": round(duration_ms),
             },
         )
         return event

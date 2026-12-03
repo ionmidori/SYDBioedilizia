@@ -29,7 +29,6 @@ from src.adk.tools import (
     get_company_info_adk,
     get_room_context_adk,
     list_project_files_adk,
-    market_prices_adk,
     pricing_engine_tool_adk,
     rename_room_adk,
     request_login_adk,
@@ -53,7 +52,6 @@ from src.prompts.components.identity import (
     REASONING_INSTRUCTIONS,
 )
 from src.prompts.components.modes import MODE_A_DESIGNER, MODE_B_SURVEYOR, ROOMS_PROTOCOL
-from src.prompts.components.protocol import PROTOCOL
 
 # ── Prompt Components ─────────────────────────────────────────────────────────
 # Import the battle-tested SYD prompt system (src/prompts/).
@@ -189,7 +187,6 @@ SYD_ORCHESTRATOR_INSTRUCTION = "\n\n".join([
     CRITICAL_PROTOCOLS,
     _ORCHESTRATOR_ROUTING,
     ROOMS_PROTOCOL,             # 🏠 Una casa, più stanze
-    PROTOCOL,
     COMPANY_INFO_PROTOCOL,      # 🏢 Domande sulla società: solo dalla SCHEDA SYD
     SECURITY_GUARDRAILS_TAIL,   # 🛡️ LAST — LLM Sandwich Defense (bottom)
 ])
@@ -406,7 +403,6 @@ quote_agent = Agent(
     generate_content_config=build_generate_content_config(ModelRole.QUOTE),
     tools=[
         pricing_engine_tool_adk,
-        market_prices_adk,
         suggest_quote_items_adk,
         request_login_adk,
         retrieve_knowledge_adk,

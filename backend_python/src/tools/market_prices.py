@@ -2,6 +2,7 @@ import logging
 
 from pydantic import BaseModel, Field
 from src.api.perplexity import fetch_market_prices
+from src.utils.data_sanitizer import sanitize_input
 
 logger = logging.getLogger(__name__)
 
@@ -24,8 +25,8 @@ async def get_market_prices_wrapper(query: str) -> str:
         if not result["success"]:
             return "Unable to fetch market prices at this time. Please try again later."
 
-        # Format the response with citations
-        response = result["content"]
+        # Format the response with citations (sanitize untrusted web text against prompt injection)
+        response = sanitize_input(result["content"])
         if result.get("citations"):
             response += "\n\nSources:\n"
             for i, citation in enumerate(result["citations"][:3], 1):  # Limit to 3 sources

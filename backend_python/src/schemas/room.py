@@ -28,6 +28,7 @@ from pydantic import (
 )
 
 from src.schemas.intervention_spec import RoomInterventionSpec, net_stored_spec
+from src.utils.data_sanitizer import sanitize_input
 from src.vision.measure_room import RoomMeasurements
 
 # Same values as the room picker in the chat gallery (`ROOM_TYPES` in web_client/types/room.ts).
@@ -143,12 +144,23 @@ class RoomSchema(BaseModel):
         return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
+def _sanitize_room_label(value: object) -> object:
+    if isinstance(value, str):
+        return sanitize_input(value).strip()
+    return value
+
+
 class RoomCreate(BaseModel):
     """Body of `POST /api/projects/{id}/rooms`."""
     model_config = ConfigDict(extra="forbid")
 
     label: RoomLabel
     room_type: RoomType
+
+    @field_validator("label", mode="before")
+    @classmethod
+    def _clean_label(cls, value: object) -> object:
+        return _sanitize_room_label(value)
 
 
 class RoomUpdate(BaseModel):
@@ -157,6 +169,11 @@ class RoomUpdate(BaseModel):
 
     label: RoomLabel | None = None
     room_type: RoomType | None = None
+
+    @field_validator("label", mode="before")
+    @classmethod
+    def _clean_label(cls, value: object) -> object:
+        return _sanitize_room_label(value)
 
     @model_validator(mode="after")
     def _not_empty(self) -> "RoomUpdate":

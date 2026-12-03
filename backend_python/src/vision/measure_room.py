@@ -9,10 +9,12 @@ Pattern: Skill prompt-engineering — CoT + code execution + few-shot + self-cor
 CRITICAL: Output feeds directly into InsightEngine SKU quantity estimation.
 """
 import logging
+import time
 from typing import Any
 
 from google.genai import types
 from pydantic import BaseModel, Field
+from src.core.chat_timing import record_genai_usage
 from src.core.models import ModelRole, get_genai_client, get_model_id
 from src.utils.json_parser import extract_json_response
 
@@ -219,9 +221,11 @@ async def measure_room_from_photo(
     logger.info("[MeasureRoom] Starting agentic room measurement analysis...")
 
     client = get_genai_client()
+    model = get_model_id(ModelRole.VISION)
+    started = time.perf_counter()
 
     response = await client.aio.models.generate_content(
-        model=get_model_id(ModelRole.VISION),
+        model=model,
         contents=[
             types.Content(role="user", parts=[
                 types.Part(text=_MEASURE_PROMPT),
@@ -233,6 +237,7 @@ async def measure_room_from_photo(
             temperature=0.1,
         ),
     )
+    record_genai_usage("measure_room", model, (time.perf_counter() - started) * 1000, response)
 
     text = response_text(response)
     if not text:
