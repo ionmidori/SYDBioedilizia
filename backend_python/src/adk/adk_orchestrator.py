@@ -10,7 +10,8 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import AsyncIterator, Awaitable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable
+from contextlib import aclosing
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
@@ -564,20 +565,33 @@ class ADKOrchestrator(BaseOrchestrator):
         bind_session(request.session_id)
         turn = current_turn()
         outcome = "ok"
+        # Set when the client goes away: ADK then seals the turn in the session
+        # (a tool call left open gets an INVOCATION_ABORTED response), so the
+        # next turn never finds an orphan function_call (audit F-13).
+        abort_signal = asyncio.Event()
         try:
-            async for sse in to_ui_message_stream(
+            async with aclosing(to_ui_message_stream(
                 self._stream_events(
-                    request, user_session, background_tasks, assistant_msg_id, user_message_saved=user_message_saved
+                    request, user_session, background_tasks, assistant_msg_id,
+                    user_message_saved=user_message_saved, abort_signal=abort_signal,
                 ),
                 message_id=assistant_msg_id,
-            ):
-                if turn is not None:
-                    turn.mark("first_chunk")
-                yield sse
+            )) as chunks:
+                try:
+                    async for sse in chunks:
+                        if turn is not None:
+                            turn.mark("first_chunk")
+                        yield sse
+                except (GeneratorExit, asyncio.CancelledError):
+                    # Set before `aclosing` closes the chain down to the ADK
+                    # runner, which reads it while closing.
+                    abort_signal.set()
+                    raise
         except (GeneratorExit, asyncio.CancelledError):
             # Starlette closes the generator or cancels its task (anyio) when the
             # client goes away.
             outcome = "client_disconnected"
+            logger.info("chat_turn_aborted", extra={"event": "chat_turn_aborted"})
             raise
         except Exception:
             outcome = "error"
@@ -594,7 +608,8 @@ class ADKOrchestrator(BaseOrchestrator):
         background_tasks: Any = None,  # FastAPI BackgroundTasks (unused here, required by BaseOrchestrator)
         assistant_msg_id: str | None = None,  # stable id shared with start.messageId + Firestore doc id
         user_message_saved: asyncio.Future[None] | None = None,  # the room briefs read the chat after it
-    ) -> AsyncIterator[dict]:
+        abort_signal: asyncio.Event | None = None,  # set by stream_chat when the client goes away
+    ) -> AsyncGenerator[dict, None]:
         """
         Main streaming chat method for Vertex AI Agent Builder.
 
@@ -824,14 +839,19 @@ class ADKOrchestrator(BaseOrchestrator):
                     nonlocal session
                     for attempt in range(2):
                         try:
-                            async for event in self.runner.run_async(
+                            # aclosing: when the client goes away the runner is closed
+                            # at once, with abort_signal already set, so ADK seals the
+                            # turn (open tool calls answered INVOCATION_ABORTED).
+                            async with aclosing(self.runner.run_async(
                                 session_id=session_id,
                                 user_id=user_id,
                                 new_message=message,
                                 state_delta={**context_delta, **(state_delta or {})},
                                 run_config=_RUN_CONFIG,
-                            ):
-                                yield event
+                                abort_signal=abort_signal,
+                            )) as events:
+                                async for event in events:
+                                    yield event
                             return  # success — no retry needed
                         except Exception as run_err:
                             is_session_err = (
@@ -890,9 +910,10 @@ class ADKOrchestrator(BaseOrchestrator):
                     videos were not the cause and the record is undone."""
                     started = False
                     try:
-                        async for event in _run_with_session_recovery(actual_message):
-                            started = True
-                            yield event
+                        async with aclosing(_run_with_session_recovery(actual_message)) as events:
+                            async for event in events:
+                                started = True
+                                yield event
                     except genai_errors.ClientError as exc:
                         state = getattr(session, "state", None) or {}
                         recorded = list(state.get(UNREADABLE_VIDEOS_STATE_KEY) or [])
@@ -912,12 +933,13 @@ class ADKOrchestrator(BaseOrchestrator):
                         ))
                         retry_started = False
                         try:
-                            async for event in _run_with_session_recovery(
+                            async with aclosing(_run_with_session_recovery(
                                 types.Content(role="user", parts=[skipped_model_note(len(refusable))]),
                                 state_delta={UNREADABLE_VIDEOS_STATE_KEY: [*recorded, *refusable]},
-                            ):
-                                retry_started = True
-                                yield event
+                            )) as retry_events:
+                                async for event in retry_events:
+                                    retry_started = True
+                                    yield event
                         except Exception:
                             if not retry_started:
                                 await _forget_refusal(recorded)
@@ -943,13 +965,14 @@ class ADKOrchestrator(BaseOrchestrator):
                 try:
                     # 180s hard timeout (3 minutes) — image generation and agent logic can be slow.
                     # This ensures a clean error message reaches the client if it truly hangs.
-                    async with asyncio.timeout(180):
+                    # aclosing: a client that goes away closes the turn's events at once.
+                    async with asyncio.timeout(180), aclosing(_run_turn()) as turn_events:
                         logger.info(
                             "[ADK] Calling run_async. "
                             f"parts={len(actual_message.parts or [])}, restored={session is not None}"
                         )
 
-                        async for event in _run_turn():
+                        async for event in turn_events:
                             if isinstance(event, _VideosRefused):
                                 async for chunk in stream_notice(VIDEO_SKIPPED_NOTICE, event.notice):
                                     yield chunk
