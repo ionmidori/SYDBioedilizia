@@ -39,7 +39,7 @@ def test_client_email_content():
     assert "€ 1.234,56" in mail.text and "Valida fino al: 10/11/2026" in mail.text
     assert "in allegato (PDF)" in mail.text
     # what the document is: an automatic draft confirmed by a technician
-    assert "bozza generata automaticamente" in mail.text
+    assert "Si tratta di una bozza, non di un preventivo definitivo" in mail.text
     assert "sopralluogo" in mail.text and "contatto telefonico" in mail.text
     assert f"Area riservata: {dashboard_quotes_url()}" in mail.text
     assert _web_links(mail.html) == [dashboard_quotes_url()]
@@ -54,7 +54,7 @@ def test_next_steps_say_the_visit_is_asked_after_the_quote():
     assert "sopralluogo gratuito" in mail.text
     assert "Un nostro tecnico ti contatta per un sopralluogo" not in mail.text
     # every step keeps its subject: who checks the measurements is the technician
-    assert "Un nostro tecnico verifica con te misure e lavorazioni" in mail.text
+    assert "Verifichiamo con te misure e lavorazioni" in mail.text
 
 
 def test_client_email_without_a_name_or_attachment_or_number():
@@ -64,7 +64,7 @@ def test_client_email_without_a_name_or_attachment_or_number():
 
 
 def test_revision_is_mentioned_only_after_the_first():
-    assert "(rev. 2)" in _client(revision=2).text
+    assert "(versione 2)" in _client(revision=2).text
     assert "rev." not in _client(revision=1).text
 
 
@@ -218,7 +218,7 @@ def test_the_button_is_brand_primary_with_its_contrast_pair():
 
 def test_client_email_says_draft_right_above_the_amount():
     html = _client().html
-    label = html.index("Bozza · da confermare con il tecnico")
+    label = html.index("Bozza · importi da confermare")
     amount = html.index("€ 1.234,56")
     assert label < amount
     assert f"background-color:{BRAND.color('warning-subtle')}" in html
@@ -238,7 +238,7 @@ def test_client_email_says_what_happens_next_in_three_steps():
 def test_team_message_keeps_its_line_breaks_and_comes_before_the_notice():
     html = _client(admin_message="Riga uno\nRiga <due>").html
     assert "Riga uno<br>Riga &lt;due&gt;" in html
-    assert html.index("Riga uno") < html.index("bozza generata automaticamente")
+    assert html.index("Riga uno") < html.index("Si tratta di una bozza")
 
 
 def test_admin_digest_has_one_row_per_request_with_the_amount_apart():

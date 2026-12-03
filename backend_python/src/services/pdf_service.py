@@ -247,7 +247,7 @@ class PdfService:
             bottomMargin=20 * mm,
             title=f"{_DOC_TITLE} {quote_number}".strip(),
             author=firm.legal_name,
-            subject="Bozza di preventivo generata automaticamente",
+            subject="Bozza di preventivo",
         )
 
         styles = getSampleStyleSheet()
@@ -281,7 +281,7 @@ class PdfService:
                 small,
             ),
         ]
-        revision = f" · Rev. {version}" if version > 1 else ""
+        revision = f" · Versione {version}" if version > 1 else ""
         header_right = [
             status_box(_DOC_TITLE),
             Spacer(1, 2.5 * mm),
@@ -486,7 +486,7 @@ class PdfService:
         sig_style = ParagraphStyle("Sig", parent=small, fontSize=8.5)
         signatures = Table(
             [
-                [Paragraph(_txt(f"Per {firm.name} (tecnico incaricato)"), sig_style), "",
+                [Paragraph(_txt(f"Per {firm.name}"), sig_style), "",
                  Paragraph(_txt(f"{qt.signature_label} — {client['name']}"), sig_style)],
                 ["", "", ""],
                 [Paragraph("Data e firma", sig_style), "", Paragraph("Data e firma", sig_style)],

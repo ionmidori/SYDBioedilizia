@@ -55,7 +55,7 @@ def test_the_phone_is_asked_once_while_collecting_and_never_blocks():
 
 def test_after_the_send_signal_the_agent_confirms_without_tools():
     check = MODE_B_SURVEYOR.split("<post_execution_check>")[1].split("</post_execution_check>")[0]
-    assert "Invia al team" in check and "nessuno strumento" in check
+    assert "Invia richiesta" in check and "nessuno strumento" in check
 
 
 def test_the_order_rules_the_code_enforces_are_gone_from_the_prompt():
@@ -127,7 +127,7 @@ def test_the_floor_area_is_one_question_for_all_rooms_never_repeated():
 def test_a_change_for_the_team_asks_the_floor_area_of_a_new_room_first():
     """Test chat of 19/11: the salone went to the team with no m², and the quote
     the team had was not for that room. The m² are asked even then, once."""
-    relay = next(line for line in MODE_B_SURVEYOR.splitlines() if line.startswith('- Stato "inviato al team"'))
+    relay = next(line for line in MODE_B_SURVEYOR.splitlines() if line.startswith('- Stato "inviato a SYD Bioedilizia"'))
     assert "nemmeno i m² del pavimento" not in relay
     assert "m² del pavimento" in relay and "se non li conosci già" in relay
     assert "suggest_quote_items" in relay and "submit_quote_request" not in relay
@@ -166,7 +166,7 @@ def test_step_1_relays_the_rooms_left_out_of_the_quote():
 
 
 def test_the_relay_waits_for_the_floor_area_answer():
-    relay = next(line for line in MODE_B_SURVEYOR.splitlines() if line.startswith('- Stato "inviato al team"'))
+    relay = next(line for line in MODE_B_SURVEYOR.splitlines() if line.startswith('- Stato "inviato a SYD Bioedilizia"'))
     assert "FERMATI" in relay and "nel turno della risposta" in relay
 
 
@@ -174,7 +174,7 @@ def test_the_agent_asks_length_width_and_height_once_per_room():
     """The code derives floor, perimeter and walls from the dimensions (`room_geometry`)."""
     flat = " ".join(_MIDDLE.split())
     assert "lunghezza, larghezza e altezza" in flat and "UNA volta per stanza" in flat
-    assert "2,70" in flat and "nota al team" in flat  # no answer: the default height, told to the team
+    assert "2,70" in flat and "SYD Bioedilizia riceve una nota" in flat  # no answer: the default height, told to SYD
     assert "mai calcolare" in flat  # the model never does the arithmetic: the tool does
 
 

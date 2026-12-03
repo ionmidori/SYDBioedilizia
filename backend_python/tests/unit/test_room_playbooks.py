@@ -123,8 +123,8 @@ def test_the_bathroom_vision_hints_name_what_to_look_at(hint):
 
 def test_the_bathroom_checklist_left_the_static_prompt():
     assert '<for type="bagno">' not in MODE_B_SURVEYOR
-    assert "Checklist tecnico BAGNO" not in MODE_B_SURVEYOR
-    assert "Checklist tecnico CUCINA" in MODE_B_SURVEYOR  # the other rooms stay for now
+    assert "Checklist tecnica BAGNO" not in MODE_B_SURVEYOR
+    assert "Checklist tecnica CUCINA" in MODE_B_SURVEYOR  # the other rooms stay for now
     assert "<adaptive_questions>" in MODE_B_SURVEYOR
 
 

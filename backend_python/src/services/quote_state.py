@@ -40,7 +40,7 @@ class QuoteStatus(StrEnum):
     DELETED = "deleted"
 
 
-# How the status reads in Italian to the client, the agent and the admin emails.
+# How the status reads in Italian to the admin (emails); the client's: CLIENT_STATUS_LABEL_IT.
 STATUS_LABEL_IT: dict[QuoteStatus, str] = {
     QuoteStatus.DRAFT: "in preparazione",
     QuoteStatus.PENDING_REVIEW: "inviato al team",
@@ -57,6 +57,22 @@ def status_label_it(status: str | None) -> str:
         return STATUS_LABEL_IT[QuoteStatus(status)]
     except ValueError:
         return "in lavorazione dal team"
+
+
+# How the status reads to the client and to the chat agents, which repeat it (decision of
+# 2 Dec 2026: the quote goes to «SYD Bioedilizia», never to a team). The admin keeps STATUS_LABEL_IT.
+CLIENT_STATUS_LABEL_IT: dict[QuoteStatus, str] = {
+    **STATUS_LABEL_IT,
+    QuoteStatus.PENDING_REVIEW: "inviato a SYD Bioedilizia",
+    QuoteStatus.IN_REVIEW: "in lavorazione da SYD Bioedilizia",
+}
+
+
+def client_status_label_it(status: str | None) -> str:
+    try:
+        return CLIENT_STATUS_LABEL_IT[QuoteStatus(status)]
+    except ValueError:
+        return "in lavorazione da SYD Bioedilizia"
 
 
 class QuoteEvent(StrEnum):

@@ -47,10 +47,10 @@ _SANS = "Arial,Helvetica,sans-serif"
 _WIDTH = 600
 _GUTTER = 32
 
-DRAFT_LABEL = "Bozza · da confermare con il tecnico"
+DRAFT_LABEL = "Bozza · importi da confermare"
 NEXT_STEPS = (
     "Se vuoi un sopralluogo gratuito, chiedilo rispondendo a questa email o chiamandoci.",
-    "Un nostro tecnico verifica con te misure e lavorazioni e conferma il preventivo con gli importi definitivi.",
+    "Verifichiamo con te misure e lavorazioni e ti confermiamo il preventivo con gli importi definitivi.",
     "Se ti convince, firmi l'accettazione e concordiamo l'inizio dei lavori.",
 )
 
@@ -308,7 +308,7 @@ def client_quote_email(
     firm = company()
     greeting = f"Gentile {name}," if name else "Gentile Cliente,"
     number = one_line(quote_number)
-    ref = f"{number} (rev. {revision})" if number and revision > 1 else number
+    ref = f"{number} (versione {revision})" if number and revision > 1 else number
     subject = f"Bozza di preventivo {number} – {firm.name}" if number else f"Bozza di preventivo – {firm.name}"
     where = (
         "la trovi in allegato (PDF) e nella tua area riservata"
@@ -319,8 +319,8 @@ def client_quote_email(
     validity = f"Valida fino al: {format_date(valid_until)}" if valid_until else ""
     includes = f"IVA inclusa · valida fino al {format_date(valid_until)}" if valid_until else "IVA inclusa"
     notice = (
-        "Si tratta di una bozza generata automaticamente, non di un preventivo definitivo: "
-        "verrà confermata da un nostro tecnico dopo un sopralluogo o un contatto telefonico, "
+        "Si tratta di una bozza, non di un preventivo definitivo: "
+        "te la confermiamo dopo un sopralluogo o un contatto telefonico, "
         "e importi e lavorazioni possono variare."
     )
     url = dashboard_quotes_url()
@@ -342,7 +342,7 @@ def client_quote_email(
             "Cosa succede ora:",
             *[f"{n}. {step}" for n, step in enumerate(NEXT_STEPS, start=1)],
             "",
-            *(["Messaggio dal nostro team:", note, ""] if note else []),
+            *([f"Messaggio da {firm.name}:", note, ""] if note else []),
             f"IMPORTANTE: {notice}",
             "",
             f"Area riservata: {url}",
@@ -365,7 +365,7 @@ def client_quote_email(
         + _button(url, "Apri la bozza nell'area riservata")
         + _h2("Cosa succede ora")
         + _steps(NEXT_STEPS)
-        + (_note_box("Messaggio dal nostro team", note) if note else "")
+        + (_note_box(f"Messaggio da {firm.name}", note) if note else "")
         + _p(f"<strong>Importante:</strong> {_t(notice)}", f"font-size:14px;line-height:1.6;color:{muted};")
         # The text version's sentence, with the phone number as a link.
         + _p(_t(closing).replace(_t(firm.phone), _link(_phone_href(), firm.phone, _c("primary-ink"))))

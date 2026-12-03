@@ -430,4 +430,4 @@ class QuoteNotEditableError(AppException):
     """The quote is with the team (or was sent): the card cannot change it."""
     status_code = 409
     error_code = "QUOTE_NOT_EDITABLE"
-    message = "Il preventivo è in mano al nostro team: per cambiare qualcosa scrivi in chat."
+    message = "Il preventivo è già stato inviato: per cambiare qualcosa scrivi in chat."

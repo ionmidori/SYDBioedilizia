@@ -2,7 +2,7 @@
 
 The web client sends a hidden turn with `event: "card_confirmed"` after the last
 confirmation on the card (PR 2 of the card fixes), and `event: "quote_sent"` after the
-"Invia al team" button of the card sent the request (PR A of the card-recap flow). A
+"Invia richiesta" button of the card sent the request (PR A of the card-recap flow). A
 signal is not a client message: never saved to the chat, never read as the client's
 words, and the text the agent receives is fixed by the backend (the client's own text is
 never trusted for it).

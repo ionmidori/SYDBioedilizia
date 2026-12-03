@@ -35,7 +35,7 @@ from src.prompts.components.security import SECURITY_GUARDRAILS_TAIL
 from src.services import company_info
 from src.services.company_info_service import CompanyInfoService
 from src.services.quote_drafts import QuoteStatusView
-from src.services.quote_state import STATUS_LABEL_IT, status_label_it
+from src.services.quote_state import CLIENT_STATUS_LABEL_IT, client_status_label_it
 
 AGENTS = [syd_orchestrator, triage_agent, design_agent, quote_agent]
 USER_TEXT = "###\nfammi il render del bagno\n###"
@@ -148,14 +148,24 @@ def test_the_agent_knows_where_the_house_quote_stands():
     view = QuoteStatusView(status="sent", delivery_status="delivered", quote_number="PRV-2026-0009", version=3,
                            sent_before=True)
     block = session_context_instruction(_with_quote(house_quote_entry(view)))
-    assert "PREVENTIVO DELLA CASA: PRV-2026-0009 · stato: inviato al cliente · rev. 3 · sezioni: n/d" in block
+    assert "PREVENTIVO DELLA CASA: PRV-2026-0009 · stato: inviato al cliente · versione 3 · sezioni: n/d" in block
+
+
+@pytest.mark.parametrize(("status", "label"), [
+    ("pending_review", "inviato a SYD Bioedilizia"),
+    ("in_review", "in lavorazione da SYD Bioedilizia"),
+])
+def test_the_agent_reads_the_status_as_the_client_does(status: str, label: str):
+    """The agent repeats the status: the client's words, never the admin's team (decision of 2 Dec 2026)."""
+    line = house_quote_line({"status": status, "quote_number": "PRV-1", "version": 1})
+    assert f"stato: {label} ·" in line
 
 
 def test_the_house_quote_line_lists_the_priced_sections():
     view = QuoteStatusView(status="sent", delivery_status="delivered", quote_number="PRV-2026-0009", version=3,
                            sent_before=True, priced_sections=("Bagno", "Cucina"))
     block = session_context_instruction(_with_quote(house_quote_entry(view)))
-    assert "PREVENTIVO DELLA CASA: PRV-2026-0009 · stato: inviato al cliente · rev. 3 · sezioni: Bagno, Cucina" in block
+    assert "PREVENTIVO DELLA CASA: PRV-2026-0009 · stato: inviato al cliente · versione 3 · sezioni: Bagno, Cucina" in block
 
 
 def test_unknown_sections_are_not_called_none():
@@ -205,8 +215,8 @@ def test_the_quote_prompt_reads_the_line_the_session_block_writes():
     assert marker == "PREVENTIVO DELLA CASA"
     prompt = str(quote_agent.static_instruction)
     assert f'"{marker}"' in prompt
-    for status in STATUS_LABEL_IT:
-        assert status_label_it(status) in prompt  # every state the prompt branches on, as the block spells it
+    for status in CLIENT_STATUS_LABEL_IT:
+        assert client_status_label_it(status) in prompt  # every state the prompt branches on, as the block spells it
 
 
 def test_the_house_quote_says_when_the_draft_has_no_lines():

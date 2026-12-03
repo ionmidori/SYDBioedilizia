@@ -913,7 +913,7 @@ class ADKOrchestrator(BaseOrchestrator):
                         turn.set_outcome("circuit_open")
                     async for chunk in stream_error(
                         "Il servizio AI è temporaneamente non disponibile. "
-                        "Il nostro team è stato avvisato. Riprova tra qualche minuto."
+                        "Riprova tra qualche minuto."
                     ):
                         yield chunk
                     return

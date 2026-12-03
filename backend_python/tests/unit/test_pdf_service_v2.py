@@ -60,7 +60,7 @@ def _flat(pdf: bytes) -> str:
 def test_pdf_has_the_identity_the_admin_and_client_need():
     text = _flat(PdfService().generate_pdf_bytes(_quote()))
     assert "BOZZA DI PREVENTIVO" in text
-    assert "N° PRV-2026-0042" in text and "Rev. 3" in text
+    assert "N° PRV-2026-0042" in text and "Versione 3" in text
     assert "Mario Rossi" in text and "mario@example.it" in text
     assert "Cucina via Roma" in text and "Via Roma 1, 00184 Roma" in text
     assert "Rifacimento cucina" in text and "Secondo piano senza ascensore" in text
@@ -262,4 +262,4 @@ def test_the_signature_names_the_company_from_the_company_info():
         text = _flat(PdfService().generate_pdf_bytes(_quote()))
     finally:
         CompanyInfoService.reset_cache()
-    assert "Per Ditta Prova (tecnico incaricato)" in text
+    assert "Per Ditta Prova" in text and "tecnico incaricato" not in text

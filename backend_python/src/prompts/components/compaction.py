@@ -54,7 +54,7 @@ Stanza attiva alla fine: <nome della stanza di cui si stava parlando per ultima>
 - Domande aperte: cosa resta da chiarire
 
 ## Preventivo e richieste
-- Stato: non chiesto, preparato (con le stanze incluse), inviato al team, in attesa di conferma
+- Stato: non chiesto, preparato (con le stanze incluse), inviato a SYD Bioedilizia, in attesa di conferma
 - Cosa ha confermato o rifiutato il cliente
 
 ## Strumenti usati

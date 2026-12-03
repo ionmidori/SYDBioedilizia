@@ -711,7 +711,7 @@ async def test_client_reply_lists_the_work_quoted_by_hand():
         reply = await _quote()
 
     assert (
-        "Alcune lavorazioni le quoterà a mano il nostro tecnico: Lavoro speciale 1, Lavoro speciale 2, "
+        "Alcune lavorazioni sono da definire nel preventivo: Lavoro speciale 1, Lavoro speciale 2, "
         "Lavoro speciale 3, Lavoro speciale 4, Lavoro speciale 5 e altre."
     ) in reply
 
@@ -1159,7 +1159,7 @@ async def test_a_revision_does_not_invite_to_the_card():
         mocks["saved"].return_value = DraftSaveResult(DraftSaveOutcome.REVISED, "draft", "PRV-2026-0042", 2, True)
         reply = await _quote()
 
-    assert "nuova revisione" in reply and _CARD_DRAFT_NOTE not in reply
+    assert "nuova versione" in reply and _CARD_DRAFT_NOTE not in reply
     assert f"«{SEND_BUTTON}»" in reply and "Vuoi che invii" not in reply
 
 
@@ -1326,7 +1326,7 @@ async def test_a_revision_reply_also_reports_the_values_first():
         reply = await _quote()
 
     assert reply.startswith(f"{MEASURES_TO_REPORT}\n**Bagno** — pavimento della stanza: calcolato su 8 m²")
-    assert "nuova revisione" in reply
+    assert "nuova versione" in reply
 
 
 async def test_questions_for_one_room_still_report_the_values_of_another():

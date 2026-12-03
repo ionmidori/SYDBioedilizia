@@ -1,7 +1,7 @@
 """Final review of PR A (card-recap flow): the findings fixed in one pass, each pinned here.
 
 - the phone question is asked only to a client with an account (a guest's number would be lost);
-- the turn of the "Invia al team" signal runs no quote tool (it would relay a fake change);
+- the turn of the "Invia richiesta" signal runs no quote tool (it would relay a fake change);
 - a guest's login goes through the refused registration in every text the model reads;
 - the tool's replies never read as if the request were already with the team.
 """

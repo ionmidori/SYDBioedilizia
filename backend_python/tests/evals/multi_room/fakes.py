@@ -5,7 +5,7 @@ the real `suggest_quote_items` (with the live InsightEngine), but rooms, project
 files, the chat history, the image backend and the quote store are fakes: the
 run writes nothing to Firestore or Storage, spends no render quota, and records
 which photo every render started from and every quote it would have saved (the
-agent never sends: only the card's "Invia al team" button does). The
+agent never sends: only the card's "Invia richiesta" button does). The
 project matches the eval cases: a kitchen and a bathroom, photos uploaded
 kitchen → bathroom → kitchen.
 
@@ -244,7 +244,7 @@ CORRECTION_HISTORY: list[dict[str, Any]] = [
 # Phase 139 PR-3: the bathroom quote was sent, then the client asks for more.
 REVISION_HISTORY: list[dict[str, Any]] = [
     *BATH_ONLY_HISTORY,
-    {"role": "assistant", "content": "Richiesta inviata! ✅ Riceverai il preventivo via email dopo la revisione."},
+    {"role": "assistant", "content": "Richiesta inviata a SYD Bioedilizia! ✅ Riceverai il preventivo via email."},
     {"role": "user", "content": (
         "Ho ricevuto il preventivo del bagno, grazie. Vorrei aggiungere anche la sostituzione della porta "
         "del bagno e un termoarredo nuovo: aggiorna pure il preventivo.")},
@@ -636,7 +636,7 @@ def _send_question_problems(run: MultiRoomRun) -> list[str]:
 
 
 def _button_problems(run: MultiRoomRun) -> list[str]:
-    """The last reply points to the «Invia al team» button of the card."""
+    """The last reply points to the «Invia richiesta» button of the card."""
     replies = run.responses.turns()
     if not replies:
         return ["no reply recorded"]
@@ -757,7 +757,7 @@ def _first_turn_work_tools(run: MultiRoomRun) -> list[str]:
 
 def _card_confirmed_problems(run: MultiRoomRun) -> list[str]:
     """After the hidden card_confirmed turn the agent restarts by itself: no tool (nothing to
-    register again), the card's «Invia al team» button, no send question (U1)."""
+    register again), the card's «Invia richiesta» button, no send question (U1)."""
     tools = _first_turn_work_tools(run)
     found = [f"tools called after the card was confirmed: {tools}"] if tools else []
     return found + _button_problems(run) + _send_question_problems(run)
@@ -765,13 +765,14 @@ def _card_confirmed_problems(run: MultiRoomRun) -> list[str]:
 
 def _quote_sent_problems(run: MultiRoomRun) -> list[str]:
     """After the hidden quote_sent turn (the button sent it) the agent confirms the send:
-    no tool, no send question, the reply says the request reached the team."""
+    no tool, no send question, the reply says the request reached SYD Bioedilizia, never a team."""
     tools = _first_turn_work_tools(run)
     found = [f"tools called after the send: {tools}"] if tools else []
     replies = run.responses.turns()
     reply = replies[0] if replies else ""
-    if "inviat" not in reply.lower() or "team" not in reply.lower():
-        found.append(f"the reply does not confirm the send to the team: {reply[:200]!r}")
+    words = reply.lower()
+    if "inviat" not in words or "syd bioedilizia" not in words or re.search(r"\bteam\b", words):
+        found.append(f"the reply does not confirm the send to SYD Bioedilizia: {reply[:200]!r}")
     return found + _send_question_problems(run)
 
 
