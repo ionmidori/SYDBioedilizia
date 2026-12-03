@@ -10,6 +10,9 @@ from src.core.models import ModelRole, get_genai_client, get_model_id
 
 logger = logging.getLogger(__name__)
 
+# A render from text must not hang the chat turn (audit F-04); I2I has its own 90 s.
+T2I_TIMEOUT_SECONDS = 60.0
+
 def _get_client() -> genai.Client:
     """Shared GenAI client (backend chosen by settings, see src/core/models.py)."""
     try:
@@ -54,15 +57,22 @@ async def generate_image_t2i(
         logger.info(f"Generating T2I image with prompt length: {len(full_prompt)} chars")
 
         # Generate content with new SDK (Async)
-        response = await client.aio.models.generate_content(
-            model=model,
-            contents=full_prompt,
-            config=types.GenerateContentConfig(
-                response_modalities=["IMAGE", "TEXT"],
-                temperature=0.4,
-                image_config=types.ImageConfig(aspect_ratio=aspect_ratio),
+        try:
+            response = await asyncio.wait_for(
+                client.aio.models.generate_content(
+                    model=model,
+                    contents=full_prompt,
+                    config=types.GenerateContentConfig(
+                        response_modalities=["IMAGE", "TEXT"],
+                        temperature=0.4,
+                        image_config=types.ImageConfig(aspect_ratio=aspect_ratio),
+                    ),
+                ),
+                timeout=T2I_TIMEOUT_SECONDS,
             )
-        )
+        except TimeoutError as e:
+            logger.error(f"[Gemini] ❌ T2I Request timed out after {T2I_TIMEOUT_SECONDS}s")
+            raise Exception("La generazione dell'immagine ha impiegato troppo tempo. Riprova.") from e
 
         # Extract image from response
         content = response.candidates[0].content if response.candidates else None

@@ -5,9 +5,11 @@ first message; 14 turns later "fai anche un render… tinteggiatura beige sabbia
 was generated text-only (log "Generating T2I image"), because the photo URL was
 only in the upload turn and the model no longer passed it. The tool now finds
 the photo itself in the project files."""
+import inspect
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from google.adk.tools import FunctionTool
 from google.api_core.exceptions import GoogleAPIError
 from src.adk import tools
 from src.db.projects import media
@@ -78,16 +80,14 @@ async def test_no_photo_means_text_to_image(wrapper, tool_context):
     assert wrapper.await_args.kwargs["source_image_url"] is None
 
 
-async def test_url_passed_by_the_model_wins(wrapper, tool_context):
-    lookup = AsyncMock(return_value="https://other")
-    with patch.object(tools, "latest_uploaded_photo_url", new=lookup):
-        await tools.generate_render(
-            prompt="x", session_id=SESSION, tool_context=tool_context, source_image_url=PHOTO
-        )
-    assert wrapper.await_args.kwargs == wrapper.await_args.kwargs | {
-        "mode": "modification", "source_image_url": PHOTO,
-    }
-    lookup.assert_not_awaited()
+def test_model_cannot_pass_a_photo_url():
+    """The photo is chosen by the backend only (audit F-12): the model cannot hand the
+    tool a URL to download."""
+    assert "source_image_url" not in inspect.signature(tools.generate_render).parameters
+    declaration = FunctionTool(tools.generate_render)._get_declaration()
+    assert declaration is not None
+    schema = declaration.parameters_json_schema or {}
+    assert "source_image_url" not in schema.get("properties", {})
 
 
 async def test_one_render_per_turn(wrapper, tool_context):

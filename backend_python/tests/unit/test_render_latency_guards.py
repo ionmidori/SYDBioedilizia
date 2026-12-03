@@ -188,7 +188,7 @@ async def test_generate_render_i2i_skips_redundant_triage_call(sample_image_byte
     with (
         patch("src.tools.generate_render.download_image_smart", AsyncMock(return_value=(sample_image_bytes, "image/jpeg"))),
         patch("src.vision.triage.analyze_image_triage", triage_mock),
-        patch("src.vision.architect.generate_architectural_prompt", AsyncMock(return_value=arch)),
+        patch("src.tools.generate_render.generate_architectural_prompt", AsyncMock(return_value=arch)),
         patch(
             "src.tools.generate_render.generate_image_i2i",
             AsyncMock(return_value={"success": True, "image_base64": "AAAA", "mime_type": "image/png"}),

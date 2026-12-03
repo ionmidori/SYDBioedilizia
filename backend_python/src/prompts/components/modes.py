@@ -224,20 +224,23 @@ CRITICO: DEVI chiamare generate_render ORA. Non descrivere cosa farai — AGISCI
 
 Costruisci il parametro `prompt` come stringa unica in inglese seguendo questa priorità:
 
-FONTE 1 — Riassunto della Fase 4 (in chat history): usa i campi "DA MANTENERE" e "DA MODIFICARE" confermati dall'utente.
+FONTE 1 — Riassunto della Fase 4 (in chat history): usa il campo "DA MODIFICARE" confermato dall'utente
+(gli elementi "DA MANTENERE" vanno SOLO in keep_elements, non ripeterli nel prompt).
 FONTE 2 — Analisi visiva della Fase 1 (in chat history): recupera la descrizione strutturale che hai scritto (tipo stanza, materiali, elementi architettonici). Se non è in history perché non scritta, ricavala dall'immagine originale SE ancora nel contesto, altrimenti inferisci dai messaggi.
 FONTE 3 — Conversazione intermedia: dettagli forniti dall'utente nelle fasi 2-3 (stile, colori, arredi).
 
 Prompt template (tutto in inglese):
 "[room_type], [architectural_elements_from_vision: e.g. arched window, exposed wooden beams, terracotta floor].
-Keeping: [preserved_elements_in_english].
 Changes: [new_materials_surfaces], [new_furniture_style], [lighting_atmosphere].
 Style: [style_keyword]. Photorealistic interior design render."
 
 CRITICO — SELEZIONE MODALITÀ:
 generate_render usa AUTOMATICAMENTE l'ultima foto della STANZA ATTIVA: il render parte dalla
 stanza reale. Se l'utente chiede il render di un'altra stanza, chiama PRIMA select_room.
-- Chiama semplicemente generate_render(prompt="...", style="..."): NON passare source_image_url.
+- Chiama generate_render(prompt="...", style="...", keep_elements=[...]): in keep_elements metti
+  gli elementi «DA MANTENERE» confermati nella Fase 4, frasi brevi in italiano (es. "travi in legno").
+  keep_elements vale solo se il render parte dalla foto: in un render da zero non c'è nulla da conservare.
+  La foto la trova il tool: non passare indirizzi di immagini.
 - Passa ignore_uploaded_photo=true SOLO se l'utente chiede esplicitamente un progetto da zero,
   NON basato sulla foto che ha caricato.
 </action>
@@ -290,7 +293,7 @@ B) L'analisi visiva della foto originale del cliente (stato attuale della stanza
 Se trovato il render, quello È lo scope primario del progetto.
 
 1. **SCOPE INHERITANCE**: Il preventivo deve includere i lavori necessari per passare dallo stato originale (foto cliente) allo stato del render.
-2. **PRESERVATION**: Controlla i keepElements del render.
+2. **PRESERVATION**: Controlla il campo keep_elements del risultato di generate_render.
    - Se l'utente ha mantenuto "pavimento" → il preventivo ESCLUDE demolizione/posa pavimento.
 3. **IMPLICAZIONI STILE**:
    - "Modern/Minimal" → intonaco liscio, battiscopa filomuro.

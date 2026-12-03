@@ -49,7 +49,7 @@ from src.schemas.confirmation import (
 from src.schemas.intervention_spec import RoomInterventionSpec
 from src.schemas.quote import QuoteRequest
 from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, RoomSchema
-from src.services.assembly_library import load_library
+from src.services.assembly_library import load_library, package_elements
 from src.services.intervention_expansion import ACTION_LABELS, Expansion, ExpansionWarning, expand
 from src.services.pricing_service import PricingService
 from src.services.quote_build import BuiltDraft, UnitBuild, build_draft_keeping, price_book_units
@@ -64,7 +64,6 @@ from src.services.quote_drafts import (
 )
 from src.services.quote_followup import has_pending_proposal
 from src.services.quote_state import ai_draft_action
-from src.services.room_sku_domain import assembly_allowed
 from src.services.spec_confirmation import (
     analysis_from_spec,
     confirm,
@@ -186,29 +185,13 @@ def _computed(
     return [(s, _expansion(s.spec, library, units, s.room_type)) for s in sections]
 
 
-def _elements(
-    spec: RoomInterventionSpec, library: AssemblyLibrary, room_type: str | None = None
-) -> dict[str, AssemblyElement]:
-    """The elements of the section's packages the client can choose for, in library order
-    (a package of another room is quoted by hand: no choice for it)."""
-    by_id = {assembly.id: assembly for assembly in library.assemblies}
-    elements: dict[str, AssemblyElement] = {}
-    for package in spec.packages:
-        assembly = by_id.get(package.assembly_id)
-        if assembly is None or not assembly_allowed(assembly, room_type):
-            continue
-        for element in assembly.elements:
-            elements.setdefault(element.element, element)
-    return elements
-
-
 def _options(element: AssemblyElement) -> list[ElementAction]:
     """Reuse needs the rebuild work of the element (`reuse_work`)."""
     return [action for action in get_args(ElementAction) if action != "reuse" or element.reuse_work]
 
 
 def _check_choices(section: _Section, update: ConfirmationUpdate, library: AssemblyLibrary) -> None:
-    elements = _elements(section.spec, library, section.room_type)
+    elements = package_elements(section.spec, library, section.room_type)
     for choice in update.element_choices:
         element = elements.get(choice.element)
         if element is None or choice.action not in _options(element):
@@ -247,7 +230,7 @@ def _choice_states(
             confirmed=element.element in chosen and chosen[element.element].confirmed,
             options=[ElementOption(action=action, label=ACTION_LABELS[action]) for action in _options(element)],
         )
-        for element in _elements(spec, library, room_type).values()
+        for element in package_elements(spec, library, room_type).values()
     ]
 
 

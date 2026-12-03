@@ -85,7 +85,8 @@ def _orchestrator_without_rooms():
     reads the house quote in Firestore: tests that drive the orchestrator or
     `suggest_quote_items` get a project without rooms, registered files, quote or
     intervention specs (room and quote tests patch `get_room_repository` /
-    `read_quote_status` / `read_current_quote` / `get_spec_store` themselves). Patched only in the
+    `read_quote_status` / `read_current_quote` / `get_spec_store` themselves). The render's
+    card read gets the same empty spec store. Patched only in the
     modules already loaded, like `_reset_adk_session_sync`."""
     modules = [sys.modules.get(name) for name in ("src.adk.adk_orchestrator", "src.tools.quote_tools")]
     repo = MagicMock()
@@ -116,6 +117,11 @@ def _orchestrator_without_rooms():
                     stack.enter_context(patch.object(module, "classify_room_scope", new=AsyncMock(
                         side_effect=_every_message(info)
                     )))
+        # A render from a photo reads the room's card for the elements to keep
+        # (tests/unit/test_render_preservation.py drives it).
+        preservation = sys.modules.get("src.services.render_preservation")
+        if preservation is not None:
+            stack.enter_context(patch.object(preservation, "get_spec_store", return_value=specs))
         yield
 
 

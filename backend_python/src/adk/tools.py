@@ -35,6 +35,7 @@ from src.db.projects.media import latest_uploaded_photo_url
 from src.repositories.room_repository import get_room_repository
 from src.schemas.room import ROOM_ID_PATTERN, RoomSchema
 from src.services.company_info_service import CompanyInfoService
+from src.services.render_preservation import clean_keep_elements, kept_element_labels
 from src.services.room_mentions import room_named_by
 from src.services.room_photo_vision import schedule_room_vision
 from src.tools import gallery, project_files, room_tools
@@ -277,9 +278,9 @@ async def generate_render(
     style: str = "photorealistic",
     room_type: str = "interior",
     mode: str = "creation",
-    source_image_url: str = "",
     ignore_uploaded_photo: bool = False,
     room_id: str = "",
+    keep_elements: list[str] | None = None,
 ) -> dict:
     """Generates a photorealistic 3D render of a room using Gemini + Imagen 3.
 
@@ -290,12 +291,15 @@ async def generate_render(
         style: Design style (e.g. 'modern', 'industrial', 'minimalist', 'rustic').
         room_type: Type of room (e.g. 'living room', 'kitchen', 'bathroom').
         mode: 'creation' for text-to-image, 'modification' to transform an uploaded photo.
-        source_image_url: Leave empty: the newest photo of the ACTIVE ROOM is used
-            automatically (call select_room first when the user means another room).
+            The photo is found by the tool: the newest photo of the room rendered
+            (call select_room first when the user means another room).
         ignore_uploaded_photo: True ONLY if the user explicitly asks for a design from
             scratch, NOT based on the photo they uploaded.
         room_id: Leave empty to render the ACTIVE ROOM; or the id (from STANZE DEL
             PROGETTO) of the room to render. The render is filed in that room.
+        keep_elements: Elementi che il cliente vuole conservare così come sono (fase
+            «DA MANTENERE»), frasi brevi, es. ["travi in legno", "pavimento in cotto"].
+            Quelli scelti sulla scheda della stanza si aggiungono da soli.
     """
     import logging as _logging
     _logger = _logging.getLogger(__name__)
@@ -338,16 +342,19 @@ async def generate_render(
     # (only labels like "[Foto f_1 · Bagno]").
     source: str | None = None
     reason = "from_scratch_requested"
+    # The model never chooses the photo (audit F-12): no URL argument to download.
     if not ignore_uploaded_photo:
-        source = source_image_url or None
-        reason = "model_url"
-        if not source:
-            try:
-                source, reason = await _render_source_photo(session_id, target_room)
-            except GoogleAPIError as lookup_err:
-                _logger.warning(f"[ADK Tool] generate_render: project photo lookup failed ({lookup_err})")
-                reason = "photo_lookup_failed"
+        try:
+            source, reason = await _render_source_photo(session_id, target_room)
+        except GoogleAPIError as lookup_err:
+            _logger.warning(f"[ADK Tool] generate_render: project photo lookup failed ({lookup_err})")
+            reason = "photo_lookup_failed"
     render_mode = "modification" if source else "creation"
+    # What the render keeps of the photo: the card's keep/reuse choices first, then
+    # the model's list, cleaned and capped (audit F-04). A text render keeps nothing.
+    kept: list[str] = []
+    if source:
+        kept = clean_keep_elements(await kept_element_labels(session_id, target_room), keep_elements)
     _logger.info(
         f"[ADK Tool] generate_render mode={render_mode} reason={reason}",
         extra={"event": "render_mode", "render_mode": "i2i" if source else "t2i",
@@ -363,11 +370,13 @@ async def generate_render(
             session_id=session_id,
             mode=render_mode,
             source_image_url=source,
+            keep_elements=kept,
             room_id=target_room,
         )
         _logger.info(f"[ADK Tool] generate_render completed. Status: {result.get('status')}")
         if result.get("status") == "success":
             await increment_quota(user_id, "generate_render")
+            result["keep_elements"] = kept
 
         # ADK 1.27 Artifact Service: register the render as an artifact so
         # other agents (e.g. quote_agent) can reference it cross-session.
