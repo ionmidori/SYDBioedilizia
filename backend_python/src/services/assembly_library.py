@@ -3,7 +3,8 @@ Assembly library service: load renovation_assemblies.json once and check it
 against a price book (the bundled seed in CI, the live Firestore one at runtime).
 
 Used by the InsightEngine prompt, the price-book save guard, the live
-price-book refresh and the admin price-book response.
+price-book refresh, the admin price-book response, the quote card and the render
+(`package_elements`).
 """
 from __future__ import annotations
 
@@ -14,7 +15,9 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from src.schemas.assembly_library import AssemblyLibrary, AssemblyProblem
+from src.schemas.assembly_library import AssemblyElement, AssemblyLibrary, AssemblyProblem
+from src.schemas.intervention_spec import RoomInterventionSpec
+from src.services.room_sku_domain import assembly_allowed
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +40,22 @@ def load_library() -> AssemblyLibrary | None:
             _cache = None
         _loaded = True
     return _cache
+
+
+def package_elements(
+    spec: RoomInterventionSpec, library: AssemblyLibrary, room_type: str | None = None
+) -> dict[str, AssemblyElement]:
+    """The elements of the section's packages the client can choose for, in library order
+    (a package of another room is quoted by hand: no choice for it)."""
+    by_id = {assembly.id: assembly for assembly in library.assemblies}
+    elements: dict[str, AssemblyElement] = {}
+    for package in spec.packages:
+        assembly = by_id.get(package.assembly_id)
+        if assembly is None or not assembly_allowed(assembly, room_type):
+            continue
+        for element in assembly.elements:
+            elements.setdefault(element.element, element)
+    return elements
 
 
 def reset_library_cache() -> None:

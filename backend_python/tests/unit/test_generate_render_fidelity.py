@@ -9,9 +9,15 @@ from dataclasses import dataclass
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from google.api_core.exceptions import ServiceUnavailable
 from PIL import Image
+from src.adk import tools
+from src.adk.session_context import ACTIVE_ROOM_STATE_KEY
 from src.api import gemini_imagen
+from src.services import render_preservation
 from src.tools.generate_render import generate_render_wrapper
+from src.tools.quota import QuotaDecision
+from src.utils.datetime_utils import utc_now
 from src.vision.architect import ArchitectOutput
 
 SESSION = "s1"
@@ -121,3 +127,111 @@ async def test_t2i_times_out() -> None:
         pytest.raises(Exception, match="La generazione dell'immagine ha impiegato troppo tempo. Riprova."),
     ):
         await gemini_imagen.generate_image_t2i(prompt="cucina moderna")
+
+
+# ─── Tool ADK: elementi da conservare dalla chat e dalla scheda ──────────────
+
+TOOL_SESSION = "sess-1"
+RENDER_OK = {"status": "success", "imageUrl": "https://storage.googleapis.com/bucket/renders/sess-1/r.png"}
+
+
+@pytest.fixture()
+def tool_context() -> MagicMock:
+    ctx = MagicMock()
+    ctx.session.id = TOOL_SESSION
+    ctx.user_id = "uid-1"
+    ctx.invocation_id = "inv-1"
+    ctx.state = {ACTIVE_ROOM_STATE_KEY: "bagno1"}
+    ctx.save_artifact = AsyncMock(return_value=0)
+    ctx.list_artifacts = AsyncMock(return_value=[])
+    return ctx
+
+
+@pytest.fixture()
+def render_wrapper() -> Iterator[AsyncMock]:
+    wrapper = AsyncMock(return_value=dict(RENDER_OK))
+    with (
+        patch("src.tools.generate_render.generate_render_wrapper", new=wrapper),
+        patch.object(tools, "is_anonymous_user", new=AsyncMock(return_value=False)),
+        patch.object(tools, "check_quota", new=AsyncMock(return_value=QuotaDecision(True, 1, utc_now()))),
+        patch.object(tools, "increment_quota", new=AsyncMock()),
+        patch.object(tools, "_render_source_photo", new=AsyncMock(return_value=(PHOTO_URL, "room_photo"))),
+    ):
+        yield wrapper
+
+
+def _card(labels: list[str]) -> AsyncMock:
+    return AsyncMock(return_value=labels)
+
+
+async def test_model_keep_elements_reach_wrapper(render_wrapper: AsyncMock, tool_context: MagicMock) -> None:
+    with patch.object(tools, "kept_element_labels", new=_card([])):
+        await tools.generate_render(
+            prompt="bagno moderno", session_id=TOOL_SESSION, tool_context=tool_context, keep_elements=KEEP
+        )
+
+    assert render_wrapper.await_args.kwargs["keep_elements"] == KEEP
+
+
+async def test_card_elements_are_merged(render_wrapper: AsyncMock, tool_context: MagicMock) -> None:
+    card = _card(["Sanitari"])
+    with patch.object(tools, "kept_element_labels", new=card):
+        await tools.generate_render(
+            prompt="bagno moderno",
+            session_id=TOOL_SESSION,
+            tool_context=tool_context,
+            keep_elements=["travi in legno", "sanitari"],
+        )
+
+    assert render_wrapper.await_args.kwargs["keep_elements"] == ["Sanitari", "travi in legno"]
+    card.assert_awaited_once_with(TOOL_SESSION, "bagno1")
+
+
+async def test_card_lookup_failure_still_renders(render_wrapper: AsyncMock, tool_context: MagicMock) -> None:
+    failing_store = MagicMock()
+    failing_store.load_all = AsyncMock(side_effect=ServiceUnavailable("giù"))
+    with patch.object(render_preservation, "get_spec_store", return_value=failing_store):
+        out = await tools.generate_render(
+            prompt="bagno moderno", session_id=TOOL_SESSION, tool_context=tool_context, keep_elements=["travi"]
+        )
+
+    assert out["status"] == "success"
+    assert render_wrapper.await_args.kwargs["keep_elements"] == ["travi"]
+
+
+async def test_result_reports_keep_elements(render_wrapper: AsyncMock, tool_context: MagicMock) -> None:
+    with patch.object(tools, "kept_element_labels", new=_card(["Sanitari"])):
+        out = await tools.generate_render(prompt="bagno moderno", session_id=TOOL_SESSION, tool_context=tool_context)
+
+    assert out["keep_elements"] == ["Sanitari"]
+
+
+async def test_guest_reads_no_card_and_renders_nothing(render_wrapper: AsyncMock, tool_context: MagicMock) -> None:
+    card = _card(["Sanitari"])
+    with (
+        patch.object(tools, "is_anonymous_user", new=AsyncMock(return_value=True)),
+        patch.object(tools, "kept_element_labels", new=card),
+    ):
+        out = await tools.generate_render(
+            prompt="bagno moderno", session_id=TOOL_SESSION, tool_context=tool_context, keep_elements=KEEP
+        )
+
+    assert out["status"] == "error"
+    card.assert_not_awaited()
+    render_wrapper.assert_not_awaited()
+
+
+async def test_text_render_keeps_nothing(render_wrapper: AsyncMock, tool_context: MagicMock) -> None:
+    card = _card(["Sanitari"])
+    with (
+        patch.object(tools, "_render_source_photo", new=AsyncMock(return_value=(None, "no_photo"))),
+        patch.object(tools, "kept_element_labels", new=card),
+    ):
+        out = await tools.generate_render(
+            prompt="bagno moderno", session_id=TOOL_SESSION, tool_context=tool_context, keep_elements=KEEP
+        )
+
+    # Senza foto non c'è nulla da conservare: il render da testo non legge la scheda.
+    assert render_wrapper.await_args.kwargs["keep_elements"] == []
+    assert out["keep_elements"] == []
+    card.assert_not_awaited()
