@@ -1,131 +1,79 @@
 """
-Tests for RAG tool wrappers (src/tools/rag_tools.py).
+Tests for the RAG tool (src/tools/rag_tools.py).
 
-Focus: retrieve_price_by_code must resolve an article code via an exact
-metadata filter (deterministic) rather than relying on semantic ranking,
-which could return a wrong-but-similar article.
+retrieve_knowledge reads only the regulatory namespace and never prints a
+price: the client gets no figures from the chat (user decision, 3 Dec 2026).
 """
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from src.services.rag_service import RAGUnavailableError
+from src.services.rag_service import NAMESPACE_NORMATIVE, RAGUnavailableError
 from src.tools import rag_tools
-from src.tools.rag_tools import _codice_variants, retrieve_price_by_code
 
 
-def _make_rag_service(search_side_effect):
-    """Build a mock RAGService with an async search()."""
+def _service(results=None, side_effect=None) -> MagicMock:
     svc = MagicMock()
-    svc.search = AsyncMock(side_effect=search_side_effect)
+    svc.search = AsyncMock(return_value=results, side_effect=side_effect)
+    svc.search_multi_namespace = AsyncMock(side_effect=AssertionError("must not search every namespace"))
     return svc
 
 
-def _prezzario_hit(codice: str, prezzo: float = 25.62):
+def _hit_with_price_metadata() -> dict:
+    """A hit carrying price fields, as a prezzario chunk would: none may be printed."""
     return {
         "id": "abc",
-        "score": 0.99,
+        "score": 0.91,
         "metadata": {
-            "codice": codice,
-            "chunk_text": f"Codice articolo: {codice}. Demolizione pavimento.",
-            "prezzo_euro": prezzo,
+            "chunk_text": "Il bonus ristrutturazioni vale per la manutenzione straordinaria.",
+            "source": "guida_bonus.pdf",
+            "codice": "A 3.01.15.f.",
+            "prezzo_euro": 25.62,
             "unita_misura": "mq",
             "categoria": "Demolizioni e Rimozioni",
         },
     }
 
 
-def test_codice_variants_adds_trailing_dot():
-    assert _codice_variants("A 3.01.15.f") == ["A 3.01.15.f", "A 3.01.15.f."]
-
-
-def test_codice_variants_strips_trailing_dot():
-    assert _codice_variants("A 3.01.15.f.") == ["A 3.01.15.f.", "A 3.01.15.f"]
-
-@pytest.mark.asyncio
-async def test_exact_lookup_uses_codice_filter():
-    """The first search must filter on the `codice` metadata field via $in."""
-    svc = _make_rag_service([[_prezzario_hit("A 3.01.15.f.")]])
+async def test_searches_only_the_normative_namespace():
+    svc = _service(results=[_hit_with_price_metadata()])
     with patch.object(rag_tools, "get_rag_service", return_value=svc):
-        out = await retrieve_price_by_code("A 3.01.15.f.")
+        out = await rag_tools.retrieve_knowledge("bonus ristrutturazioni")
 
-    # First call carries the exact-match filter on codice
-    _, kwargs = svc.search.call_args_list[0]
-    assert kwargs["filter_dict"] == {"codice": {"$in": ["A 3.01.15.f.", "A 3.01.15.f"]}} or \
-        kwargs["filter_dict"]["codice"]["$in"] == ["A 3.01.15.f", "A 3.01.15.f."]
-    assert kwargs["namespace"] == "prezzario"
-    assert "A 3.01.15.f." in out
-    assert "€25.62/mq" in out
-    assert "approssimativa" not in out  # exact → no approximate warning
+    svc.search.assert_awaited_once()
+    assert svc.search.call_args.kwargs["namespace"] == NAMESPACE_NORMATIVE
+    assert "bonus ristrutturazioni" in out
 
 
-@pytest.mark.asyncio
-async def test_exact_lookup_matches_without_trailing_dot():
-    """User omits the trailing dot; the $in variant still resolves it exactly."""
-    svc = _make_rag_service([[_prezzario_hit("A 3.01.15.f.")]])
+async def test_prints_no_price_fields():
+    svc = _service(results=[_hit_with_price_metadata()])
     with patch.object(rag_tools, "get_rag_service", return_value=svc):
-        out = await retrieve_price_by_code("A 3.01.15.f")
-    assert "approssimativa" not in out
-    assert svc.search.call_count == 1  # no semantic fallback needed
+        out = await rag_tools.retrieve_knowledge("bonus")
+
+    for leaked in ("€", "25.62", "Prezzo", "A 3.01.15.f.", "Demolizioni"):
+        assert leaked not in out
 
 
-@pytest.mark.asyncio
-async def test_falls_back_to_semantic_when_no_exact_match():
-    """No exact filter hit → semantic fallback, flagged as approximate."""
-    svc = _make_rag_service([
-        [],                                  # exact filter: nothing
-        [_prezzario_hit("A 3.01.15.h.")],    # semantic fallback: closest
-    ])
-    with patch.object(rag_tools, "get_rag_service", return_value=svc):
-        out = await retrieve_price_by_code("A 9.99.99.z.")
-
-    assert svc.search.call_count == 2
-    # Second (fallback) call must NOT carry a codice filter
-    _, fb_kwargs = svc.search.call_args_list[1]
-    assert fb_kwargs.get("filter_dict") is None
-    assert "approssimativa" in out
-
-
-@pytest.mark.asyncio
-async def test_not_found_when_both_searches_empty():
-    svc = _make_rag_service([[], []])
-    with patch.object(rag_tools, "get_rag_service", return_value=svc):
-        out = await retrieve_price_by_code("A 9.99.99.z.")
-    assert "non trovato" in out
-
-
-def _down_service() -> MagicMock:
-    svc = MagicMock()
-    svc.search = AsyncMock(side_effect=RAGUnavailableError("down"))
-    svc.search_multi_namespace = AsyncMock(side_effect=RAGUnavailableError("down"))
-    return svc
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("call", [
-    lambda: rag_tools.retrieve_knowledge("norma"),
-    lambda: rag_tools.search_prezzario("demolizione"),
-    lambda: rag_tools.retrieve_price_by_code("A 3.01.15.f."),
-])
-async def test_outage_is_reported_not_read_as_no_results(call):
+async def test_outage_is_reported_not_read_as_no_results():
     """An unreachable knowledge base tells the agent so, instead of 'nothing found'."""
-    with patch.object(rag_tools, "get_rag_service", return_value=_down_service()):
-        out = await call()
-    assert out.startswith("SERVIZIO_PREZZARIO_TEMPORANEAMENTE_NON_DISPONIBILE")
-    assert "non trovato" not in out.lower() and "nessun" not in out.lower()
-
-
-@pytest.mark.asyncio
-async def test_exact_lookup_outage_skips_semantic_fallback():
-    svc = _down_service()
+    svc = _service(side_effect=RAGUnavailableError("down"))
     with patch.object(rag_tools, "get_rag_service", return_value=svc):
-        await retrieve_price_by_code("A 3.01.15.f.")
-    assert svc.search.call_count == 1
+        out = await rag_tools.retrieve_knowledge("norma")
+    assert out.startswith("SERVIZIO_NORMATIVE_TEMPORANEAMENTE_NON_DISPONIBILE")
+    assert "nessun" not in out.lower()
 
 
-@pytest.mark.asyncio
 async def test_no_results_message_is_italian():
-    svc = MagicMock()
-    svc.search_multi_namespace = AsyncMock(return_value=[])
+    svc = _service(results=[])
     with patch.object(rag_tools, "get_rag_service", return_value=svc):
         out = await rag_tools.retrieve_knowledge("norma")
     assert out.startswith("Nessuna informazione")
+
+
+def test_the_module_exposes_no_price_lookup():
+    for name in ("search_prezzario", "retrieve_price_by_code"):
+        assert not hasattr(rag_tools, name)
+
+
+@pytest.mark.parametrize("unused", [None])
+def test_pii_is_still_redacted(unused):
+    assert rag_tools._redact_pii("scrivi a mario@example.com") == "scrivi a [EMAIL_REDACTED]"

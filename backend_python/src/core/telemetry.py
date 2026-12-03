@@ -101,8 +101,8 @@ def instrumented_tool(tool_name: str | None = None):
         async def generate_render(session_id: str, prompt: str, ...):
             ...
 
-        @instrumented_tool("pricing_engine")
-        async def pricing_engine_tool(session_id: str, ...):
+        @instrumented_tool("suggest_quote_items")
+        async def suggest_quote_items(session_id: str, ...):
             ...
     """
     def decorator(func: Callable[..., Any]) -> Callable[..., Any]:

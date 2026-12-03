@@ -104,7 +104,6 @@ _RUN_CONFIG = RunConfig(
 
 _TOOL_STATUS_MESSAGES: dict[str, str] = {
     "generate_render": "Syd sta generando il tuo rendering (potrebbe volerci un momento)...",
-    "pricing_engine_tool": "Syd sta calcolando i costi...",
     "suggest_quote_items": "Syd sta preparando le voci del tuo preventivo...",
 }
 

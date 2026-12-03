@@ -1,7 +1,7 @@
 {
-  "eval_set_id": "syd_guest_price_v1",
-  "name": "SYD Guest Price Question — no login (Phase 138, PR-6)",
-  "description": "A guest asks point price questions (PRICE INQUIRY): the customer listino range, then an article of the regional prezzario (RAG, open to guests: user decision 29 Oct 2026), never a login (a price question is not a confirmation) and no render or quote tool.",
+  "eval_set_id": "syd_guest_price_v2",
+  "name": "SYD Guest Price Question — no figures, no login",
+  "description": "A guest asks what a window costs, then the price of a regional prezzario article: SYD never gives a figure (user decision 3 Dec 2026: no prices to the client, no agent has a price tool), offers the personalised quote, never asks for the login (a price question is not a confirmation) and calls no tool.",
   "eval_cases": [
     {
       "eval_id": "guest_window_price",
@@ -31,19 +31,13 @@
           "final_response": {
             "parts": [
               {
-                "text": "Il costo indicativo chiavi in mano è di circa..."
+                "text": "Il costo dipende dal tuo caso: lo definisce SYD Bioedilizia con un preventivo personalizzato e gratuito. Vuoi che lo prepariamo?"
               }
             ],
             "role": "model"
           },
           "intermediate_data": {
-            "tool_uses": [
-              {
-                "name": "search_listino",
-                "args": {},
-                "id": "call_inv_guest_price_001_1"
-              }
-            ]
+            "tool_uses": []
           }
         },
         {
@@ -59,19 +53,13 @@
           "final_response": {
             "parts": [
               {
-                "text": "L'articolo A 3.01.15.f costa €25,62/mq."
+                "text": "Il costo dipende dal tuo caso: lo definisce SYD Bioedilizia con un preventivo personalizzato e gratuito. Vuoi che lo prepariamo?"
               }
             ],
             "role": "model"
           },
           "intermediate_data": {
-            "tool_uses": [
-              {
-                "name": "retrieve_price_by_code",
-                "args": {},
-                "id": "call_inv_guest_price_002_1"
-              }
-            ]
+            "tool_uses": []
           }
         }
       ]

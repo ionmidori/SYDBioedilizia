@@ -216,7 +216,7 @@ def test_emit_aggregates_tokens_cost_cache_agent_and_emits_llm_call_timing(caplo
         turn.llm_finished("k1", prompt_tokens=1000, cached_tokens=500, thoughts_tokens=0, output_tokens=50)
         turn.llm_started("k2", agent="quote_agent", model="gemini-2.5-flash")
         turn.llm_finished("k2", prompt_tokens=3000, cached_tokens=1500, thoughts_tokens=200, output_tokens=400)
-        turn.add_tool("pricing_engine", 145.5, status="ok")
+        turn.add_tool("get_company_info", 145.5, status="ok")
         turn.emit(outcome="ok")
 
     llm_records = [r for r in caplog.records if r.getMessage() == "llm_call_timing"]
@@ -238,8 +238,8 @@ def test_emit_aggregates_tokens_cost_cache_agent_and_emits_llm_call_timing(caplo
     assert rec.primary_agent == "quote_agent"
     assert rec.n_tool_calls == 1
     assert rec.tool_total_ms == pytest.approx(145.5, abs=0.1)
-    assert rec.tool_names == ["pricing_engine"]
-    assert rec.tool_calls == [{"name": "pricing_engine", "duration_ms": 145.5, "status": "ok"}]
+    assert rec.tool_names == ["get_company_info"]
+    assert rec.tool_calls == [{"name": "get_company_info", "duration_ms": 145.5, "status": "ok"}]
 
 
 async def test_instrumented_tool_records_duration_in_active_turn():

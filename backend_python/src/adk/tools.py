@@ -29,7 +29,6 @@ from src.adk.session_context import (
 from src.adk.turn_reading import client_words
 from src.auth.user_lookup import is_anonymous_user
 from src.core.config import settings
-from src.core.money import line_total, to_json_number
 from src.core.telemetry import instrumented_tool
 from src.db.projects.media import latest_uploaded_photo_url
 from src.repositories.room_repository import get_room_repository
@@ -91,63 +90,6 @@ def _trusted_session_id(tool_context: Any, claimed: str) -> str:
         logger.warning("[ADK Tool] session_id from the model ignored (does not match the verified session)")
     return trusted
 
-# ─── Pricing Engine ──────────────────────────────────────────────────────────
-
-_SKU_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$")
-
-
-@instrumented_tool("pricing_engine")
-async def pricing_engine_tool(sku: str, qty: float) -> dict[str, Any]:
-    """Calculates project line-item price from the master price book.
-
-    Looks up a SKU and returns unit price, description, and total cost.
-    Does NOT accept unit_price input to prevent prompt injection.
-    qty must be between 0.01 and 10000.
-
-    Args:
-        sku: The stock keeping unit identifier (e.g. 'TCHR_001').
-        qty: Quantity required (0.01 – 10000).
-    """
-    sku = sku.strip()
-    if not _SKU_PATTERN.match(sku):
-        return {"status": "error", "message": "Codice SKU non valido."}
-    if not (0.01 <= qty <= 10_000):
-        return {"status": "error", "message": f"qty={qty} out of valid range [0.01, 10000]."}
-    from src.services.pricing_service import PricingService
-    await PricingService.ensure_fresh()
-    item = PricingService.get_item_by_sku(sku)
-    if not item:
-        return {"status": "error", "message": f"SKU '{sku}' not found in price book."}
-    unit_price: float = item.get("unit_price", 0.0)
-    return {
-        "status": "success",
-        "sku": sku,
-        "description": item.get("description", ""),
-        "unit": item.get("unit", ""),
-        "unit_price": unit_price,
-        "qty": qty,
-        "total": to_json_number(line_total(qty, unit_price)),
-    }
-
-
-# ─── Customer listino (quick price ranges) ───────────────────────────────────
-
-@instrumented_tool("search_listino")
-async def search_listino(query: str) -> str:
-    """Quick customer-facing price RANGE from the SYD listino (composite
-    'fornitura e posa' packages). Use this FIRST for "quanto costa X?"
-    questions (e.g. finestra PVC, rifacimento bagno). If it returns
-    NESSUNA_VOCE_LISTINO, fall back to search_prezzario. Report the figures
-    as returned; a line may end with "(il prezzo vale per … cm; …)" when the
-    customer asked for another size: tell the customer, never rescale.
-
-    Args:
-        query: The work or material the customer asks about.
-    """
-    from src.tools.listino_tools import search_listino as _listino
-    return await _listino(query)
-
-
 # ─── Company info (Phase 141) ────────────────────────────────────────────────
 # Open to everyone, guests included: no _is_guest gate (a question about the
 # company is not a premium action).
@@ -186,51 +128,14 @@ async def check_service_area(localita: str, comune: str = "") -> str:
 @instrumented_tool("retrieve_knowledge")
 async def retrieve_knowledge(query: str) -> str:
     """Retrieves authoritative knowledge about renovation standards, laws,
-    and SYD practices from the Pinecone vector database.
-
-    Searches across both regulatory/normative knowledge and the regional
-    price list (Tariffa Regionale Lazio 2023).
+    tax bonuses and SYD practices (regulatory documents only: it never
+    returns prices).
 
     Args:
         query: The user query or concept to look up.
     """
     from src.tools.rag_tools import retrieve_knowledge as _retrieve
     return await _retrieve(query)
-
-
-@instrumented_tool("search_prezzario")
-async def search_prezzario(query: str, categoria: str = "") -> str:
-    """Searches the regional price list (Tariffa Regionale Lazio 2023) for
-    construction work items and their official unit prices.
-
-    Use this tool when the user asks about costs, prices, or unit rates
-    for specific construction work items (demolitions, flooring, painting, etc.).
-
-    Args:
-        query: Description of the work item to search for, e.g.
-               'demolizione pavimento in marmo', 'tinteggiatura pareti al mq'.
-        categoria: Optional category filter to narrow results, e.g.
-                   'Demolizioni e Rimozioni', 'Tinteggiature e Verniciature'.
-    """
-    from src.tools.rag_tools import search_prezzario as _search
-    return await _search(query, categoria)
-
-
-@instrumented_tool("retrieve_price_by_code")
-async def retrieve_price_by_code(codice_articolo: str) -> str:
-    """Looks up a specific price-list article by its exact code.
-
-    Use this tool when the user references a specific article code like
-    'A 3.02.14.a.' or 'A 14.01.15.b.' and wants the full details.
-
-    Args:
-        codice_articolo: The exact article code from the regional price list,
-                         e.g. 'A 3.02.14.a.' or 'A 20.01.1.'
-    """
-    from src.tools.rag_tools import retrieve_price_by_code as _lookup
-    return await _lookup(codice_articolo)
-
-
 
 
 # ─── Render Generation ───────────────────────────────────────────────────────
@@ -735,8 +640,6 @@ async def save_contact_phone(phone: str, session_id: str, tool_context) -> str:
 
 # ─── FunctionTool wrappers (ADK 1.26: pass func directly) ────────────────────
 
-pricing_engine_tool_adk = FunctionTool(pricing_engine_tool)
-
 generate_render_adk = FunctionTool(generate_render)
 show_project_gallery_adk = FunctionTool(show_project_gallery)
 list_project_files_adk = FunctionTool(list_project_files)
@@ -747,9 +650,6 @@ rename_room_adk = FunctionTool(rename_room)
 get_room_context_adk = FunctionTool(get_room_context)
 request_login_adk = FunctionTool(request_login)
 retrieve_knowledge_adk = FunctionTool(retrieve_knowledge)
-search_listino_adk = FunctionTool(search_listino)
 get_company_info_adk = FunctionTool(get_company_info)
 check_service_area_adk = FunctionTool(check_service_area)
-search_prezzario_adk = FunctionTool(search_prezzario)
-retrieve_price_by_code_adk = FunctionTool(retrieve_price_by_code)
 save_contact_phone_adk = FunctionTool(save_contact_phone)

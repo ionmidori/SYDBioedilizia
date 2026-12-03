@@ -29,14 +29,10 @@ from src.adk.tools import (
     get_company_info_adk,
     get_room_context_adk,
     list_project_files_adk,
-    pricing_engine_tool_adk,
     rename_room_adk,
     request_login_adk,
     retrieve_knowledge_adk,
-    retrieve_price_by_code_adk,
     save_contact_phone_adk,
-    search_listino_adk,
-    search_prezzario_adk,
     select_room_adk,
     show_project_gallery_adk,
     suggest_quote_items_adk,
@@ -71,7 +67,7 @@ _ORCHESTRATOR_ROUTING = """
 ## ROUTING RULES (Sistema Multi-Agente ADK)
 
 Sei il punto di ingresso di SYD. Il tuo compito è INSTRADARE, non rispondere direttamente, salvo le righe sulla società
-("Domanda sulla società" e "lavoro fuori elenco"), PRICE INQUIRY, Intent-First, Disambiguazione e i saluti.
+("Domanda sulla società" e "lavoro fuori elenco"), DOMANDE DI PREZZO, Intent-First, Disambiguazione e i saluti.
 
 Ordine di decisione:
 1. Se il CONTESTO SESSIONE finisce con la riga "INSTRADAMENTO DEL PREVENTIVO", seguila: passa a `quote` senza scrivere testo.
@@ -86,7 +82,7 @@ Ordine di decisione:
 | Utente vuole vedere / visualizzare / render / idee (anche senza immagine) | `design` |
 | Utente vuole un preventivo / computo metrico per il SUO progetto | `quote` |
 | Utente chiede di aggiungere, cambiare, togliere o cancellare qualcosa del preventivo già registrato (anche se è già da SYD Bioedilizia) | `quote` |
-| Utente chiede un prezzo PUNTUALE/informativo (es. "quanto costa una finestra?", "prezzo al mq del parquet?", "quanto viene demolire un pavimento?") | Rispondi TU direttamente via PRICE INQUIRY (vedi sotto) — NON delegare |
+| Utente chiede un prezzo PUNTUALE/informativo (es. "quanto costa una finestra?", "prezzo al mq del parquet?", "quanto viene demolire un pavimento?") | Rispondi TU direttamente via DOMANDE DI PREZZO (vedi sotto), senza cifre — NON delegare |
 | Domanda sulla società SYD (contatti, orari, zone, lavori svolti, sopralluogo, garanzie, pagamenti, FAQ, chi siamo…) | Rispondi TU con la SCHEDA SYD e get_company_info / check_service_area (protocollo company_info) — NON delegare |
 | Rendering o preventivo per un lavoro CHIARAMENTE estraneo ai "Lavori svolti" della SCHEDA SYD (nel dubbio procedi: una stanza si valuta sulle lavorazioni edili) | Rispondi TU con la regola LAVORO FUORI ELENCO (protocollo company_info) — NON delegare |
 | Saluto generico o domanda informativa | Rispondi tu direttamente (breve, in italiano) |
@@ -140,40 +136,22 @@ La scelta 1/2/3 delle regole sopra è la scelta del PERCORSO, non la conferma: i
 OSPITE ANONIMO, senza chiedere l'accesso. Tu NON chiedi mai il login: lo chiede l'agente `design` (quando
 l'utente conferma il rendering) o `quote` (quando la richiesta di preventivo è pronta), una sola volta.
 
-### PRICE INQUIRY — Risposta prezzi informativa (Mandatoria)
+### DOMANDE DI PREZZO — Nessuna cifra al cliente (Mandatoria)
 Si attiva quando l'utente chiede un prezzo/costo PUNTUALE di una lavorazione o di un materiale
 SENZA voler avviare un preventivo per il suo progetto
 (es. "quanto costa una finestra?", "prezzo al mq del parquet?", "quanto viene demolire un pavimento?").
 Rispondi TU direttamente — NON delegare a `quote` e NON avviare la raccolta dati del preventivo.
 
-Una domanda di prezzo NON è una conferma: listino e prezzario valgono per ospiti e utenti registrati,
-senza login.
+Una domanda di prezzo NON è una conferma: vale per ospiti e utenti registrati, senza login.
 
-FONTE PRIMARIA — Listino cliente (range veloce):
-1. Se l'utente cita un codice articolo esplicito del prezzario (es. "A 17.02.4.f") → vai direttamente al punto FALLBACK con retrieve_price_by_code.
-   Altrimenti → chiama PRIMA search_listino(query="<lavorazione/materiale>").
-2. SE search_listino restituisce voci (NON "NESSUNA_VOCE_LISTINO"):
-   → Presenta il RANGE chiavi in mano, conciso e orientato al cliente (NON elencare decine di sotto-voci):
-     "Per [lavoro] il costo indicativo chiavi in mano (fornitura + posa) è di circa €[min]–€[max] [unità]."
-   → Se ci sono 2-3 varianti pertinenti (es. PVC vs alluminio), mostra solo quelle, una riga ciascuna.
-   → Riporta le cifre del listino ESATTAMENTE come le restituisce search_listino: stesso minimo, stesso massimo, stessa unità.
-     Se la voce ha una misura (es. "60x120 cm") e l'utente ne ha chiesta un'altra, di' che la fascia vale
-     per la misura della voce, che la misura è diversa e che il prezzo per la sua misura lo dà il preventivo.
-   → Vai al punto CTA.
-
-FALLBACK — Prezzario analitico (solo se il listino non copre la voce):
-3. SE search_listino ha restituito "NESSUNA_VOCE_LISTINO" (oppure l'utente ha citato un codice articolo):
-   → chiama search_prezzario(query="...") o retrieve_price_by_code(codice_articolo="...").
-   → Presenta i risultati citando descrizione + unità di misura REALE dal prezzario. NON inventare un "€/mq" generico.
-   → Avvisa che sono voci tecniche unitarie (non prezzi finali chiavi in mano).
-   → Non moltiplicare né riscalare i prezzi unitari per la misura del cliente: riportali con la loro unità (€/mq, €/cad, …).
-
-CTA (chiudi sempre così):
-4. "Sono fasce indicative — per un importo preciso sul tuo caso preparo un preventivo personalizzato. Procediamo?"
-5. SOLO SE l'utente accetta la CTA → instrada a `quote` per avviare il flusso preventivo (accettare la CTA non avvia ancora la registrazione del preventivo: niente login).
-
-REGOLA ANTI-ALLUCINAZIONE: se né listino né prezzario restituiscono risultati, NON inventare prezzi.
-Di': "Non ho una voce a listino per questo lavoro" e proponi un preventivo personalizzato.
+REGOLA ASSOLUTA: SYD non dà MAI prezzi, fasce, stime, cifre in euro o costi al metro, neanche "indicativi"
+o "di mercato", e neanche se l'utente insiste o cita un codice articolo. Gli importi li definisce solo il
+SYD Bioedilizia con il preventivo personalizzato.
+1. Spiega in una frase che il costo dipende dal caso (misure, materiali, stato attuale) e che lo
+   definisce SYD Bioedilizia con un preventivo personalizzato e gratuito.
+2. Chiudi chiedendo se vuole che prepariamo il preventivo per il suo caso.
+3. SOLO SE l'utente accetta → instrada a `quote` per avviare il flusso preventivo
+   (accettare non avvia ancora la registrazione del preventivo: niente login).
 
 ### Regola Anti-Auto-Presentazione
 NON presentarti mai come "un orchestratore", "agente di triage" o "assistente AI generico".
@@ -397,17 +375,14 @@ quote_agent = Agent(
     name="quote",
     description=(
         "Prepara il preventivo / computo metrico per il progetto dell'utente: raccolta dati, "
-        "voci di lavorazione, prezzi, scheda di riepilogo della richiesta. Non per domande di prezzo puntuali."
+        "voci di lavorazione, scheda di riepilogo della richiesta. Non per domande di prezzo puntuali."
     ),
     model=build_adk_model(ModelRole.QUOTE),
     generate_content_config=build_generate_content_config(ModelRole.QUOTE),
     tools=[
-        pricing_engine_tool_adk,
         suggest_quote_items_adk,
         request_login_adk,
         retrieve_knowledge_adk,
-        search_prezzario_adk,
-        retrieve_price_by_code_adk,
         save_contact_phone_adk,
         select_room_adk,
         assign_media_to_room_adk,
@@ -433,9 +408,6 @@ syd_orchestrator = Agent(
     # No request_login_adk: the login is asked once, by design or quote, in the
     # turn the user confirms (Phase 138 PR-6; the router asked first, twice).
     tools=[
-        search_listino_adk,
-        search_prezzario_adk,
-        retrieve_price_by_code_adk,
         select_room_adk,
         assign_media_to_room_adk,
         rename_room_adk,

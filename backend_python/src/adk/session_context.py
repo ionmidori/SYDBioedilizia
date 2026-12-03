@@ -91,9 +91,8 @@ _PLAYBOOKS_MAX = 2
 _GUEST_RULE = (
     "STATO AUTENTICAZIONE: L'utente è un OSPITE ANONIMO.\n"
     "Tool premium (riservati agli utenti registrati): generate_render, suggest_quote_items.\n"
-    "Liberi per tutti, ospiti compresi, senza login: search_listino, search_prezzario, "
-    "retrieve_price_by_code, pricing_engine, get_company_info, check_service_area "
-    "(domande su prezzi o sulla società non richiedono l'accesso).\n"
+    "Liberi per tutti, ospiti compresi, senza login: get_company_info, check_service_area "
+    "(domande sui costi o sulla società non richiedono l'accesso; ai costi rispondi senza cifre).\n"
     "ECCEZIONE: per un lavoro fuori elenco (regola LAVORO FUORI ELENCO del protocollo company_info) non chiedere "
     "l'accesso, e nel turno dell'avviso CANTIERE FUORI ZONA non chiedere l'accesso; gli altri lavori "
     "della richiesta seguono la sequenza.\n"

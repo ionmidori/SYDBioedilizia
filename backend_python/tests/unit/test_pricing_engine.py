@@ -143,21 +143,6 @@ class TestHalfUpAmounts:
         assert quote.financials.grand_total == Decimal("13.58")  # 11.13 + 2.45 (11.13 × 0.22 = 2.4486)
 
 
-async def test_pricing_engine_tool_returns_a_json_number_rounded_half_up(monkeypatch):
-    from src.adk.tools import pricing_engine_tool
-
-    async def fresh() -> None:
-        return None
-
-    monkeypatch.setattr(PricingService, "ensure_fresh", fresh)
-    monkeypatch.setattr(
-        PricingService, "get_item_by_sku",
-        classmethod(lambda cls, sku: {"sku": sku, "description": "Posa", "unit": "mq", "unit_price": 22.25}),
-    )
-    result = await pricing_engine_tool("POS-001", 0.5)
-    assert result["total"] == 11.13 and type(result["total"]) is float
-
-
 @pytest.mark.parametrize("field", ["qty", "unit_price"])
 @pytest.mark.parametrize("bad", [float("inf"), float("nan")])
 def test_a_line_rejects_non_finite_quantities_and_prices(field, bad):
