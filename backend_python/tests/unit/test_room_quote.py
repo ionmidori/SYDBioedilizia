@@ -164,10 +164,12 @@ def _project(
          patch.object(quote_tools, "_structural_delta", AsyncMock(return_value="\n\n## Delta")) as delta, \
          patch.object(quote_tools, "save_ai_draft", saved), \
          patch.object(quote_tools, "gather_dossier_inputs", AsyncMock(return_value=None)), \
+         patch.object(quote_tools, "schedule_room_vision") as schedule, \
          patch.object(quote_tools, "get_async_firestore_client"):
         conversations.return_value.get_context = AsyncMock(side_effect=_history(history))
         get_engine.return_value.analyze_project_for_quote = analyze
-        yield {"analyze": analyze, "measure": measure, "delta": delta, "saved": saved, "repo": repo, "store": store}
+        yield {"analyze": analyze, "measure": measure, "delta": delta, "saved": saved, "repo": repo, "store": store,
+               "schedule": schedule}
 
 
 async def _quote() -> str:

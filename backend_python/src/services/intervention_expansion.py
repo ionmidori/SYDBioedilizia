@@ -255,9 +255,10 @@ def _from_photo(photo: RoomMeasurements | None) -> dict[str, Decimal]:
 
 
 def _photo_height(photo: RoomMeasurements | None) -> Decimal | None:
-    """The photo's ceiling height, when it is a usable one (else None)."""
+    """The photo's ceiling height, when it is a usable one (else None). The vision
+    model's default (2.70 m, when it cannot see the ceiling) is not a measure."""
     height = _positive(photo.estimated_height_m) if photo is not None else None
-    return None if height_assumed(height) else height
+    return None if height_assumed(height) or height == DEFAULT_HEIGHT_M else height
 
 
 def _wall_height(brief: RoomBrief, photo_height: Decimal | None) -> Decimal | None:
@@ -751,7 +752,7 @@ def expand(
                 extra={"assembly_id": assembly_id, "room_type": room_type},
             )
             draft.warnings.append(ExpansionWarning(
-                "admin_check", f"Pacchetto {assembly.name} non adatto a una stanza {room_type}: non inserito",
+                "admin_check", f"Pacchetto {assembly.name} non adatto a una stanza {room_type}: spostato nei lavori da valutare",
             ))
             draft.add_manual(f"{assembly.name} (da valutare)", "package")
             continue

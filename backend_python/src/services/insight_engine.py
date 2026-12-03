@@ -33,7 +33,7 @@ from src.schemas.assembly_library import (
 )
 from src.services.assembly_library import load_library
 from src.services.pricing_service import PricingService
-from src.services.room_sku_domain import allowed_skus, assembly_allowed
+from src.services.room_sku_domain import allowed_skus, assembly_allowed, sku_allowed
 from src.utils.download import download_session_media
 
 logger = logging.getLogger(__name__)
@@ -391,13 +391,16 @@ class InsightEngine:
                 )
         raise AssertionError("unreachable: INSIGHT_RETRY_ATTEMPTS >= 1")
 
-    def _build_price_book_prompt(self) -> str:
+    def _build_price_book_prompt(self, room_type: str | None = None) -> str:
         """
         Builds a category-grouped price book context for the LLM.
         Categorization significantly improves Gemini SKU selection accuracy
         over a flat list (grouping reduces hallucination of unknown SKUs).
+        `room_type`: only the items the room may contain, as the schema (None: all).
         """
-        price_book = PricingService.load_price_book()
+        price_book = [
+            item for item in PricingService.load_price_book() if sku_allowed(str(item["sku"]), room_type)
+        ]
 
         if not price_book:
             logger.error("[InsightEngine] Master price book is empty.")
@@ -431,13 +434,14 @@ class InsightEngine:
 
         return "\n".join(lines)
 
-    def _build_assembly_prompt(self) -> str:
+    def _build_assembly_prompt(self, room_type: str | None = None) -> str:
         """
         The packages of the assembly library, as the model chooses them: when to
         use each, the lines it covers (codes only), the measures, conditions and
         elements to give, the work the backend adds for hand quoting.
         No formulas or quantities: the backend computes them (intervention_expansion).
         Empty when the library cannot be loaded (load_library logs why).
+        `room_type`: only the packages the room may contain, as the schema (None: all).
         """
         library = load_library()
         if library is None or not library.assemblies:
@@ -452,6 +456,8 @@ class InsightEngine:
             "",
         ]
         for assembly in library.assemblies:
+            if not assembly_allowed(assembly, room_type):
+                continue
             lines.extend(_package_lines(assembly))
             lines.append("")
 
@@ -685,8 +691,8 @@ Analizza la conversazione e produci la risposta strutturata.
         response_schema = response_schema_for(
             load_library(), [str(item["sku"]) for item in PricingService.load_price_book()], room_type
         )
-        price_book_section = self._build_price_book_prompt()
-        assembly_section = self._build_assembly_prompt()
+        price_book_section = self._build_price_book_prompt(room_type)
+        assembly_section = self._build_assembly_prompt(room_type)
         system_prompt = self._build_system_prompt(price_book_section, assembly_section)
 
         # Build structured conversation text

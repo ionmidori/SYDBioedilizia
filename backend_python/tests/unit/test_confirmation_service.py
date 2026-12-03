@@ -591,3 +591,17 @@ async def test_a_bathroom_item_stored_for_the_kitchen_is_quoted_by_hand_on_recal
     assert "BAG-RIV-001" in {i.sku for i in quote.items if i.room_id == "bagno1"}
     request = mocks["saved"].await_args.args[3]
     assert [m.origin for m in request.manual_work if m.room_id == "cucina1"] == ["client_request"]
+
+
+async def test_the_card_offers_no_choice_of_a_package_of_another_room() -> None:
+    """P0.3: a bathroom package stored on a kitchen is quoted by hand: its elements
+    (sanitari, ...) are not choices of the kitchen."""
+    kitchen = _spec(StoredMeasure(name="mq", value=10, source="declared"))  # ASM-BAGNO-FULL
+    with _project({"bagno1": BAGNO, "cucina1": kitchen}, _draft()):
+        state = await confirmation_state(PID)
+    bagno_state, cucina_state = state.sections
+    assert cucina_state.element_choices == []
+    assert bagno_state.element_choices  # the bathroom keeps them
+    update = ConfirmationUpdate.model_validate({"element_choices": [{"element": "sanitari", "action": "keep"}]})
+    with _project({"bagno1": BAGNO, "cucina1": kitchen}, _draft()), pytest.raises(AppException):
+        await confirm_section(PID, UID, "cucina1", update)

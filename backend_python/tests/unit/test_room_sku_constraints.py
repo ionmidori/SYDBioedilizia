@@ -7,13 +7,23 @@ that still arrive to the work quoted by hand, with a check for the team.
 """
 from datetime import UTC, datetime
 from decimal import Decimal
+from unittest.mock import AsyncMock
 
 import pytest
+from src.repositories import spec_store
 from src.schemas.assembly_library import AssemblyLibrary
-from src.schemas.intervention_spec import RoomInterventionSpec, StoredExtraItem
+from src.schemas.intervention_spec import RoomInterventionSpec, StoredExtraItem, StoredMeasure
+from src.schemas.room import RoomSchema
 from src.services import assembly_library, price_book
-from src.services.insight_engine import InsightAnalysis, PackageChoice, SKUItemSuggestion, response_schema_for
+from src.services.insight_engine import (
+    InsightAnalysis,
+    InsightEngine,
+    PackageChoice,
+    SKUItemSuggestion,
+    response_schema_for,
+)
 from src.services.intervention_expansion import ManualWork, expand, resolve_measures
+from src.services.pricing_service import PricingService
 from src.services.quote_build import expand_stored_spec
 from src.services.room_sku_domain import allowed_skus, assembly_allowed, sku_allowed, sku_domain
 from src.vision.measure_room import RoomMeasurements
@@ -184,3 +194,89 @@ def test_stored_wrong_room_items_each_get_their_own_manual_line(
     assert len(works) == 2
     assert "BAG-RIV-001" in works[0] and "BAG-MOB-001" in works[1]
     assert all("ultima analisi" not in w for w in works)
+
+
+# ── Deferred minors of the P0.3 review ───────────────────────────────────────
+
+
+def test_package_warning_says_where_it_went(library: AssemblyLibrary, units: dict[str, str]) -> None:
+    analysis = InsightAnalysis(summary="s", packages=[PackageChoice(assembly_id="ASM-BAGNO-FULL")])
+    expansion = expand(analysis, library, units, {"mq": Decimal("6")}, room_type="cucina")
+    message = expansion.warnings[0].message
+    assert "non inserito" not in message
+    assert "spostato nei lavori da valutare" in message
+
+
+def test_the_kitchen_prompt_lists_no_bathroom_item_or_package() -> None:
+    engine = InsightEngine.__new__(InsightEngine)
+    kitchen_book = engine._build_price_book_prompt("cucina")
+    kitchen_packages = engine._build_assembly_prompt("cucina")
+    assert "`BAG-" not in kitchen_book and "`CUC-GAS-001`" in kitchen_book
+    assert "ASM-BAGNO-FULL" not in kitchen_packages and "ASM-CUCINA-FULL" in kitchen_packages
+    assert "`BAG-RIV-001`" in engine._build_price_book_prompt()
+    assert "ASM-BAGNO-FULL" in engine._build_assembly_prompt()
+
+
+async def test_the_analysis_prompt_follows_the_room_type(monkeypatch: pytest.MonkeyPatch) -> None:
+    engine = InsightEngine.__new__(InsightEngine)
+    seen: list[str | None] = []
+    monkeypatch.setattr(engine, "_build_price_book_prompt", lambda room_type=None: seen.append(room_type) or "")
+    monkeypatch.setattr(engine, "_build_assembly_prompt", lambda room_type=None: seen.append(room_type) or "")
+    monkeypatch.setattr(PricingService, "ensure_fresh", AsyncMock())
+    monkeypatch.setattr(engine, "_generate", AsyncMock(side_effect=RuntimeError("stop")))
+    with pytest.raises(Exception):  # noqa: B017 - only the prompt building matters here
+        await engine.analyze_project_for_quote([{"role": "user", "content": "x"}], room_type="cucina")
+    assert seen == ["cucina", "cucina"]
+
+
+def _old_stored_spec(**extra: object) -> dict[str, object]:
+    """A spec as stored before P0.3: photo measures with +5%, no `photo_net`."""
+    return {
+        "measures": [
+            {"name": "mq", "value": 6.7, "source": "photo"},
+            {"name": "mq_pareti", "value": 21.0, "source": "declared"},
+        ],
+        "packages": [{"assembly_id": "ASM-PAVIMENTO", "conditions": []}],
+        "library_version": "2.1.0", "generated_at": "2026-11-20T00:00:00Z", **extra,
+    }
+
+
+def test_an_old_stored_spec_gets_the_scrap_once() -> None:
+    spec = RoomInterventionSpec.from_stored(_old_stored_spec())
+    measures = {m.name: m.value for m in spec.measures}
+    assert measures == {"mq": 6.38, "mq_pareti": 21.0}  # only the photo measure: the client's is net
+    assert spec.photo_net is True
+    check = next(c for c in spec.admin_checks if c.measure == "mq")
+    assert "6,70" in check.message and "6,38" in check.message
+
+
+def test_a_new_stored_spec_is_read_as_it_is() -> None:
+    spec = RoomInterventionSpec.from_stored(_old_stored_spec(photo_net=True))
+    assert {m.name: m.value for m in spec.measures}["mq"] == 6.7
+    assert spec.admin_checks == []
+    written = spec.model_dump(mode="json")
+    assert written["photo_net"] is True
+    assert RoomInterventionSpec.from_stored(written) == spec
+
+
+def test_a_room_reads_its_old_spec_net() -> None:
+    now = datetime(2026, 12, 3, tzinfo=UTC)
+    room = RoomSchema.model_validate({
+        "room_id": "c1", "label": "Cucina", "room_type": "cucina", "created_at": now, "updated_at": now,
+        "intervention_spec": _old_stored_spec(),
+    })
+    assert room.intervention_spec is not None
+    assert {m.name: m.value for m in room.intervention_spec.measures}["mq"] == 6.38
+
+
+def test_the_spec_store_reads_old_specs_net() -> None:
+    spec = spec_store._valid("c1", _old_stored_spec())
+    assert spec is not None and {m.name: m.value for m in spec.measures}["mq"] == 6.38
+
+
+def test_a_spec_built_in_code_is_not_converted() -> None:
+    spec = RoomInterventionSpec(
+        measures=[StoredMeasure(name="mq", value=6.4, source="photo")],
+        library_version="2.1.0", generated_at=datetime(2026, 12, 3, tzinfo=UTC),
+    )
+    assert spec.measures[0].value == 6.4 and spec.photo_net is True

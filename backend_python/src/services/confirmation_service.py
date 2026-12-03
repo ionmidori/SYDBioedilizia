@@ -64,6 +64,7 @@ from src.services.quote_drafts import (
 )
 from src.services.quote_followup import has_pending_proposal
 from src.services.quote_state import ai_draft_action
+from src.services.room_sku_domain import assembly_allowed
 from src.services.spec_confirmation import (
     analysis_from_spec,
     confirm,
@@ -185,13 +186,18 @@ def _computed(
     return [(s, _expansion(s.spec, library, units, s.room_type)) for s in sections]
 
 
-def _elements(spec: RoomInterventionSpec, library: AssemblyLibrary) -> dict[str, AssemblyElement]:
-    """The elements of the section's packages the client can choose for, in library order."""
+def _elements(
+    spec: RoomInterventionSpec, library: AssemblyLibrary, room_type: str | None = None
+) -> dict[str, AssemblyElement]:
+    """The elements of the section's packages the client can choose for, in library order
+    (a package of another room is quoted by hand: no choice for it)."""
     by_id = {assembly.id: assembly for assembly in library.assemblies}
     elements: dict[str, AssemblyElement] = {}
     for package in spec.packages:
         assembly = by_id.get(package.assembly_id)
-        for element in assembly.elements if assembly is not None else []:
+        if assembly is None or not assembly_allowed(assembly, room_type):
+            continue
+        for element in assembly.elements:
             elements.setdefault(element.element, element)
     return elements
 
@@ -202,7 +208,7 @@ def _options(element: AssemblyElement) -> list[ElementAction]:
 
 
 def _check_choices(section: _Section, update: ConfirmationUpdate, library: AssemblyLibrary) -> None:
-    elements = _elements(section.spec, library)
+    elements = _elements(section.spec, library, section.room_type)
     for choice in update.element_choices:
         element = elements.get(choice.element)
         if element is None or choice.action not in _options(element):
@@ -229,7 +235,9 @@ def _measure_states(spec: RoomInterventionSpec, missing: Sequence[str]) -> list[
     ]
 
 
-def _choice_states(spec: RoomInterventionSpec, library: AssemblyLibrary) -> list[ElementChoiceState]:
+def _choice_states(
+    spec: RoomInterventionSpec, library: AssemblyLibrary, room_type: str | None = None
+) -> list[ElementChoiceState]:
     chosen = {c.element: c for c in spec.element_choices}
     return [
         ElementChoiceState(
@@ -239,13 +247,13 @@ def _choice_states(spec: RoomInterventionSpec, library: AssemblyLibrary) -> list
             confirmed=element.element in chosen and chosen[element.element].confirmed,
             options=[ElementOption(action=action, label=ACTION_LABELS[action]) for action in _options(element)],
         )
-        for element in _elements(spec, library).values()
+        for element in _elements(spec, library, room_type).values()
     ]
 
 
 def _section_state(section: _Section, expansion: Expansion, library: AssemblyLibrary) -> SectionState:
     measures = _measure_states(section.spec, expansion.missing_measures)
-    choices = _choice_states(section.spec, library)
+    choices = _choice_states(section.spec, library, section.room_type)
     # Only the measures to answer: the element choices are a summary with "Modifica" (U3).
     pending = any(measure_needs_answer(m, section.spec.conflicts) for m in measures)
     return SectionState(

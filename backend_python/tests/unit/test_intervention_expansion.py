@@ -563,3 +563,12 @@ def test_photo_does_not_settle_conflicting_client_values(library: AssemblyLibrar
     assert "mq" not in measures
     assert measures["mq_pareti"] == Decimal("20.0"), "a measure the model did not contradict still comes from the photo"
     assert expand(analysis, library, units, measures).missing_measures == ["mq"]
+
+
+def test_a_default_photo_height_is_not_called_measured() -> None:
+    """The vision model falls back to 2.70 m when it cannot see the ceiling: not a measure."""
+    analysis = InsightAnalysis(summary="s")
+    photo = _PHOTO.model_copy(update={"estimated_height_m": 2.7})
+    notes = calculated_notes(analysis, RoomBrief(length_m=4, width_m=5), photo=photo)
+    assert any("assunta 2,70 m" in n for n in notes)
+    assert not any("stimata dalla foto" in n for n in notes)

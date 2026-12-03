@@ -58,7 +58,7 @@ from src.services.reply_reading import asks_removal
 from src.services.room_aggregation import load_rules
 from src.services.room_archive import is_archived, last_activity
 from src.services.room_mentions import message_rooms
-from src.services.room_photo_vision import photo_estimate_block
+from src.services.room_photo_vision import photo_estimate_block, schedule_room_vision
 from src.services.room_sku_domain import excluded_domains
 from src.services.spec_confirmation import (
     apply_confirmations,
@@ -727,6 +727,10 @@ async def _room_unit(
     room, `named`), its photos, measures and render delta of its own media. A
     message of its chip that names another room is that room's (`rooms`), when that
     room can see it (it is in the chat window, `order`)."""
+    if room.photo_estimate is not None and not room.photo_estimate.net:
+        # Stored before P0.3 (+5% scrap): the quote never writes an estimate back, the
+        # room's own measurement does, so the next quote finds a net one.
+        schedule_room_vision(project_id, room.room_id)
     tagged, room_files = await asyncio.gather(
         ConversationRepository().get_context(session_id, limit=_ROOM_HISTORY_MESSAGES, room_id=room.room_id),
         get_room_repository().files_for_room(project_id, room.room_id),  # newest first

@@ -71,7 +71,7 @@ def spec_fingerprint(specs: Mapping[str, RoomInterventionSpec]) -> str:
 def _valid(key: str, data: object) -> RoomInterventionSpec | None:
     """A stored spec, or None when it does not read (logged)."""
     try:
-        return RoomInterventionSpec.model_validate(data)
+        return RoomInterventionSpec.from_stored(data)
     except ValidationError as exc:
         logger.warning(
             "[SpecStore] Stored intervention spec not readable: ignored, never overwritten.",

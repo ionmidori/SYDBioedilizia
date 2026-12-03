@@ -192,3 +192,16 @@ async def test_the_old_spec_of_a_cleared_room_does_not_skip_the_measurement() ->
     """Review finding (PR 3): what the client confirmed before the clear no longer counts."""
     room = _bagno(spec=_spec(("mq", "confirmed"), ("mq_pareti", "confirmed"))).model_copy(update={"cleared_at": NOW})
     assert await _measured_rooms(room) == 1
+
+
+@pytest.mark.parametrize(("net", "covered"), [(False, True), (False, False), (True, False)])
+async def test_a_gross_stored_estimate_is_measured_again_in_the_background(net: bool, covered: bool) -> None:
+    """P0.3: the quote does not write the estimate back: the room's own measurement does,
+    so the next quote finds a net one instead of measuring the photo again."""
+    spec = _spec(("mq", "declared"), ("mq_pareti", "declared")) if covered else None
+    room = _bagno(spec=spec).model_copy(update={"photo_estimate": _stored_estimate(net=net)})
+    history = [m for m in HISTORY if m.get("room_id") == "bagno1"]
+    files = [f for f in FILES if f["roomId"] == "bagno1"]
+    with _project(rooms=[room], files=files, history=history, analyses={"Bagno": ANALYSES["Bagno"]}) as mocks:
+        await _quote()
+    assert [c.args[1] for c in mocks["schedule"].call_args_list] == ([] if net else ["bagno1"])

@@ -427,3 +427,9 @@ async def test_a_pick_while_measuring_measures_again_afterwards(monkeypatch):
     gate.set()
     await task
     assert len(runs) == 2
+
+
+def test_the_brief_hides_an_estimate_made_before_p03():
+    """A gross estimate (+5%) is not shown to the chat agent: the room is measured again."""
+    lines = brief_lines(_room(estimate=_estimate("0" * 64, net=False)))
+    assert not any("foto" in x for x in lines)
