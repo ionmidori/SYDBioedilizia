@@ -71,7 +71,7 @@ async def test_an_analysis_failure_relays_nothing_and_asks_to_retry():
 
     mocks["relay"].assert_not_awaited()
     assert reply == quote_tools.ANALYSIS_FAILED_REPLY
-    assert "Riprova" in reply and "non ha ricevuto niente" in reply
+    assert "Riprova" in reply and "non è stato inviato niente" in reply
     mocks["saved"].assert_not_awaited()
 
 

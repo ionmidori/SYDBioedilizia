@@ -1168,7 +1168,7 @@ def _manual_work_note(manual_work: list[ManualWorkItem]) -> str:
         return ""
     more = " e altre" if len(works) > _CLIENT_MANUAL_WORK_SHOWN else ""
     shown = ", ".join(works[:_CLIENT_MANUAL_WORK_SHOWN])
-    return f"\n\nAlcune lavorazioni le quoterà a mano il nostro tecnico: {shown}{more}."
+    return f"\n\nAlcune lavorazioni sono da definire nel preventivo: {shown}{more}."
 
 
 def _staged_reply(quote_number: str | None) -> str:
@@ -1190,7 +1190,7 @@ _PROPOSAL_AFTER_ANSWER = (
 # The analysis failed: nothing was written or relayed, the client may ask again.
 ANALYSIS_FAILED_REPLY = (
     "Si è verificato un errore durante l'analisi della tua richiesta, quindi non ho registrato nulla "
-    "e il nostro team non ha ricevuto niente. Riprova tra qualche minuto chiedendomelo di nuovo."
+    "e non è stato inviato niente. Riprova tra qualche minuto chiedendomelo di nuovo."
 )
 UNEXPECTED_ERROR_REPLY = "Si è verificato un errore imprevisto durante la tua richiesta. Riprova tra qualche minuto."
 
@@ -1284,7 +1284,7 @@ _ROOM_SCOPE_MESSAGES = 12
 # The room-scope check failed: nothing written or relayed, no room guessed.
 ROOM_SCOPE_FAILED_REPLY = (
     "Non sono riuscito a capire a quali stanze si riferiscono i lavori che mi hai descritto, quindi non ho "
-    "registrato nulla e il nostro team non ha ricevuto niente. Riprova tra qualche minuto chiedendomelo di nuovo."
+    "registrato nulla e non è stato inviato niente. Riprova tra qualche minuto chiedendomelo di nuovo."
 )
 
 
@@ -1679,7 +1679,7 @@ async def suggest_quote_items_wrapper(
             if relayed is None:
                 # The quote changed again: nothing was recorded, so nothing is claimed.
                 return (
-                    f"Il preventivo{reference} è in lavorazione dal nostro team proprio in questo momento: "
+                    f"Il preventivo{reference} è in preparazione da SYD Bioedilizia proprio in questo momento: "
                     "non ho potuto registrare la tua richiesta. Riprova tra qualche minuto."
                 )
             return _staged_reply(relayed.quote_number)
@@ -1689,20 +1689,20 @@ async def suggest_quote_items_wrapper(
         # it first in the dashboard, then the client receives the final quote
         # by email after approval. Only the works summary is disclosed.
         still_valid = (
-            " Il preventivo che hai già ricevuto resta valido finché il team non ti invia quello aggiornato."
+            " Il preventivo che hai già ricevuto resta valido finché SYD Bioedilizia non ti invia quello aggiornato."
             if saved.outcome is DraftSaveOutcome.REVISED and saved.sent_before
             else ""
         )
         if removed:
             done = (
-                f"Ho preparato una nuova revisione del preventivo{reference} senza {_joined(removed)}"
+                f"Ho preparato una nuova versione del preventivo{reference} senza {_joined(removed)}"
                 if saved.outcome is DraftSaveOutcome.REVISED
                 else f"Ho tolto {_joined(removed)} dalla richiesta di preventivo{reference}"
             )
             return (
                 f"{done}, non ancora inviata.{still_valid} "
-                f"Quando la invii con il pulsante «{SEND_BUTTON}», il team esaminerà la richiesta e riceverai "
-                "il preventivo aggiornato via email."
+                f"Quando la invii a SYD Bioedilizia con il pulsante «{SEND_BUTTON}», riceverai il preventivo "
+                "aggiornato via email."
             )
         headline += _manual_work_note(built.manual_work) + _left_out_note(left_out)
         # What this request analysed: the carried sections are the team's business.
@@ -1715,22 +1715,21 @@ async def suggest_quote_items_wrapper(
             return (
                 _measures_block(results)
                 + f"{headline}\n\n"
-                f"Ho preparato una nuova revisione del preventivo{reference}, non ancora inviata: ho identificato "
-                f"{analysed_lines} lavorazioni{sections} da sottoporre al nostro team tecnico.{still_valid}\n\n"
-                "Quando la invii, il team esaminerà le modifiche e riceverai il preventivo aggiornato via email.\n\n"
+                f"Ho preparato una nuova versione del preventivo{reference}, non ancora inviata: ho identificato "
+                f"{analysed_lines} lavorazioni{sections}.{still_valid}\n\n"
+                "Quando la invii a SYD Bioedilizia, riceverai il preventivo aggiornato via email.\n\n"
                 + _card_note(results)
             )
         response = (
             _measures_block(results)
             + f"{headline}\n\n"
             f"Ho registrato la tua richiesta di preventivo{reference}, non ancora inviata: ho identificato "
-            f"{analysed_lines} lavorazioni{sections} da sottoporre al nostro team tecnico.\n\n"
-            "Quando la invii, il team esaminerà la richiesta, definirà le voci e i prezzi e "
-            "riceverai il preventivo dettagliato via email dopo la revisione.\n\n"
+            f"{analysed_lines} lavorazioni{sections}.\n\n"
+            "Quando la invii a SYD Bioedilizia, riceverai il preventivo dettagliato via email.\n\n"
             + _card_note(results)
         )
 
-        # The team is notified only by the "Invia al team" button of the card (U1).
+        # The team is notified only by the "Invia richiesta" button of the card (U1).
 
         return response
 

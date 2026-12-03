@@ -62,8 +62,8 @@ export interface QuoteStatusMeta {
 
 export const QUOTE_STATUS_META: Record<string, QuoteStatusMeta> = {
     draft: { label: 'Bozza pronta', tone: 'warning' },
-    pending_review: { label: 'In revisione', tone: 'warning' },
-    in_review: { label: 'In revisione', tone: 'warning' },
+    pending_review: { label: 'Inviato a SYD', tone: 'warning' },
+    in_review: { label: 'In lavorazione', tone: 'warning' },
     approved: { label: 'Approvato', tone: 'success' },
     sent: { label: 'Inviato', tone: 'success' },
     rejected: { label: 'Non approvato', tone: 'danger' },

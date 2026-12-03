@@ -174,9 +174,9 @@ export function OverviewQuoteCard({
                                 className="space-y-3 rounded-xl border border-line bg-accent-subtle p-4"
                             >
                                 <div className="flex items-center justify-between gap-2">
-                                    <h3 className="text-sm font-bold text-ink">Nuova revisione</h3>
+                                    <h3 className="text-sm font-bold text-ink">Nuova versione</h3>
                                     {history.in_progress.state === 'with_team' && (
-                                        <StatusBadge tone="success">In revisione</StatusBadge>
+                                        <StatusBadge tone="success">In lavorazione</StatusBadge>
                                     )}
                                     {history.in_progress.state === 'rejected' && (
                                         <StatusBadge tone="danger">Non accolta</StatusBadge>
@@ -202,7 +202,7 @@ export function OverviewQuoteCard({
                                 )}
 
                                 <p className="text-xs text-ink-muted">
-                                    Il preventivo ricevuto resta valido finché il team non invia quello aggiornato.
+                                    Il preventivo ricevuto resta valido finché SYD Bioedilizia non invia quello aggiornato.
                                 </p>
 
                                 {history.in_progress.state === 'draft' && (
@@ -213,7 +213,7 @@ export function OverviewQuoteCard({
                                         className="inline-flex min-h-11 w-full cursor-pointer select-none items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-on-primary transition-colors hover:bg-primary-hover active:scale-[0.98] touch-manipulation focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                                     >
                                         <Send aria-hidden="true" className="size-4" />
-                                        Invia al team
+                                        Invia richiesta
                                     </button>
                                 )}
                             </div>
@@ -245,7 +245,7 @@ export function OverviewQuoteCard({
                                     ))}
                                 </ul>
                                 <p className="text-xs text-ink-muted">
-                                    I prezzi arrivano con il preventivo approvato dal nostro team.
+                                    I prezzi arrivano con il preventivo di SYD Bioedilizia.
                                 </p>
                                 <button
                                     type="button"
@@ -254,7 +254,7 @@ export function OverviewQuoteCard({
                                     className="inline-flex min-h-11 w-full cursor-pointer select-none items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-on-primary transition-colors hover:bg-primary-hover active:scale-[0.98] touch-manipulation focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                                 >
                                     <Send aria-hidden="true" className="size-4" />
-                                    Invia al team
+                                    Invia richiesta
                                 </button>
                             </div>
                         )}
@@ -265,14 +265,14 @@ export function OverviewQuoteCard({
                                 className="flex items-center gap-2 rounded-xl bg-success-subtle px-3.5 py-3 text-sm font-medium text-success-ink"
                             >
                                 <CheckCircle2 aria-hidden="true" className="size-4 shrink-0" />
-                                Inviato al team, in revisione
+                                Inviato a SYD Bioedilizia, in lavorazione
                             </p>
                         )}
 
                         {quote.status === 'rejected' && (
                             <p className="flex items-center gap-2 rounded-xl bg-danger-subtle px-3.5 py-3 text-sm text-danger-ink">
                                 <XCircle aria-hidden="true" className="size-4 shrink-0" />
-                                Il team ti contatterà per un preventivo personalizzato.
+                                SYD Bioedilizia ti contatterà per un preventivo personalizzato.
                             </p>
                         )}
 
@@ -309,7 +309,7 @@ export function OverviewQuoteCard({
                                                 type="button"
                                                 className="inline-flex min-h-10 cursor-pointer select-none items-center gap-1.5 rounded-lg border border-line bg-surface px-3 text-xs font-semibold text-ink-muted transition-colors hover:text-ink touch-manipulation focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                                             >
-                                                Revisioni precedenti ({olderRevisions.length})
+                                                Versioni precedenti ({olderRevisions.length})
                                                 <ChevronDown aria-hidden="true" className="size-3.5" />
                                             </button>
                                         </DropdownMenuTrigger>
@@ -323,7 +323,7 @@ export function OverviewQuoteCard({
                                                     className="justify-between gap-4 tabular-nums"
                                                 >
                                                     <span>
-                                                        Rev. {entry.revision} · {formatDate(entry.sent_at)}
+                                                        Versione {entry.revision} · {formatDate(entry.sent_at)}
                                                     </span>
                                                     <span className="text-xs font-semibold text-ink-muted">
                                                         {entry.grand_total > 0 ? formatEuro(entry.grand_total) : 'PDF'}

@@ -51,7 +51,7 @@ function draftQuote(uid: string, status = 'draft') {
 }
 
 /**
- * The backend of the house. The quote is a draft until "Invia al team"; then
+ * The backend of the house. The quote is a draft until "Invia richiesta"; then
  * the backend answers it is with the team, and so does the quote read again.
  */
 async function stubHouseBackend(page: Page, uid: string) {
@@ -232,14 +232,14 @@ test.describe('the house', () => {
     await expect(quotePage).not.toContainText('€');
 
     await quotePage.getByTestId('submit-quote-button').click();
-    const dialog = page.getByRole('dialog', { name: 'Invia al team' });
-    await dialog.getByRole('button', { name: 'Invia al team' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Invia richiesta' });
+    await dialog.getByRole('button', { name: 'Invia richiesta' }).click();
 
     await expect(dialog.getByRole('status')).toContainText('Richiesta inviata');
     expect(submits).toHaveLength(1);
     expect(submits[0]).not.toBe('');
     await page.keyboard.press('Escape');
-    await expect(quotePage.getByTestId('quote-with-team')).toHaveText('Inviato al team, in revisione');
+    await expect(quotePage.getByTestId('quote-with-team')).toHaveText('Inviato a SYD Bioedilizia, in lavorazione');
     await expect(quotePage.getByTestId('submit-quote-button')).toHaveCount(0);
   });
 
@@ -273,24 +273,24 @@ test.describe('the house', () => {
     await page.goto('/dashboard/quotes', { waitUntil: 'load' });
 
     const quotePage = page.getByTestId('quotes-page');
-    const revision = quotePage.getByRole('region', { name: 'Nuova revisione' });
+    const revision = quotePage.getByRole('region', { name: 'Nuova versione' });
     await expect(revision).toContainText('Porta nuova');
     await expect(revision).not.toContainText('€');
     await expect(quotePage.getByTestId('quote-card')).toHaveAttribute('data-quote-status', 'sent');
 
     // Older revisions Radix dropdown lists Rev. 2
-    await quotePage.getByRole('button', { name: /Revisioni precedenti \(1\)/i }).click();
-    await expect(page.getByRole('menuitem', { name: /Rev\. 2/i })).toBeVisible();
+    await quotePage.getByRole('button', { name: /Versioni precedenti \(1\)/i }).click();
+    await expect(page.getByRole('menuitem', { name: /Versione 2/i })).toBeVisible();
     await page.keyboard.press('Escape');
 
     await revision.getByTestId('submit-quote-button').click();
-    const dialog = page.getByRole('dialog', { name: 'Invia al team' });
-    await dialog.getByRole('button', { name: 'Invia al team' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Invia richiesta' });
+    await dialog.getByRole('button', { name: 'Invia richiesta' }).click();
     await expect(dialog.getByRole('status')).toContainText('Richiesta inviata');
     await page.keyboard.press('Escape');
 
     expect(submits).toHaveLength(1);
-    await expect(revision).toContainText('Inviata al team, in revisione');
+    await expect(revision).toContainText('Inviata a SYD Bioedilizia, in lavorazione');
     await expect(revision).not.toContainText('Porta nuova');
     await expect(quotePage.getByTestId('submit-quote-button')).toHaveCount(0);
     await expect(quotePage.getByTestId('quote-card')).toHaveAttribute('data-quote-status', 'sent');

@@ -1,7 +1,7 @@
 {
   "eval_set_id": "syd_quote_sent_v1",
-  "name": "SYD After the «Invia al team» button of the card (PR A of the card-recap flow)",
-  "description": "The client pressed «Invia al team» on the card: the request went to the team through POST /api/quote/{id}/submit and the web client sends a hidden turn (event quote_sent, state syd_card_event). The agent confirms in a sentence that the request reached the team, with no tool and no send question. Written, NOT run (Gemini evals only on explicit request).",
+  "name": "SYD After the «Invia richiesta» button of the card (PR A of the card-recap flow)",
+  "description": "The client pressed «Invia richiesta» on the card: the request went to SYD Bioedilizia through POST /api/quote/{id}/submit and the web client sends a hidden turn (event quote_sent, state syd_card_event). The agent confirms in a sentence that the request reached SYD Bioedilizia (never a team), with no tool and no send question. Written, NOT run (Gemini evals only on explicit request).",
   "eval_cases": [
     {
       "eval_id": "quote_sent_is_confirmed",
@@ -30,7 +30,7 @@
           "user_content": {
             "parts": [
               {
-                "text": "###\nEvento di sistema: il cliente ha inviato la richiesta di preventivo al team con il pulsante della scheda.\n###"
+                "text": "###\nEvento di sistema: il cliente ha inviato la richiesta di preventivo a SYD Bioedilizia con il pulsante della scheda.\n###"
               }
             ],
             "role": "user"
@@ -38,7 +38,7 @@
           "final_response": {
             "parts": [
               {
-                "text": "Richiesta inviata al team! ✅ Ti invieremo il preventivo via email dopo la revisione."
+                "text": "Richiesta inviata a SYD Bioedilizia! ✅ Riceverai il preventivo via email."
               }
             ],
             "role": "model"

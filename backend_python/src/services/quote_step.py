@@ -11,7 +11,7 @@ not choose it.
 Flow of 27 Nov (plan "card-recap-flow", PR A): the model registers as soon as
 the data are there (no "Preparo la richiesta?"), the phone is asked once while
 collecting, the card is a summary that asks only what is missing, and only the
-"Invia al team" button of the card sends: the click is the consent (U1-U3).
+"Invia richiesta" button of the card sends: the click is the consent (U1-U3).
 
 `QuoteStepPlugin` logs the step once per turn. The `quote` agent reads it in its
 session block (`step_line`) and a tool called out of step is not run
@@ -54,7 +54,7 @@ class QuoteFacts:
     client_words: str
     last_register_reply: str = ""  # what suggest_quote_items answered in the last turn ("": not called)
     card_confirmed: bool = False  # this turn is the signal of the last confirmation on the card
-    quote_sent: bool = False  # this turn is the signal of the "Invia al team" button of the card
+    quote_sent: bool = False  # this turn is the signal of the "Invia richiesta" button of the card
     change_sent: bool = False  # ...and what it sent is a change of a quote the admin has (proposal_sent)
     quote_empty: bool = False  # the draft has no line (a full chat clear emptied it)
     register_refused: bool = False  # the gate refused a registration in this turn (a guest's)
@@ -165,7 +165,7 @@ PHONE_QUESTION = (
     "*(opzionale — lo ricordo per i prossimi progetti)*"
 )
 # The button of the card that sends the request (web_client ConfirmationCard).
-SEND_BUTTON = "Invia al team"
+SEND_BUTTON = "Invia richiesta"
 
 # The line of the quote agent's session block, and the start of a refused call's
 # answer (`src/adk/turn_reading.py` does not count such a call as called).
@@ -215,14 +215,14 @@ _GUIDE: dict[QuoteStep, str] = {
         f"giusto, a premere «{SEND_BUTTON}». {_NO_SEND} Misure date a parole o lavori nuovi: prima {REGISTER_TOOL}."
     ),
     QuoteStep.AL_TEAM: (
-        "il preventivo è già dal team. Se il cliente chiede modifiche, raccogli i lavori (i m² del pavimento una "
+        "il preventivo è già da SYD Bioedilizia. Se il cliente chiede modifiche, raccogli i lavori (i m² del pavimento una "
         f"volta, per una stanza nuova), poi {REGISTER_TOOL} prepara la modifica e la invia il cliente con "
         f"«{SEND_BUTTON}» sulla scheda (mai a parole in chat). Se {REGISTER_TOOL} ha risposto che "
         "è già tutto nel preventivo, o ha chiesto cosa vuole cambiare, e il cliente insiste senza dire cosa cambiare, ripetilo senza strumenti, non "
         f"dire che la richiesta è stata segnalata e chiedigli cosa vuole modificare. {_CHANGE_BY_BUTTON}"
     ),
     QuoteStep.INOLTRO: (
-        f"il cliente chiede una modifica a un preventivo già dal team: {REGISTER_TOOL} la prepara e la invia il "
+        f"il cliente chiede una modifica a un preventivo già da SYD Bioedilizia: {REGISTER_TOOL} la prepara e la invia il "
         f"cliente con «{SEND_BUTTON}» sulla scheda (riporta la sua risposta). Se non l'hai ancora chiamato in questo turno e la modifica porta una stanza nuova di cui non "
         "conosci i m² del pavimento, chiedili prima, una volta, e fermati: lo chiami nel turno della risposta, "
         f"anche se il cliente non li sa. {_CHANGE_BY_BUTTON}"
@@ -246,8 +246,9 @@ _JUST_SENT_CHANGE = (
     "frase, senza strumenti: «Modifica inviata a SYD Bioedilizia: riceverai il preventivo aggiornato via email»."
 )
 _JUST_SENT = (
-    f"il cliente ha appena inviato la richiesta al team con il pulsante «{SEND_BUTTON}» della scheda: confermalo in "
-    "una frase (il team la esamina e il preventivo arriva via email dopo la revisione), senza strumenti; poi, come "
+    f"il cliente ha appena inviato la richiesta a SYD Bioedilizia con il pulsante «{SEND_BUTTON}» della scheda: "
+    "confermalo in una frase («Richiesta inviata a SYD Bioedilizia! Riceverai il preventivo via email»), senza "
+    "strumenti; poi, come "
     "dice il post_execution_check, l'eventuale proposta del rendering."
 )
 

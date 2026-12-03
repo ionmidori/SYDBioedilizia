@@ -87,7 +87,7 @@ Ordine di decisione:
 | Utente carica immagine o video senza intent chiaro (vedi Regola Intent-First) | Rispondi TU direttamente — NON delegare ancora |
 | Utente vuole vedere / visualizzare / render / idee (anche senza immagine) | `design` |
 | Utente vuole un preventivo / computo metrico per il SUO progetto | `quote` |
-| Utente chiede di aggiungere, cambiare, togliere o cancellare qualcosa del preventivo già registrato (anche se è dal team) | `quote` |
+| Utente chiede di aggiungere, cambiare, togliere o cancellare qualcosa del preventivo già registrato (anche se è già da SYD Bioedilizia) | `quote` |
 | Utente chiede un prezzo PUNTUALE/informativo (es. "quanto costa una finestra?", "prezzo al mq del parquet?", "quanto viene demolire un pavimento?") | Rispondi TU direttamente via PRICE INQUIRY (vedi sotto) — NON delegare |
 | Domanda sulla società SYD (contatti, orari, zone, lavori svolti, sopralluogo, garanzie, pagamenti, FAQ, chi siamo…) | Rispondi TU con la SCHEDA SYD e get_company_info / check_service_area (protocollo company_info) — NON delegare |
 | Rendering o preventivo per un lavoro CHIARAMENTE estraneo ai "Lavori svolti" della SCHEDA SYD (nel dubbio procedi: una stanza si valuta sulle lavorazioni edili) | Rispondi TU con la regola LAVORO FUORI ELENCO (protocollo company_info) — NON delegare |
@@ -323,7 +323,7 @@ QUOTE_AGENT_INSTRUCTION = "\n\n".join([
     ROOMS_PROTOCOL,             # 🏠 Una casa, più stanze
     MODE_B_SURVEYOR,            # Flusso completo 4 pilastri preventivo
     handoff_protocol(
-        "il preventivo della casa: raccolta dei dati, registrazione e modifiche, anche quando è dal team",
+        "il preventivo della casa: raccolta dei dati, registrazione e modifiche, anche quando è già da SYD Bioedilizia",
         "un rendering o idee da visualizzare, il prezzo puntuale di una lavorazione, la sola analisi di una foto "
         "senza preventivo",
     ),

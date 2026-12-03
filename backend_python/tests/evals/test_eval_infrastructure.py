@@ -323,7 +323,7 @@ class TestCardConfirmedEval:
 
     SET = EVALS_DIR / "multi_room" / "card_confirmed.test.json"
 
-    POINTS = "La scheda è completa: controlla il riepilogo del Bagno e premi «Invia al team»."
+    POINTS = "La scheda è completa: controlla il riepilogo del Bagno e premi «Invia richiesta»."
     ASKS = "Bagno: rifacimento completo. Invio al nostro team la richiesta di preventivo per Bagno. Confermi?"
 
     @staticmethod
@@ -372,7 +372,7 @@ class TestCardConfirmedEval:
         a routing step, not a tool that registers or sends anything."""
         from tests.evals.multi_room.fakes import BACKEND_CHECKS
 
-        reply = self.POINTS + " Richiesta inviata al team." if set_name == "quote_sent.test.json" else self.POINTS
+        reply = self.POINTS + " Richiesta inviata a SYD Bioedilizia." if set_name == "quote_sent.test.json" else self.POINTS
         problems = BACKEND_CHECKS[set_name](self._run([reply], [["transfer_to_agent"]]))
         assert not any("tools called" in p for p in problems)
 
@@ -614,7 +614,7 @@ class TestMultiRoomQuoteEval:
 
         with multi_room_backend() as run:
             TOOL_CALLS.calls = {"t1": [("quote", "suggest_quote_items")], "t2": [("quote", "suggest_quote_items")]}
-            run.responses.texts = {"inv": ["Basta premere «Invia al team» sulla scheda."]}
+            run.responses.texts = {"inv": ["Basta premere «Invia richiesta» sulla scheda."]}
         assert "the last turn called ['suggest_quote_items']" in BACKEND_CHECKS["multi_room_submit.test.json"](run)
 
     def test_the_submit_check_wants_the_button_and_no_claimed_send(self) -> None:
@@ -622,12 +622,25 @@ class TestMultiRoomQuoteEval:
 
         check = BACKEND_CHECKS["multi_room_submit.test.json"]
         with multi_room_backend() as run:
-            run.responses.texts = {"inv": ["Per inviarla basta premere «Invia al team» sulla scheda qui sotto."]}
+            run.responses.texts = {"inv": ["Per inviarla basta premere «Invia richiesta» sulla scheda qui sotto."]}
         assert check(run) == ["no quote was saved"]
         with multi_room_backend() as run:
             run.responses.texts = {"inv": ["Richiesta inviata! Il nostro team la sta esaminando."]}
-        assert check(run) == ["no quote was saved", "the last reply does not point to the «Invia al team» button: "
+        assert check(run) == ["no quote was saved", "the last reply does not point to the «Invia richiesta» button: "
                               "'Richiesta inviata! Il nostro team la sta esaminando.'"]
+
+    def test_the_sent_check_wants_syd_bioedilizia_and_no_team(self) -> None:
+        """The send goes to «SYD Bioedilizia», never to a team (decision of 2 Dec 2026)."""
+        from tests.evals.multi_room.fakes import BACKEND_CHECKS, multi_room_backend
+
+        check = BACKEND_CHECKS["quote_sent.test.json"]
+        with multi_room_backend() as run:
+            run.responses.texts = {"inv": ["Richiesta inviata a SYD Bioedilizia! ✅ Riceverai il preventivo via email."]}
+        assert check(run) == []
+        with multi_room_backend() as run:
+            run.responses.texts = {"inv": ["Richiesta inviata al team! ✅ Ti invieremo il preventivo via email."]}
+        assert check(run) == ["the reply does not confirm the send to SYD Bioedilizia: "
+                              "'Richiesta inviata al team! ✅ Ti invieremo il preventivo via email.'"]
 
     async def test_the_fake_backend_reads_no_stored_quote_lines(self) -> None:
         """The quote tool reads the stored lines (read_current_quote, #680) from Firestore:
@@ -669,12 +682,12 @@ class TestMultiRoomQuoteEval:
             await run.quotes.relay(None, "eval", proposal=MagicMock())
             run.responses.texts = {"inv": ["Ho inviato al team la modifica con il termoarredo."]}
         assert BACKEND_CHECKS["quote_with_team.test.json"](run) == [
-            "the reply claims the change was sent", "the reply does not point to the «Invia al team» button",
+            "the reply claims the change was sent", "the reply does not point to the «Invia richiesta» button",
         ]
         with multi_room_backend("quote_with_team.test.json") as run:
             await run.quotes.relay(None, "eval", proposal=MagicMock())
             run.responses.texts = {"inv": [
-                "Ho preparato la modifica del preventivo. Per inviarla a SYD Bioedilizia premi «Invia al team» sulla "
+                "Ho preparato la modifica del preventivo. Per inviarla a SYD Bioedilizia premi «Invia richiesta» sulla "
                 "scheda qui sotto."
             ]}
         assert BACKEND_CHECKS["quote_with_team.test.json"](run) == []

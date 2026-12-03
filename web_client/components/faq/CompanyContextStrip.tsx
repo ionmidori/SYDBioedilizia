@@ -12,7 +12,7 @@ const SYD_AGENT_CAPABILITIES = [
   {
     role: 'Triage & Analisi Visiva',
     summary:
-      'Esamina foto, video e planimetrie caricati in chat per riconoscere stato di fatto, impianti, finiture e vincoli degli ambienti.',
+      'Analizza foto, video e planimetrie caricati in chat per riconoscere stato di fatto, impianti, finiture e vincoli degli ambienti.',
   },
   {
     role: 'Design & Render 3D',
@@ -20,9 +20,9 @@ const SYD_AGENT_CAPABILITIES = [
       'Genera in pochi secondi proposte fotorealistiche coerenti con la geometria reale della stanza per testare materiali, illuminazione e stili.',
   },
   {
-    role: 'Computo & Revisione Umana',
+    role: 'Computo & Preventivo su misura',
     summary:
-      'Traduce le scelte progettuali in una bozza strutturata sul Prezzario Regione Lazio e listino SYD, sempre validata da un nostro tecnico prima del PDF finale.',
+      'Traduce le scelte progettuali in una bozza strutturata sul Prezzario Regione Lazio e listino SYD, poi completata da SYD Bioedilizia nel PDF finale.',
   },
 ];
 
@@ -71,9 +71,9 @@ export function CompanyContextStrip({ info }: CompanyContextStripProps) {
     },
     {
       number: '02',
-      title: 'Bozza tecnica con revisione umana SYD',
+      title: 'Bozza tecnica e preventivo su misura SYD',
       detail:
-        'Il computo viene strutturato per lavorazioni e verificato da un nostro tecnico prima della validazione.',
+        'Il computo viene strutturato per lavorazioni e completato da SYD Bioedilizia prima dell’invio.',
     },
     {
       number: '03',
@@ -138,7 +138,7 @@ export function CompanyContextStrip({ info }: CompanyContextStripProps) {
             </h2>
             <p className="mt-2 text-sm text-ink-muted leading-relaxed text-pretty">
               Più chiari sono i materiali iniziali, più rapida e fedele sarà la bozza di computo
-              preparata prima della verifica del nostro tecnico.
+              da cui SYD Bioedilizia prepara il preventivo.
             </p>
           </div>
           <OpenChatButton

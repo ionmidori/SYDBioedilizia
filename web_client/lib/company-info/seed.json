@@ -252,7 +252,7 @@
       },
       {
         "type": "p",
-        "text": "Si richiede **dopo aver ricevuto il preventivo**, direttamente per email o per telefono: un nostro tecnico fissa con te la visita."
+        "text": "Si richiede **dopo aver ricevuto il preventivo**, direttamente per email o per telefono: fissiamo insieme la visita."
       }
     ],
     "quote_terms": {
@@ -262,23 +262,23 @@
         "50% a metà lavori",
         "20% a fine lavori"
       ],
-      "short_notice": "Bozza generata automaticamente: non è un preventivo definitivo finché non la conferma un nostro tecnico (vedi «Natura del documento»).",
+      "short_notice": "Bozza: non è un preventivo definitivo finché SYD Bioedilizia non la conferma (vedi «Natura del documento»).",
       "disclaimer_title": "Natura del documento",
-      "disclaimer": "Il presente documento è una BOZZA DI PREVENTIVO generata automaticamente sulla base delle informazioni fornite dal cliente. Non costituisce un preventivo definitivo né un'offerta vincolante. Diventa preventivo solo dopo la verifica e l'approvazione di un nostro tecnico, sulla base di un sopralluogo o di un contatto telefonico con il cliente. Quantità, lavorazioni e importi sono indicativi e possono variare in base a quanto verificato in cantiere.",
+      "disclaimer": "Il presente documento è una BOZZA DI PREVENTIVO preparata sulla base delle informazioni fornite dal cliente. Non costituisce un preventivo definitivo né un'offerta vincolante. Diventa preventivo solo dopo la verifica e l'approvazione di SYD Bioedilizia, sulla base di un sopralluogo o di un contatto telefonico con il cliente. Quantità, lavorazioni e importi sono indicativi e possono variare in base a quanto verificato in cantiere.",
       "signature_label": "Per presa visione della bozza"
     },
     "home_services": [
       {
         "id": "area-personale",
         "title": "Area personale",
-        "description": "Controlla ogni aspetto del cantiere dalla tua area personale: avanzamento lavori, documenti, fatture e comunicazioni con il team.",
+        "description": "Controlla ogni aspetto del cantiere dalla tua area personale: avanzamento lavori, documenti, fatture e comunicazioni con SYD Bioedilizia.",
         "icon": "LayoutDashboard",
         "action": "dashboard"
       },
       {
         "id": "design-ai",
         "title": "Design AI e Preventivi Veloci",
-        "description": "Genera centinaia di varianti di design per la tua casa in pochi secondi e ottieni subito una stima dettagliata dei costi, revisionata dal nostro team tecnico in tempi record.",
+        "description": "Genera centinaia di varianti di design per la tua casa in pochi secondi e ottieni subito una stima dettagliata dei costi, poi il preventivo su misura di SYD Bioedilizia in tempi record.",
         "icon": "Wand2",
         "action": "chat"
       },
@@ -537,7 +537,7 @@
               },
               {
                 "term": "Agente Computo & Preventivo:",
-                "description": "Compila la bozza delle lavorazioni usando il Prezzario Regione Lazio 2023 e il listino interno SYD, passandola poi al nostro tecnico per la revisione umana."
+                "description": "Compila la bozza delle lavorazioni usando il Prezzario Regione Lazio 2023 e il listino interno SYD; da questa bozza SYD Bioedilizia prepara il preventivo."
               }
             ]
           },
@@ -591,13 +591,13 @@
             "type": "ul",
             "items": [
               "**Visualizzare le possibilità:** Testare stili, colori e materiali prima di decidere.",
-              "**Comunicare con il team:** Fornire un riferimento visivo chiaro per artigiani e fornitori.",
+              "**Comunicare con chi lavora:** Fornire un riferimento visivo chiaro per artigiani e fornitori.",
               "**Stimare i costi:** I materiali nel render vengono usati per calcolare un preventivo realistico."
             ]
           },
           {
             "type": "p",
-            "text": "Il progetto definitivo viene perfezionato insieme al nostro team tecnico sulla base delle tue preferenze emerse dai render."
+            "text": "Il progetto definitivo viene perfezionato insieme a SYD Bioedilizia sulla base delle tue preferenze emerse dai render."
           }
         ]
       },
@@ -612,7 +612,7 @@
           },
           {
             "type": "p",
-            "text": "Si richiede **dopo aver ricevuto il preventivo**: scrivici per email o chiamaci e un nostro tecnico fissa con te la visita."
+            "text": "Si richiede **dopo aver ricevuto il preventivo**: scrivici per email o chiamaci e fissiamo insieme la visita."
           },
           {
             "type": "p",
@@ -628,7 +628,7 @@
           },
           {
             "type": "p",
-            "text": "Dopo il sopralluogo il preventivo diventa definitivo, con gli importi confermati dal tecnico."
+            "text": "Dopo il sopralluogo il preventivo diventa definitivo, con gli importi confermati da SYD Bioedilizia."
           }
         ]
       },
@@ -685,7 +685,7 @@
           },
           {
             "type": "p",
-            "text": "La bozza elaborata dall'assistente non è mai definitiva: viene sempre verificata da un nostro tecnico prima di inviarti via email il **preventivo PDF firmato**, valido per **30 giorni** dalla data di emissione."
+            "text": "La bozza elaborata dall'assistente non è mai definitiva: viene sempre completata da SYD Bioedilizia prima di inviarti via email il **preventivo PDF firmato**, valido per **30 giorni** dalla data di emissione."
           }
         ]
       },
@@ -747,7 +747,7 @@
         },
         {
           "type": "p",
-          "text": "Sebbene l'azienda sia giovane, le nostre fondamenta sono storiche: il nostro lavoro si basa sulla competenza di un team di tecnici con **oltre 30 anni di esperienza** sul campo, supportati oggi dalle tecnologie più avanzate."
+          "text": "Sebbene l'azienda sia giovane, le nostre fondamenta sono storiche: il nostro lavoro si basa sulla competenza di tecnici con **oltre 30 anni di esperienza** sul campo, supportati oggi dalle tecnologie più avanzate."
         }
       ],
       "philosophy_title": "La Nostra Filosofia",

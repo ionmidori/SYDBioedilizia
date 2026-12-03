@@ -47,7 +47,7 @@ from src.prompts.room_playbooks.schema import RoomPlaybook
 from src.schemas.room import DEFAULT_ROOM_ID
 from src.services.company_info_service import CompanyInfoService
 from src.services.quote_drafts import QuoteStatusView
-from src.services.quote_state import status_label_it
+from src.services.quote_state import client_status_label_it
 
 SESSION_CONTEXT_STATE_KEY = "syd_session_context"
 # Compact index of the project's rooms: [{room_id, label, room_type, summary}].
@@ -112,7 +112,7 @@ _LOGGED_IN_RULE = (
     "NON DEVI MAI USARE il tool request_login_adk per nessun motivo. "
     "Se la tua ULTIMA risposta chiedeva l'accesso per un rendering confermato o per la registrazione del "
     "preventivo, e non l'hai ancora eseguito, esegui ora generate_render o suggest_quote_items senza chiedere "
-    "conferma (una volta sola). L'invio al team non si fa in chat: solo il pulsante «Invia al team» della scheda."
+    "conferma (una volta sola). L'invio a SYD Bioedilizia non si fa in chat: solo il pulsante «Invia richiesta» della scheda."
 )
 
 
@@ -160,8 +160,8 @@ def house_quote_line(entry: dict[str, Any]) -> str:
     number = _one_line(entry.get("quote_number")) or "senza numero"
     sections = _sections_text(entry)
     return (
-        f"PREVENTIVO DELLA CASA: {number} · stato: {status_label_it(entry.get('status'))} · "
-        f"rev. {int(entry.get('version') or 1)} · {PRICED_SECTIONS_MARKER}: {sections}"
+        f"PREVENTIVO DELLA CASA: {number} · stato: {client_status_label_it(entry.get('status'))} · "
+        f"versione {int(entry.get('version') or 1)} · {PRICED_SECTIONS_MARKER}: {sections}"
     )
 
 

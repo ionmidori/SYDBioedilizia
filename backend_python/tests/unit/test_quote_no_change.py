@@ -210,7 +210,7 @@ async def test_a_removal_on_a_sent_quote_is_a_revision_the_client_is_told_of():
         mocks["saved"].return_value = revised
         reply = await _quote()
 
-    assert reply.startswith("Ho preparato una nuova revisione del preventivo (riferimento **PRV-2026-0042**) senza **Cucina**")
+    assert reply.startswith("Ho preparato una nuova versione del preventivo (riferimento **PRV-2026-0042**) senza **Cucina**")
     assert "resta valido" in reply
 
 

@@ -27,7 +27,7 @@ interface SubmitQuoteDialogProps {
 const ERROR_MESSAGES: Record<string, string> = {
     QUOTE_EMPTY: 'Il preventivo non ha ancora lavorazioni: completalo in chat prima di inviarlo.',
     QUOTE_NOT_FOUND: 'La tua casa non ha ancora un preventivo: preparalo in chat.',
-    INVALID_TRANSITION: 'Il preventivo non può essere inviato nello stato attuale (per esempio è stato chiuso dal nostro team). Scrivici e lo verifichiamo.',
+    INVALID_TRANSITION: 'Il preventivo non può essere inviato nello stato attuale (per esempio è già stato chiuso). Scrivici e lo verifichiamo.',
     PERMISSION_DENIED: 'Accedi con il tuo account per inviare la richiesta.',
     PROPOSAL_NOT_PENDING: 'Non c’è nessuna modifica da inviare: forse l’hai già inviata.',
     QUOTE_NO_LONGER_PENDING: 'Il preventivo è cambiato nel frattempo: scrivi di nuovo la modifica in chat.',
@@ -46,7 +46,7 @@ function submitErrorMessage(error: unknown): string {
 }
 
 /**
- * "Invia al team" — explicit confirmation before the quote of the house goes to
+ * "Invia richiesta" — explicit confirmation before the quote of the house goes to
  * the team (from the dashboard and from the chat's summary card: the only way a
  * request reaches the team, the agent never sends it). The body is
  * mounted only while open: each opening gets its own Idempotency-Key, reused
@@ -55,9 +55,9 @@ function submitErrorMessage(error: unknown): string {
 /** The words of each variant: the quote of the house, or a change of the quote the admin has. */
 const COPY = {
     quote: {
-        title: 'Invia al team',
+        title: 'Invia richiesta',
         description: 'Richiesta di preventivo della tua casa',
-        action: 'Invia al team',
+        action: 'Invia richiesta',
     },
     proposal: {
         title: 'Invia la modifica',
@@ -110,8 +110,8 @@ function SubmitQuoteBody({
     let sentMessage: string;
     if (proposal) sentMessage = 'Modifica inviata a SYD Bioedilizia: riceverai il preventivo aggiornato via email.';
     else if (submit.data?.duplicate) {
-        sentMessage = 'La richiesta è con il nostro team: la sta esaminando e riceverai il preventivo finale via email.';
-    } else sentMessage = 'Richiesta inviata. Il nostro team la esamina e riceverai il preventivo finale via email.';
+        sentMessage = 'La richiesta è già da SYD Bioedilizia: riceverai il preventivo via email.';
+    } else sentMessage = 'Richiesta inviata a SYD Bioedilizia! Riceverai il preventivo via email.';
 
     if (submit.isSuccess) {
         return (
@@ -147,9 +147,8 @@ function SubmitQuoteBody({
                 </p>
             ) : (
                 <p className="text-sm text-ink-muted">
-                    Il team esamina tutte le stanze del preventivo, definisce voci e prezzi e ti invia il
-                    preventivo finale via email. Dopo l&apos;invio, per aggiungere o cambiare qualcosa
-                    scrivilo in chat: lo riportiamo al team.
+                    La richiesta arriva a SYD Bioedilizia con tutte le stanze: riceverai il preventivo
+                    via email. Dopo l&apos;invio, per aggiungere o cambiare qualcosa scrivilo in chat.
                 </p>
             )}
 

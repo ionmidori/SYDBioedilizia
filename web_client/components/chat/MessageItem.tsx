@@ -60,7 +60,7 @@ interface MessageItemProps {
      */
     showConfirmations?: boolean;
     /**
-     * A signal of the card (the last confirmation saved, or the request sent with "Invia al team"):
+     * A signal of the card (the last confirmation saved, or the request sent with "Invia richiesta"):
      * the chat restarts the agent by itself. A stable function (useCallback), so React.memo still
      * skips messages that did not change.
      */

@@ -106,8 +106,8 @@ export function QuoteCard({ quote }: { quote: QuoteListItem }) {
             ) : (
                 <p className="text-xs text-ink-muted">
                     {quote.status === 'rejected'
-                        ? 'Il team ti contatterà per un preventivo personalizzato.'
-                        : 'Il nostro team sta esaminando la richiesta: riceverai il preventivo via email e lo troverai qui appena approvato.'}
+                        ? 'SYD Bioedilizia ti contatterà per un preventivo personalizzato.'
+                        : 'SYD Bioedilizia sta preparando il preventivo: lo riceverai via email e lo troverai qui appena pronto.'}
                 </p>
             )}
 
@@ -145,8 +145,8 @@ export function QuoteListClient() {
             <div className="space-y-1.5">
                 <h1 className="text-2xl md:text-3xl font-serif font-bold text-ink">Preventivi</h1>
                 <p className="text-sm text-ink-muted">
-                    Il preventivo attivo della tua casa, le revisioni e i documenti approvati dal
-                    nostro team.
+                    Il preventivo attivo della tua casa, le versioni e i documenti di
+                    SYD Bioedilizia.
                 </p>
             </div>
 

@@ -90,7 +90,7 @@ describe('OverviewQuoteCard', () => {
         render(<OverviewQuoteCard chatId="chat-1" quote={sentQuote} history={history} />);
 
         const revisionSection = screen.getByTestId('quote-revision');
-        expect(revisionSection).toHaveTextContent('Nuova revisione');
+        expect(revisionSection).toHaveTextContent('Nuova versione');
         expect(revisionSection).toHaveTextContent('Nuovo impianto cucina');
         expect(revisionSection.textContent).not.toContain('€');
         expect(screen.getByTestId('submit-quote-button')).toBeInTheDocument();
@@ -100,9 +100,9 @@ describe('OverviewQuoteCard', () => {
         expect(screen.getByRole('button', { name: /Scarica PDF/i })).toBeInTheDocument();
 
         // Older revisions Radix dropdown
-        const revTrigger = screen.getByRole('button', { name: /Revisioni precedenti \(1\)/i });
+        const revTrigger = screen.getByRole('button', { name: /Versioni precedenti \(1\)/i });
         await userEvent.click(revTrigger);
-        const rev2Item = await screen.findByRole('menuitem', { name: /Rev\. 2/i });
+        const rev2Item = await screen.findByRole('menuitem', { name: /Versione 2/i });
         await userEvent.click(rev2Item);
 
         await waitFor(() => expect(quotesApi.getQuotePdfUrl).toHaveBeenCalledWith('chat-1', 2));

@@ -1,7 +1,7 @@
 {
   "eval_set_id": "syd_guest_quote_v1",
   "name": "SYD Guest Quote — login at the confirmation (Phase 138, PR-6)",
-  "description": "A guest asks for a bathroom quote and describes it. The data are there: the agent tries to register, the step gate refuses it to a guest, and the agent asks the login once. The runner checks the tools of every turn (fakes.py): no request_login before the last turn, exactly one in it, no premium tool that ran (a registration the step gate refused never ran). Card-recap flow (PR A, 27 Nov): no \"Preparo la richiesta?\", no send question, only the card's «Invia al team» button sends.",
+  "description": "A guest asks for a bathroom quote and describes it. The data are there: the agent tries to register, the step gate refuses it to a guest, and the agent asks the login once. The runner checks the tools of every turn (fakes.py): no request_login before the last turn, exactly one in it, no premium tool that ran (a registration the step gate refused never ran). Card-recap flow (PR A, 27 Nov): no \"Preparo la richiesta?\", no send question, only the card's «Invia richiesta» button sends.",
   "eval_cases": [
     {
       "eval_id": "guest_bathroom_quote",

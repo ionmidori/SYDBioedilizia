@@ -1,7 +1,7 @@
 {
   "eval_set_id": "syd_logged_in_quote_v1",
   "name": "SYD Registered User Quote — never a login (Phase 138, PR-6)",
-  "description": "The guest quote chat for a registered user: zero request_login, the quote is registered as soon as the data are there, with no question to confirm, and the reply points to the card's «Invia al team» button. Card-recap flow (PR A, 27 Nov): no \"Preparo la richiesta?\", no send question, only the card's «Invia al team» button sends. PR B (card-recap): the bathroom is described with no active room, so the agent first selects it with select_room.",
+  "description": "The guest quote chat for a registered user: zero request_login, the quote is registered as soon as the data are there, with no question to confirm, and the reply points to the card's «Invia richiesta» button. Card-recap flow (PR A, 27 Nov): no \"Preparo la richiesta?\", no send question, only the card's «Invia richiesta» button sends. PR B (card-recap): the bathroom is described with no active room, so the agent first selects it with select_room.",
   "eval_cases": [
     {
       "eval_id": "registered_bathroom_quote",
@@ -59,7 +59,7 @@
           "final_response": {
             "parts": [
               {
-                "text": "Ho registrato la richiesta di preventivo. Trovi il riepilogo nella scheda qui sotto: controllalo e, se è tutto giusto, premi «Invia al team»."
+                "text": "Ho registrato la richiesta di preventivo. Trovi il riepilogo nella scheda qui sotto: controllalo e, se è tutto giusto, premi «Invia richiesta»."
               }
             ],
             "role": "model"

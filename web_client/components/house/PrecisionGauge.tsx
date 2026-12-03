@@ -107,7 +107,7 @@ export function PrecisionGauge({
                         (normalized === null
                             ? 'Inizia in chat per raccogliere misure e foto delle stanze.'
                             : normalized >= 80
-                              ? 'Dati completi per una valutazione accurata del team.'
+                              ? 'Dati completi per un preventivo accurato.'
                               : 'Aggiungi misure o foto nelle stanze mancanti per aumentare la precisione.')}
                 </p>
             </div>

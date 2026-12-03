@@ -6,7 +6,7 @@ step is not run.
 Blocked only where the step reader is reliable and the error costs: a guest's
 registration (the login first), the login before the collection is complete,
 a second registration in one turn. The send is not the agent's: only the
-"Invia al team" button of the card sends (U1). The refused call does not count
+"Invia richiesta" button of the card sends (U1). The refused call does not count
 as called (the next model call and the next turn read the same step).
 """
 from collections.abc import AsyncGenerator
@@ -95,12 +95,12 @@ def test_collecting_on_a_draft_updates_it():
 
 def test_the_summary_points_to_the_button():
     guide = step_guide(QuoteStep.RIEPILOGO, "update")
-    assert "Invia al team" in guide and "scheda" in guide
+    assert "Invia richiesta" in guide and "scheda" in guide
 
 
 def test_the_card_points_to_the_button_too():
     guide = step_guide(QuoteStep.SCHEDA, "update")
-    assert "Invia al team" in guide and "In un turno successivo" in guide
+    assert "Invia richiesta" in guide and "In un turno successivo" in guide
 
 
 def test_the_sent_signal_is_confirmed_without_tools():

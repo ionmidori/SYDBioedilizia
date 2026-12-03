@@ -5,7 +5,7 @@ import { HOUSE_QUOTE_QUERY_KEY } from './use-house-quote';
 import { QUOTES_QUERY_KEY } from './use-quotes';
 
 /**
- * "Invia al team": the quote of the house goes to the team for review; with `proposal`, the change
+ * "Invia richiesta": the quote of the house goes to the team for review; with `proposal`, the change
  * asked in the chat while the admin has the quote (it waits for this button, decision of 2 Dec 2026).
  */
 export function useSubmitQuote() {

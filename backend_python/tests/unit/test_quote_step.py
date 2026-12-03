@@ -2,7 +2,7 @@
 The step of the quote, computed by code.
 
 Flow of 27 Nov (plan "card-recap-flow", PR A): collect → (a guest logs in) →
-register → the card is the summary → "Invia al team" on the card. No question
+register → the card is the summary → "Invia richiesta" on the card. No question
 to register, no phone step, no send question: the click on the card is the consent.
 One test per arrow, then the edge cases: session rebuilt without history, the
 completeness gate, the hidden signals of the card.

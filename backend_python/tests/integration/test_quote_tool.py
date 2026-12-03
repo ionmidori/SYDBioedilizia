@@ -104,7 +104,7 @@ async def test_a_quote_the_team_has_gets_an_ai_proposal_not_a_draft(status):
     assert relay.await_args.kwargs["proposal"] is not None
     mock_save.assert_not_awaited()  # never written on the quote the team has
     assert "PRV-2026-0009" in result
-    assert "Ho preparato la modifica" in result and "premi «Invia al team» sulla scheda" in result
+    assert "Ho preparato la modifica" in result and "premi «Invia richiesta» sulla scheda" in result
     assert "Vuoi che invii" not in result and "€" not in result
 
 
@@ -149,9 +149,9 @@ async def test_a_new_request_on_a_sent_quote_opens_a_revision(sent_before):
         result = await suggest_quote_items_wrapper(session_id="s1", project_id="p1", user_id="u1")
 
     relay.assert_not_awaited()
-    assert "nuova revisione del preventivo (riferimento **PRV-2026-0009**)" in result
+    assert "nuova versione del preventivo (riferimento **PRV-2026-0009**)" in result
     assert ("che hai già ricevuto resta valido" in result) is sent_before
-    assert "«Invia al team»" in result and "Vuoi che invii" not in result
+    assert "«Invia richiesta»" in result and "Vuoi che invii" not in result
     assert "€" not in result
 
 
