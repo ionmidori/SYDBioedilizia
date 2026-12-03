@@ -660,6 +660,31 @@ class TestEnsureSession:
         sess_ref.set.assert_called_once()
 
     @pytest.mark.asyncio
+    async def test_a_failed_expiry_refresh_does_not_block_an_owned_session(self, repo, mock_db, mock_fs):
+        """The owner is already written: only the guest TTL refresh failed."""
+        sess_doc = _doc({"userId": "guest-uid"}, exists=True)
+        sess_ref, _ = self._build_collections(mock_db, sess_doc, _doc({}, exists=True))
+        sess_ref.update = AsyncMock(side_effect=ServiceUnavailable("firestore down"))
+
+        with patch(f"{_MODULE}.get_firestore_client", return_value=mock_db), \
+             patch(f"{_MODULE}.get_async_firestore_client", return_value=mock_db), \
+             patch(f"{_MODULE}.async_firestore", mock_fs):
+            await repo.ensure_session("sess1", user_id="guest-uid", is_guest=True)
+
+        sess_ref.update.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_a_failed_ownership_transfer_fails_closed(self, repo, mock_db, mock_fs):
+        sess_ref, _ = self._build_collections(mock_db, _doc({"title": "Bagno"}, exists=True), _doc({}, exists=True))
+        sess_ref.update = AsyncMock(side_effect=ServiceUnavailable("firestore down"))
+
+        with patch(f"{_MODULE}.get_firestore_client", return_value=mock_db), \
+             patch(f"{_MODULE}.get_async_firestore_client", return_value=mock_db), \
+             patch(f"{_MODULE}.async_firestore", mock_fs), \
+             pytest.raises(SessionUnavailable):
+            await repo.ensure_session("sess1", user_id="real-uid", is_guest=False)
+
+    @pytest.mark.asyncio
     async def test_an_ownership_transfer_backfills_a_missing_project_with_the_new_owner(
         self, repo, mock_db, mock_fs
     ):

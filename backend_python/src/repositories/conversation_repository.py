@@ -388,6 +388,7 @@ class ConversationRepository:
             ChatMerged: the chat was merged into the user's chat.
             SessionUnavailable: Firestore failed on the session doc.
         """
+        expiry_update: dict[str, Any] = {}
         try:
             db = self._get_async_db()
             session_ref = db.collection('sessions').document(session_id)
@@ -418,19 +419,26 @@ class ConversationRepository:
                 # After the ownership check: a foreign session is never touched.
                 update_data: dict[str, Any] = expiry_fields(is_guest=is_guest)
                 # An ownerless session gets its first writer as owner (like save_message).
-                transferred = bool(user_id and not current_owner)
-                if transferred:
+                if user_id and not current_owner:
                     update_data['userId'] = user_id
                     update_data['updatedAt'] = async_firestore.SERVER_TIMESTAMP
-                if update_data:
                     await session_ref.update(update_data)
-                if transferred:
                     logger.info("[Repo] Session ownership transferred")
+                else:
+                    # The owner is already there: refreshing the expiry is not
+                    # worth refusing the turn (done below, best effort).
+                    expiry_update = update_data
         except (PermissionDenied, ChatMerged):
             raise
         except Exception as e:
             logger.error("[Repo] Error ensuring session", exc_info=True)
             raise SessionUnavailable() from e
+
+        if expiry_update:
+            try:
+                await session_ref.update(expiry_update)
+            except Exception:
+                logger.warning("[Repo] Could not refresh the session expiry", exc_info=True)
 
         try:
             await self._sync_session_project(db, session_id, session_data, user_id)

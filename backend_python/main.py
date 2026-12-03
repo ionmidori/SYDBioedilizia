@@ -12,7 +12,14 @@ from typing import Any, cast
 from fastapi import BackgroundTasks, Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
-from google.api_core.exceptions import DeadlineExceeded, GoogleAPICallError, InternalServerError, ServiceUnavailable
+from google.api_core.exceptions import (
+    Aborted,
+    DeadlineExceeded,
+    GoogleAPICallError,
+    InternalServerError,
+    RetryError,
+    ServiceUnavailable,
+)
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
@@ -696,7 +703,8 @@ async def chat_stream_generator(
 
 
 # Firestore errors worth one more try before a turn is refused (audit F-13).
-_TRANSIENT_SESSION_ERRORS = (ServiceUnavailable, DeadlineExceeded, InternalServerError)
+# RetryError: the SDK already retried UNAVAILABLE/DEADLINE_EXCEEDED and gave up.
+_TRANSIENT_SESSION_ERRORS = (ServiceUnavailable, DeadlineExceeded, InternalServerError, Aborted, RetryError)
 _SESSION_RETRY_DELAY_SECONDS = 0.3
 
 

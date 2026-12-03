@@ -34,7 +34,10 @@ _RETRY_MAX_SECONDS = 300.0
 class RAGUnavailableError(Exception):
     """The knowledge base cannot be searched right now: Pinecone not configured,
     index missing, or the search failed or timed out. Distinct from an empty
-    result, which means the search ran and found nothing."""
+    result, which means the search ran and found nothing.
+
+    Internal to the RAG tools, which turn it into a message for the agent: it is
+    never an HTTP error, so it is not an AppException."""
 
 
 class RAGService:
@@ -48,12 +51,15 @@ class RAGService:
     _retry_delay: float = _RETRY_INITIAL_SECONDS
     _init_lock: asyncio.Lock | None = None
 
-    def __init__(self):
+    def __init__(self, connect: bool = True):
+        """``connect=False`` (the chat singleton) defers the Pinecone round-trip
+        to the first search, which runs it off the event loop with a timeout."""
         self.pc = None
         self.index = None
-        self._initialize()
-        if self.index is None:
-            self._schedule_retry()
+        if connect:
+            self._initialize()
+            if self.index is None:
+                self._schedule_retry()
 
     def _initialize(self) -> None:
         """Connect to the existing index. Never creates it at runtime: the index
@@ -66,8 +72,8 @@ class RAGService:
                 self.index = self.pc.Index(INDEX_NAME)
                 logger.info("Connected to Pinecone index", extra={"index": INDEX_NAME})
             else:
-                logger.error(
-                    "Pinecone index not found: create it with an ingest script",
+                logger.warning(
+                    "Pinecone index not found: an ingest script creates it",
                     extra={"index": INDEX_NAME},
                 )
         except Exception:
@@ -81,6 +87,9 @@ class RAGService:
         if self.index is not None:
             return True
         if self.pc is None:
+            logger.error(
+                "No Pinecone client: PINECONE_API_KEY missing or the connection failed (see the log above)"
+            )
             return False
         try:
             logger.info("Creating Pinecone index with Integrated Inference", extra={"index": INDEX_NAME})
@@ -121,12 +130,21 @@ class RAGService:
             self._init_lock = asyncio.Lock()
         async with self._init_lock:
             if self.index is None and time.monotonic() >= self._next_retry_at:
-                logger.info("Retrying RAGService initialization")
-                await asyncio.to_thread(self._initialize)
-                if self.index is None:
-                    self._schedule_retry()
-                else:
-                    self._retry_delay = _RETRY_INITIAL_SECONDS
+                logger.info("Connecting RAGService to Pinecone")
+                try:
+                    # Bounded like a search: a hanging control plane must not
+                    # stall the chat turn (the thread may finish later).
+                    await asyncio.wait_for(
+                        asyncio.to_thread(self._initialize), timeout=settings.RAG_TIMEOUT_SECONDS
+                    )
+                except TimeoutError:
+                    logger.warning("Pinecone connection timed out")
+                finally:
+                    # Also on cancellation: the next search waits its turn.
+                    if self.index is None:
+                        self._schedule_retry()
+                    else:
+                        self._retry_delay = _RETRY_INITIAL_SECONDS
         if self.index is None:
             raise RAGUnavailableError("Pinecone index not available")
         return self.index
@@ -254,18 +272,28 @@ class RAGService:
             Merged results sorted by score (descending).
 
         Raises:
-            RAGUnavailableError: any namespace could not be searched.
+            RAGUnavailableError: no namespace could be searched.
         """
         if namespaces is None:
             namespaces = [NAMESPACE_PREZZARIO, NAMESPACE_NORMATIVE]
 
         # Namespaces are queried concurrently (one round trip instead of N).
+        # One failing namespace does not hide the hits of the others.
         per_namespace = await asyncio.gather(*(
             self.search(query=query, top_k=top_k, filter_dict=filter_dict, namespace=ns)
             for ns in namespaces
-        ))
+        ), return_exceptions=True)
+        for result in per_namespace:
+            if isinstance(result, BaseException) and not isinstance(result, RAGUnavailableError):
+                raise result  # e.g. cancellation: not an outage
+        failed = [r for r in per_namespace if isinstance(r, RAGUnavailableError)]
+        if failed and len(failed) == len(per_namespace):
+            raise RAGUnavailableError("No namespace could be searched") from failed[0]
         all_results: list[dict[str, Any]] = []
         for ns, ns_results in zip(namespaces, per_namespace, strict=True):
+            if isinstance(ns_results, BaseException):
+                logger.warning("Namespace skipped: search failed", extra={"namespace": ns})
+                continue
             # Tag each result with its namespace for traceability
             for r in ns_results:
                 r["namespace"] = ns
@@ -388,5 +416,6 @@ def get_rag_service() -> "RAGService":
     """Return the process-wide RAGService singleton (lazy-initialized)."""
     global _rag_service_singleton
     if _rag_service_singleton is None:
-        _rag_service_singleton = RAGService()
+        # No network here (callers are async tools): the first search connects.
+        _rag_service_singleton = RAGService(connect=False)
     return _rag_service_singleton

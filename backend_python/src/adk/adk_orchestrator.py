@@ -594,6 +594,15 @@ class ADKOrchestrator(BaseOrchestrator):
             logger.info("chat_turn_aborted", extra={"event": "chat_turn_aborted"})
             raise
         except Exception:
+            if abort_signal.is_set():
+                # Winding the turn down after the client left failed (e.g. ADK
+                # sealing it): nobody is listening, so log it and end quietly.
+                outcome = "client_disconnected"
+                logger.warning(
+                    "chat_turn_aborted: winding down the turn failed",
+                    extra={"event": "chat_turn_aborted"}, exc_info=True,
+                )
+                return
             outcome = "error"
             raise
         finally:
@@ -854,6 +863,8 @@ class ADKOrchestrator(BaseOrchestrator):
                                     yield event
                             return  # success — no retry needed
                         except Exception as run_err:
+                            if abort_signal is not None and abort_signal.is_set():
+                                raise  # # The client went away: closing, not failing. No recovery, no chunk, no breaker failure.
                             is_session_err = (
                                 type(run_err).__name__ == "SessionNotFoundError"
                                 or "Session not found" in str(run_err)
@@ -1260,6 +1271,8 @@ class ADKOrchestrator(BaseOrchestrator):
                 ):
                     yield chunk
             except Exception as _inner_exc:
+                if abort_signal is not None and abort_signal.is_set():
+                    raise  # # The client went away: closing, not failing. No recovery, no chunk, no breaker failure.
                 if turn is not None:
                     turn.set_outcome("error")
                 await vertex_ai_breaker.on_failure(_inner_exc)
@@ -1267,6 +1280,8 @@ class ADKOrchestrator(BaseOrchestrator):
                 async for chunk in stream_error("Errore durante la generazione della risposta AI."):
                     yield chunk
         except Exception:
+            if abort_signal is not None and abort_signal.is_set():
+                raise  # # The client went away: closing, not failing. No recovery, no chunk, no breaker failure.
             if turn is not None:
                 turn.set_outcome("error")
             logger.exception("Outer ADKOrchestrator execution error.")

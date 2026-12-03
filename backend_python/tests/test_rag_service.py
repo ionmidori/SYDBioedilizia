@@ -5,6 +5,8 @@ Focus: the result parsing (SDK to_dict emits score_/id_), min_score
 filtering, and rerank request shaping (over-fetch + rerank payload).
 """
 import asyncio
+import time
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -125,11 +127,51 @@ async def test_search_raises_on_timeout():
 
 
 @pytest.mark.asyncio
-async def test_multi_namespace_raises_when_one_namespace_fails():
-    svc = _service_with_hits([_hit("A 1.", 0.9)])
+async def test_multi_namespace_keeps_the_hits_of_the_namespaces_that_answer():
+    """One namespace down (e.g. normative) must not hide the prices found."""
+    svc = _service_with_hits([])
     svc.index.search.side_effect = [_FakeResp([_hit("A 1.", 0.9)]), RuntimeError("down")]
+    with patch.object(config.settings, "RAG_RERANK_ENABLED", False), \
+         patch.object(config.settings, "RAG_MIN_SCORE", 0.0):
+        res = await svc.search_multi_namespace("x")
+    assert [r["metadata"]["codice"] for r in res] == ["A 1."]
+
+
+@pytest.mark.asyncio
+async def test_multi_namespace_raises_when_every_namespace_fails():
+    svc = _service_with_hits([])
+    svc.index.search.side_effect = RuntimeError("down")
     with patch.object(config.settings, "RAG_RERANK_ENABLED", False), pytest.raises(RAGUnavailableError):
         await svc.search_multi_namespace("x")
+
+
+def test_the_chat_singleton_does_no_network_on_creation():
+    """Built from async tools: the Pinecone round-trip waits for the first search."""
+    with patch.object(rag_module, "_rag_service_singleton", None), \
+         patch.object(config.settings, "PINECONE_API_KEY", "k"), \
+         patch.object(rag_module, "Pinecone") as factory:
+        rag_module.get_rag_service()
+    factory.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_hanging_connection_is_bounded_and_retried_later():
+    clock = [1000.0]
+
+    def _hang(*_args, **_kwargs):
+        time.sleep(0.5)
+        raise ConnectionError("too late")
+
+    with patch.object(config.settings, "PINECONE_API_KEY", "k"), \
+         patch.object(config.settings, "RAG_TIMEOUT_SECONDS", 0.05), \
+         patch.object(rag_module, "time", SimpleNamespace(monotonic=lambda: clock[0])), \
+         patch.object(rag_module, "Pinecone", side_effect=_hang):
+        svc = RAGService(connect=False)
+        started = time.perf_counter()
+        with pytest.raises(RAGUnavailableError):
+            await svc.search("x")
+        assert time.perf_counter() - started < 0.4  # did not wait for the hanging thread
+        assert svc._next_retry_at > clock[0]  # the next search waits its turn
 
 
 def _pinecone(index_names: list[str]) -> MagicMock:
@@ -170,7 +212,7 @@ async def test_failed_start_is_retried_after_backoff():
     with patch.object(config.settings, "PINECONE_API_KEY", "k"), \
          patch.object(config.settings, "RAG_RERANK_ENABLED", False), \
          patch.object(config.settings, "RAG_MIN_SCORE", 0.0), \
-         patch.object(rag_module.time, "monotonic", lambda: clock[0]), \
+         patch.object(rag_module, "time", SimpleNamespace(monotonic=lambda: clock[0])), \
          patch.object(rag_module, "Pinecone", side_effect=[ConnectionError("boot"), healthy]) as factory:
         svc = RAGService()
         assert svc.index is None
@@ -191,7 +233,7 @@ async def test_failed_start_is_retried_after_backoff():
 async def test_concurrent_searches_retry_once():
     clock = [1000.0]
     with patch.object(config.settings, "PINECONE_API_KEY", "k"), \
-         patch.object(rag_module.time, "monotonic", lambda: clock[0]), \
+         patch.object(rag_module, "time", SimpleNamespace(monotonic=lambda: clock[0])), \
          patch.object(rag_module, "Pinecone", side_effect=ConnectionError("down")) as factory:
         svc = RAGService()
         clock[0] += 16
