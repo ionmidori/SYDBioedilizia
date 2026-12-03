@@ -108,7 +108,7 @@ async def quote_step_gate(tool: BaseTool, args: dict[str, Any], tool_context: To
         before = calls_before(session.events, tool_context.invocation_id, tool_context.function_call_id)
         refusal = step_refusal(
             step, tool.name, registered_this_turn=REGISTER_TOOL in before, is_guest=facts.is_guest,
-            quote_sent=facts.quote_sent,
+            quote_sent=facts.quote_sent, change_sent=facts.change_sent,
         )
     except _READ_ERRORS as e:
         logger.warning(f"[QuoteGate] Step not computed, tool let through: {type(e).__name__}")

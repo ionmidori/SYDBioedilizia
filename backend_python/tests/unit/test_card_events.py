@@ -210,3 +210,28 @@ async def test_a_normal_turn_clears_the_signal_and_keeps_the_clients_words():
     assert "TESTO DEL CLIENT" in text
     assert not any(fixed in text for fixed in CARD_EVENT_TEXTS.values())
     assert state[CARD_EVENT_STATE_KEY] is None
+
+
+def test_no_signal_text_routes_the_turn_to_the_quote():
+    # The router must never read a signal as "the client asks to change the quote" (review of PR A).
+    from src.services.card_event import CARD_EVENT_TEXTS
+    from src.services.quote_step import routes_to_quote
+
+    assert [event for event, text in CARD_EVENT_TEXTS.items() if routes_to_quote(text)] == []
+
+
+def test_a_tool_refused_after_a_change_was_sent_gets_the_exact_sentence():
+    from src.services.quote_step import REGISTER_TOOL, step_refusal
+
+    refusal = step_refusal(QuoteStep.AL_TEAM, REGISTER_TOOL, registered_this_turn=False, is_guest=False,
+                           quote_sent=True, change_sent=True)
+    assert refusal is not None
+    assert "Modifica inviata a SYD Bioedilizia: riceverai il preventivo aggiornato via email" in refusal
+
+
+@pytest.mark.parametrize("step", [QuoteStep.AL_TEAM, QuoteStep.INOLTRO])
+def test_a_change_of_a_quote_the_admin_has_is_sent_only_by_the_button(step):
+    from src.services.quote_step import step_guide
+
+    guide = step_guide(step, None) or ""
+    assert "Se il cliente scrive di inviarla, ricordagli il pulsante" in guide

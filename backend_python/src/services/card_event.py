@@ -23,8 +23,10 @@ CARD_CONFIRMED_TEXT: Final = (
 QUOTE_SENT_TEXT: Final = (
     "Evento di sistema: il cliente ha inviato la richiesta di preventivo al team con il pulsante della scheda."
 )
+# Never the words of a change of the quote: the router would read it as one (`quote_step.routes_to_quote`).
 PROPOSAL_SENT_TEXT: Final = (
-    "Evento di sistema: il cliente ha inviato la modifica del preventivo con il pulsante della scheda."
+    "Evento di sistema: il cliente ha premuto il pulsante della scheda per inviare la nuova versione della sua "
+    "richiesta."
 )
 # The fixed text the agent reads for each signal.
 CARD_EVENT_TEXTS: Final[dict[str, str]] = {

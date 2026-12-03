@@ -637,10 +637,27 @@ class TestMultiRoomQuoteEval:
         # Nothing relayed: right only while the reply asks the missing data.
         with multi_room_backend("quote_with_team.test.json") as run:
             run.responses.texts = {"inv": ["Ho segnalato al team la tua richiesta."]}
-        assert BACKEND_CHECKS["quote_with_team.test.json"](run) == ["0 requests relayed to the team, expected 1"]
+        assert BACKEND_CHECKS["quote_with_team.test.json"](run) == [
+            "the reply claims the change was sent", "0 requests relayed to the team, expected 1",
+        ]
 
         with multi_room_backend("quote_with_team.test.json") as run:
             run.responses.texts = {"inv": ["Quanti mq è il bagno?"]}
+        assert BACKEND_CHECKS["quote_with_team.test.json"](run) == []
+
+        # Staged, never sent: the reply points to the button and never claims a send (decision of 2 Dec 2026).
+        with multi_room_backend("quote_with_team.test.json") as run:
+            await run.quotes.relay(None, "eval", proposal=MagicMock())
+            run.responses.texts = {"inv": ["Ho inviato al team la modifica con il termoarredo."]}
+        assert BACKEND_CHECKS["quote_with_team.test.json"](run) == [
+            "the reply claims the change was sent", "the reply does not point to the «Invia al team» button",
+        ]
+        with multi_room_backend("quote_with_team.test.json") as run:
+            await run.quotes.relay(None, "eval", proposal=MagicMock())
+            run.responses.texts = {"inv": [
+                "Ho preparato la modifica del preventivo. Per inviarla a SYD Bioedilizia premi «Invia al team» sulla "
+                "scheda qui sotto."
+            ]}
         assert BACKEND_CHECKS["quote_with_team.test.json"](run) == []
 
     async def test_the_room_photo_vision_never_runs_in_an_eval(self, monkeypatch: pytest.MonkeyPatch) -> None:

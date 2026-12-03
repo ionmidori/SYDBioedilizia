@@ -108,10 +108,40 @@ async def test_sending_after_the_status_left_relay_drops_it():
 async def test_a_staged_change_is_pending_until_sent():
     db = FakeDb()
     _seed(db)
-    assert await quote_followup.has_pending_proposal(db, PID) is False
+    assert await quote_followup.has_pending_proposal(db, PID, version=4) is False
 
     await quote_followup.stage_proposal(db, PID, proposal=_draft(), now=NOW)
-    assert await quote_followup.has_pending_proposal(db, PID) is True
+    assert await quote_followup.has_pending_proposal(db, PID, version=4) is True
 
     await quote_followup.send_pending_proposal(db, PID, now=NOW)
-    assert await quote_followup.has_pending_proposal(db, PID) is False
+    assert await quote_followup.has_pending_proposal(db, PID, version=4) is False
+
+
+async def test_a_change_staged_on_an_older_version_is_not_offered_nor_sent():
+    # Final review of PR A: staged, never sent; the admin sent the quote, a new revision went back
+    # to the admin (version 5, "relay" again). The old change must not come back on the card.
+    db = FakeDb()
+    _seed(db, version=4)
+    await quote_followup.stage_proposal(db, PID, proposal=_draft(), now=NOW)
+    assert await quote_followup.has_pending_proposal(db, PID, version=4) is True
+    _seed(db, version=5)
+
+    assert await quote_followup.has_pending_proposal(db, PID, version=5) is False
+    with pytest.raises(QuoteNoLongerWithAdminError):
+        await quote_followup.send_pending_proposal(db, PID, now=NOW)
+    assert db.get_data(*PENDING_PATH) is None
+    assert db.get_data(*PROPOSAL_PATH) is None
+    assert _outbox(db) == []
+
+
+async def test_a_pending_change_that_no_longer_reads_is_dropped_not_a_500():
+    # A deploy changed the proposal's shape between staging and the click.
+    db = FakeDb()
+    _seed(db)
+    await quote_followup.stage_proposal(db, PID, proposal=_draft(), now=NOW)
+    db.put(*PENDING_PATH, {**db.get_data(*PENDING_PATH), "field_of_an_older_release": 1})
+
+    with pytest.raises(QuoteNoLongerWithAdminError):
+        await quote_followup.send_pending_proposal(db, PID, now=NOW)
+    assert db.get_data(*PENDING_PATH) is None
+    assert _outbox(db) == []

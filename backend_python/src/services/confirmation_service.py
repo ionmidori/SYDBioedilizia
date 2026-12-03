@@ -268,15 +268,17 @@ def _with_admin(status: QuoteStatusView | None) -> bool:
 async def confirmation_view(project_id: str) -> tuple[ConfirmationState, list[RoomSchema]]:
     """The card's state and the rooms it was built from (the room sheet reads both)."""
     db = get_async_firestore_client()
-    units, status, waiting = await asyncio.gather(
-        _units(project_id), read_quote_status(db, project_id), has_pending_proposal(db, project_id)
+    units, status = await asyncio.gather(_units(project_id), read_quote_status(db, project_id))
+    # Read only while the admin has the quote; a change left from an earlier round (another
+    # version) or from before the admin sent the quote back is not offered (the button would 409).
+    waiting = status is not None and _with_admin(status) and await has_pending_proposal(
+        db, project_id, version=status.version
     )
     library = _library()
     state = _state(
         _computed(units.sections, library, price_book_units()), library,
         editable=_editable(status), precision=status.precision if status else None,
-        # A change left from before the admin sent the quote back is not offered (the button would 409).
-        proposal_pending=waiting and _with_admin(status),
+        proposal_pending=waiting,
     )
     return state, units.rooms
 

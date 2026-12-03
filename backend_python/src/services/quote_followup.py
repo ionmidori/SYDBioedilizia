@@ -19,6 +19,7 @@ from datetime import datetime
 from typing import Any
 
 from google.cloud.firestore_v1 import async_transactional
+from pydantic import ValidationError
 
 from src.core.config import settings
 from src.core.exceptions import ProposalNotPendingError, QuoteNoLongerWithAdminError
@@ -34,6 +35,9 @@ logger = logging.getLogger(__name__)
 
 # The change waiting for the client's confirmation (private_data/quote_proposal_pending).
 PENDING_PROPOSAL_DOC = "quote_proposal_pending"
+# The quote version the change was staged on: a change left from an earlier round (the admin
+# sent the quote, a new revision went back to the admin) is never offered nor sent.
+STAGED_ON_VERSION = "staged_on_version"
 # _send_tx's outbox id when the quote left the admin's hands: the staged change was dropped.
 _DROPPED = "__dropped__"
 
@@ -137,10 +141,10 @@ def pending_ref(db: Any, project_id: str) -> Any:
     return db.collection("projects").document(project_id).collection("private_data").document(PENDING_PROPOSAL_DOC)
 
 
-async def has_pending_proposal(db: Any, project_id: str) -> bool:
-    """A change waits for the client's button (the card shows it)."""
+async def has_pending_proposal(db: Any, project_id: str, *, version: int) -> bool:
+    """A change staged on this quote version waits for the client's button (the card shows it)."""
     snap = await pending_ref(db, project_id).get()
-    return bool(snap.exists)
+    return bool(snap.exists) and (snap.to_dict() or {}).get(STAGED_ON_VERSION) == version
 
 
 async def _stage_tx(
@@ -153,7 +157,7 @@ async def _stage_tx(
         return None
     version = int(quote.get("version") or 1)
     stored = to_proposal(proposal, version=proposal.based_on_version or version, now=now)
-    transaction.set(pending_ref(db, project_id), proposal_payload(stored))
+    transaction.set(pending_ref(db, project_id), proposal_payload(stored) | {STAGED_ON_VERSION: version})
     return ProposalStaged(str(quote.get("status")), quote.get("quote_number"))
 
 
@@ -174,11 +178,23 @@ async def _send_tx(transaction: Any, db: Any, project_id: str, now: datetime) ->
     if not pending_snap.exists:
         raise ProposalNotPendingError()
     quote: dict[str, Any] = (quote_snap.to_dict() or {}) if quote_snap.exists else {}
+    dropped = FollowupResult(str(quote.get("status")), quote.get("quote_number"), notified=False), _DROPPED
     if not quote_snap.exists or ai_draft_action(quote.get("status"), quote.get("delivery_status")) != "relay":
         transaction.delete(pending)
-        return FollowupResult(str(quote.get("status")), quote.get("quote_number"), notified=False), _DROPPED
-    # Sent now: the admin's "Applica" matches this creation time.
-    staged = QuoteProposal.model_validate(pending_snap.to_dict() or {}).model_copy(update={"created_at": now})
+        return dropped
+    data: dict[str, Any] = pending_snap.to_dict() or {}
+    if data.pop(STAGED_ON_VERSION, None) != int(quote.get("version") or 1):
+        transaction.delete(pending)  # left from an earlier round of the quote
+        return dropped
+    try:
+        # Sent now: the admin's "Applica" matches this creation time.
+        staged = QuoteProposal.model_validate(data).model_copy(update={"created_at": now})
+    except ValidationError:
+        # Staged by an older release: dropped (409, the client writes the change again), never a 500 at each click.
+        logger.warning("Pending client change no longer valid, dropped.",
+                       extra={"quote_number": quote.get("quote_number")})
+        transaction.delete(pending)
+        return dropped
     result, queued_id = await _record_tx(transaction, db, project_id, now, quote=quote, stored=staged)
     transaction.delete(pending)
     return result, queued_id

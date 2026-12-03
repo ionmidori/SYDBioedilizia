@@ -176,3 +176,15 @@ def test_the_agent_asks_length_width_and_height_once_per_room():
     assert "lunghezza, larghezza e altezza" in flat and "UNA volta per stanza" in flat
     assert "2,70" in flat and "nota al team" in flat  # no answer: the default height, told to the team
     assert "mai calcolare" in flat  # the model never does the arithmetic: the tool does
+
+
+def test_the_prompt_never_lets_the_agent_claim_it_sent_a_change():
+    # A change of a quote the admin has is sent only by the client's button (decision of 2 Dec 2026).
+    assert "Di' \"ho segnalato\"" not in MODE_B_SURVEYOR
+    assert "lo riporto al team" not in MODE_B_SURVEYOR
+
+
+def test_after_a_change_was_sent_the_prompt_gives_one_sentence_and_no_render_offer():
+    assert "Modifica inviata a SYD Bioedilizia: riceverai il preventivo aggiornato via email" in MODE_B_SURVEYOR
+    post_check = MODE_B_SURVEYOR.split("<post_execution_check>")[1].split("</post_execution_check>")[0]
+    assert "modifica" in post_check.lower()  # it says what to do when the signal is the change

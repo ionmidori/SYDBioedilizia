@@ -185,6 +185,10 @@ _PHONE_ONCE = (
     "è facoltativo, non aspettare la risposta per proseguire e non richiederlo."
 )
 _ASKS_PHONE = frozenset({"raccolta", "scheda"})
+# A change of a quote the admin has is sent only by the card's button (decision of 2 Dec 2026).
+_CHANGE_BY_BUTTON = (
+    "Se il cliente scrive di inviarla, ricordagli il pulsante: non dire mai di averla inviata e non offrirti di farlo."
+)
 _NO_SEND = (
     f"Nessuna domanda di conferma o di invio in chat: la richiesta parte solo quando il cliente preme «{SEND_BUTTON}» "
     "sulla scheda. Se il cliente scrive di inviarla, ricordagli il pulsante."
@@ -215,13 +219,13 @@ _GUIDE: dict[QuoteStep, str] = {
         f"volta, per una stanza nuova), poi {REGISTER_TOOL} prepara la modifica e la invia il cliente con "
         f"«{SEND_BUTTON}» sulla scheda (mai a parole in chat). Se {REGISTER_TOOL} ha risposto che "
         "è già tutto nel preventivo, o ha chiesto cosa vuole cambiare, e il cliente insiste senza dire cosa cambiare, ripetilo senza strumenti, non "
-        "dire che la richiesta è stata segnalata e chiedigli cosa vuole modificare."
+        f"dire che la richiesta è stata segnalata e chiedigli cosa vuole modificare. {_CHANGE_BY_BUTTON}"
     ),
     QuoteStep.INOLTRO: (
         f"il cliente chiede una modifica a un preventivo già dal team: {REGISTER_TOOL} la prepara e la invia il "
         f"cliente con «{SEND_BUTTON}» sulla scheda (riporta la sua risposta). Se non l'hai ancora chiamato in questo turno e la modifica porta una stanza nuova di cui non "
         "conosci i m² del pavimento, chiedili prima, una volta, e fermati: lo chiami nel turno della risposta, "
-        "anche se il cliente non li sa."
+        f"anche se il cliente non li sa. {_CHANGE_BY_BUTTON}"
     ),
 }
 _COLLECT_ON_DRAFT = (
@@ -297,7 +301,8 @@ def _refused(step: QuoteStep, why: str) -> str:
 
 
 def step_refusal(
-    step: QuoteStep, tool: str, *, registered_this_turn: bool, is_guest: bool, quote_sent: bool = False
+    step: QuoteStep, tool: str, *, registered_this_turn: bool, is_guest: bool, quote_sent: bool = False,
+    change_sent: bool = False,
 ) -> str | None:
     """None when `tool` may run at this step, otherwise what the agent does instead.
 
@@ -307,6 +312,8 @@ def step_refusal(
     reason: it comes when the model finds the data complete and tries to register),
     a second registration in one turn, any quote tool in the turn of the send signal
     (on a quote with the team the registration would relay a change nobody asked for)."""
+    if change_sent and tool in (REGISTER_TOOL, LOGIN_TOOL):
+        return _refused(step, _JUST_SENT_CHANGE)
     if quote_sent and tool in (REGISTER_TOOL, LOGIN_TOOL):
         return _refused(step, "il cliente ha appena inviato la richiesta con il pulsante della scheda: confermalo "
                               "in una frase, senza strumenti.")

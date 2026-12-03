@@ -111,7 +111,7 @@ def _project(specs: dict[str, RoomInterventionSpec], status: QuoteStatusView | N
          patch.object(confirmation_service, "gather_dossier_inputs", AsyncMock(return_value=None)), \
          patch.object(confirmation_service, "get_async_firestore_client"), \
          patch.object(confirmation_service, "has_pending_proposal",
-                      AsyncMock(side_effect=lambda _db, _pid: mocks["pending_proposal"])), \
+                      AsyncMock(side_effect=lambda _db, _pid, *, version: mocks["pending_proposal"])), \
          patch.object(PricingService, "ensure_fresh", AsyncMock()), \
          patch("src.services.insight_engine.get_insight_engine", side_effect=model), \
          patch("src.core.models.get_genai_client", side_effect=model):
@@ -294,6 +294,16 @@ async def test_the_card_says_when_a_change_waits_for_the_button(status: str, wai
         mocks["pending_proposal"] = waiting
         state = await confirmation_state(PID)
     assert state.proposal_pending is expected
+
+
+async def test_the_pending_change_is_read_only_while_the_admin_has_the_quote():
+    # Final review of PR A: no extra Firestore read on every card of a draft.
+    with _project({"bagno1": BAGNO}, _draft("draft")):
+        await confirmation_state(PID)
+        assert confirmation_service.has_pending_proposal.await_count == 0
+    with _project({"bagno1": BAGNO}, _draft("pending_review")):
+        await confirmation_state(PID)
+        assert confirmation_service.has_pending_proposal.await_args.kwargs == {"version": 1}
 
 
 async def test_generale_is_the_last_section() -> None:
