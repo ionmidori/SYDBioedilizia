@@ -92,6 +92,9 @@ def _trusted_session_id(tool_context: Any, claimed: str) -> str:
 
 # ─── Pricing Engine ──────────────────────────────────────────────────────────
 
+_SKU_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$")
+
+
 @instrumented_tool("pricing_engine")
 async def pricing_engine_tool(sku: str, qty: float) -> dict[str, Any]:
     """Calculates project line-item price from the master price book.
@@ -104,6 +107,9 @@ async def pricing_engine_tool(sku: str, qty: float) -> dict[str, Any]:
         sku: The stock keeping unit identifier (e.g. 'TCHR_001').
         qty: Quantity required (0.01 – 10000).
     """
+    sku = sku.strip()
+    if not _SKU_PATTERN.match(sku):
+        return {"status": "error", "message": "Codice SKU non valido."}
     if not (0.01 <= qty <= 10_000):
         return {"status": "error", "message": f"qty={qty} out of valid range [0.01, 10000]."}
     from src.services.pricing_service import PricingService
@@ -408,7 +414,7 @@ async def generate_render(
         return result
     except Exception as e:
         _logger.error(f"[ADK Tool] generate_render FAILED: {e}", exc_info=True)
-        return {"status": "error", "error": "Render generation failed. Please try again."}
+        return {"status": "error", "error": "La generazione del render non è riuscita. Riprova."}
 
 
 # ─── Project Gallery ─────────────────────────────────────────────────────────
@@ -432,6 +438,7 @@ async def _project_files_view(project_id: str, room_id: str) -> ProjectFilesView
         return "Errore nel caricamento dei file del progetto. Riprova."
 
 
+@instrumented_tool("show_project_gallery")
 async def show_project_gallery(session_id: str, tool_context, room_id: str = "") -> str:
     """Displays the project gallery (past renders and uploaded photos), each with its file id.
 
@@ -452,6 +459,7 @@ async def show_project_gallery(session_id: str, tool_context, room_id: str = "")
 
 # ─── Project Files ───────────────────────────────────────────────────────────
 
+@instrumented_tool("list_project_files")
 async def list_project_files(session_id: str, tool_context, room_id: str = "") -> str:
     """Lists the files of the project (photos, videos, renders, documents) with their ids and rooms.
 
@@ -585,6 +593,8 @@ async def get_room_context(room_id: str, session_id: str, tool_context) -> dict:
         session_id: The current session identifier.
         tool_context: ADK ToolContext injected automatically by the runner.
     """
+    if await _is_guest(tool_context):
+        return dict(_ROOMS_LOGIN_REQUIRED)
     return await room_tools.room_context(_trusted_session_id(tool_context, session_id), room_id)
 
 
@@ -656,6 +666,7 @@ _LOGIN_NOT_NEEDED = (
 )
 
 
+@instrumented_tool("request_login")
 async def request_login(tool_context) -> str:
     """Shows the login card to a guest, once per turn.
 
@@ -708,6 +719,9 @@ async def save_contact_phone(phone: str, session_id: str, tool_context) -> str:
         return "Numero di telefono non valido. Riprova (es. +393331234567)."
 
     session_id = _trusted_session_id(tool_context, session_id)
+    if await _is_guest(tool_context):
+        logger.warning("[ADK Tool] save_contact_phone blocked: anonymous user")
+        return "Per salvare il numero di telefono è necessario accedere prima al tuo account."
     db = get_async_firestore_client()
     try:
         session_doc = await db.collection("sessions").document(session_id).get()

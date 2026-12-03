@@ -34,7 +34,6 @@ Dimmi 1 o 2."
 
 **INTEGRATION WITH TOOLS**:
 - `generate_render`: Build a richer prompt using multi-angle spatial coherence (room layout, all visible surfaces, lighting from video).
-- `get_market_prices`: Use video-derived m² estimates for more accurate quantity queries than single-photo estimates.
 </protocol>"""
 
 __all__ = ["VIDEO_ANALYSIS_PROTOCOL"]

@@ -10,6 +10,7 @@ import logging
 import re
 
 from src.services.rag_service import NAMESPACE_PREZZARIO, get_rag_service
+from src.utils.data_sanitizer import sanitize_input
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +77,7 @@ async def retrieve_knowledge(query: str) -> str:
             metadata = result.get("metadata", {})
             score = result.get("score", 0.0)
             namespace = result.get("namespace", "unknown")
-            content = _redact_pii(metadata.get("chunk_text", "No content text"))
+            content = sanitize_input(_redact_pii(metadata.get("chunk_text", "No content text")))
             source = metadata.get("source", "Unknown Source")
 
             # Prezzario-specific formatting
@@ -144,7 +145,7 @@ async def search_prezzario(query: str, categoria: str = "") -> str:
             metadata = result.get("metadata", {})
             score = result.get("score", 0.0)
             codice = metadata.get("codice", "N/D")
-            descrizione = metadata.get("chunk_text", metadata.get("descrizione", ""))
+            descrizione = sanitize_input(_redact_pii(metadata.get("chunk_text", metadata.get("descrizione", ""))))
             prezzo = metadata.get("prezzo_euro", 0.0)
             unita = metadata.get("unita_misura", "")
             categoria_art = metadata.get("categoria", "")
@@ -239,7 +240,7 @@ async def retrieve_price_by_code(codice_articolo: str) -> str:
         target = exact_match or results_fallback[0]
         metadata = target.get("metadata", {})
         codice = metadata.get("codice", codice_articolo)
-        descrizione = metadata.get("chunk_text", metadata.get("descrizione", "N/D"))
+        descrizione = sanitize_input(_redact_pii(metadata.get("chunk_text", metadata.get("descrizione", "N/D"))))
         prezzo = metadata.get("prezzo_euro", 0.0)
         unita = metadata.get("unita_misura", "")
         categoria = metadata.get("categoria", "")

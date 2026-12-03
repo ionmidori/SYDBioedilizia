@@ -20,7 +20,7 @@ from typing import Annotated, Any, Literal, cast
 from google.genai import types as genai_types
 from pydantic import BaseModel, Field, JsonValue, ValidationError, create_model, field_validator
 
-from src.core.chat_timing import current_trace_id
+from src.core.chat_timing import current_trace_id, record_genai_usage
 from src.core.config import settings
 from src.core.models import ModelRole, build_thinking_config, get_genai_client, get_model_id, get_model_profile
 from src.schemas.assembly_library import (
@@ -347,6 +347,7 @@ def _usage_counts(response: genai_types.GenerateContentResponse) -> dict[str, in
     usage = response.usage_metadata
     return {
         "prompt_tokens": _token_count(getattr(usage, "prompt_token_count", None)),
+        "cached_tokens": _token_count(getattr(usage, "cached_content_token_count", None)),
         "thoughts_tokens": _token_count(getattr(usage, "thoughts_token_count", None)),
         "output_tokens": _token_count(getattr(usage, "candidates_token_count", None)),
     }
@@ -752,6 +753,7 @@ Analizza la conversazione e produci la risposta strutturata.
             )
             response, attempts = await self._generate([genai_types.Content(role="user", parts=parts)], config)
             duration_ms = _elapsed_ms(started)
+            record_genai_usage("insight_engine", self.model_name, duration_ms, response)
             timing.update(duration_ms=duration_ms, attempts=attempts, **_usage_counts(response))
 
             if not response.text:

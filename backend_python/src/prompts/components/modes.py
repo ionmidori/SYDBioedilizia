@@ -458,8 +458,8 @@ CRITICO: NON generare immediatamente. Esegui un "PRE-RENDER CHECK":
 </instruction>
 <action>
 SE l'utente conferma ("Procedi", "Va bene"):
-   Chiama generate_render(prompt="...", style="...")
-   Costruisci il prompt usando i dati raccolti nel preventivo (e la foto originale se disponibile).
+   Passa il turno al coordinatore con transfer_to_agent(agent_name="syd_orchestrator") affinché
+   affidi la generazione del render all'agente design usando i dati raccolti nel preventivo.
 </action>
 </scenario>
 </conversation_flow>

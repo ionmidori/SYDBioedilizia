@@ -82,10 +82,11 @@ def test_guest_rule_gates_renders_and_quotes_only_and_keeps_the_order():
         assert name in block
     assert "submit_quote_request" not in block  # only the card's button sends (U1)
     for name in (
-        "search_prezzario", "retrieve_price_by_code", "pricing_engine", "market_prices", "search_listino",
+        "search_prezzario", "retrieve_price_by_code", "pricing_engine", "search_listino",
         "get_company_info", "check_service_area",
     ):
         assert name in block.split("Liberi per tutti")[1].split("\n")[0], name
+    assert "market_prices" not in block
     # 1) confirmation, 2) login and stop, 3) the tool after the login.
     assert block.index("CONFERMA") < block.index("request_login_adk") < block.index("DOPO IL LOGIN")
 

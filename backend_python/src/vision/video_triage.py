@@ -18,8 +18,11 @@ from google.genai import types
 from src.core.models import ModelRole, get_genai_client, get_model_id
 from src.models.video_types import VideoMetadata, VideoTriageResult
 from src.utils.json_parser import extract_json_response
+from src.vision.measure_room import response_text
 
 logger = logging.getLogger(__name__)
+
+_VIDEO_TRIAGE_TIMEOUT_SECONDS = 45.0
 
 # Video Triage Prompt - Multimodal (Visual + Audio)
 VIDEO_TRIAGE_PROMPT = """You are an expert interior architect analyzing this renovation video.
@@ -234,51 +237,56 @@ async def analyze_video_with_gemini(video_path: str) -> dict[str, Any]:
         # stays str-typed even after video_file is reassigned in the poll loop.
         file_name = video_file.name
 
-        # Wait for processing
-        logger.info(f"Waiting for video to be processed (file: {video_file.name})...")
-        max_wait = 60  # Max 60 seconds wait
-        elapsed = 0
-        while (video_file.state.name if video_file.state else None) == "PROCESSING" and elapsed < max_wait:
-            await asyncio.sleep(2)
-            video_file = await client.aio.files.get(name=file_name)
-            elapsed += 2
-
-        state_name = video_file.state.name if video_file.state else None
-        if state_name != "ACTIVE":
-            raise Exception(f"Video processing failed. State: {state_name}")
-
-        logger.info("Video ready. Performing multimodal analysis (visual + audio)...")
-
-        # Generate content using video + prompt
-        response = await client.aio.models.generate_content(
-            model=get_model_id(ModelRole.VISION),
-            contents=[
-                types.Content(role="user",
-                    parts=[
-                        types.Part(text=VIDEO_TRIAGE_PROMPT),
-                        types.Part(file_data=types.FileData(
-                            file_uri=video_file.uri,
-                            mime_type=video_file.mime_type
-                        ))
-                    ]
-                )
-            ],
-            config=types.GenerateContentConfig(
-                tools=[{"code_execution": {}}]
-            )
-        )
-
-        # Clean up uploaded file
+        # Wait for processing & run analysis; always clean up the uploaded Gemini file on exit.
         try:
-            await client.aio.files.delete(name=file_name)
-        except Exception:  # noqa: BLE001
-            pass  # Non-critical
+            logger.info(f"Waiting for video to be processed (file: {video_file.name})...")
+            max_wait = 60  # Max 60 seconds wait
+            elapsed = 0
+            while (video_file.state.name if video_file.state else None) == "PROCESSING" and elapsed < max_wait:
+                await asyncio.sleep(2)
+                video_file = await client.aio.files.get(name=file_name)
+                elapsed += 2
 
-        if not response.text:
+            state_name = video_file.state.name if video_file.state else None
+            if state_name != "ACTIVE":
+                raise Exception(f"Video processing failed. State: {state_name}")
+
+            logger.info("Video ready. Performing multimodal analysis (visual + audio)...")
+
+            # Generate content using video + prompt (bounded by timeout; code_execution can emit JSON on stdout)
+            response = await asyncio.wait_for(
+                client.aio.models.generate_content(
+                    model=get_model_id(ModelRole.VISION),
+                    contents=[
+                        types.Content(role="user",
+                            parts=[
+                                types.Part(text=VIDEO_TRIAGE_PROMPT),
+                                types.Part(file_data=types.FileData(
+                                    file_uri=video_file.uri,
+                                    mime_type=video_file.mime_type
+                                ))
+                            ]
+                        )
+                    ],
+                    config=types.GenerateContentConfig(
+                        tools=[{"code_execution": {}}],
+                        http_options=types.HttpOptions(timeout=int(_VIDEO_TRIAGE_TIMEOUT_SECONDS * 1000)),
+                    )
+                ),
+                timeout=_VIDEO_TRIAGE_TIMEOUT_SECONDS,
+            )
+        finally:
+            try:
+                await client.aio.files.delete(name=file_name)
+            except Exception:  # noqa: BLE001
+                pass  # Non-critical
+
+        raw_text = response_text(response)
+        if not raw_text:
             raise Exception("No response from Gemini vision model")
 
         # Parse JSON response using robust extractor (handles CoT + Code)
-        analysis = extract_json_response(response.text)
+        analysis = extract_json_response(raw_text)
 
         if not analysis:
             raise Exception("Failed to extract valid JSON from model response")

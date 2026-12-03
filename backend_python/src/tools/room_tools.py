@@ -24,6 +24,7 @@ from src.schemas.room import (
     RoomUpdate,
     normalize_room_label,
 )
+from src.utils.data_sanitizer import sanitize_input
 
 logger = get_logger(__name__)
 
@@ -41,7 +42,8 @@ def media_label(file_type: str | None, file_id: str | None, room_label: str | No
     """Text the model reads before (or instead of) a media: `[Foto f_123 · Bagno]`."""
     kind = _MEDIA_KIND.get(file_type or "", "File")
     head = f"{kind} {file_id}" if file_id else kind
-    return f"[{head} · {room_label or NO_ROOM}]"
+    safe_label = sanitize_input(room_label) if room_label else NO_ROOM
+    return f"[{head} · {safe_label}]"
 
 
 def brief_lines(
@@ -199,10 +201,11 @@ async def room_context(project_id: str, room_id: str) -> dict[str, Any]:
     except (GoogleAPIError, ValidationError) as e:
         logger.error("[Rooms] room_context failed", extra={"error": type(e).__name__})
         return _error("Non riesco a leggere la stanza in questo momento. Riprova.")
+    safe_label = sanitize_input(room.label)
     return {
         "status": "success",
         "room_id": room.room_id,
-        "label": room.label,
+        "label": safe_label,
         "room_type": room.room_type,
         "summary": room.summary or "",
         "brief": room.brief.model_dump(exclude_none=True),
@@ -212,7 +215,7 @@ async def room_context(project_id: str, room_id: str) -> dict[str, Any]:
                 "file_id": f["id"],
                 "type": f.get("type", ""),
                 "name": f.get("name", ""),
-                "label": media_label(f.get("type"), f["id"], room.label),
+                "label": media_label(f.get("type"), f["id"], safe_label),
             }
             for f in files
         ],

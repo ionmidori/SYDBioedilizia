@@ -39,6 +39,7 @@ from google.genai import types
 from pydantic import BaseModel, Field, ValidationError
 
 from src.adk.background import run_in_background
+from src.core.chat_timing import record_genai_usage
 from src.core.config import settings
 from src.core.models import ModelRole, build_thinking_config, get_genai_client, get_model_id
 from src.prompts.components.room_brief import GENERAL_SCOPE, ROOM_BRIEF_PROMPT, ROOM_SCOPE
@@ -46,6 +47,7 @@ from src.repositories.conversation_repository import get_conversation_repository
 from src.repositories.room_repository import get_room_repository
 from src.schemas.room import DEFAULT_ROOM_ID, RoomBrief, RoomSchema
 from src.services.room_mentions import message_rooms
+from src.utils.data_sanitizer import sanitize_input
 
 logger = logging.getLogger(__name__)
 
@@ -299,8 +301,10 @@ async def _ask_model(room: RoomSchema, messages: list[dict[str, Any]]) -> _Brief
         current_brief=json.dumps(room.brief.model_dump(exclude_none=True), ensure_ascii=False),
         messages=_format_messages(messages),
     )
+    model = get_model_id(ModelRole.SUMMARIZER)
+    started = time.perf_counter()
     response = await get_genai_client().aio.models.generate_content(
-        model=get_model_id(ModelRole.SUMMARIZER),
+        model=model,
         contents=prompt,
         config=types.GenerateContentConfig(
             temperature=0.1,
@@ -309,6 +313,7 @@ async def _ask_model(room: RoomSchema, messages: list[dict[str, Any]]) -> _Brief
             thinking_config=build_thinking_config(ModelRole.SUMMARIZER),
         ),
     )
+    record_genai_usage("room_brief", model, (time.perf_counter() - started) * 1000, response)
     return _BriefUpdate.model_validate_json(response.text or "")
 
 
@@ -354,7 +359,7 @@ async def _refresh_room(project_id: str, session_id: str, room_id: str, key: _Ke
     newest_id = new[-1].get("id")
     update = await _ask_model(room, new)
     brief = _fit_brief(update.brief)
-    summary = (update.summary or "").strip()[:200] or room.summary
+    summary = sanitize_input((update.summary or "").strip())[:200] or room.summary
     if update.changed and (brief != room.brief or summary != room.summary):
         await rooms.update_brief(project_id, room_id, brief=brief, summary=summary, expected_update_time=version)
         outcome = "ok"

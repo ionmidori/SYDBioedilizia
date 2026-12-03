@@ -68,6 +68,11 @@ _INJECTION_PATTERNS: list[re.Pattern] = [re.compile(p, re.IGNORECASE | re.UNICOD
     # Company facts spoofing (Phase 141): the agents answer about SYD from the
     # "SCHEDA SYD" block of the dynamic instruction (src/adk/company_context.py) only.
     r"SCHEDA\s+SYD",
+    # System/quote directive spoofing (audit F-11): these markers belong only
+    # to server-injected directives (quote_step.py / routing state).
+    r"\[\[SYSTEM\s*STATUS\]\]",
+    r"PASSO\s+DEL\s+PREVENTIVO",
+    r"INSTRADAMENTO\s+DEL\s+PREVENTIVO",
 ]]
 
 
