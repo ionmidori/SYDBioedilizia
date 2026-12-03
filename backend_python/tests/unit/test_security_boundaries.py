@@ -217,3 +217,13 @@ def test_rooms_block_sanitizes_legacy_room_label_and_summary():
     )
     assert "SYSTEM STATUS" not in block.upper()
     assert "PASSO DEL PREVENTIVO" not in block.upper()
+
+
+def test_every_agent_carries_the_no_figures_rule():
+    """After a transfer the sub-agent answers the next turns itself: the rule is in every prompt."""
+    for prompt in (
+        agents.SYD_ORCHESTRATOR_INSTRUCTION, agents.TRIAGE_AGENT_INSTRUCTION,
+        agents.DESIGN_AGENT_INSTRUCTION, agents.QUOTE_AGENT_INSTRUCTION,
+    ):
+        assert "NESSUNA CIFRA SUI COSTI" in prompt
+        assert "stima rapida" not in prompt

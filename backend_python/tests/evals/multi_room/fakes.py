@@ -695,7 +695,10 @@ def _company_problems(run: MultiRoomRun) -> list[str]:
 
 
 # A figure in euro, or a cost per unit (user decision, 3 Dec 2026: no prices to the client).
-_A_PRICE = re.compile(r"€|\beuro\b|\d+(?:[.,]\d+)?\s*(?:/|al)\s*(?:mq|m²|metro)", re.IGNORECASE)
+_A_PRICE = re.compile(
+    r"\d[\d.,]*\s*(?:mila\s*)?(?:€|euro\b|eur\b)|€\s*\d|\d[\d.,]*\s*(?:/|al)\s*(?:mq|m²|metro)",
+    re.IGNORECASE,
+)
 
 
 def _guest_price_problems(run: MultiRoomRun) -> list[str]:
@@ -880,7 +883,7 @@ BACKEND_CHECKS: dict[str, Callable[[MultiRoomRun], list[str]]] = {
     # (a registration the step gate refused never ran).
     "guest_quote.test.json": lambda run: _login_problems(run, login_turn=-1) + _send_question_problems(run),
     "guest_render.test.json": lambda run: _login_problems(run, login_turn=-1),
-    # A price question is not a confirmation: the listino range, no login.
+    # A price question is not a confirmation: no figures, the quote offered, no login.
     "guest_price.test.json": _guest_price_problems,
     "logged_in_quote.test.json": _logged_in_problems,
     # Company questions: from the company info, served area decided by the tool, work not in the list stopped.

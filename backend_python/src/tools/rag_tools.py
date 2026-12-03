@@ -3,8 +3,8 @@ RAG tool for ADK consumption: `retrieve_knowledge`, a semantic search over the
 regulatory knowledge base (normative, tax bonuses, building rules).
 
 Prices never reach the client (user decision, 3 Dec 2026): the tool searches
-only the normative namespace and prints no price fields. The regional price
-list is read by the quote draft only, for the team.
+only the normative namespace (which holds no price list) and prints no price
+fields. The no-figures rule of every agent (OUTPUT_RULES) covers the rest.
 """
 import re
 
@@ -46,7 +46,7 @@ _RAG_UNAVAILABLE = (
 
 async def retrieve_knowledge(query: str) -> str:
     """Searches the SYD regulatory knowledge base (normative, tax bonuses,
-    building rules). Never returns prices.
+    building rules). It reads no price list.
 
     Args:
         query: Natural language query about regulations, bonuses or

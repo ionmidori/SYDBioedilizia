@@ -251,58 +251,6 @@ class RAGService:
             logger.error("Pinecone search failed", extra={"namespace": namespace}, exc_info=True)
             raise RAGUnavailableError("Pinecone search failed") from e
 
-    async def search_multi_namespace(
-        self,
-        query: str,
-        namespaces: list[str] | None = None,
-        top_k: int = 5,
-        filter_dict: dict[str, Any] | None = None,
-    ) -> list[dict[str, Any]]:
-        """
-        Search across multiple namespaces and merge results by score.
-        Useful when the agent needs both pricing and regulatory info.
-
-        Args:
-            query: Natural language query.
-            namespaces: List of namespaces to search. Defaults to all.
-            top_k: Results per namespace.
-            filter_dict: Optional metadata filter.
-
-        Returns:
-            Merged results sorted by score (descending).
-
-        Raises:
-            RAGUnavailableError: no namespace could be searched.
-        """
-        if namespaces is None:
-            namespaces = [NAMESPACE_PREZZARIO, NAMESPACE_NORMATIVE]
-
-        # Namespaces are queried concurrently (one round trip instead of N).
-        # One failing namespace does not hide the hits of the others.
-        per_namespace = await asyncio.gather(*(
-            self.search(query=query, top_k=top_k, filter_dict=filter_dict, namespace=ns)
-            for ns in namespaces
-        ), return_exceptions=True)
-        for result in per_namespace:
-            if isinstance(result, BaseException) and not isinstance(result, RAGUnavailableError):
-                raise result  # e.g. cancellation: not an outage
-        failed = [r for r in per_namespace if isinstance(r, RAGUnavailableError)]
-        if failed and len(failed) == len(per_namespace):
-            raise RAGUnavailableError("No namespace could be searched") from failed[0]
-        all_results: list[dict[str, Any]] = []
-        for ns, ns_results in zip(namespaces, per_namespace, strict=True):
-            if isinstance(ns_results, BaseException):
-                logger.warning("Namespace skipped: search failed", extra={"namespace": ns})
-                continue
-            # Tag each result with its namespace for traceability
-            for r in ns_results:
-                r["namespace"] = ns
-            all_results.extend(ns_results)
-
-        # Sort by relevance score (descending) and take top_k
-        all_results.sort(key=lambda x: x.get("score", 0.0), reverse=True)
-        return all_results[:top_k]
-
     # ── Upsert ────────────────────────────────────────────────────────────────
 
     async def upsert_documents(

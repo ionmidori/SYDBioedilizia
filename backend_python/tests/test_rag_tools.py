@@ -14,7 +14,6 @@ from src.tools import rag_tools
 def _service(results=None, side_effect=None) -> MagicMock:
     svc = MagicMock()
     svc.search = AsyncMock(return_value=results, side_effect=side_effect)
-    svc.search_multi_namespace = AsyncMock(side_effect=AssertionError("must not search every namespace"))
     return svc
 
 
