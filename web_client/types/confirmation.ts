@@ -70,6 +70,9 @@ export const confirmationStateSchema = z.object({
   editable: z.boolean(),
   // Precision of the draft's price range (0-100); null without a draft or a range.
   precision: z.number().int().min(0).max(100).nullable(),
+  // A change asked in the chat while the admin has the quote waits for the card's
+  // button (POST /api/quote/{id}/proposal/submit).
+  proposal_pending: z.boolean().default(false),
 });
 export type ConfirmationState = z.infer<typeof confirmationStateSchema>;
 

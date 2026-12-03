@@ -49,7 +49,7 @@ from src.services.quote_change_check import QuoteChange, asks_quote_change
 from src.services.quote_diff import only_drops
 from src.services.quote_dossier import gather_dossier_inputs
 from src.services.quote_drafts import DraftSaveOutcome, read_current_quote, read_quote_status, save_ai_draft
-from src.services.quote_followup import FollowupResult, relay_client_request
+from src.services.quote_followup import ProposalStaged, stage_proposal
 from src.services.quote_proposal import ProposalDraft
 from src.services.quote_room_scope import MessageScope, RoomScopeKind, RoomScopeUnavailable, classify_room_scope
 from src.services.quote_state import ai_draft_action
@@ -1171,20 +1171,21 @@ def _manual_work_note(manual_work: list[ManualWorkItem]) -> str:
     return f"\n\nAlcune lavorazioni le quoterà a mano il nostro tecnico: {shown}{more}."
 
 
-def _relayed_reply(relayed: FollowupResult) -> str:
-    """The request reached the team with the revision SYD drafted (quote_followup):
-    nothing was written on the quote, and no price is shown here."""
-    reference = f" (riferimento **{relayed.quote_number}**)" if relayed.quote_number else ""
+def _staged_reply(quote_number: str | None) -> str:
+    """The change is ready and waits for the client's button (quote_followup.stage_proposal,
+    decision of 2 Dec 2026): nothing reached the admin, and no price is shown here."""
+    reference = f" (riferimento **{quote_number}**)" if quote_number else ""
     return (
-        f"Il preventivo{reference} è già in mano al nostro team tecnico, quindi non lo modifico da qui: "
-        "ho inviato al team una proposta di modifica con le lavorazioni che mi hai descritto. "
-        "La valuterà prima di inviarti il preventivo aggiornato. Non serve inviarla di nuovo."
+        f"Ho preparato la modifica del preventivo{reference} con le lavorazioni che mi hai descritto. "
+        f"Per inviarla a SYD Bioedilizia premi «{SEND_BUTTON}» sulla scheda qui sotto."
     )
 
 
-# The team has the quote and the change misses a detail: the team hears of it once,
-# with the proposal, after the client's answer (nothing is relayed with the questions).
-_PROPOSAL_AFTER_ANSWER = "\n\nQuando mi rispondi preparo la modifica e la invio al nostro team tecnico."
+# The admin has the quote and the change misses a detail: the change is prepared once,
+# after the client's answer, and the client sends it with the card's button.
+_PROPOSAL_AFTER_ANSWER = (
+    f"\n\nQuando mi rispondi preparo la modifica: poi la invii tu con «{SEND_BUTTON}» sulla scheda."
+)
 
 # The analysis failed: nothing was written or relayed, the client may ask again.
 ANALYSIS_FAILED_REPLY = (
@@ -1628,9 +1629,10 @@ async def suggest_quote_items_wrapper(
             logger.info("[QuoteTool] Nothing to change: the proposal only drops lines.")
             return _no_change_reply([_room_label(r) for r in results if r.unit.section_id], quote_number)
 
-        async def relay_proposal() -> FollowupResult | None:
-            """The draft, as a revision proposal for the team (the quote is not written)."""
-            return await relay_client_request(db, target_project_id, proposal=ProposalDraft(
+        async def relay_proposal() -> ProposalStaged | None:
+            """The draft, as a revision proposal waiting for the client's button (the quote is
+            not written, the admin hears nothing until the client sends it)."""
+            return await stage_proposal(db, target_project_id, proposal=ProposalDraft(
                 built=built, summary=summary,
                 based_on_version=current_quote.version if current_quote is not None else None,
             ))
@@ -1640,7 +1642,7 @@ async def suggest_quote_items_wrapper(
                 return slip_reply()
             relayed = await relay_proposal()
             if relayed is not None:
-                return _relayed_reply(relayed)
+                return _staged_reply(relayed.quote_number)
             # The status changed during the analysis: draft as usual (the save
             # re-checks it), with the specs the card shows saved now.
             results = await _with_late_confirmations(
@@ -1679,7 +1681,7 @@ async def suggest_quote_items_wrapper(
                     f"Il preventivo{reference} è in lavorazione dal nostro team proprio in questo momento: "
                     "non ho potuto registrare la tua richiesta. Riprova tra qualche minuto."
                 )
-            return _relayed_reply(relayed)
+            return _staged_reply(relayed.quote_number)
 
         # 10. Return a NEUTRAL Italian summary — the draft (items + prices) is
         # deliberately NOT shown to the client: the admin reviews and adjusts

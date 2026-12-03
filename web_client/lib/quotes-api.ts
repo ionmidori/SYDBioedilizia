@@ -75,4 +75,18 @@ export const quotesApi = {
       { method: 'POST', headers: { 'Idempotency-Key': idempotencyKey } }
     );
   },
+
+  /**
+   * Sends the change asked in the chat while the admin has the quote: it waits for the client's
+   * button (decision of 2 Dec 2026). One email per quote version and status; 404
+   * `PROPOSAL_NOT_PENDING` once nothing waits, 409 `QUOTE_NO_LONGER_PENDING` when the quote
+   * changed meanwhile (the change is dropped).
+   */
+  submitProposal: async (projectId: string, idempotencyKey: string): Promise<QuoteSubmitResponse> => {
+    return fetchValidated(
+      `${API_ROOT}/quote/${encodeURIComponent(projectId)}/proposal/submit`,
+      quoteSubmitResponseSchema,
+      { method: 'POST', headers: { 'Idempotency-Key': idempotencyKey } }
+    );
+  },
 };

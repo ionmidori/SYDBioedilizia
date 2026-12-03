@@ -1,4 +1,12 @@
-import { CARD_CONFIRMED_EVENT, CHAT_EVENTS, HIDDEN_METADATA, QUOTE_SENT_EVENT, isHiddenMessage, withoutHidden } from '../hidden-message';
+import {
+  CARD_CONFIRMED_EVENT,
+  CHAT_EVENTS,
+  HIDDEN_METADATA,
+  PROPOSAL_SENT_EVENT,
+  QUOTE_SENT_EVENT,
+  isHiddenMessage,
+  withoutHidden,
+} from '../hidden-message';
 
 describe('hidden messages (the signals the client sends by itself)', () => {
   it('knows a message sent as a signal', () => {
@@ -29,6 +37,7 @@ describe('hidden messages (the signals the client sends by itself)', () => {
   it('names the events the backend knows (ChatRequest.event)', () => {
     expect(CARD_CONFIRMED_EVENT).toBe('card_confirmed');
     expect(QUOTE_SENT_EVENT).toBe('quote_sent');
-    expect(CHAT_EVENTS).toEqual(['card_confirmed', 'quote_sent']);
+    expect(PROPOSAL_SENT_EVENT).toBe('proposal_sent');
+    expect(CHAT_EVENTS).toEqual(['card_confirmed', 'quote_sent', 'proposal_sent']);
   });
 });

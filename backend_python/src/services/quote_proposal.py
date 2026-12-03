@@ -4,7 +4,8 @@ When the team has the quote (`quote_state.ai_draft_action` → "relay"), a chang
 asked in the chat is still analysed like a first quote, but the result is never
 written on the quote, on the room specs or on the card: it is stored apart, at
 projects/{pid}/private_data/quote_proposal (one doc, replaced at each request),
-by `quote_followup.relay_tx` in the same transaction that records the request,
+by `quote_followup.send_pending_proposal` (the client's button, decision of 2 Dec
+2026) in the same transaction that records the request,
 and the admin email carries its price range. The team decides whether to apply it.
 """
 from __future__ import annotations

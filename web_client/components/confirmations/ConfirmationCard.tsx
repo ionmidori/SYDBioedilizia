@@ -68,6 +68,7 @@ export function ConfirmationCard({
   projectId,
   onAllConfirmed,
   onQuoteSent,
+  onProposalSent,
   onOpenRoom,
 }: {
   projectId: string;
@@ -78,6 +79,8 @@ export function ConfirmationCard({
   onAllConfirmed?: () => void;
   /** Called once the "Invia al team" button sent the request (not when it was already with the team). */
   onQuoteSent?: () => void;
+  /** Called once the button sent the change waiting for the client (`proposal_pending`, not a duplicate). */
+  onProposalSent?: () => void;
   /** Opens the sheet of a room (card-recap PR C): each room section gets a light "Apri scheda <stanza>". */
   onOpenRoom?: (roomId: string) => void;
 }) {
@@ -96,6 +99,12 @@ export function ConfirmationCard({
   // The sections the last save left without a recomputed estimate.
   const [blocked, setBlocked] = useState<readonly string[]>([]);
 
+  // A change asked in the chat while the admin has the quote waits for the button (decision of
+  // 2 Dec 2026). Kept while the dialog is open: after the send the card no longer has it.
+  const [sendingProposal, setSendingProposal] = useState(false);
+  const proposalPending = data?.proposal_pending === true;
+  if (!sendOpen && sendingProposal !== proposalPending) setSendingProposal(proposalPending);
+
   // The dialog stays mounted whatever the card shows: after the send the card is read again as
   // read-only and would otherwise take the "Richiesta inviata" message away with it.
   const dialog = (
@@ -103,8 +112,11 @@ export function ConfirmationCard({
       open={sendOpen}
       onOpenChange={setSendOpen}
       projectId={projectId}
+      proposal={sendingProposal}
       onSent={(result) => {
-        if (!result.duplicate) onQuoteSent?.();
+        if (result.duplicate) return;
+        if (sendingProposal) onProposalSent?.();
+        else onQuoteSent?.();
       }}
     />
   );
@@ -142,6 +154,25 @@ export function ConfirmationCard({
     </section>
   );
 
+  // The change waiting for the button: only the button, the sections stay read-only.
+  const proposalBlock = (
+    <div className="space-y-2">
+      <p className="text-sm text-ink">La modifica è pronta.</p>
+      {sendBlock(null, true)}
+    </div>
+  );
+
+  const proposalOnly = (
+    <section
+      aria-label="Riepilogo della richiesta"
+      data-testid="confirmation-card"
+      className="not-prose w-full max-w-md space-y-4 rounded-2xl border border-line bg-surface-muted p-4 shadow-1"
+    >
+      <p className="text-sm font-semibold text-ink">Riepilogo della richiesta</p>
+      {proposalBlock}
+    </section>
+  );
+
   if (!data) {
     return (
       <>
@@ -170,7 +201,8 @@ export function ConfirmationCard({
   if (shown.length === 0 && !mutation.isError && !(mutation.isSuccess && data.precision !== null)) {
     return (
       <>
-        {data.editable && draftWithWork && sendOnly}
+        {/* One slot for either card: the dialog after it keeps its place (and its message). */}
+        {data.editable ? draftWithWork && sendOnly : proposalPending && proposalOnly}
         {dialog}
         {announcement && liveRegion}
       </>
@@ -263,6 +295,7 @@ export function ConfirmationCard({
         {!data.editable && shown.length > 0 && (
           <p className="text-xs text-ink-muted">Per cambiare qualcosa scrivi in chat.</p>
         )}
+        {!data.editable && proposalPending && proposalBlock}
         {mutation.isError && (
           <p role="alert" className="text-sm text-danger-ink">
             {describeApiError(mutation.error)}

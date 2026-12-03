@@ -411,6 +411,21 @@ class ConfirmationInvalidError(AppException):
         )
 
 
+class ProposalNotPendingError(AppException):
+    """The card asked to send a change, but no change waits for the client's confirmation."""
+    status_code = 404
+    error_code = "PROPOSAL_NOT_PENDING"
+    message = "Non c'è nessuna modifica da inviare: descrivimi in chat cosa vuoi cambiare."
+
+
+class QuoteNoLongerWithAdminError(AppException):
+    """The quote left the admin's hands (sent or rejected) before the client sent the change:
+    the staged change is dropped, the client asks it again on the new quote."""
+    status_code = 409
+    error_code = "QUOTE_NO_LONGER_PENDING"
+    message = "Il preventivo è cambiato nel frattempo: scrivimi di nuovo in chat la modifica che vuoi."
+
+
 class QuoteNotEditableError(AppException):
     """The quote is with the team (or was sent): the card cannot change it."""
     status_code = 409

@@ -25,7 +25,7 @@ from src.adk.turn_reading import (
     refused_calls,
     turn_calls,
 )
-from src.services.card_event import CARD_CONFIRMED_EVENT, QUOTE_SENT_EVENT
+from src.services.card_event import CARD_CONFIRMED_EVENT, PROPOSAL_SENT_EVENT, QUOTE_SENT_EVENT
 from src.services.quote_step import REGISTER_TOOL, QuoteFacts
 
 
@@ -55,7 +55,8 @@ def quote_facts(
         client_words=client_words(events, invocation_id, user_content),
         last_register_reply="\n".join(last_turn_responses(events, invocation_id, REGISTER_TOOL)),
         card_confirmed=event == CARD_CONFIRMED_EVENT,
-        quote_sent=event == QUOTE_SENT_EVENT,
+        quote_sent=event in (QUOTE_SENT_EVENT, PROPOSAL_SENT_EVENT),
+        change_sent=event == PROPOSAL_SENT_EVENT,
         quote_empty=bool(quote.get("empty")),
         register_refused=REGISTER_TOOL in refused_calls(events, invocation_id),
     )

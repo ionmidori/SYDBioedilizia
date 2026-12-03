@@ -65,7 +65,7 @@ def _with(current: CurrentQuote | None, *, relay: bool, **project):
     with _project(**project) as mocks, \
          patch.object(quote_tools, "read_current_quote", AsyncMock(return_value=current)), \
          patch.object(quote_tools, "read_quote_status", AsyncMock(return_value=WITH_THE_TEAM if relay else None)), \
-         patch.object(quote_tools, "relay_client_request", relay_mock):
+         patch.object(quote_tools, "stage_proposal", relay_mock):
         yield {**mocks, "relay": relay_mock}
 
 
@@ -120,7 +120,7 @@ async def test_a_proposal_adding_works_reaches_the_team():
         reply = await _quote()
 
     assert mocks["relay"].await_args.kwargs["proposal"] is not None
-    assert "proposta" in reply
+    assert "Ho preparato la modifica" in reply
 
 
 # ── Removal ───────────────────────────────────────────────────────────────────
@@ -149,7 +149,7 @@ async def test_a_removal_with_the_team_is_a_proposal_without_the_section():
     assert {item.room_id for item in quote.items} == {"bagno1"}  # the bathroom carried, the kitchen gone
     assert "cucina1" not in {room.room_id for room in quote.rooms}
     assert proposal.summary == "Da togliere dal preventivo: Cucina"
-    assert "proposta" in reply
+    assert "Ho preparato la modifica" in reply
     mocks["saved"].assert_not_awaited()
 
 
@@ -243,7 +243,7 @@ async def test_the_team_taking_the_quote_meanwhile_gets_a_proposal_for_its_quote
     assert "cucina1" not in {item.room_id for item in draft.items}  # the client's draft drops it (D7)
     proposal = mocks["relay"].await_args.kwargs["proposal"]
     assert "cucina1" in {item.room_id for item in proposal.built.quote.items}  # the team's keeps it
-    assert "già in mano al nostro team tecnico" in reply
+    assert "Ho preparato la modifica" in reply
 
 
 # ── Errors ────────────────────────────────────────────────────────────────────

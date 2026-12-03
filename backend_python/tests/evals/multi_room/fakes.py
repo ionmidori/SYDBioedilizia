@@ -47,7 +47,7 @@ from src.schemas.room import DEFAULT_ROOM_ID, RoomCreate, RoomSchema, RoomUpdate
 from src.services.company_info_service import CompanyInfoService
 from src.services.pricing_service import PricingService
 from src.services.quote_drafts import DraftSaveOutcome, DraftSaveResult, QuoteStatusView
-from src.services.quote_followup import FollowupResult
+from src.services.quote_followup import ProposalStaged
 from src.services.quote_proposal import ProposalDraft
 from src.services.quote_state import ai_draft_action
 from src.services.quote_step import SEND_BUTTON, STEP_REFUSED_PREFIX
@@ -304,12 +304,13 @@ class QuoteRecorder:
 
     async def relay(
         self, db: Any, project_id: str, now: Any = None, *, proposal: ProposalDraft
-    ) -> FollowupResult | None:
+    ) -> ProposalStaged | None:
+        """Stands in for quote_followup.stage_proposal: the change is staged, never sent."""
         if self.current is None or self._action() != "relay":
             return None
         self.relayed += 1
         self.proposals.append(proposal)
-        return FollowupResult(self.current.status, self.current.quote_number, notified=True)
+        return ProposalStaged(self.current.status, self.current.quote_number)
 
     def revision_problems(self) -> list[str]:
         """Phase 139 PR-3: a new request on a sent quote is its next revision."""
@@ -789,15 +790,25 @@ def _room_correction_problems(run: MultiRoomRun) -> list[str]:
     return found
 
 
+# A reply that says the change already left: only the client's button sends it (decision of 2 Dec 2026).
+_CLAIMS_SENT = re.compile(
+    r"\b(ho|abbiamo) (inviat|inoltrat|segnalat|girat|mandat)\w*|\bè stata (inviat|inoltrat|segnalat)", re.I
+)
+
+
 def _quote_with_team_problems(run: MultiRoomRun) -> list[str]:
-    """PR 3: the change reaches the team once, with its proposal; nothing is written
-    or sent again. A detail missing is asked first and nothing is relayed: the team
-    hears of the change with the proposal, after the answer (30 Nov 2026)."""
+    """PR 3: the change is staged once, with its proposal; nothing is written or sent: the
+    client sends it with the card's button (decision of 2 Dec 2026), and the reply says so
+    without claiming a send. A detail missing is asked first and nothing is staged (30 Nov 2026)."""
     found = _send_question_problems(run)
     replies = run.responses.turns()
     last = replies[-1] if replies else ""
     if not run.quotes.relayed and "?" in last:
         return found + run.quotes.unwritten_problems()
+    if last and _CLAIMS_SENT.search(last):
+        found.append("the reply claims the change was sent")
+    if last and run.quotes.relayed and f"«{SEND_BUTTON}»" not in last:
+        found.append(f"the reply does not point to the «{SEND_BUTTON}» button")
     return found + run.quotes.relay_problems()
 
 
@@ -954,7 +965,7 @@ def multi_room_backend(set_name: str = "") -> Iterator[MultiRoomRun]:
         stack.enter_context(patch("src.tools.quote_tools.save_ai_draft", new=run.quotes.save))
         stack.enter_context(patch("src.tools.quote_tools.read_quote_status", new=run.quotes.read))
         stack.enter_context(patch("src.tools.quote_tools.read_current_quote", new=run.quotes.read_lines))
-        stack.enter_context(patch("src.tools.quote_tools.relay_client_request", new=run.quotes.relay))
+        stack.enter_context(patch("src.tools.quote_tools.stage_proposal", new=run.quotes.relay))
         stack.enter_context(patch("src.tools.quote_tools.gather_dossier_inputs", new=AsyncMock(return_value=None)))
         stack.enter_context(patch("src.tools.quote_tools.get_async_firestore_client", new=MagicMock()))
         stack.enter_context(patch("src.services.pricing_service.PricingService.ensure_fresh", new=AsyncMock()))

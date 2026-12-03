@@ -122,26 +122,6 @@ async def test_nothing_to_relay_when_the_chat_can_write_the_quote(status):
     assert tx.writes == []
 
 
-async def test_relay_client_request_dispatches_the_email(monkeypatch):
-    db = FakeDb()
-    _seed(db)
-    sent: list[str] = []
-
-    async def transact(_db, body):
-        return await body(FakeTransaction(db))
-
-    async def dispatch(_db, outbox_id, _now):
-        sent.append(outbox_id)
-
-    monkeypatch.setattr(quote_followup, "_transact", transact)
-    monkeypatch.setattr(outbox, "dispatch_soon", dispatch)
-
-    result = await quote_followup.relay_client_request(db, PID, NOW, proposal=_draft())
-
-    assert result is not None and result.notified
-    assert sent == [quote_followup.followup_id_for(PID, 4, "in_review:proposal")]
-
-
 async def test_the_recorded_request_is_part_of_the_quote_schema():
     db = FakeDb()
     _seed(db)

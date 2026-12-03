@@ -43,7 +43,7 @@
           "final_response": {
             "parts": [
               {
-                "text": "Ho inviato al team una proposta di modifica con il termoarredo nel bagno."
+                "text": "Ho preparato la modifica del preventivo con il termoarredo nel bagno. Per inviarla a SYD Bioedilizia premi «Invia al team» sulla scheda qui sotto."
               }
             ],
             "role": "model"

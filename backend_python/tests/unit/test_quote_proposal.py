@@ -127,22 +127,6 @@ async def test_a_quote_the_chat_may_draft_gets_no_proposal():
     assert db.get_data(*PROPOSAL_PATH) is None
 
 
-async def test_relay_client_request_passes_the_proposal(monkeypatch):
-    db = FakeDb()
-    _seed(db)
-
-    async def transact(_db, body):
-        return await body(FakeTransaction(db))
-
-    monkeypatch.setattr(quote_followup, "_transact", transact)
-    monkeypatch.setattr(outbox, "dispatch_soon", _no_dispatch)
-
-    result = await quote_followup.relay_client_request(db, PID, NOW, proposal=_draft())
-
-    assert result is not None and result.notified
-    assert db.get_data(*PROPOSAL_PATH) is not None
-
-
 async def _no_dispatch(*_args, **_kwargs) -> None:
     return None
 

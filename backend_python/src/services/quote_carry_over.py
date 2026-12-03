@@ -45,7 +45,7 @@ class CurrentQuote:
     items: list[QuoteItem]
     rooms: list[QuoteRoom]
     manual_work: list[ManualWorkItem]
-    # The version read: a proposal carrying these lines is made on it (quote_followup.relay_tx).
+    # The version read: a proposal carrying these lines is made on it (quote_followup.stage_proposal).
     version: int | None = None
 
 
