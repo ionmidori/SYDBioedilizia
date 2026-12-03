@@ -33,6 +33,7 @@ from src.schemas.assembly_library import (
 )
 from src.services.assembly_library import load_library
 from src.services.pricing_service import PricingService
+from src.services.room_sku_domain import allowed_skus, assembly_allowed
 from src.utils.download import download_session_media
 
 logger = logging.getLogger(__name__)
@@ -169,9 +170,10 @@ class InsightAnalysis(BaseModel):
 # condition, validate_sku_suggestions reports an unknown SKU, an unknown measure
 # is dropped by InsightAnalysis and an unknown element changes no package.
 
-_SchemaKey = tuple[str | None, tuple[str, ...]]
+# (library version, SKUs, package ids): the last two are those the room type allows.
+_SchemaKey = tuple[str | None, tuple[str, ...], tuple[str, ...]]
 _SCHEMA_CACHE: dict[_SchemaKey, type[InsightAnalysis]] = {}
-_SCHEMA_CACHE_MAX = 8  # one entry per price-book/library version: a few at most
+_SCHEMA_CACHE_MAX = 16  # one entry per price-book/library version and room domain: a few at most
 
 
 def _one_of(values: Sequence[str]) -> dict[str, JsonValue] | None:
@@ -191,8 +193,9 @@ def _description(model: type[BaseModel], field: str) -> str | None:
     return model.model_fields[field].description
 
 
-def _build_response_schema(library: AssemblyLibrary | None, skus: tuple[str, ...]) -> type[InsightAnalysis]:
-    package_ids = [assembly.id for assembly in library.assemblies] if library else []
+def _build_response_schema(
+    library: AssemblyLibrary | None, skus: tuple[str, ...], package_ids: tuple[str, ...]
+) -> type[InsightAnalysis]:
     conditions = library.conditions() if library else []
     elements = library.element_names() if library else []
 
@@ -244,18 +247,24 @@ def _build_response_schema(library: AssemblyLibrary | None, skus: tuple[str, ...
     )
 
 
-def response_schema_for(library: AssemblyLibrary | None, skus: Sequence[str]) -> type[InsightAnalysis]:
+def response_schema_for(
+    library: AssemblyLibrary | None, skus: Sequence[str], room_type: str | None = None
+) -> type[InsightAnalysis]:
     """InsightAnalysis for Gemini's response_schema, with the library's packages,
     conditions and elements, the price-book SKUs and the formula measures as enums.
 
-    Cached by library version and SKU set (the schema is rebuilt only when the
-    price book or the library changes)."""
-    key: _SchemaKey = (library.version if library else None, tuple(sorted(set(skus))))
+    `room_type`: only the SKUs and packages a room of that type may contain
+    (`room_sku_domain`, P0.3): a kitchen is never offered a bathroom tile.
+    Cached by library version and allowed SKUs and packages (the schema is rebuilt
+    only when the price book, the library or the room's domain changes)."""
+    allowed = allowed_skus(skus, room_type)
+    package_ids = tuple(a.id for a in library.assemblies if assembly_allowed(a, room_type)) if library else ()
+    key: _SchemaKey = (library.version if library else None, allowed, package_ids)
     schema = _SCHEMA_CACHE.get(key)
     if schema is None:
         if len(_SCHEMA_CACHE) >= _SCHEMA_CACHE_MAX:
             _SCHEMA_CACHE.clear()
-        schema = _SCHEMA_CACHE[key] = _build_response_schema(library, key[1])
+        schema = _SCHEMA_CACHE[key] = _build_response_schema(library, allowed, package_ids)
     return schema
 
 
@@ -646,6 +655,7 @@ Analizza la conversazione e produci la risposta strutturata.
         media_urls: list[str] | None = None,
         *,
         session_id: str | None = None,
+        room_type: str | None = None,
     ) -> InsightAnalysis:
         """
         Analyzes chat history and optional media and compiles the intervention spec.
@@ -660,6 +670,8 @@ Analizza la conversazione e produci la risposta strutturata.
                 session's images/videos.
             session_id: Project whose files may be attached; without it no
                 media is attached.
+            room_type: Type of the room analysed: the schema offers only the
+                SKUs and packages it may contain (None: all of them).
 
         Returns:
             InsightAnalysis: the spec (packages, measures, element choices, extra
@@ -670,7 +682,7 @@ Analizza la conversazione e produci la risposta strutturata.
         """
         await PricingService.ensure_fresh()  # prices edited in the admin console
         response_schema = response_schema_for(
-            load_library(), [str(item["sku"]) for item in PricingService.load_price_book()]
+            load_library(), [str(item["sku"]) for item in PricingService.load_price_book()], room_type
         )
         price_book_section = self._build_price_book_prompt()
         assembly_section = self._build_assembly_prompt()

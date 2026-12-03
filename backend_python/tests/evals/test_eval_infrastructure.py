@@ -743,7 +743,7 @@ class TestMultiRoomQuoteEval:
         def s(sku: str, qty: float) -> SKUItemSuggestion:
             return SKUItemSuggestion(sku=sku, qty=qty, ai_reasoning="eval", phase="Lavori")
 
-        async def analyze(chat_history, media_urls=None, *, session_id=None):
+        async def analyze(chat_history, media_urls=None, *, session_id=None, room_type=None):
             context = chat_history[0]["content"]
             if "Stanza da quotare: Bagno" in context:  # the protection goes to Generale by the code
                 lines = [s("BAG-SAN-001", 1), s("SMAL-001", 0.5), s("SC-002", 1)]
@@ -885,7 +885,7 @@ class TestLoginAndGeneraleEvals:
         def s(sku: str, qty: float, why: str = "eval") -> SKUItemSuggestion:
             return SKUItemSuggestion(sku=sku, qty=qty, ai_reasoning=why, phase="Lavori")
 
-        async def analyze(chat_history, media_urls=None, *, session_id=None):
+        async def analyze(chat_history, media_urls=None, *, session_id=None, room_type=None):
             context = chat_history[0]["content"]
             if "Stanza da quotare: Corridoio" in context:
                 lines = [s("PAV-002", 8, "Parquet nel corridoio")]

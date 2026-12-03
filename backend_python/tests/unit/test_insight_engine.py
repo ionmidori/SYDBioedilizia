@@ -367,6 +367,19 @@ class TestAnalyzeProjectForQuote:
         assert sent is response_schema_for(assembly_library.load_library(), skus)
 
     @pytest.mark.asyncio
+    async def test_gemini_gets_the_schema_of_the_room_type(self, engine: InsightEngine) -> None:
+        """P0.3 (F-05): a kitchen's analysis is offered no bathroom item or package."""
+        expected = InsightAnalysis(summary="ok")
+        with patch.object(engine.client.aio.models, "generate_content", new_callable=AsyncMock) as mock_generate:
+            mock_generate.return_value = self._make_mock_response(expected)
+            await engine.analyze_project_for_quote(
+                chat_history=[{"role": "user", "content": "cucina"}], room_type="cucina"
+            )
+        skus = [str(item["sku"]) for item in PricingService.load_price_book()]
+        sent = mock_generate.await_args.kwargs["config"].response_schema
+        assert sent is response_schema_for(assembly_library.load_library(), skus, room_type="cucina")
+
+    @pytest.mark.asyncio
     async def test_value_outside_the_lists_is_parsed_not_rejected(self, engine: InsightEngine) -> None:
         """One unknown package or SKU must not lose the whole analysis: expand() and
         validate_sku_suggestions report it downstream."""

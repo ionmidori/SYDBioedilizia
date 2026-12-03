@@ -115,7 +115,7 @@ def _history(history: list[dict[str, Any]]):
 
 
 def _engine(analyses: dict[str, InsightAnalysis]):
-    async def analyze(chat_history, media_urls=None, *, session_id=None):
+    async def analyze(chat_history, media_urls=None, *, session_id=None, room_type=None):
         label = _unit_label(chat_history[0]["content"])
         if label not in analyses:
             label = next(name for name in analyses if f"Stanza da quotare: {name}" in chat_history[0]["content"])
@@ -242,7 +242,7 @@ async def test_rooms_run_in_parallel_within_the_limit():
     files = [_file(f"f{n}", f"r{n}") for n in range(6)]
     running = peak = 0
 
-    async def analyze(chat_history, media_urls=None, *, session_id=None):
+    async def analyze(chat_history, media_urls=None, *, session_id=None, room_type=None):
         nonlocal running, peak
         running += 1
         peak = max(peak, running)
@@ -272,7 +272,7 @@ async def test_a_room_short_of_data_asks_its_questions_instead_of_a_partial_quot
 
 
 async def test_an_engine_failure_in_one_room_fails_the_quote():
-    async def analyze(chat_history, media_urls=None, *, session_id=None):
+    async def analyze(chat_history, media_urls=None, *, session_id=None, room_type=None):
         if "Stanza da quotare: Cucina" in chat_history[0]["content"]:
             raise InsightEngineError("boom")
         return ANALYSES["Bagno"]
@@ -1429,3 +1429,26 @@ def test_the_agent_relays_the_room_questions_word_for_word():
     from src.prompts.components.modes import ROOMS_PROTOCOL
 
     assert "parola per parola" in ROOMS_PROTOCOL.split("per lavori su tutta la casa")[1].split("\n   - ")[0]
+
+
+# ── P0.3 (F-05): each room is analysed with its own domain ──────────────────
+
+
+async def test_each_room_is_analysed_with_its_room_type():
+    with _project() as mocks:
+        await _quote()
+    types = {
+        _unit_label(call.args[0][0]["content"]): call.kwargs.get("room_type")
+        for call in mocks["analyze"].await_args_list
+    }
+    assert types == {"Bagno": "bagno", "Cucina": "cucina"}
+
+
+async def test_a_room_is_told_which_items_are_not_for_it():
+    with _project() as mocks:
+        await _quote()
+    calls = _calls_by_room(mocks["analyze"])
+    bagno_context, cucina_context = calls["Bagno"][0], calls["Cucina"][0]
+    assert "voci da bagno (BAG-*)" in cucina_context and "unmapped_work_requests" in cucina_context
+    assert "voci da cucina (CUC-*)" not in cucina_context
+    assert "voci da cucina (CUC-*)" in bagno_context and "voci da bagno (BAG-*)" not in bagno_context

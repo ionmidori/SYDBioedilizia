@@ -59,6 +59,7 @@ from src.services.room_aggregation import load_rules
 from src.services.room_archive import is_archived, last_activity
 from src.services.room_mentions import message_rooms
 from src.services.room_photo_vision import photo_estimate_block
+from src.services.room_sku_domain import excluded_domains
 from src.services.spec_confirmation import (
     apply_confirmations,
     capped_checks,
@@ -650,6 +651,17 @@ def _brief_block(room: RoomSchema) -> str:
     return "\n\n## Scheda stanza\n" + "\n".join(lines) if lines else ""
 
 
+def _domain_note(room_type: str) -> str:
+    """The items a room of this type may not contain (P0.3), as a line of its scope."""
+    excluded = [f"voci da {name} ({prefix}*)" for prefix, name in excluded_domains(room_type)]
+    if not excluded:
+        return ""
+    return (
+        f"\nLe {' e le '.join(excluded)} non valgono per questa stanza: un lavoro simile "
+        "(es. un rivestimento da bagno chiesto in cucina) va in `unmapped_work_requests`."
+    )
+
+
 def _room_scope(room: RoomSchema, others: list[str]) -> str:
     rules = load_rules()
     other_rooms = f" ({', '.join(others)})" if others else ""
@@ -667,6 +679,7 @@ def _room_scope(room: RoomSchema, others: list[str]) -> str:
         "singole proponilo solo se nessun pacchetto scelto lo comprende e ci sono demolizioni: come quantità "
         f"indica la frazione di un container da {rules.container_capacity_mc:f} m³ riempita dalle macerie di "
         "QUESTA stanza (es. 0.4)."
+        + _domain_note(room.room_type)
     )
 
 
@@ -964,7 +977,8 @@ async def _analyse(
     `persist_specs` False: a proposal for the team leaves the card as it is)."""
     # 7. Analyze with Insight Engine (uses Gemini response_schema structured output)
     analysis = await get_insight_engine().analyze_project_for_quote(
-        [{"role": "user", "content": unit.context}], unit.media, session_id=session_id
+        [{"role": "user", "content": unit.context}], unit.media, session_id=session_id,
+        room_type=unit.room.room_type if unit.room else None,
     )
     # Validation Pattern: SKU existence check. No ensure_fresh() here: the price book
     # was renewed before the prompt was built (insight engine), and renewing it

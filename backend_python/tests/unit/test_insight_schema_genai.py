@@ -80,8 +80,11 @@ def test_qty_still_rejects_zero_and_negative():
 # ── Schema with the allowed values (Phase 140, step 1) ────────────────────────
 
 
-def test_dynamic_schema_converts_to_genai_schema(library: AssemblyLibrary, seed_skus: list[str]) -> None:
-    schema = genai_transformers.t_schema(None, response_schema_for(library, seed_skus))
+@pytest.mark.parametrize("room_type", [None, "cucina"])
+def test_dynamic_schema_converts_to_genai_schema(
+    library: AssemblyLibrary, seed_skus: list[str], room_type: str | None
+) -> None:
+    schema = genai_transformers.t_schema(None, response_schema_for(library, seed_skus, room_type=room_type))
     _assert_no_additional_properties(schema.model_dump(exclude_none=True))
 
 
@@ -110,6 +113,9 @@ def test_dynamic_schema_is_cached_by_library_and_price_book(
     first = response_schema_for(library, seed_skus)
     assert response_schema_for(library, list(reversed(seed_skus))) is first
     assert response_schema_for(library, [*seed_skus, "NUOVA-001"]) is not first
+    kitchen = response_schema_for(library, seed_skus, room_type="cucina")
+    assert kitchen is not first
+    assert response_schema_for(library, seed_skus, room_type="cucina") is kitchen
 
 
 def test_dynamic_schema_parses_like_the_base_model(library: AssemblyLibrary, seed_skus: list[str]) -> None:
