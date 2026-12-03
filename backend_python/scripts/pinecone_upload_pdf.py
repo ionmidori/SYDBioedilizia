@@ -71,7 +71,7 @@ async def ingest_pdf(pdf_path: str, namespace: str = "normative"):
         return
 
     rag_service = RAGService()
-    if not rag_service.pc:
+    if not rag_service.create_index_if_missing():
         logger.error("Pinecone Service could not initialize (missing API keys). Aborting.")
         return
 

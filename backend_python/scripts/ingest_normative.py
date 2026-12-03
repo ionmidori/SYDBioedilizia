@@ -146,7 +146,7 @@ async def main_async(args):
     logger.info(f"Found {len(md_files)} markdown file(s) in {docs_dir}")
 
     rag = RAGService()
-    if not rag.index:
+    if not rag.create_index_if_missing():
         logger.error("RAGService failed to initialize.")
         return
 

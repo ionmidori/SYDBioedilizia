@@ -8,60 +8,128 @@ Namespaces:
 """
 import asyncio
 import hashlib
-import logging
+import time
 import uuid
 from typing import Any, Optional
 
 from pinecone import AwsRegion, CloudProvider, EmbedModel, IndexEmbed, Pinecone, SearchQuery
 
 from src.core.config import settings
+from src.core.logger import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # Default namespaces for SYD knowledge base
 NAMESPACE_PREZZARIO = "prezzario"
 NAMESPACE_NORMATIVE = "normative"
+
+INDEX_NAME = "syd-knowledge"
+
+# After a failed start the service tries again on a later search, waiting
+# longer each time (15 s, 30 s, 60 s ... at most 5 minutes).
+_RETRY_INITIAL_SECONDS = 15.0
+_RETRY_MAX_SECONDS = 300.0
+
+
+class RAGUnavailableError(Exception):
+    """The knowledge base cannot be searched right now: Pinecone not configured,
+    index missing, or the search failed or timed out. Distinct from an empty
+    result, which means the search ran and found nothing."""
 
 
 class RAGService:
     """Service to handle retrieval and indexing operations using Pinecone
     Integrated Inference with multilingual-e5-large."""
 
+    # Class defaults: tests build the service with __new__ (no live Pinecone).
+    pc: Pinecone | None = None
+    index: Any = None
+    _next_retry_at: float = 0.0
+    _retry_delay: float = _RETRY_INITIAL_SECONDS
+    _init_lock: asyncio.Lock | None = None
+
     def __init__(self):
-        self.pc: Pinecone | None = None
+        self.pc = None
         self.index = None
         self._initialize()
+        if self.index is None:
+            self._schedule_retry()
 
-    def _initialize(self):
+    def _initialize(self) -> None:
+        """Connect to the existing index. Never creates it at runtime: the index
+        is provisioned by the ingest scripts (`create_index_if_missing`)."""
+        if not settings.PINECONE_API_KEY:
+            return
         try:
-            if settings.PINECONE_API_KEY:
-                self.pc = Pinecone(api_key=settings.PINECONE_API_KEY)
-                index_name = "syd-knowledge"
-
-                if index_name in [idx.name for idx in self.pc.list_indexes()]:
-                    self.index = self.pc.Index(index_name)
-                    logger.info(f"Connected to Pinecone index: {index_name}")
-                else:
-                    logger.info(f"Pinecone index '{index_name}' not found. Creating it with Integrated Inference...")
-                    index_config = self.pc.create_index_for_model(
-                        name=index_name,
-                        cloud=CloudProvider.AWS,
-                        region=AwsRegion.US_EAST_1,
-                        embed=IndexEmbed(
-                            model=EmbedModel.Multilingual_E5_Large,
-                            metric="cosine",
-                            field_map={"text": "chunk_text"}
-                        )
-                    )
-                    if not index_config.host:
-                        raise RuntimeError(f"Pinecone index '{index_name}' created without a host")
-                    self.index = self.pc.Index(host=index_config.host)
-                    logger.info(f"Successfully created and connected to index: {index_name}")
-
-        except Exception as e:
-            logger.error(f"Failed to initialize RAGService database: {e}", exc_info=True)
+            self.pc = Pinecone(api_key=settings.PINECONE_API_KEY)
+            if INDEX_NAME in [idx.name for idx in self.pc.list_indexes()]:
+                self.index = self.pc.Index(INDEX_NAME)
+                logger.info("Connected to Pinecone index", extra={"index": INDEX_NAME})
+            else:
+                logger.error(
+                    "Pinecone index not found: create it with an ingest script",
+                    extra={"index": INDEX_NAME},
+                )
+        except Exception:
+            logger.error("Failed to initialize RAGService", exc_info=True)
             self.pc = None
             self.index = None
+
+    def create_index_if_missing(self) -> bool:
+        """Provisioning only (ingest scripts): create the Integrated Inference
+        index when it does not exist. Returns whether an index is connected."""
+        if self.index is not None:
+            return True
+        if self.pc is None:
+            return False
+        try:
+            logger.info("Creating Pinecone index with Integrated Inference", extra={"index": INDEX_NAME})
+            index_config = self.pc.create_index_for_model(
+                name=INDEX_NAME,
+                cloud=CloudProvider.AWS,
+                region=AwsRegion.US_EAST_1,
+                embed=IndexEmbed(
+                    model=EmbedModel.Multilingual_E5_Large,
+                    metric="cosine",
+                    field_map={"text": "chunk_text"}
+                )
+            )
+            if not index_config.host:
+                raise RuntimeError(f"Pinecone index '{INDEX_NAME}' created without a host")
+            self.index = self.pc.Index(host=index_config.host)
+            logger.info("Created and connected to Pinecone index", extra={"index": INDEX_NAME})
+            return True
+        except Exception:
+            logger.error("Failed to create Pinecone index", exc_info=True)
+            return False
+
+    def _schedule_retry(self) -> None:
+        self._next_retry_at = time.monotonic() + self._retry_delay
+        self._retry_delay = min(self._retry_delay * 2, _RETRY_MAX_SECONDS)
+
+    async def _ensure_index(self) -> Any:
+        """The connected index, retrying a failed start once its wait is over.
+
+        Raises:
+            RAGUnavailableError: Pinecone not configured or the index still missing.
+        """
+        if self.index is not None:
+            return self.index
+        if not settings.PINECONE_API_KEY:
+            raise RAGUnavailableError("Pinecone not configured")
+        if self._init_lock is None:
+            self._init_lock = asyncio.Lock()
+        async with self._init_lock:
+            if self.index is None and time.monotonic() >= self._next_retry_at:
+                logger.info("Retrying RAGService initialization")
+                await asyncio.to_thread(self._initialize)
+                if self.index is None:
+                    self._schedule_retry()
+                else:
+                    self._retry_delay = _RETRY_INITIAL_SECONDS
+        if self.index is None:
+            raise RAGUnavailableError("Pinecone index not available")
+        return self.index
 
     # ── Search ────────────────────────────────────────────────────────────────
 
@@ -89,12 +157,14 @@ class RAGService:
                 score (0.0 disables). Note rerank scores run higher than cosine.
 
         Returns:
-            List of result dicts with 'id', 'score', and 'metadata' keys.
+            List of result dicts with 'id', 'score', and 'metadata' keys; empty
+            when the search ran and nothing passed the threshold.
+
+        Raises:
+            RAGUnavailableError: the index is unavailable, or the search failed
+                or timed out.
         """
-        if not self.index:
-            logger.warning("RAGService: Pinecone index not initialized.")
-            return []
-        index = self.index  # local narrows Optional across the to_thread closure below
+        index = await self._ensure_index()
 
         use_rerank = settings.RAG_RERANK_ENABLED if rerank is None else rerank
         threshold = settings.RAG_MIN_SCORE if min_score is None else min_score
@@ -125,8 +195,8 @@ class RAGService:
 
             # Pinecone SDK call is synchronous → offload to a thread so it
             # never blocks the asyncio event loop (e.g. concurrent chat streams).
-            # Bounded: the search runs inside a chat turn; a timeout returns no
-            # results (the agent falls back) instead of stalling the reply.
+            # Bounded: the search runs inside a chat turn; a timeout raises
+            # RAGUnavailableError (the tool tells the agent) instead of stalling.
             response = await asyncio.wait_for(
                 asyncio.to_thread(lambda: index.search(**search_kwargs)),
                 timeout=settings.RAG_TIMEOUT_SECONDS,
@@ -160,8 +230,8 @@ class RAGService:
                 })
             return results
         except Exception as e:
-            logger.error(f"Failed to search Pinecone: {e}", exc_info=True)
-            return []
+            logger.error("Pinecone search failed", extra={"namespace": namespace}, exc_info=True)
+            raise RAGUnavailableError("Pinecone search failed") from e
 
     async def search_multi_namespace(
         self,
@@ -182,6 +252,9 @@ class RAGService:
 
         Returns:
             Merged results sorted by score (descending).
+
+        Raises:
+            RAGUnavailableError: any namespace could not be searched.
         """
         if namespaces is None:
             namespaces = [NAMESPACE_PREZZARIO, NAMESPACE_NORMATIVE]
@@ -305,10 +378,9 @@ class RAGService:
 
 # ── Singleton factory ────────────────────────────────────────────────────────
 # Constructing RAGService() opens a Pinecone client and performs a list_indexes()
-# network round-trip in _initialize(). The ADK tools used to build a fresh
-# instance on every single tool call (i.e. every price lookup), adding latency
-# and connection churn. This module-level singleton reuses one initialized
-# client across the process.
+# network round-trip in _initialize(). This module-level singleton reuses one
+# initialized client across the process; a failed start is retried by search()
+# (_ensure_index), so one network error at boot does not last the whole process.
 _rag_service_singleton: Optional["RAGService"] = None
 
 
