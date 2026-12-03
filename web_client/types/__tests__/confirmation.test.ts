@@ -49,11 +49,19 @@ const STATE = {
   ],
   editable: true,
   precision: null,
+  proposal_pending: false,
 };
 
 describe('confirmation schemas (Golden Sync with schemas/confirmation.py)', () => {
   it('accepts the state as the backend returns it', () => {
     expect(confirmationStateSchema.parse(STATE)).toEqual(STATE);
+  });
+
+  it('reads a change waiting for the button, and none from a backend that does not say', () => {
+    expect(confirmationStateSchema.parse({ ...STATE, proposal_pending: true }).proposal_pending).toBe(true);
+    const older: Record<string, unknown> = { ...STATE };
+    delete older.proposal_pending;
+    expect(confirmationStateSchema.parse(older).proposal_pending).toBe(false);
   });
 
   it('accepts the result of a confirmation', () => {

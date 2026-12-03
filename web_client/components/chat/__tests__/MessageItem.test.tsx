@@ -50,10 +50,12 @@ jest.mock('@/components/confirmations/ConfirmationCard', () => ({
         projectId,
         onAllConfirmed,
         onQuoteSent,
+        onProposalSent,
     }: {
         projectId: string;
         onAllConfirmed?: () => void;
         onQuoteSent?: () => void;
+        onProposalSent?: () => void;
     }) => (
         <div data-testid="confirmation-card">
             {projectId}
@@ -62,6 +64,9 @@ jest.mock('@/components/confirmations/ConfirmationCard', () => ({
             </button>
             <button type="button" onClick={onQuoteSent}>
                 inviato al team
+            </button>
+            <button type="button" onClick={onProposalSent}>
+                modifica inviata
             </button>
         </div>
     ),
@@ -205,8 +210,9 @@ describe('MessageItem — confirmation card (Phase 140)', () => {
 
         fireEvent.click(screen.getByRole('button', { name: 'tutto confermato' }));
         fireEvent.click(screen.getByRole('button', { name: 'inviato al team' }));
+        fireEvent.click(screen.getByRole('button', { name: 'modifica inviata' }));
 
-        expect(onCardSignal.mock.calls).toEqual([['card_confirmed'], ['quote_sent']]);
+        expect(onCardSignal.mock.calls).toEqual([['card_confirmed'], ['quote_sent'], ['proposal_sent']]);
     });
 
     it.each([

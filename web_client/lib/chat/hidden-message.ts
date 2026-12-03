@@ -1,6 +1,6 @@
 /**
  * Hidden messages: a signal the web client sends by itself (after the last confirmation on the
- * quote card, or after its "Invia al team" button sent the request), not something the client wrote. It goes to the AI SDK as a message carrying
+ * quote card, or after its button sent the request or a change waiting for it), not something the client wrote. It goes to the AI SDK as a message carrying
  * `metadata.hidden`, and with `body.event` for the backend (`ChatRequest.event`): the backend never
  * saves it and the agent reads its own fixed words. The chat never draws it.
  */
@@ -8,7 +8,9 @@
 /** The events the backend knows (`CardEvent` in backend_python/src/services/card_event.py). */
 export const CARD_CONFIRMED_EVENT = 'card_confirmed';
 export const QUOTE_SENT_EVENT = 'quote_sent';
-export const CHAT_EVENTS = [CARD_CONFIRMED_EVENT, QUOTE_SENT_EVENT] as const;
+/** The card's button sent the change waiting for the client (decision of 2 Dec 2026). */
+export const PROPOSAL_SENT_EVENT = 'proposal_sent';
+export const CHAT_EVENTS = [CARD_CONFIRMED_EVENT, QUOTE_SENT_EVENT, PROPOSAL_SENT_EVENT] as const;
 export type ChatEvent = (typeof CHAT_EVENTS)[number];
 
 export const isChatEvent = (value: unknown): value is ChatEvent =>
