@@ -27,7 +27,7 @@ class _StubExporter(SpanExporter):
 
 
 @pytest.mark.parametrize("result", [SpanExportResult.SUCCESS, SpanExportResult.FAILURE])
-def test_logging_exporter_logs_every_export_and_returns_the_delegate_result(result, caplog):
+def test_logging_exporter_logs_warning_only_on_failure_and_returns_delegate_result(result, caplog):
     delegate = _StubExporter(result)
     exporter = tracing.LoggingSpanExporter(delegate)
     provider = TracerProvider()
@@ -42,10 +42,14 @@ def test_logging_exporter_logs_every_export_and_returns_the_delegate_result(resu
 
     assert delegate.exported == spans
     records = [r for r in caplog.records if getattr(r, "event", None) == "otel_export"]
-    assert len(records) == 1
-    assert records[0].spans == 2
-    assert records[0].result == result.name
-    assert records[0].duration_ms >= 0
+    if result == SpanExportResult.SUCCESS:
+        assert records == []
+    else:
+        assert len(records) == 1
+        assert records[0].levelno == logging.WARNING
+        assert records[0].spans == 2
+        assert records[0].result == result.name
+        assert records[0].duration_ms >= 0
 
 
 def test_logging_exporter_shuts_down_the_delegate():

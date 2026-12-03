@@ -31,6 +31,7 @@ from google.genai import errors as genai_errors
 from google.genai import types
 from pydantic import BaseModel, Field, ValidationError
 
+from src.core.chat_timing import record_genai_usage
 from src.core.config import settings
 from src.core.logger import get_logger
 from src.core.models import ModelRole, build_thinking_config, get_genai_client, get_model_id
@@ -179,9 +180,10 @@ async def classify_room_scope(
     outcome = "ok"
     scopes: list[MessageScope] = []
     try:
+        model = get_model_id(ModelRole.ROOM_SCOPE)
         async with asyncio.timeout(settings.QUOTE_ROOM_SCOPE_TIMEOUT_SECONDS):
             response = await get_genai_client().aio.models.generate_content(
-                model=get_model_id(ModelRole.ROOM_SCOPE),
+                model=model,
                 contents=[types.Content(role="user", parts=[types.Part(
                     text=_prompt(messages, rooms, last_reply, recent)
                 )])],
@@ -193,6 +195,7 @@ async def classify_room_scope(
                     thinking_config=build_thinking_config(ModelRole.ROOM_SCOPE),
                 ),
             )
+        record_genai_usage("quote_room_scope", model, (time.perf_counter() - started) * 1000, response)
         answered = {a.index: a for a in _Answer.model_validate_json(response.text or "").messages}
         if any(i not in answered for i in range(len(messages))):
             raise ValueError("a message was not classified")

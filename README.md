@@ -32,7 +32,7 @@ Chat flow: `ChatProvider.tsx` (AI SDK) → `app/api/chat/route.ts` (proxy) → `
 - **One home chat per user**: a single conversation per user (`users/{uid}.chat_id`) organized by rooms (`rooms` subcollection) with per-room briefs, background photo measurement and history compaction.
 - **Triage**: analyses text, photos and videos of the space (video trimming on the client before upload).
 - **Design**: generates photorealistic renders of the renovated room.
-- **Quote**: compiles typed intervention specifications (`RoomInterventionSpec`), deterministically expanded in `Decimal` against the live price book and the **Prezzario Regione Lazio 2023** (Pinecone RAG), with interactive measure and work confirmation cards in chat; can fetch market prices through Perplexity.
+- **Quote**: compiles typed intervention specifications (`RoomInterventionSpec`), deterministically expanded in `Decimal` against the live price book and the **Prezzario Regione Lazio 2023** (Pinecone RAG), with interactive measure and work confirmation cards in chat. SYD prices are never shown to the client directly: the quote is a simulation the SYD team reviews.
 - **Company info**: answers questions on contacts, hours, service area (121 municipalities), works and policies strictly from the company profile.
 - Premium actions (renders, quotes) require login; anonymous users are asked to sign in on confirmation, and guest conversations transfer into the user's account on login.
 - Optional LLM guardrails via **Google Cloud Model Armor** on input and output across all agents (`syd_orchestrator`, `triage`, `design`, `quote`).

@@ -136,12 +136,25 @@ async def filter_agent_output(raw_output: str) -> str:
     return raw_output
 
 
-# Streaming holdback. Some leak patterns span several words
-# (`File "/app/src/x.py", line 12`, `Traceback (most recent call last)`), so
-# holding back only the token being written is not enough: the last
-# _STREAM_HOLDBACK_CHARS characters are never released before the next chunk
-# (or the end of the call) lets the patterns see what follows them.
-_STREAM_HOLDBACK_CHARS = 120
+# Streaming holdback (audit F-18). Normally 36 chars so clean Italian replies
+# start streaming quickly; when the tail contains a suspicious prefix that could
+# introduce a multi-word leak (`File "/app/src/x.py", line 12`, `Traceback`,
+# emails, paths, keys), holdback widens to 120 chars until the pattern completes.
+_STREAM_HOLDBACK_CHARS = 36
+_STREAM_HOLDBACK_SAFE_CHARS = 120
+_SUSPICIOUS_TAIL_MARKERS = (
+    "traceback",
+    'file "',
+    "@",
+    "/usr/",
+    "/app/",
+    "backend_python/",
+    "site-packages/",
+    "projects/",
+    "gs://",
+    "sk-",
+    "aiza",
+)
 # Upper bound on the text held back when the tail is one very long token;
 # keeps the stream moving on pathological output.
 _MAX_HOLDBACK_CHARS = 200
@@ -189,9 +202,17 @@ class StreamingOutputGuard:
         if self._leaks(final=False):
             self.tripped = True
             return ""
-        # Last word boundary at least _STREAM_HOLDBACK_CHARS before the end, so a
+        # Adaptive holdback: widen to _STREAM_HOLDBACK_SAFE_CHARS when the tail
+        # contains a suspicious marker that could span multiple words.
+        tail_window = self.raw[-_STREAM_HOLDBACK_SAFE_CHARS:].lower()
+        holdback = (
+            _STREAM_HOLDBACK_SAFE_CHARS
+            if any(marker in tail_window for marker in _SUSPICIOUS_TAIL_MARKERS)
+            else _STREAM_HOLDBACK_CHARS
+        )
+        # Last word boundary at least `holdback` chars before the end, so a
         # release never splits a token.
-        limit = len(self.raw) - _STREAM_HOLDBACK_CHARS
+        limit = len(self.raw) - holdback
         cut = max(
             self.raw.rfind(" ", 0, limit),
             self.raw.rfind("\n", 0, limit),

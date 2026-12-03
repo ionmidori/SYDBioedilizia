@@ -20,8 +20,9 @@ Usage:
     with tracer.start_as_current_span("my_operation") as span:
         span.set_attribute("user.id", uid)
 
-Every export batch is logged as `otel_export` (spans, result, duration), so
-span delivery can be checked in Cloud Logging without querying Cloud Trace.
+Failed export batches are logged at WARNING as `otel_export` (spans, result,
+duration), so delivery problems surface in Cloud Logging without flooding on
+every successful batch.
 """
 import logging
 import time
@@ -44,11 +45,10 @@ _provider: TracerProvider | None = None
 
 
 class LoggingSpanExporter(SpanExporter):
-    """Delegating exporter that logs one `otel_export` line per batch.
+    """Delegating exporter that logs a WARNING `otel_export` line on export failure.
 
-    Makes span delivery observable in Cloud Logging (count, result, duration),
-    which is how we can tell exports apart from spans that never left the
-    process.
+    Keeps Cloud Logging free of per-batch noise while surfacing delivery
+    failures (count, result, duration).
     """
 
     def __init__(self, delegate: SpanExporter) -> None:
@@ -57,15 +57,16 @@ class LoggingSpanExporter(SpanExporter):
     def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
         started = time.perf_counter()
         result = self._delegate.export(spans)
-        logger.info(
-            "otel_export",
-            extra={
-                "event": "otel_export",
-                "spans": len(spans),
-                "result": result.name,
-                "duration_ms": round((time.perf_counter() - started) * 1000, 1),
-            },
-        )
+        if result != SpanExportResult.SUCCESS:
+            logger.warning(
+                "otel_export",
+                extra={
+                    "event": "otel_export",
+                    "spans": len(spans),
+                    "result": result.name,
+                    "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+                },
+            )
         return result
 
     def shutdown(self) -> None:

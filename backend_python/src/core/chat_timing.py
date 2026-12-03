@@ -122,6 +122,7 @@ class TurnTiming:
     uptime_ms: float
     marks: dict[str, float] = field(default_factory=dict)
     llm_calls: list[LlmCallTiming] = field(default_factory=list)
+    internal_llm_calls: list[LlmCallTiming] = field(default_factory=list)
     tool_calls: list[ToolCallTiming] = field(default_factory=list)
     _open_llm_calls: dict[str, LlmCallTiming] = field(default_factory=dict)
     guardrail_ms: float = 0.0
@@ -216,6 +217,51 @@ class TurnTiming:
             },
         )
 
+    def add_internal_llm(
+        self,
+        *,
+        service: str,
+        model: str,
+        duration_ms: float,
+        prompt_tokens: int | None = None,
+        cached_tokens: int | None = None,
+        thoughts_tokens: int | None = None,
+        output_tokens: int | None = None,
+    ) -> None:
+        """Record an internal (off-agent) Gemini call's latency, tokens, and cost on this turn."""
+        cost = estimate_llm_cost_usd(
+            model,
+            prompt_tokens=prompt_tokens,
+            cached_tokens=cached_tokens,
+            thoughts_tokens=thoughts_tokens,
+            output_tokens=output_tokens,
+        )
+        trace_id = self.trace_id or _span_trace_id(trace.get_current_span())
+        if self.trace_id is None and trace_id is not None:
+            self.trace_id = trace_id
+        call = LlmCallTiming(
+            agent=service,
+            model=model,
+            started=time.perf_counter(),
+            duration_ms=round(duration_ms, 1),
+            prompt_tokens=prompt_tokens,
+            cached_tokens=cached_tokens,
+            thoughts_tokens=thoughts_tokens,
+            output_tokens=output_tokens,
+            estimated_cost_usd=cost,
+            trace_id=trace_id,
+        )
+        self.internal_llm_calls.append(call)
+        logger.info(
+            "internal_llm_call_timing",
+            extra={
+                "event": "internal_llm_call_timing",
+                "trace_id": trace_id,
+                "post_turn": self.emitted,
+                **call.as_log(),
+            },
+        )
+
     # ── Guardrails / persistence / tools ─────────────────────────────────────
     def add_guardrail(self, key: str | None, phase: str, ms: float) -> None:
         self.guardrail_ms += ms
@@ -265,12 +311,14 @@ class TurnTiming:
         if self.trace_id is None:
             self.trace_id = _span_trace_id(trace.get_current_span())
         total_ms = self.marks.get("finish", self.elapsed_ms())
-        prompt_total = sum(max(0, c.prompt_tokens or 0) for c in self.llm_calls)
-        cached_total = min(prompt_total, sum(max(0, c.cached_tokens or 0) for c in self.llm_calls))
-        thoughts_total = sum(max(0, c.thoughts_tokens or 0) for c in self.llm_calls)
-        output_total = sum(max(0, c.output_tokens or 0) for c in self.llm_calls)
+        all_llm_calls = [*self.llm_calls, *self.internal_llm_calls]
+        prompt_total = sum(max(0, c.prompt_tokens or 0) for c in all_llm_calls)
+        cached_total = min(prompt_total, sum(max(0, c.cached_tokens or 0) for c in all_llm_calls))
+        thoughts_total = sum(max(0, c.thoughts_tokens or 0) for c in all_llm_calls)
+        output_total = sum(max(0, c.output_tokens or 0) for c in all_llm_calls)
         cache_hit_ratio = min(1.0, round(cached_total / prompt_total, 4)) if prompt_total > 0 else 0.0
-        estimated_cost_usd = round(sum(c.estimated_cost_usd for c in self.llm_calls), 6)
+        internal_cost_usd = round(sum(c.estimated_cost_usd for c in self.internal_llm_calls), 6)
+        estimated_cost_usd = round(sum(c.estimated_cost_usd for c in all_llm_calls), 6)
         effective_outcome = outcome if outcome != "ok" else (self.outcome_override or "ok")
         logger.info(
             "chat_turn_timing",
@@ -287,6 +335,9 @@ class TurnTiming:
                 "total_ms": total_ms,
                 "n_llm_calls": len(self.llm_calls),
                 "llm_total_ms": round(sum(c.duration_ms or 0 for c in self.llm_calls), 1),
+                "n_internal_llm_calls": len(self.internal_llm_calls),
+                "internal_cost_usd": internal_cost_usd,
+                "internal_llm_calls": [c.as_log() for c in self.internal_llm_calls],
                 "primary_agent": self._primary_agent(),
                 "prompt_tokens_total": prompt_total,
                 "cached_tokens_total": cached_total,
@@ -334,3 +385,56 @@ def current_turn() -> TurnTiming | None:
 def current_trace_id() -> str | None:
     """Trace id of the active span: the key that ties a helper's log line to its turn."""
     return _span_trace_id(trace.get_current_span())
+
+
+def _safe_int(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def record_genai_usage(service: str, model: str, duration_ms: float, response: object) -> None:
+    """Record token usage & cost from a google-genai response on the active turn (or log directly off-turn)."""
+    usage = getattr(response, "usage_metadata", None)
+    prompt_tokens = _safe_int(getattr(usage, "prompt_token_count", None))
+    cached_tokens = _safe_int(getattr(usage, "cached_content_token_count", None))
+    thoughts_tokens = _safe_int(getattr(usage, "thoughts_token_count", None))
+    output_tokens = _safe_int(getattr(usage, "candidates_token_count", None))
+    turn = current_turn()
+    if turn is not None:
+        turn.add_internal_llm(
+            service=service,
+            model=model,
+            duration_ms=duration_ms,
+            prompt_tokens=prompt_tokens,
+            cached_tokens=cached_tokens,
+            thoughts_tokens=thoughts_tokens,
+            output_tokens=output_tokens,
+        )
+        return
+    cost = estimate_llm_cost_usd(
+        model,
+        prompt_tokens=prompt_tokens,
+        cached_tokens=cached_tokens,
+        thoughts_tokens=thoughts_tokens,
+        output_tokens=output_tokens,
+    )
+    call = LlmCallTiming(
+        agent=service,
+        model=model,
+        started=time.perf_counter(),
+        duration_ms=round(duration_ms, 1),
+        prompt_tokens=prompt_tokens,
+        cached_tokens=cached_tokens,
+        thoughts_tokens=thoughts_tokens,
+        output_tokens=output_tokens,
+        estimated_cost_usd=cost,
+        trace_id=current_trace_id(),
+    )
+    logger.info(
+        "internal_llm_call_timing",
+        extra={
+            "event": "internal_llm_call_timing",
+            "trace_id": call.trace_id,
+            "post_turn": True,
+            **call.as_log(),
+        },
+    )

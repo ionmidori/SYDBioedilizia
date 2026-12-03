@@ -73,7 +73,7 @@ them dynamically.
 
 ## 🛠️ Data Protection & Visibility
 
-- **Secrets Management**: All 3rd-party API keys (Perplexity, Gemini, Google Cloud) are strictly managed via `pydantic-settings` in `src/core/config.py` and never exposed to the client.
+- **Secrets Management**: All 3rd-party API keys (Gemini, Pinecone, Google Cloud) are strictly managed via `pydantic-settings` in `src/core/config.py` and never exposed to the client.
 - **Prompt Injection Defense (LLM01/LLM02)**: Two layers. (1) *Always-on* input sanitizer (`src/utils/data_sanitizer.py`): NFKC normalization + delimiter/system-marker stripping (e.g., `[[...]]`) — the primary, always-active defense, combined with the LLM Sandwich Defense in agent instructions and deterministic code gates (e.g., the agent has no quote-submission tool at all: only the client's "Invia al team" click on the summary card sends a request, through `POST /api/quote/{id}/submit`). (2) *Runtime* Google Cloud Model Armor guardrail (`before/after_model` callbacks on every ADK agent: `syd_orchestrator`, `triage`, `design`, `quote`), with configurable fail-open/fail-closed behavior (`MODEL_ARMOR_FAIL_CLOSED`).
 - **Atomic Operations**: Critical resource quotas (AI renders, quotes) use Firestore `Increment()` operations to ensure consistency and prevent race-condition-based abuse.
 - **Uploaded media**: Photos and videos are stored in Cloud Storage under per-project paths. `storage.rules` allow access only to the owner of the project (`ownsProject`, checked against Firestore), and the rules are tested against the Firebase emulators in CI (`tests/rules/`).

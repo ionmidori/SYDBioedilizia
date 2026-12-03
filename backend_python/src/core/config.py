@@ -35,11 +35,6 @@ class Settings(BaseSettings):
     # Ideally, we enforce them.
     GEMINI_API_KEY: str | None = Field(default=None, description="Required for Gemini AI models")
     GOOGLE_API_KEY: str | None = Field(default=None, description="Legacy alias for GEMINI_API_KEY")
-    PERPLEXITY_API_KEY: str | None = Field(
-        default=None,
-        validation_alias=AliasChoices("PERPLEXITY_API_KEY", "PLEX_API_KEY"),
-        description="Required for Market Prices (Cloud Run mounts secret as PLEX_API_KEY).",
-    )
     PINECONE_API_KEY: str | None = Field(default=None, description="Required for RAG Vector Database")
 
     # ── RAG retrieval tuning ──────────────────────────────────────────────────
@@ -101,7 +96,7 @@ class Settings(BaseSettings):
     )
     MODEL_ARCHITECT: str | None = Field(
         default=None,
-        description="Render prompt & web mockup architect (architect.py, web_architect.py). "
+        description="Render prompt architect (architect.py). "
                     "Falls back to CHAT_MODEL_VERSION (gemini-3.5-flash-lite: 8.5x faster than "
                     "3.8-flash on 1024px JSON prompts, verified 2026-11-19 on Vertex EU).",
     )
@@ -192,17 +187,17 @@ class Settings(BaseSettings):
                     "ready without that step (src/core/warmup.py).",
     )
 
-    # ── ADK chat context (Phase 138 PR-5) ────────────────────────────────────
+    # ── ADK chat context (Phase 138 PR-5, tuned P0.5 F-10) ──────────────────
     # History compaction (src/adk/compaction.py): once a model call's prompt
     # reaches the threshold, the older events of the session become one summary
-    # organized by room; the newest events stay verbatim. Measured 2026-10-28:
-    # the static prompts + tools are ~5.5k (router) to ~9.2k (quote) tokens and a
-    # 12-turn chat reaches ~11k on the quote agent.
+    # organized by room; the newest events stay verbatim. The quote agent's base
+    # prompt + tools is ~15.5k tokens, so 28000 compacts only once history adds
+    # ~12k tokens instead of thrashing implicit prefix cache every turn.
     ADK_COMPACTION_TOKEN_THRESHOLD: int = Field(
-        default=13000, gt=0, description="Prompt tokens of the last model call that trigger a compaction."
+        default=28000, gt=0, description="Prompt tokens of the last model call that trigger a compaction."
     )
     ADK_COMPACTION_EVENT_RETENTION: int = Field(
-        default=10, ge=0, description="Newest session events kept verbatim by a compaction."
+        default=12, ge=0, description="Newest session events kept verbatim by a compaction."
     )
     ADK_SUMMARIZER_TIMEOUT_SECONDS: float = Field(
         default=30.0, gt=0, description="Deadline of one compaction summary; past it the history stays as is."

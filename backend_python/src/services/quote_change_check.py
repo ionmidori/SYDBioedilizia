@@ -24,6 +24,7 @@ from google.genai import errors as genai_errors
 from google.genai import types
 from pydantic import BaseModel, Field, ValidationError
 
+from src.core.chat_timing import record_genai_usage
 from src.core.config import settings
 from src.core.logger import get_logger
 from src.core.models import ModelRole, build_thinking_config, get_genai_client, get_model_id
@@ -133,9 +134,10 @@ async def asks_quote_change(
     outcome = "error"
     verdict = QuoteChange.CHANGE
     try:
+        model = get_model_id(ModelRole.CHANGE_CHECK)
         async with asyncio.timeout(settings.QUOTE_CHANGE_CHECK_TIMEOUT_SECONDS):
             response = await get_genai_client().aio.models.generate_content(
-                model=get_model_id(ModelRole.CHANGE_CHECK),
+                model=model,
                 contents=[types.Content(role="user", parts=[types.Part(text=_prompt(
                     words, last_reply, recent, room, _sections(items, rooms, manual)
                 ))])],
@@ -147,6 +149,7 @@ async def asks_quote_change(
                     thinking_config=build_thinking_config(ModelRole.CHANGE_CHECK),
                 ),
             )
+        record_genai_usage("quote_change_check", model, (time.perf_counter() - started) * 1000, response)
         verdict = ChangeCheck.model_validate_json(response.text or "").verdict
         outcome = "ok"
     except (

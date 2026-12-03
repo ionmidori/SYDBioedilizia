@@ -17,7 +17,12 @@ from typing import Any
 
 # Documented ADK import path (adk.dev RunConfig); StreamingMode is re-exported
 # there without being listed in __all__.
-from google.adk.agents.run_config import RunConfig, StreamingMode  # pyright: ignore[reportPrivateImportUsage]
+from google.adk.agents.invocation_context import LlmCallsLimitExceededError
+from google.adk.agents.run_config import (
+    RunConfig,
+    StreamingMode,  # pyright: ignore[reportPrivateImportUsage]
+    ToolThreadPoolConfig,
+)
 from google.adk.events import Event, EventActions
 from google.adk.sessions import BaseSessionService, Session
 from google.api_core.exceptions import GoogleAPIError
@@ -67,6 +72,7 @@ from src.services.room_brief import BriefTurn, schedule_room_brief_refresh
 from src.services.room_mentions import room_named_by
 from src.tools.room_tools import brief_lines, media_label, room_of
 from src.utils.circuit_breaker import vertex_ai_breaker
+from src.utils.data_sanitizer import sanitize_input
 from src.utils.download import download_session_media, session_media_path
 from src.utils.stream_protocol import (
     redact_chunk,
@@ -85,10 +91,26 @@ from src.utils.stream_protocol import (
 
 logger = logging.getLogger(__name__)
 
-# Token streaming: the runner yields partial events while the model generates,
-# so the first words reach the user as soon as Gemini produces them instead of
-# after the whole reply (and after every agent hop).
-_RUN_CONFIG = RunConfig(streaming_mode=StreamingMode.SSE)
+# Token streaming + bounded agentic loop (audit F-18):
+# - streaming_mode=SSE: first words reach the user as Gemini produces them
+# - max_llm_calls=12: hard ceiling against runaway tool-call loops
+# - tool_thread_pool_config: parallel thread pool for sync/blocking tool helpers
+_RUN_CONFIG = RunConfig(
+    streaming_mode=StreamingMode.SSE,
+    max_llm_calls=12,
+    tool_thread_pool_config=ToolThreadPoolConfig(),
+)
+
+_TOOL_STATUS_MESSAGES: dict[str, str] = {
+    "generate_render": "Syd sta generando il tuo rendering (potrebbe volerci un momento)...",
+    "pricing_engine_tool": "Syd sta calcolando i costi...",
+    "suggest_quote_items": "Syd sta preparando le voci del tuo preventivo...",
+}
+
+
+def _tool_status_message(fname: str) -> str:
+    """User-facing Italian status message shown while a tool runs."""
+    return _TOOL_STATUS_MESSAGES.get(fname, f"Syd sta usando {fname}...")
 
 # data-notice code for attached videos the model could not use (frontend: ChatWidget)
 VIDEO_SKIPPED_NOTICE = "VIDEO_SKIPPED"
@@ -235,12 +257,12 @@ def _restore_note(context: _RestoreContext, history: list[dict[str, Any]]) -> st
     active = by_id.get(active_id or "")
     lines = [
         "[Contesto ripristinato: la conversazione riprende dopo una pausa del servizio]",
-        "Stanze del progetto: " + ", ".join(f"{r.label} ({r.room_id})" for r in context.rooms),
-        f"Stanza attiva: {active.label}" if active else "Stanza attiva: nessuna",
+        "Stanze del progetto: " + ", ".join(f"{sanitize_input(r.label)} ({r.room_id})" for r in context.rooms),
+        f"Stanza attiva: {sanitize_input(active.label)}" if active else "Stanza attiva: nessuna",
     ]
     if active is not None:
         brief = brief_lines(active, open_questions=True)
-        lines += [f"Scheda della stanza {active.label}:", *brief] if brief else []
+        lines += [f"Scheda della stanza {sanitize_input(active.label)}:", *brief] if brief else []
     return "\n".join(lines)
 
 
@@ -988,11 +1010,7 @@ class ADKOrchestrator(BaseOrchestrator):
                                             # Track call_id so tool results can be correlated
                                             pending_tool_calls.setdefault(fname, []).append(call_id)
 
-                                            status_msg = f"Syd sta usando {fname}..."
-                                            if fname == "generate_render":
-                                                status_msg = "Syd sta generando il tuo rendering (potrebbe volerci un momento)..."
-                                            elif fname == "pricing_engine_tool":
-                                                status_msg = "Syd sta calcolando i costi..."
+                                            status_msg = _tool_status_message(fname)
 
                                             async for chunk in stream_status(status_msg):
                                                 yield chunk
@@ -1209,6 +1227,15 @@ class ADKOrchestrator(BaseOrchestrator):
                         logger.error(f"Failed to persist assistant message: {e}")
                     if turn is not None:
                         turn.add_persist((time.perf_counter() - persist_started) * 1000)
+            except LlmCallsLimitExceededError:
+                # Per-turn guard hit (max_llm_calls): Vertex AI is healthy, so never trip the global circuit breaker.
+                if turn is not None:
+                    turn.set_outcome("llm_calls_limit")
+                logger.warning("ADK max_llm_calls limit reached on turn")
+                async for chunk in stream_error(
+                    "La richiesta ha richiesto troppi passaggi: riprova formulando un passo alla volta."
+                ):
+                    yield chunk
             except Exception as _inner_exc:
                 if turn is not None:
                     turn.set_outcome("error")

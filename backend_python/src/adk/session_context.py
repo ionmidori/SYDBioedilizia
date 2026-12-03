@@ -48,6 +48,7 @@ from src.schemas.room import DEFAULT_ROOM_ID
 from src.services.company_info_service import CompanyInfoService
 from src.services.quote_drafts import QuoteStatusView
 from src.services.quote_state import client_status_label_it
+from src.utils.data_sanitizer import sanitize_input
 
 SESSION_CONTEXT_STATE_KEY = "syd_session_context"
 # Compact index of the project's rooms: [{room_id, label, room_type, summary}].
@@ -91,7 +92,7 @@ _GUEST_RULE = (
     "STATO AUTENTICAZIONE: L'utente è un OSPITE ANONIMO.\n"
     "Tool premium (riservati agli utenti registrati): generate_render, suggest_quote_items.\n"
     "Liberi per tutti, ospiti compresi, senza login: search_listino, search_prezzario, "
-    "retrieve_price_by_code, pricing_engine, market_prices, get_company_info, check_service_area "
+    "retrieve_price_by_code, pricing_engine, get_company_info, check_service_area "
     "(domande su prezzi o sulla società non richiedono l'accesso).\n"
     "ECCEZIONE: per un lavoro fuori elenco (regola LAVORO FUORI ELENCO del protocollo company_info) non chiedere "
     "l'accesso, e nel turno dell'avviso CANTIERE FUORI ZONA non chiedere l'accesso; gli altri lavori "
@@ -177,7 +178,7 @@ def _sections_text(entry: dict[str, Any]) -> str:
 
 
 def _one_line(text: Any) -> str:
-    return " ".join(str(text or "").split())[:_ROOM_TEXT_MAX]
+    return " ".join(sanitize_input(str(text or "")).split())[:_ROOM_TEXT_MAX]
 
 
 def rooms_block(rooms: list[dict[str, Any]], active_room_id: str | None) -> str:

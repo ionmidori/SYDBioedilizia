@@ -259,12 +259,16 @@ async def test_arbitrary_source_url_not_accepted(render_wrapper: AsyncMock, tool
 def test_prompts_ask_for_keep_elements_and_no_photo_url() -> None:
     for mode in (MODE_A_DESIGNER, MODE_B_SURVEYOR):
         assert "source_image_url" not in mode
-        # A render from scratch (ignore_uploaded_photo=true) has no photo to keep anything of.
-        calls = [
-            line for line in mode.splitlines() if "generate_render(" in line and "ignore_uploaded_photo" not in line
-        ]
-        assert calls
-        assert all("keep_elements" in line for line in calls)
+    # A render from scratch (ignore_uploaded_photo=true) has no photo to keep anything of.
+    calls = [
+        line
+        for line in MODE_A_DESIGNER.splitlines()
+        if "generate_render(" in line and "ignore_uploaded_photo" not in line
+    ]
+    assert calls
+    assert all("keep_elements" in line for line in calls)
+    # The quote agent hands the render to design (#707): it never calls the tool itself.
+    assert "generate_render(" not in MODE_B_SURVEYOR
 
 
 def test_quote_agent_reads_the_field_the_render_returns() -> None:
@@ -280,8 +284,7 @@ def test_design_prompt_lists_kept_elements_once() -> None:
 
 
 def test_prompts_say_keep_elements_need_the_photo() -> None:
-    for mode in (MODE_A_DESIGNER, MODE_B_SURVEYOR):
-        lines = mode.splitlines()
-        call = next(i for i, line in enumerate(lines) if "keep_elements=[...]" in line)
-        guidance = " ".join(lines[call : call + 4])
-        assert "solo se il render parte dalla foto" in guidance
+    lines = MODE_A_DESIGNER.splitlines()
+    call = next(i for i, line in enumerate(lines) if "keep_elements=[...]" in line)
+    guidance = " ".join(lines[call : call + 4])
+    assert "solo se il render parte dalla foto" in guidance
