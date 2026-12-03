@@ -19,7 +19,7 @@
         "brand:check": "node scripts/brand/build-tokens.mjs --check && node scripts/brand/build-assets.mjs --check && node scripts/brand/check.mjs",
         "theme:migrate": "node scripts/theme/migrate.mjs",
         "contract:diff": "node scripts/contract-diff.mjs",
-        "test:preflight": "node --test scripts/preflight.test.mjs scripts/contract-diff.test.mjs .claude/hooks/protect-files.test.mjs .claude/hooks/post-edit.test.mjs .claude/hooks/stop-check.test.mjs",
+        "test:preflight": "node --test scripts/preflight.test.mjs scripts/contract-diff.test.mjs scripts/run-evals.test.mjs .claude/hooks/protect-files.test.mjs .claude/hooks/post-edit.test.mjs .claude/hooks/stop-check.test.mjs",
         "eval:run": "node scripts/run-evals.mjs --output results/",
         "eval:run:triage": "node scripts/run-evals.mjs --file triage_flow.test.json --output results/",
         "eval:run:design": "node scripts/run-evals.mjs --file design_flow.test.json --output results/",

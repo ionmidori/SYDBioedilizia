@@ -13,6 +13,7 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { productionSettings, vertexProblem } from "./run-evals-lib.mjs";
 
 const EVAL_PYTHON = "3.14";
 const backend = path.join(
@@ -27,13 +28,14 @@ const env = {
 };
 
 /**
- * The models production runs with (MODEL_*, THINKING_LEVEL_*, CHAT_MODEL_VERSION of the
- * Cloud Run service, read-only): an eval must test the agents with the models the
- * clients get. On 30 Nov 2026 the quote agent and the InsightEngine ran on the local
- * fallback (flash-lite) and six sets failed for that alone. A variable already set in
- * the shell wins; SYD_EVAL_LOCAL_MODELS=1 skips the read (local .env models).
+ * The settings production runs with (models MODEL_*, THINKING_LEVEL_*, CHAT_MODEL_VERSION and the
+ * Vertex backend GOOGLE_GENAI_USE_VERTEXAI / GOOGLE_CLOUD_PROJECT / GOOGLE_CLOUD_LOCATION of the
+ * Cloud Run service, read-only): an eval must test the agents with what the clients get. On 30 Nov
+ * 2026 six sets failed only because they ran on the local fallback models; on 3 Dec 2026 a run went
+ * to the Gemini API with a key instead of Vertex. A variable already set in the shell wins;
+ * SYD_EVAL_LOCAL_MODELS=1 skips the read (then the shell must name Vertex itself).
  */
-function productionModels() {
+function productionEnv() {
   if (process.env.SYD_EVAL_LOCAL_MODELS === "1") return {};
   const result = spawnSync(
     "gcloud",
@@ -46,22 +48,13 @@ function productionModels() {
     { encoding: "utf8", shell: process.platform === "win32" },
   );
   if (result.status !== 0) {
-    console.warn("[evals] production models not read (gcloud failed): local .env models are used.");
+    console.warn("[evals] production settings not read (gcloud failed).");
     return {};
   }
   const vars = JSON.parse(result.stdout).spec.template.spec.containers[0].env ?? [];
-  const models = Object.fromEntries(
-    vars
-      .filter(({ name, value }) => value !== undefined && isModelSetting(name) && process.env[name] === undefined)
-      .map(({ name, value }) => [name, value]),
-  );
-  console.log(`[evals] production models: ${JSON.stringify(models)}`);
-  return models;
-}
-
-function isModelSetting(name) {
-  if (name.startsWith("MODEL_ARMOR_") || name.startsWith("MODEL_VALIDATION_")) return false;
-  return name.startsWith("MODEL_") || name.startsWith("THINKING_LEVEL_") || name === "CHAT_MODEL_VERSION";
+  const settings = productionSettings(vars, process.env);
+  console.log(`[evals] production settings: ${JSON.stringify(settings)}`);
+  return settings;
 }
 
 function uv(args, { capture = false } = {}) {
@@ -94,7 +87,13 @@ uv([
   ".venv-eval",
   `google-adk[eval]==${adkVersion}`,
 ]);
-Object.assign(env, productionModels());
+Object.assign(env, productionEnv());
+// Never on the Gemini API: the evals test the backend production uses (run_evals.py checks it too).
+const problem = vertexProblem(env);
+if (problem) {
+  console.error(`[evals] not run: ${problem} Set them in the shell if gcloud cannot read the service.`);
+  process.exit(2);
+}
 uv([
   "run",
   "--no-sync",

@@ -14,12 +14,15 @@ Usage:
     # Run with 3 iterations per case and save results to JSON
     uv run python tests/evals/run_evals.py --runs 3 --output results/
 
-Requires: GOOGLE_API_KEY or GEMINI_API_KEY in .env (calls live Gemini API).
+Requires Vertex like production (GOOGLE_GENAI_USE_VERTEXAI=true, GOOGLE_CLOUD_PROJECT,
+GOOGLE_CLOUD_LOCATION; calls live models): the Gemini API with a key is refused.
+Prefer `node scripts/run-evals.mjs`, which copies them and the models from Cloud Run.
 """
 import argparse
 import asyncio
 import json
 import logging
+import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -33,6 +36,7 @@ load_dotenv(Path(__file__).parent.parent.parent / ".env")
 
 from google.adk.evaluation import AgentEvaluator
 from tests.evals.multi_room.fakes import BACKEND_CHECKS, multi_room_backend
+from tests.evals.vertex_backend import vertex_problem
 
 # AgentEvaluator prints the agents' replies (emoji included): on a Windows
 # console (cp1252) that print would raise UnicodeEncodeError mid-run.
@@ -189,6 +193,12 @@ def main() -> None:
         default=None,
     )
     args = parser.parse_args()
+
+    # Before any model call: an eval on the Gemini API tests a backend production does not use.
+    problem = vertex_problem(os.environ)
+    if problem is not None:
+        logger.error(f"Evals not run: {problem}")
+        sys.exit(2)
 
     output_dir = _resolve_output_dir(args.output)
 
