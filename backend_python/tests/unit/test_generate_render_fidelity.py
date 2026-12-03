@@ -9,11 +9,13 @@ from dataclasses import dataclass
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from google.adk.tools import FunctionTool
 from google.api_core.exceptions import ServiceUnavailable
 from PIL import Image
 from src.adk import tools
 from src.adk.session_context import ACTIVE_ROOM_STATE_KEY
 from src.api import gemini_imagen
+from src.prompts.components.modes import MODE_A_DESIGNER, MODE_B_SURVEYOR
 from src.services import render_preservation
 from src.tools.generate_render import generate_render_wrapper
 from src.tools.quota import QuotaDecision
@@ -235,3 +237,31 @@ async def test_text_render_keeps_nothing(render_wrapper: AsyncMock, tool_context
     assert render_wrapper.await_args.kwargs["keep_elements"] == []
     assert out["keep_elements"] == []
     card.assert_not_awaited()
+
+
+# ─── F-12: la foto la sceglie il backend, mai il modello ────────────────────
+
+
+async def test_arbitrary_source_url_not_accepted(render_wrapper: AsyncMock, tool_context: MagicMock) -> None:
+    """A model that still sends source_image_url (old history, cached prompt) never
+    makes the backend download it: the render uses the room's photo."""
+    args = {
+        "prompt": "bagno moderno",
+        "session_id": TOOL_SESSION,
+        "source_image_url": "https://replicate.delivery/x.png",
+    }
+    with patch.object(tools, "kept_element_labels", new=_card([])):
+        await FunctionTool(tools.generate_render).run_async(args=args, tool_context=tool_context)
+
+    assert render_wrapper.await_args.kwargs["source_image_url"] == PHOTO_URL
+
+
+def test_prompts_ask_for_keep_elements_and_no_photo_url() -> None:
+    for mode in (MODE_A_DESIGNER, MODE_B_SURVEYOR):
+        assert "source_image_url" not in mode
+        # A render from scratch (ignore_uploaded_photo=true) has no photo to keep anything of.
+        calls = [
+            line for line in mode.splitlines() if "generate_render(" in line and "ignore_uploaded_photo" not in line
+        ]
+        assert calls
+        assert all("keep_elements" in line for line in calls)

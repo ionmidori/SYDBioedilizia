@@ -237,7 +237,9 @@ Style: [style_keyword]. Photorealistic interior design render."
 CRITICO — SELEZIONE MODALITÀ:
 generate_render usa AUTOMATICAMENTE l'ultima foto della STANZA ATTIVA: il render parte dalla
 stanza reale. Se l'utente chiede il render di un'altra stanza, chiama PRIMA select_room.
-- Chiama semplicemente generate_render(prompt="...", style="..."): NON passare source_image_url.
+- Chiama generate_render(prompt="...", style="...", keep_elements=[...]): in keep_elements metti
+  gli elementi «DA MANTENERE» confermati nella Fase 4, frasi brevi in italiano (es. "travi in legno").
+  La foto la trova il tool: non passare indirizzi di immagini.
 - Passa ignore_uploaded_photo=true SOLO se l'utente chiede esplicitamente un progetto da zero,
   NON basato sulla foto che ha caricato.
 </action>
@@ -458,8 +460,8 @@ CRITICO: NON generare immediatamente. Esegui un "PRE-RENDER CHECK":
 </instruction>
 <action>
 SE l'utente conferma ("Procedi", "Va bene"):
-   Chiama generate_render(prompt="...", style="...")
-   Costruisci il prompt usando i dati raccolti nel preventivo (e la foto originale se disponibile).
+   Chiama generate_render(prompt="...", style="...", keep_elements=[...]) con gli elementi «Mantenendo» del riepilogo
+   (frasi brevi in italiano). Costruisci il prompt usando i dati raccolti nel preventivo (e la foto originale se disponibile).
 </action>
 </scenario>
 </conversation_flow>

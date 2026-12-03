@@ -287,7 +287,6 @@ async def generate_render(
     style: str = "photorealistic",
     room_type: str = "interior",
     mode: str = "creation",
-    source_image_url: str = "",
     ignore_uploaded_photo: bool = False,
     room_id: str = "",
     keep_elements: list[str] | None = None,
@@ -301,8 +300,8 @@ async def generate_render(
         style: Design style (e.g. 'modern', 'industrial', 'minimalist', 'rustic').
         room_type: Type of room (e.g. 'living room', 'kitchen', 'bathroom').
         mode: 'creation' for text-to-image, 'modification' to transform an uploaded photo.
-        source_image_url: Leave empty: the newest photo of the ACTIVE ROOM is used
-            automatically (call select_room first when the user means another room).
+            The photo is found by the tool: the newest photo of the room rendered
+            (call select_room first when the user means another room).
         ignore_uploaded_photo: True ONLY if the user explicitly asks for a design from
             scratch, NOT based on the photo they uploaded.
         room_id: Leave empty to render the ACTIVE ROOM; or the id (from STANZE DEL
@@ -352,15 +351,13 @@ async def generate_render(
     # (only labels like "[Foto f_1 · Bagno]").
     source: str | None = None
     reason = "from_scratch_requested"
+    # The model never chooses the photo (audit F-12): no URL argument to download.
     if not ignore_uploaded_photo:
-        source = source_image_url or None
-        reason = "model_url"
-        if not source:
-            try:
-                source, reason = await _render_source_photo(session_id, target_room)
-            except GoogleAPIError as lookup_err:
-                _logger.warning(f"[ADK Tool] generate_render: project photo lookup failed ({lookup_err})")
-                reason = "photo_lookup_failed"
+        try:
+            source, reason = await _render_source_photo(session_id, target_room)
+        except GoogleAPIError as lookup_err:
+            _logger.warning(f"[ADK Tool] generate_render: project photo lookup failed ({lookup_err})")
+            reason = "photo_lookup_failed"
     render_mode = "modification" if source else "creation"
     # What the render keeps of the photo: the card's keep/reuse choices first, then
     # the model's list, cleaned and capped (audit F-04). A text render keeps nothing.
