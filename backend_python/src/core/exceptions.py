@@ -371,6 +371,17 @@ class UserChatSignInRequired(PermissionDenied):
         super().__init__(message="Accedi con il tuo account per aprire la tua chat.")
 
 
+class SessionUnavailable(AppException):
+    """The chat session could not be opened or checked (Firestore error): the
+    turn is refused before the stream starts instead of running on a session
+    that may lack its owner (audit F-13)."""
+    status_code = 503
+    error_code = "SESSION_UNAVAILABLE"
+
+    def __init__(self) -> None:
+        super().__init__(message="Non riesco ad aprire la chat in questo momento. Riprova tra poco.")
+
+
 class ChatMerged(AppException):
     """The chat was merged into the user's chat (archived): turns go there."""
     status_code = 409

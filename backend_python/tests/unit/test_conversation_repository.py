@@ -8,8 +8,9 @@ from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from google.api_core.exceptions import ServiceUnavailable
 from pydantic import BaseModel
-from src.core.exceptions import ChatMerged, PermissionDenied
+from src.core.exceptions import ChatMerged, PermissionDenied, SessionUnavailable
 from src.db.projects.constants import HISTORY_REVISION, MERGED_INTO
 from src.db.session_retention import EXPIRE_AT
 from tests.unit.firestore_fakes import FakeDb
@@ -620,13 +621,57 @@ class TestEnsureSession:
         proj_ref.set.assert_called_once()
 
     @pytest.mark.asyncio
-    async def test_swallows_exceptions(self, repo, mock_db, mock_fs):
-        mock_db.collection.side_effect = Exception("DB error")
+    async def test_a_firestore_error_fails_closed(self, repo, mock_db, mock_fs):
+        """Audit F-13: a turn must not run on a session whose owner was never written."""
+        sess_ref, _ = self._build_collections(mock_db, _doc({}, exists=False), _doc({}, exists=False))
+        sess_ref.get = AsyncMock(side_effect=ServiceUnavailable("firestore down"))
+
+        with patch(f"{_MODULE}.get_firestore_client", return_value=mock_db), \
+             patch(f"{_MODULE}.get_async_firestore_client", return_value=mock_db), \
+             patch(f"{_MODULE}.async_firestore", mock_fs), \
+             pytest.raises(SessionUnavailable) as raised:
+            await repo.ensure_session("s1", user_id="u1", is_guest=False)
+
+        assert isinstance(raised.value.__cause__, ServiceUnavailable)
+        assert raised.value.status_code == 503
+
+    @pytest.mark.asyncio
+    async def test_a_failed_session_write_fails_closed(self, repo, mock_db, mock_fs):
+        sess_ref, _ = self._build_collections(mock_db, _doc({}, exists=False), _doc({}, exists=False))
+        sess_ref.set = AsyncMock(side_effect=ServiceUnavailable("firestore down"))
+
+        with patch(f"{_MODULE}.get_firestore_client", return_value=mock_db), \
+             patch(f"{_MODULE}.get_async_firestore_client", return_value=mock_db), \
+             patch(f"{_MODULE}.async_firestore", mock_fs), \
+             pytest.raises(SessionUnavailable):
+            await repo.ensure_session("s1", user_id="u1", is_guest=False)
+
+    @pytest.mark.asyncio
+    async def test_a_project_sync_error_does_not_block_the_turn(self, repo, mock_db, mock_fs):
+        """The session doc is what the client needs; its project copy is best effort."""
+        sess_ref, proj_ref = self._build_collections(mock_db, _doc({}, exists=False), _doc({}, exists=False))
+        proj_ref.get = AsyncMock(side_effect=ServiceUnavailable("firestore down"))
 
         with patch(f"{_MODULE}.get_firestore_client", return_value=mock_db), \
              patch(f"{_MODULE}.get_async_firestore_client", return_value=mock_db), \
              patch(f"{_MODULE}.async_firestore", mock_fs):
-            await repo.ensure_session("s1", user_id="u1", is_guest=False)  # no raise
+            await repo.ensure_session("s1", user_id="u1", is_guest=False)
+
+        sess_ref.set.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_an_ownership_transfer_backfills_a_missing_project_with_the_new_owner(
+        self, repo, mock_db, mock_fs
+    ):
+        sess_doc = _doc({"title": "Bagno"}, exists=True)
+        _, proj_ref = self._build_collections(mock_db, sess_doc, _doc({}, exists=False))
+
+        with patch(f"{_MODULE}.get_firestore_client", return_value=mock_db), \
+             patch(f"{_MODULE}.get_async_firestore_client", return_value=mock_db), \
+             patch(f"{_MODULE}.async_firestore", mock_fs):
+            await repo.ensure_session("sess1", user_id="real-uid", is_guest=False)
+
+        assert proj_ref.set.call_args[0][0]["userId"] == "real-uid"
 
 
 # ════════════════════════════════════════════════════════════════════════════
