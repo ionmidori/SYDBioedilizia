@@ -2,9 +2,10 @@
 
 When the quote is submitted, in review or approved and about to be sent, the
 chat must not write its items (`quote_state.ai_draft_action` → "relay"): the
-request goes to the team instead, always with the AI revision SYD drafted
-(quote_proposal): a request that changes nothing, misses a detail or could not be
-analysed is answered in the chat and never relayed (29 Nov 2026). The quote records
+change SYD drafted (quote_proposal) waits for the client's button (decision of 2 Dec
+2026): `stage_proposal` keeps it apart, `send_pending_proposal` sends it on the click
+(POST /api/quote/{id}/proposal/submit). A request that changes nothing, misses a detail
+or could not be analysed is answered in the chat and never staged (29 Nov 2026). The quote records
 it (`client_followup`, shown in the admin dossier) and the admin gets one email per
 quote version and status, so a chatty client does not flood the inbox while the
 team has not acted yet.
@@ -197,20 +198,4 @@ async def send_pending_proposal(db: Any, project_id: str, now: datetime | None =
     # The quote number only: the project id is the chat session id (an access token).
     logger.info("Client change sent to the admin.", extra={"quote_number": result.quote_number,
                                                             "notified": result.notified})
-    return result
-
-
-async def relay_client_request(
-    db: Any, project_id: str, now: datetime | None = None, *, proposal: ProposalDraft
-) -> FollowupResult | None:
-    """Relay a change asked in the chat to the team with the AI revision
-    `proposal` the chat analysed (see the module docstring)."""
-    when = now or utc_now()
-    result, queued_id = await _transact(db, lambda tx: relay_tx(tx, db, project_id, when, proposal=proposal))
-    if queued_id:
-        await outbox.dispatch_soon(db, queued_id, when)
-    if result is not None:
-        # The quote number only: the project id is the chat session id (an access token).
-        logger.info("Client change relayed to the team.", extra={"quote_number": result.quote_number,
-                                                                  "notified": result.notified})
     return result
