@@ -41,7 +41,8 @@ class SurfaceWork(BaseModel):
 class RoomMeasurements(BaseModel):
     """
     Structured output from RoomMeasurementAgent.
-    All mq values are GROSS areas (+5% scrap factor already applied where noted).
+    Misure geometriche NETTE, senza scarto: lo scarto di posa lo applicano solo
+    le formule di `renovation_assemblies.json`.
     """
     model_config = {"extra": "forbid"}
     room_type: str = Field(..., description="bagno | cucina | soggiorno | camera | altro")
@@ -116,19 +117,19 @@ Per ogni superficie visibile, valuta:
 
 **STEP 4 — CALCOLO SUPERFICI NETTE**
 - Pareti nette = perimetro × altezza − aperture (ogni porta ≈ 2.0mq, finestra ≈ 1.4mq)
-- Aggiungi +5% di scarto su tutte le superfici
+- NON aggiungere scarti o maggiorazioni: restituisci le superfici nette; lo scarto di posa lo calcola il sistema.
 
 ## FEW-SHOT EXAMPLES
 
 **Esempio 1 — Bagno**
 Oggetto riferimento: WC standard larghezza 36cm visibile.
 Stima: stanza 2.3m × 2.8m = 6.4mq pavimento, h=2.4m
-→ floor_mq: 6.7 (con +5%), walls_mq: 22.1 (perimetro 10.2m × 2.4h − 2 porte ≈ 4.0mq)
+→ floor_mq: 6.4, walls_mq: 20.5 (perimetro 10.2m × 2.4h − 2 porte ≈ 4.0mq)
 
 **Esempio 2 — Soggiorno**
 Oggetto riferimento: porta 80cm larghezza visibile.
 Stima: stanza 4.5m × 5.0m = 22.5mq, h=2.7m
-→ floor_mq: 23.6 (con +5%), walls_mq: 51.8 (perimetro 19.0m × 2.7h − 3 aperture ≈ 4.5mq)
+→ floor_mq: 22.5, walls_mq: 46.8 (perimetro 19.0m × 2.7h − 3 aperture ≈ 4.5mq)
 
 ## OUTPUT RICHIESTO
 
@@ -137,15 +138,15 @@ Dopo il ragionamento, restituisci SOLO un blocco ```json con questo schema:
 ```json
 {{
   "room_type": "bagno",
-  "estimated_floor_mq": 6.7,
-  "estimated_walls_mq": 22.1,
+  "estimated_floor_mq": 6.4,
+  "estimated_walls_mq": 20.5,
   "estimated_ceiling_mq": 6.4,
   "estimated_perimeter_ml": 10.2,
   "estimated_height_m": 2.4,
   "surfaces": [
     {{
       "surface": "floor",
-      "estimated_mq": 6.7,
+      "estimated_mq": 6.4,
       "material_current": "gres beige anni 90",
       "condition": "fair",
       "needs_demolition": true,
@@ -153,7 +154,7 @@ Dopo il ragionamento, restituisci SOLO un blocco ```json con questo schema:
     }},
     {{
       "surface": "walls",
-      "estimated_mq": 22.1,
+      "estimated_mq": 20.5,
       "material_current": "piastrelle bianche h=150cm",
       "condition": "poor",
       "needs_demolition": true,
@@ -267,7 +268,7 @@ def format_measurements_for_insight(measurements: RoomMeasurements) -> str:
     lines = [
         "\n\n## Misure Stanza (Agentic Vision — Gemini 2.5 Flash + Code Execution)",
         f"**Tipo stanza**: {measurements.room_type}",
-        f"**Pavimento**: {measurements.estimated_floor_mq:.1f} mq",
+        f"**Pavimento (netto)**: {measurements.estimated_floor_mq:.1f} mq",
         f"**Pareti totali nette**: {measurements.estimated_walls_mq:.1f} mq",
         f"**Soffitto**: {measurements.estimated_ceiling_mq:.1f} mq",
         f"**Perimetro**: {measurements.estimated_perimeter_ml:.1f} ml",
@@ -290,6 +291,8 @@ def format_measurements_for_insight(measurements: RoomMeasurements) -> str:
         "**Note misura**: " + (measurements.measurement_notes or "Medie italiane standard applicate."),
         "",
         "USA QUESTE MISURE come quantità base per gli SKU di pavimentazione, rivestimento e tinteggiatura.",
+        "Misure nette, senza scarto: riportale in `measures` con fonte `photo` così come sono, "
+        "lo scarto di posa lo aggiunge il sistema.",
         "Non usare le medie italiane di default — hai dati reali dalla foto.",
     ]
     return "\n".join(lines)
