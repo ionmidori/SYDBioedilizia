@@ -17,6 +17,7 @@ from src.schemas.intervention_spec import (
     RoomInterventionSpec,
     StoredAdminCheck,
     StoredElementChoice,
+    StoredExtraItem,
     StoredMeasure,
     StoredPackage,
 )
@@ -573,3 +574,20 @@ async def test_the_card_recalculation_drops_a_room_the_client_cleared() -> None:
         await confirm_section(PID, UID, "bagno1", _measure("mq", 8))
 
     assert "OLD-CUC" not in {i.sku for i in _saved_quote(mocks["saved"]).items}
+
+
+async def test_a_bathroom_item_stored_for_the_kitchen_is_quoted_by_hand_on_recalculation() -> None:
+    """P0.3 (F-05): a spec stored before the fix with a bathroom tile in the kitchen
+    never prices it there when the card recalculates the draft."""
+    kitchen = RoomInterventionSpec(
+        measures=[StoredMeasure(name="mq", value=10, source="declared")],
+        extra_items=[StoredExtraItem(sku="BAG-RIV-001", qty=3)],
+        library_version="2.1.0", generated_at=utc_now(),
+    )
+    with _project({"bagno1": BAGNO, "cucina1": kitchen}, _draft()) as mocks:
+        await confirm_section(PID, UID, "bagno1", _measure("mq", 8))
+    quote = _saved_quote(mocks["saved"])
+    assert {i.sku for i in quote.items if i.room_id == "cucina1"} == set()
+    assert "BAG-RIV-001" in {i.sku for i in quote.items if i.room_id == "bagno1"}
+    request = mocks["saved"].await_args.args[3]
+    assert [m.origin for m in request.manual_work if m.room_id == "cucina1"] == ["client_request"]

@@ -89,6 +89,7 @@ class _Section:
     key: str
     label: str | None  # None: the whole chat of a project without rooms
     spec: RoomInterventionSpec
+    room_type: str | None = None  # items of another room are quoted by hand (P0.3); None: no room
 
 
 @dataclass(frozen=True)
@@ -115,7 +116,7 @@ def _sections_of(specs: dict[str, RoomInterventionSpec], rooms: Sequence[RoomSch
         chat = specs.get(CHAT_SPEC_KEY)
         return [_Section(CHAT_SPEC_KEY, None, chat)] if chat is not None else []
     sections = [
-        _Section(room.room_id, room.label, specs[room.room_id])
+        _Section(room.room_id, room.label, specs[room.room_id], room.room_type)
         for room in rooms
         if room.room_id != DEFAULT_ROOM_ID and room.room_id in specs
     ]
@@ -166,10 +167,13 @@ def _same_specs(project_id: str, stamp: str) -> DraftGuard:
     return guard
 
 
-def _expansion(spec: RoomInterventionSpec, library: AssemblyLibrary, units: dict[str, str]) -> Expansion:
+def _expansion(
+    spec: RoomInterventionSpec, library: AssemblyLibrary, units: dict[str, str], room_type: str | None = None
+) -> Expansion:
     """The section's lines, computed by code from its stored spec, with the team's
-    checks the spec keeps (`team_checks`), once each."""
-    expansion = expand(analysis_from_spec(spec, ""), library, units, spec_measures(spec))
+    checks the spec keeps (`team_checks`), once each; an item of another room
+    (`room_type`, stored before P0.3) is quoted by hand."""
+    expansion = expand(analysis_from_spec(spec, ""), library, units, spec_measures(spec), room_type=room_type)
     shown = {w.message for w in expansion.warnings if w.kind == "admin_check"}
     checks = [ExpansionWarning("admin_check", note) for note in dict.fromkeys(team_checks(spec)) if note not in shown]
     return replace(expansion, warnings=[*expansion.warnings, *checks])
@@ -178,7 +182,7 @@ def _expansion(spec: RoomInterventionSpec, library: AssemblyLibrary, units: dict
 def _computed(
     sections: Sequence[_Section], library: AssemblyLibrary, units: dict[str, str]
 ) -> list[tuple[_Section, Expansion]]:
-    return [(s, _expansion(s.spec, library, units)) for s in sections]
+    return [(s, _expansion(s.spec, library, units, s.room_type)) for s in sections]
 
 
 def _elements(spec: RoomInterventionSpec, library: AssemblyLibrary) -> dict[str, AssemblyElement]:
@@ -424,7 +428,7 @@ async def confirm_section(
             raise ConfirmationSectionNotFoundError(section_key)
         confirmed = confirm(current, update)
         # A choice may bring lines whose measure nobody gave: the card asks for it.
-        return confirmed.model_copy(update={"missing_measures": _expansion(confirmed, library, prices).missing_measures})
+        return confirmed.model_copy(update={"missing_measures": _expansion(confirmed, library, prices, target.room_type).missing_measures})
 
     try:
         written = await get_spec_store().update(project_id, section_key, change, guard=_still_editable(project_id))

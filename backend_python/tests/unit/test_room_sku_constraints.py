@@ -5,13 +5,16 @@ F-05: bathroom (BAG-*) and kitchen (CUC-*) items and packages never land in the
 wrong room: the model's schema does not offer them, and the expansion moves any
 that still arrive to the work quoted by hand, with a check for the team.
 """
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
 from src.schemas.assembly_library import AssemblyLibrary
+from src.schemas.intervention_spec import RoomInterventionSpec, StoredExtraItem
 from src.services import assembly_library, price_book
-from src.services.insight_engine import InsightAnalysis, PackageChoice, response_schema_for
-from src.services.intervention_expansion import expand, resolve_measures
+from src.services.insight_engine import InsightAnalysis, PackageChoice, SKUItemSuggestion, response_schema_for
+from src.services.intervention_expansion import ManualWork, expand, resolve_measures
+from src.services.quote_build import expand_stored_spec
 from src.services.room_sku_domain import allowed_skus, assembly_allowed, sku_allowed, sku_domain
 from src.vision.measure_room import RoomMeasurements
 
@@ -112,3 +115,58 @@ def test_a_package_is_allowed_only_when_all_its_items_are(library: AssemblyLibra
     assert assembly_allowed(by_id["ASM-CUCINA-FULL"], "soggiorno")
     assert not assembly_allowed(by_id["ASM-CUCINA-FULL"], "corridoio")
     assert assembly_allowed(by_id["ASM-PAVIMENTO"], "corridoio")
+
+
+# ── F-05: the expansion's guard ──────────────────────────────────────────────
+
+
+def _extra(sku: str, qty: float, why: str) -> InsightAnalysis:
+    return InsightAnalysis(summary="s", suggestions=[SKUItemSuggestion(sku=sku, qty=qty, ai_reasoning=why)])
+
+
+def test_bathroom_tile_in_kitchen_becomes_manual_work(library: AssemblyLibrary, units: dict[str, str]) -> None:
+    expansion = expand(_extra("BAG-RIV-001", 3.0, "Paraschizzi in ceramica"), library, units, {}, room_type="cucina")
+    assert "BAG-RIV-001" not in {line.sku for line in expansion.lines}
+    assert expansion.manual_work == [ManualWork("Paraschizzi in ceramica (da valutare)", "client_request")]
+    checks = [w for w in expansion.warnings if w.kind == "admin_check"]
+    assert [w.skus for w in checks] == [("BAG-RIV-001",)]
+    assert "cucina" in checks[0].message and "bagno" in checks[0].message
+
+
+def test_bathroom_package_in_kitchen_is_not_expanded(library: AssemblyLibrary, units: dict[str, str]) -> None:
+    analysis = InsightAnalysis(summary="s", packages=[PackageChoice(assembly_id="ASM-BAGNO-FULL")])
+    expansion = expand(analysis, library, units, {"mq": Decimal("6")}, room_type="cucina")
+    assert expansion.lines == []
+    assert [m.origin for m in expansion.manual_work] == ["package"]
+    assert [w.kind for w in expansion.warnings] == ["admin_check"]
+
+
+@pytest.mark.parametrize("room_type", [None, "bagno", "altro"])
+def test_same_lines_where_the_items_belong(
+    library: AssemblyLibrary, units: dict[str, str], room_type: str | None
+) -> None:
+    analysis = InsightAnalysis(
+        summary="s", packages=[PackageChoice(assembly_id="ASM-BAGNO-FULL")],
+        suggestions=[SKUItemSuggestion(sku="BAG-IMP-001", qty=4, ai_reasoning="impermeabilizzazione")],
+    )
+    measures = {"mq": Decimal("6")}
+    expected = expand(analysis, library, units, measures)
+    assert expand(analysis, library, units, measures, room_type=room_type) == expected
+    assert {"BAG-RIV-001", "BAG-IMP-001"} <= {line.sku for line in expected.lines}
+
+
+def test_kitchen_sku_allowed_in_living_room(library: AssemblyLibrary, units: dict[str, str]) -> None:
+    expansion = expand(_extra("CUC-GAS-001", 1, "piano a gas"), library, units, {}, room_type="soggiorno")
+    assert [line.sku for line in expansion.lines] == ["CUC-GAS-001"]
+    assert expansion.manual_work == []
+
+
+def test_stored_spec_with_wrong_sku_is_fixed_on_reexpansion(library: AssemblyLibrary, units: dict[str, str]) -> None:
+    spec = RoomInterventionSpec(
+        extra_items=[StoredExtraItem(sku="BAG-RIV-001", qty=3)],
+        library_version=library.version, generated_at=datetime(2026, 12, 3, tzinfo=UTC),
+    )
+    expansion = expand_stored_spec(spec, library, units, room_type="cucina")
+    assert "BAG-RIV-001" not in {line.sku for line in expansion.lines}
+    assert [m.origin for m in expansion.manual_work] == ["client_request"]
+    assert expand_stored_spec(spec, library, units).lines, "without a room type nothing changes"

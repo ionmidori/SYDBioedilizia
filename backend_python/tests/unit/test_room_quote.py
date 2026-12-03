@@ -1452,3 +1452,17 @@ async def test_a_room_is_told_which_items_are_not_for_it():
     assert "voci da bagno (BAG-*)" in cucina_context and "unmapped_work_requests" in cucina_context
     assert "voci da cucina (CUC-*)" not in cucina_context
     assert "voci da cucina (CUC-*)" in bagno_context and "voci da bagno (BAG-*)" not in bagno_context
+
+
+async def test_a_bathroom_tile_proposed_for_the_kitchen_is_quoted_by_hand():
+    """P0.3 (F-05): the kitchen's paraschizzi came out as BAG-RIV-001 (audit 3 Dec)."""
+    tile = _s("BAG-RIV-001", 3).model_copy(update={"ai_reasoning": "Paraschizzi in ceramica"})
+    analyses = {**ANALYSES, "Cucina": InsightAnalysis(summary="Cucina", completeness_score=0.9, suggestions=[tile])}
+    with _project(analyses=analyses) as mocks:
+        await _quote()
+    quote = mocks["saved"].await_args.args[2]
+    assert "BAG-RIV-001" not in {i.sku for i in quote.items}
+    request = mocks["saved"].await_args.args[3]
+    assert ("Paraschizzi in ceramica (da valutare)", "cucina1", "client_request") in [
+        (m.work, m.room_id, m.origin) for m in request.manual_work
+    ]

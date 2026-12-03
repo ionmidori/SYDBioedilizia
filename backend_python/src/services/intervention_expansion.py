@@ -16,6 +16,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from decimal import ROUND_HALF_UP, Context, Decimal, DivisionByZero, InvalidOperation, Overflow
+from textwrap import shorten
 from typing import Literal
 
 from src.core.logger import get_logger
@@ -43,6 +44,7 @@ from src.schemas.room import RoomBrief
 from src.services.assembly_library import referenced_skus
 from src.services.insight_engine import InsightAnalysis, PackageChoice, SKUItemSuggestion, SpecMeasure
 from src.services.room_geometry import DEFAULT_HEIGHT_M, derive_measures, height_assumed
+from src.services.room_sku_domain import assembly_allowed, sku_allowed, sku_domain
 from src.vision.measure_room import RoomMeasurements
 
 logger = get_logger(__name__)
@@ -582,22 +584,46 @@ def _apply_elements(decisions: Sequence[_ElementDecision], draft: _Draft) -> Non
 # ── Extra lines, dependency rules, live price book ────────────────────────────
 
 
+_MANUAL_WORK_CHARS = 120  # a manual work is one short line for the technician
+
+
+def _out_of_room(suggestion: SKUItemSuggestion, room_type: str, notes: Mapping[str, str], draft: _Draft) -> None:
+    """A bathroom or kitchen item proposed for another room (P0.3, F-05): quoted by
+    hand, with a check for the team, never priced in the wrong room."""
+    sku = suggestion.sku
+    work = suggestion.ai_reasoning.strip() or notes.get(sku) or sku
+    logger.warning("[Expansion] Item of another room: quoted by hand.", extra={"sku": sku, "room_type": room_type})
+    draft.add_manual(f"{shorten(work, _MANUAL_WORK_CHARS, placeholder='…')} (da valutare)", "client_request")
+    draft.warnings.append(ExpansionWarning(
+        "admin_check",
+        f"{sku}: voce da {sku_domain(sku)} proposta per una stanza {room_type}, spostata nei lavori da valutare",
+        (sku,),
+    ))
+
+
 def _add_extras(
     suggestions: Sequence[SKUItemSuggestion],
     covered: set[str],
     price_book_units: Mapping[str, str],
     draft: _Draft,
+    *,
+    room_type: str | None = None,
+    notes: Mapping[str, str] | None = None,
 ) -> None:
     """The model's single lines outside the packages. A SKU the chosen packages
     cover (`covered`: their lines before the element choices) is dropped: the
     package line wins, and a line an element choice removed stays removed.
-    An unknown SKU is left out (quote_tools reports it)."""
+    An unknown SKU is left out (quote_tools reports it). A SKU of another room
+    (`room_type`, `room_sku_domain`) becomes work quoted by hand."""
     for suggestion in suggestions:
         if suggestion.sku in covered:
             logger.info("[Expansion] Extra line already in a package: dropped.", extra={"sku": suggestion.sku})
             continue
         if suggestion.sku not in price_book_units:
             logger.info("[Expansion] Extra line not in the price book: dropped.", extra={"sku": suggestion.sku})
+            continue
+        if room_type is not None and not sku_allowed(suggestion.sku, room_type):
+            _out_of_room(suggestion, room_type, notes or {}, draft)
             continue
         value = to_decimal(suggestion.qty)
         if value > MAX_QTY:  # before rounding, like the package lines
@@ -689,11 +715,15 @@ def expand(
     library: AssemblyLibrary,
     price_book_units: Mapping[str, str],
     measures: Mapping[str, Decimal],
+    *,
+    room_type: str | None = None,
 ) -> Expansion:
     """The quote lines of a spec, computed from the library formulas.
 
     Fixed order: packages → element choices → extra lines → dependency rules →
-    live price-book check → requests outside the price book."""
+    live price-book check → requests outside the price book. `room_type`: a
+    package or a single line made for another room (`room_sku_domain`) is
+    quoted by hand, with a check for the team (None: no constraint)."""
     draft = _Draft()
     conflicts = conflicting_measures(analysis)
     for name, values in conflicts.items():
@@ -706,6 +736,16 @@ def expand(
         if assembly is None:
             draft.warnings.append(ExpansionWarning("unknown_package", f"Pacchetto sconosciuto ignorato: {assembly_id}"))
             continue
+        if room_type is not None and not assembly_allowed(assembly, room_type):
+            logger.warning(
+                "[Expansion] Package of another room: quoted by hand.",
+                extra={"assembly_id": assembly_id, "room_type": room_type},
+            )
+            draft.warnings.append(ExpansionWarning(
+                "admin_check", f"Pacchetto {assembly.name} non adatto a una stanza {room_type}: non inserito",
+            ))
+            draft.add_manual(f"{assembly.name} (da valutare)", "package")
+            continue
         if assembly_id in repeated:
             draft.warnings.append(ExpansionWarning("admin_check", repeated[assembly_id]))
         chosen.append(assembly)
@@ -714,7 +754,9 @@ def expand(
     actions = requested_actions(analysis)
     _flag_shared_choices(chosen, actions, draft)
     _apply_elements(_decide_elements(chosen, actions, draft), draft)
-    _add_extras(analysis.suggestions, covered, price_book_units, draft)
+    _add_extras(
+        analysis.suggestions, covered, price_book_units, draft, room_type=room_type, notes=_library_notes(library)
+    )
     _apply_rules(library, measures, draft)
     _check_price_book(library, price_book_units, draft)
     for request in analysis.unmapped_work_requests:

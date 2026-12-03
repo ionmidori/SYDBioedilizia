@@ -536,6 +536,8 @@ class _Analysed:
     fresh: RoomInterventionSpec | None
     # Checks for the team on measures the code calculated (gross walls, assumed height).
     calculation_notes: tuple[str, ...] = ()
+    # The unit's room type: items of another room are quoted by hand (P0.3, F-05).
+    room_type: str | None = None
 
 
 @dataclass(frozen=True)
@@ -935,7 +937,7 @@ async def _saved_for_the_card(
         if written is None:
             return result
         stored = written if not same_confirmations(written, result.before) else result.before
-        lines = _expansion(analysed.validated, analysed.measures, analysed.library, stored)
+        lines = _expansion(analysed.validated, analysed.measures, analysed.library, stored, analysed.room_type)
         expansion, spec = _checked(analysed, lines, stored, written)
         on_card = result.unit.spec_key != CHAT_SPEC_KEY or chat_on_card(stored_specs)
         return replace(result, expansion=expansion, spec=spec, on_card=on_card)
@@ -948,10 +950,12 @@ def _expansion(
     measures: Mapping[str, Decimal],
     library: AssemblyLibrary | None,
     stored: RoomInterventionSpec | None,
+    room_type: str | None = None,
 ) -> Expansion:
-    """The unit's lines, computed by code, with what the client confirmed on the card (`stored`)."""
+    """The unit's lines, computed by code, with what the client confirmed on the card
+    (`stored`); an item of another room (`room_type`) is quoted by hand."""
     for_expansion, used = expansion_inputs(analysis, measures, stored)
-    return expand(for_expansion, library or _NO_LIBRARY, price_book_units(), used)
+    return expand(for_expansion, library or _NO_LIBRARY, price_book_units(), used, room_type=room_type)
 
 
 _OFF_BOOK_CHARS = 120  # a manual work is one short line for the technician
@@ -976,9 +980,9 @@ async def _analyse(
     the card (`stored_specs`, None: not readable), and the spec stored (not with
     `persist_specs` False: a proposal for the team leaves the card as it is)."""
     # 7. Analyze with Insight Engine (uses Gemini response_schema structured output)
+    room_type = unit.room.room_type if unit.room else None
     analysis = await get_insight_engine().analyze_project_for_quote(
-        [{"role": "user", "content": unit.context}], unit.media, session_id=session_id,
-        room_type=unit.room.room_type if unit.room else None,
+        [{"role": "user", "content": unit.context}], unit.media, session_id=session_id, room_type=room_type,
     )
     # Validation Pattern: SKU existence check. No ensure_fresh() here: the price book
     # was renewed before the prompt was built (insight engine), and renewing it
@@ -1001,7 +1005,7 @@ async def _analyse(
     # "Generale" has no brief of its own measures: its floor is not the rest of the home's.
     measures = resolve_measures(validated, unit.room.brief if unit.room else None, unit.photo)
     stored = before = stored_specs.get(unit.spec_key) if stored_specs is not None else None
-    expansion = _expansion(validated, measures, library, stored)
+    expansion = _expansion(validated, measures, library, stored, room_type)
     brief = unit.room.brief if unit.room else None
     calculation = calculated_notes(validated, brief, stored, photo=unit.photo)
     # Built from the model's values: one that differs from a confirmed value is a proposal.
@@ -1012,12 +1016,12 @@ async def _analyse(
         if spec is not None and not same_confirmations(spec, stored):
             # The client confirmed on the card during the analysis: the lines follow it.
             stored = spec
-            expansion = _expansion(validated, measures, library, stored)
+            expansion = _expansion(validated, measures, library, stored, room_type)
     # The card shows the whole chat only while no room has a spec (`_sections`).
     on_card = spec is not None and (unit.spec_key != CHAT_SPEC_KEY or chat_on_card(stored_specs or {}))
     analysed = _Analysed(
         validated=validated, measures=measures, library=library, fresh=fresh,
-        calculation_notes=tuple(calculation),
+        calculation_notes=tuple(calculation), room_type=room_type,
     )
     expansion, spec = _checked(analysed, expansion, stored, spec)
     return _UnitResult(
@@ -1056,7 +1060,7 @@ async def _with_late_confirmations(results: list[_UnitResult], project_id: str) 
         now = latest.get(result.unit.spec_key)
         if result.on_card and result.spec is not None and now is not None and not same_confirmations(now, result.spec):
             analysed = result.analysed
-            lines = _expansion(analysed.validated, analysed.measures, analysed.library, now)
+            lines = _expansion(analysed.validated, analysed.measures, analysed.library, now, analysed.room_type)
             expansion, _ = _checked(analysed, lines, now, now)
             result = replace(result, expansion=expansion, spec=now)
         updated.append(result)
