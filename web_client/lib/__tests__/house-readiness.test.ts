@@ -152,10 +152,14 @@ describe('house-readiness', () => {
         expect(getQuoteStatusMeta(undefined)).toEqual({ label: 'Da iniziare', tone: 'info' });
         expect(getQuoteStatusMeta('draft')).toEqual(QUOTE_STATUS_META.draft);
         expect(getQuoteStatusMeta('draft')).toEqual({ label: 'Bozza pronta', tone: 'warning' });
-        expect(getQuoteStatusMeta('pending_review')).toEqual({ label: 'Inviato', tone: 'warning' });
+        expect(getQuoteStatusMeta('pending_review')).toEqual({ label: 'Inviato a SYD', tone: 'warning' });
         expect(getQuoteStatusMeta('in_review')).toEqual({ label: 'In lavorazione', tone: 'warning' });
         expect(getQuoteStatusMeta('approved')).toEqual({ label: 'Approvato', tone: 'success' });
         expect(getQuoteStatusMeta('sent')).toEqual({ label: 'Inviato', tone: 'success' });
         expect(getQuoteStatusMeta('rejected')).toEqual({ label: 'Non approvato', tone: 'danger' });
+    });
+
+    it('never shows the same badge for a request sent to SYD and a quote the client received', () => {
+        expect(getQuoteStatusMeta('pending_review').label).not.toBe(getQuoteStatusMeta('sent').label);
     });
 });

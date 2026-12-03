@@ -188,3 +188,9 @@ def test_after_a_change_was_sent_the_prompt_gives_one_sentence_and_no_render_off
     assert "Modifica inviata a SYD Bioedilizia: riceverai il preventivo aggiornato via email" in MODE_B_SURVEYOR
     post_check = MODE_B_SURVEYOR.split("<post_execution_check>")[1].split("</post_execution_check>")[0]
     assert "modifica" in post_check.lower()  # it says what to do when the signal is the change
+
+
+def test_the_recipient_line_ties_the_email_to_the_send():
+    """Before the button nothing is sent: the channel is told as what follows the send (review of PR B)."""
+    line = next(line for line in MODE_B_SURVEYOR.splitlines() if "**DESTINATARIO**" in line)
+    assert "dopo l'invio" in line
