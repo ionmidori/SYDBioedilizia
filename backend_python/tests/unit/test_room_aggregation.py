@@ -40,11 +40,6 @@ RULES = AggregationRules(
     overhead_skus=frozenset({"SC-002"}),
     container_sku="SMAL-001",
     container_capacity_mc=Decimal(7),
-    volume_discounts=AggregationRules.from_dict({
-        "volume_discounts": [{"sku_prefix": "PAV-", "tiers": [
-            {"min_qty": 50, "discount_pct": 0.05}, {"min_qty": 100, "discount_pct": 0.08},
-        ]}],
-    }).volume_discounts,
 )
 LABELS = {"bagno1": "Bagno", "cucina1": "Cucina"}
 
@@ -65,8 +60,6 @@ def test_every_sku_of_the_rules_is_in_the_price_book():
     known = {item["sku"] for item in price_book.seed_items()}
     assert rules.named_skus(), "the bundled rules did not load"
     assert sorted(rules.named_skus() - known) == []
-    prefixes = [d.sku_prefix for d in rules.volume_discounts]
-    assert prefixes and all(any(sku.startswith(p) for sku in known) for p in prefixes)
 
 
 def test_the_bundled_rules_are_well_formed():
@@ -76,8 +69,7 @@ def test_the_bundled_rules_are_well_formed():
     assert rules.container_capacity_mc == Decimal(7)
     # A SKU is either the home's or a room's: never both.
     assert not rules.project_wide_skus & rules.keep_separate_skus
-    for discount in rules.volume_discounts:
-        assert all(0 < t.discount < 1 for t in discount.tiers)
+    assert "volume_discounts" not in raw
 
 
 def test_unreadable_rules_merge_nothing(monkeypatch, tmp_path):
@@ -144,25 +136,15 @@ def test_no_line_of_a_room_ends_up_in_another():
     }
 
 
-def test_volume_discount_on_the_home_total_lowers_the_unit_price():
-    items = [_item("PAV-001", 30, "bagno1", 35.0, "mq"), _item("PAV-002", 25, "cucina1", 45.0, "mq")]
-    out = _by_sku(aggregate_rooms(items, LABELS, RULES))
-    # 55 mq in the home: tier 50 → 5%. The line still totals qty × unit_price.
-    assert out["PAV-001"][0].unit_price == 33.25
-    assert out["PAV-002"][0].unit_price == 42.75
+def test_large_home_surfaces_keep_base_unit_prices_without_auto_discount():
+    """Automatic volume discounts are disabled: discounts are applied manually by the admin."""
+    items = [_item("PAV-001", 60, "bagno1", 35.0, "mq"), _item("PAV-002", 55, "cucina1", 45.0, "mq")]
+    out = _by_sku(aggregate_rooms(items, LABELS, load_rules()))
+    assert out["PAV-001"][0].unit_price == 35.0
+    assert out["PAV-002"][0].unit_price == 45.0
     for line in (out["PAV-001"][0], out["PAV-002"][0]):
         assert line.total == line_total(line.qty, line.unit_price)
-        assert "Sconto volume 5%" in (line.ai_reasoning or "")
-
-
-def test_no_volume_discount_below_the_first_tier():
-    items = [_item("PAV-001", 20, "bagno1", 35.0, "mq"), _item("PAV-001", 20, "cucina1", 35.0, "mq")]
-    assert {i.unit_price for i in aggregate_rooms(items, LABELS, RULES)} == {35.0}
-
-
-def test_the_highest_tier_reached_applies():
-    items = [_item("PAV-001", 60, "bagno1", 10.0, "mq"), _item("PAV-001", 45, "cucina1", 10.0, "mq")]
-    assert {i.unit_price for i in aggregate_rooms(items, LABELS, RULES)} == {9.2}
+        assert "Sconto volume" not in (line.ai_reasoning or "")
 
 
 # ── Sections ──────────────────────────────────────────────────────────────────
@@ -201,18 +183,3 @@ def test_an_admin_line_without_a_known_room_goes_to_generale():
 def test_an_emptied_section_stays_with_a_zero_subtotal():
     sections = [QuoteRoom(room_id="bagno1", room_label="Bagno", room_type="bagno")]
     assert [(s.room_id, s.room_subtotal) for s in with_subtotals(sections, [])] == [("bagno1", Decimal("0.00"))]
-
-
-def test_two_jobs_on_the_same_floor_are_one_surface_for_the_discount():
-    """Screed and tiles of a 30 mq room are 30 mq of floor, not 60: no 50 mq tier."""
-    items = [_item("PAV-004", 30, "bagno1", 20.0, "mq"), _item("PAV-001", 30, "bagno1", 35.0, "mq")]
-    assert {i.unit_price for i in aggregate_rooms(items, LABELS, RULES)} == {20.0, 35.0}
-
-
-def test_the_floors_of_different_rooms_add_up_for_the_discount():
-    items = [
-        _item("PAV-004", 30, "bagno1", 20.0, "mq"), _item("PAV-001", 30, "bagno1", 35.0, "mq"),
-        _item("PAV-001", 25, "cucina1", 35.0, "mq"),
-    ]
-    # 30 (bathroom) + 25 (kitchen) = 55 mq → 5% on every PAV- line.
-    assert sorted(i.unit_price for i in aggregate_rooms(items, LABELS, RULES)) == [19.0, 33.25, 33.25]
