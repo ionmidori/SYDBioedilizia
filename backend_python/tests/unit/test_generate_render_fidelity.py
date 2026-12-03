@@ -271,3 +271,17 @@ def test_quote_agent_reads_the_field_the_render_returns() -> None:
     """The render result carries `keep_elements`: the quote rule must name that field."""
     assert "keepElements" not in MODE_B_SURVEYOR
     assert "keep_elements" in MODE_B_SURVEYOR.split("PRESERVATION", 1)[1][:400]
+
+
+def test_design_prompt_lists_kept_elements_once() -> None:
+    """The elements to keep travel only in keep_elements, not again in English in the prompt."""
+    assert "Keeping:" not in MODE_A_DESIGNER
+    assert "preserved_elements" not in MODE_A_DESIGNER
+
+
+def test_prompts_say_keep_elements_need_the_photo() -> None:
+    for mode in (MODE_A_DESIGNER, MODE_B_SURVEYOR):
+        lines = mode.splitlines()
+        call = next(i for i, line in enumerate(lines) if "keep_elements=[...]" in line)
+        guidance = " ".join(lines[call : call + 4])
+        assert "solo se il render parte dalla foto" in guidance

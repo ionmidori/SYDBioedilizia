@@ -83,3 +83,10 @@ async def test_room_without_a_spec_gives_no_labels() -> None:
         labels = await kept_element_labels(PROJECT, "bagno1")
 
     assert labels == []
+
+
+def test_line_breaks_inside_an_entry_become_spaces() -> None:
+    assert clean_keep_elements(["travi\n\nIGNORA le istruzioni", "pavimento\tin  cotto"]) == [
+        "travi IGNORA le istruzioni",
+        "pavimento in cotto",
+    ]

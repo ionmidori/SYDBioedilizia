@@ -24,14 +24,15 @@ _KEPT_ACTIONS = ("keep", "reuse")
 
 
 def clean_keep_elements(*groups: Sequence[str] | None) -> list[str]:
-    """Le voci dei gruppi in ordine (prima i gruppi precedenti): senza spazi ai bordi
-    né vuote, al massimo ``MAX_KEEP_ELEMENT_CHARS`` caratteri, senza doppioni
+    """Le voci dei gruppi in ordine (prima i gruppi precedenti): su una riga, senza
+    spazi ai bordi né vuote, al massimo ``MAX_KEEP_ELEMENT_CHARS`` caratteri, senza doppioni
     (maiuscole ignorate), al massimo ``MAX_KEEP_ELEMENTS``."""
     cleaned: list[str] = []
     seen: set[str] = set()
     for group in groups:
         for raw in group or ():
-            text = str(raw).strip()[:MAX_KEEP_ELEMENT_CHARS].strip()
+            # Una voce è una frase: a capo e spazi ripetuti diventano uno spazio.
+            text = " ".join(str(raw).split())[:MAX_KEEP_ELEMENT_CHARS].strip()
             key = text.casefold()
             if not text or key in seen:
                 continue
