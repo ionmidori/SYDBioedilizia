@@ -32,12 +32,16 @@ from src.schemas.assembly_library import (
     validate_formula,
 )
 from src.schemas.intervention_spec import (
+    PrezzarioLine,
+    PrezzarioUnit,
     RoomInterventionSpec,
     StoredElementChoice,
     StoredExtraItem,
     StoredMeasure,
     StoredMeasureSource,
     StoredPackage,
+    untagged_work,
+    work_key,
 )
 from src.schemas.quote import ManualWorkOriginType
 from src.schemas.room import RoomBrief
@@ -69,7 +73,10 @@ MEASURE_QUESTIONS: Mapping[str, str] = {
     "n_radiatori": "Quanti radiatori servono?",
 }
 
-LineOrigin = Literal["package", "extra", "rule"]
+# "prezzario": a work the price book lacks, priced from the regional prezzario (prezzario_fallback).
+LineOrigin = Literal["package", "extra", "rule", "prezzario"]
+# SKU of a prezzario line: stable per article, so the (room, SKU) key of diff and ledger holds.
+PREZZARIO_SKU_PREFIX = "PRZ "
 ManualOrigin = ManualWorkOriginType  # stored as is in QuoteRequest.manual_work
 WarningKind = Literal[
     "element_kept_but_demolished",
@@ -102,6 +109,11 @@ class ExpandedLine:
     note: str = ""
     # Measures the line's formula used, sorted (none for extra lines: the model gave the qty).
     measures: tuple[str, ...] = ()
+    # A prezzario line carries its own price (the price book does not have it).
+    unit_price: Decimal | None = None
+    unit: PrezzarioUnit | None = None
+    description: str | None = None
+    price_source: str | None = None
 
 
 @dataclass(frozen=True)
@@ -727,13 +739,16 @@ def expand(
     measures: Mapping[str, Decimal],
     *,
     room_type: str | None = None,
+    prezzario: Sequence[PrezzarioLine] = (),
 ) -> Expansion:
     """The quote lines of a spec, computed from the library formulas.
 
     Fixed order: packages → element choices → extra lines → dependency rules →
     live price-book check → requests outside the price book. `room_type`: a
     package or a single line made for another room (`room_sku_domain`) is
-    quoted by hand, with a check for the team (None: no constraint)."""
+    quoted by hand, with a check for the team (None: no constraint).
+    `prezzario`: the requests the regional prezzario priced (looked up once, by
+    `prezzario_fallback`, and stored on the spec) become priced lines, not manual work."""
     draft = _Draft()
     conflicts = conflicting_measures(analysis)
     for name, values in conflicts.items():
@@ -769,10 +784,38 @@ def expand(
     )
     _apply_rules(library, measures, draft)
     _check_price_book(library, price_book_units, draft)
-    for request in analysis.unmapped_work_requests:
-        if request.strip():
-            draft.add_manual(request.strip(), "client_request")
+    _add_requests(analysis.unmapped_work_requests, prezzario, draft)
     return replace(draft.freeze(), conflicts=conflicts)
+
+
+def _prezzario_line(line: PrezzarioLine) -> ExpandedLine:
+    return ExpandedLine(
+        sku=f"{PREZZARIO_SKU_PREFIX}{line.codice}",
+        qty=to_decimal(line.qty),
+        reasoning=f"{line.price_source}: {untagged_work(line.work)}",
+        origin="prezzario",
+        unit_price=line.unit_price,
+        unit=line.unit,
+        description=untagged_work(line.work),
+        price_source=line.price_source,
+    )
+
+
+def _add_requests(requests: Sequence[str], prezzario: Sequence[PrezzarioLine], draft: _Draft) -> None:
+    """The client's requests outside the price book: priced from the prezzario when
+    a line was found for them, quoted by hand otherwise."""
+    priced = {work_key(line.work): line for line in prezzario}
+    added: set[str] = set()
+    for request in requests:
+        key = work_key(request)
+        if not key or key in added:
+            continue
+        line = priced.get(key)
+        if line is not None:
+            added.add(key)
+            draft.lines.append(_prezzario_line(line))
+        else:
+            draft.add_manual(request.strip(), "client_request")
 
 
 # ── Stored spec ───────────────────────────────────────────────────────────────
@@ -786,6 +829,7 @@ def spec_from_analysis(
     now: datetime,
     brief: RoomBrief | None = None,
     photo: RoomMeasurements | None = None,
+    prezzario: Sequence[PrezzarioLine] = (),
 ) -> RoomInterventionSpec:
     """The spec to store on the room: what `expand` read from the analysis.
 
@@ -811,6 +855,7 @@ def spec_from_analysis(
         ],
         extra_items=[StoredExtraItem(sku=item.sku, qty=item.qty) for item in analysis.suggestions],
         unmapped_work_requests=[r.strip() for r in analysis.unmapped_work_requests if r.strip()],
+        prezzario_lines=list(prezzario),
         library_version=library_version,
         generated_at=now,
     )

@@ -10,6 +10,7 @@ book; never logs the project id (for guests it is an access token).
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
+from typing import Any
 
 from src.core.logger import get_logger
 from src.core.money import line_total, sum_amounts
@@ -27,7 +28,7 @@ from src.schemas.quote import (
 )
 from src.schemas.room import DEFAULT_ROOM_ID, RoomSchema
 from src.services.assembly_library import load_library
-from src.services.intervention_expansion import Expansion, ExpansionWarning, expand
+from src.services.intervention_expansion import ExpandedLine, Expansion, ExpansionWarning, expand
 from src.services.price_range import PricedLine, estimate, load_price_range_policy
 from src.services.pricing_service import PricingService
 from src.services.quote_carry_over import (
@@ -92,6 +93,25 @@ def _ai_warnings(units: Sequence[UnitBuild]) -> list[QuoteAiWarning]:
     ]
 
 
+def _unit_price(line: ExpandedLine, book: Mapping[str, Mapping[str, Any]]) -> Decimal | float | None:
+    """The line's own price (a prezzario line), else the price book's; None: not priced."""
+    if line.unit_price is not None:
+        return line.unit_price
+    item = book.get(line.sku)
+    return item["unit_price"] if item is not None else None
+
+
+def _priced_line(line: ExpandedLine, section_id: str | None) -> dict[str, Any]:
+    """What `PricingService.create_quote_from_skus` prices: a prezzario line with its own price."""
+    data: dict[str, Any] = {"sku": line.sku, "qty": float(line.qty), "ai_reasoning": line.reasoning, "room_id": section_id}
+    if line.origin == "prezzario":
+        data |= {
+            "unit_price": line.unit_price, "unit": line.unit, "description": line.description,
+            "price_source": line.price_source,
+        }
+    return data
+
+
 def _estimate(units: Sequence[UnitBuild], financials: QuoteFinancials, manual_count: int) -> PriceEstimate | None:
     """The range of the draft, from each line's own price before the rooms are merged.
 
@@ -99,10 +119,10 @@ def _estimate(units: Sequence[UnitBuild], financials: QuoteFinancials, manual_co
     centred on the total the team reviews (merging and volume discounts included)."""
     book = {str(item["sku"]): item for item in PricingService.load_price_book()}
     priced = [
-        PricedLine(line, line_total(line.qty, book[line.sku]["unit_price"]), _sources(u.spec))
+        PricedLine(line, line_total(line.qty, price), _sources(u.spec))
         for u in units
         for line in u.expansion.lines
-        if line.sku in book
+        if (price := _unit_price(line, book)) is not None
     ]
     return estimate(
         priced,
@@ -138,7 +158,8 @@ def expand_stored_spec(
     """Deterministic expansion of a stored spec (0 ms, no LLM), with its team checks once each.
     `room_type`: items of another room, stored before P0.3, are quoted by hand."""
     expansion = expand(
-        analysis_from_spec(spec, ""), library, book_units, spec_measures(spec), room_type=room_type
+        analysis_from_spec(spec, ""), library, book_units, spec_measures(spec), room_type=room_type,
+        prezzario=spec.prezzario_lines,
     )
     shown = {w.message for w in expansion.warnings if w.kind == "admin_check"}
     checks = [ExpansionWarning("admin_check", note) for note in dict.fromkeys(team_checks(spec)) if note not in shown]
@@ -226,11 +247,7 @@ def build_draft(
     `carried` (src/services/quote_carry_over.py) are the sections of the current
     quote the analysis did not touch: added unchanged after the new sections,
     with subtotals and totals recomputed on all the lines."""
-    sku_list = [
-        {"sku": line.sku, "qty": float(line.qty), "ai_reasoning": line.reasoning, "room_id": u.section_id}
-        for u in units
-        for line in u.expansion.lines
-    ]
+    sku_list = [_priced_line(line, u.section_id) for u in units for line in u.expansion.lines]
     quote = PricingService.create_quote_from_skus(project_id, user_id, sku_list)
     if to_quote:
         # A carried project-wide line (debris, site costs) joins the new ones: appended as it

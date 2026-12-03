@@ -351,6 +351,14 @@ function ItemRow({
         summary={
           <span className="inline-flex items-center gap-2 tabular-nums">
             {changed && <span className="text-[11px] font-medium text-warning-ink">modificata</span>}
+            {item.price_source && (
+              <span
+                title={item.price_source}
+                className="rounded-full bg-info-subtle px-2 py-0.5 text-[11px] font-medium text-info-ink"
+              >
+                Prezzario
+              </span>
+            )}
             {qtyDisplay && <span className="hidden sm:inline text-ink-muted">{qtyDisplay} ·</span>}
             <span className="font-semibold text-ink">{totalFormatted}</span>
           </span>
@@ -435,6 +443,7 @@ function ItemRow({
             <span className="tabular-nums">{item.sku}</span>
             {changed && <span className="text-warning-ink">modificata</span>}
             {!changed && item.manual_override && <span>voce manuale</span>}
+            {item.price_source && <span className="text-info-ink">{item.price_source}</span>}
             {sections.length > 1 && !readOnly && (
               <label className="ml-auto inline-flex items-center gap-1.5">
                 <span>Stanza</span>

@@ -31,6 +31,7 @@ from src.schemas.assembly_library import (
     ElementAction,
     formula_variables,
 )
+from src.schemas.intervention_spec import PrezzarioUnit
 from src.services.assembly_library import load_library
 from src.services.pricing_service import PricingService
 from src.services.room_sku_domain import allowed_skus, assembly_allowed, sku_allowed
@@ -102,6 +103,14 @@ class ElementChoice(BaseModel):
     action: ElementAction
 
 
+class UnmappedWorkEstimate(BaseModel):
+    """Quantity and unit of a work in `unmapped_work_requests`, when the room's measures
+    give them: the code prices it from the regional prezzario for the team's draft."""
+    work: str = Field(..., description="The same text as in unmapped_work_requests")
+    qty: float | None = Field(None, ge=0, le=10_000, description="Quantity, only if the room's measures give it")
+    unit: PrezzarioUnit | None = Field(None, description="mq, ml (metri lineari), cad (pezzi), mc or kg")
+
+
 class InsightAnalysis(BaseModel):
     """Structured output produced by InsightEngine.analyze_project_for_quote()."""
     # NO extra="forbid" — see SKUItemSuggestion (used as Gemini response_schema).
@@ -117,6 +126,10 @@ class InsightAnalysis(BaseModel):
     unmapped_work_requests: list[str] = Field(
         default_factory=list,
         description="Building work the client asked for that is neither in a package nor in the price book (short Italian sentence each)",
+    )
+    unmapped_work_estimates: list[UnmappedWorkEstimate] = Field(
+        default_factory=list,
+        description="Quantity and unit of the unmapped_work_requests the room's measures give (none otherwise)",
     )
     summary: str = Field(..., description="Brief summary of the identified project requirements.")
     completeness_score: float = Field(
@@ -153,6 +166,21 @@ class InsightAnalysis(BaseModel):
                 kept.append(SpecMeasure.model_validate(entry))
             except ValidationError:
                 logger.info("[InsightEngine] Invalid measure dropped.")
+        return kept
+
+    @field_validator("unmapped_work_estimates", mode="before")
+    @classmethod
+    def _valid_estimates(cls, value: object) -> object:
+        """An estimate out of bounds or in another unit is dropped, not an error: the
+        work stays quoted by hand, the analysis is never lost for it."""
+        if not isinstance(value, list):
+            return value
+        kept: list[UnmappedWorkEstimate] = []
+        for entry in value:
+            try:
+                kept.append(UnmappedWorkEstimate.model_validate(entry))
+            except ValidationError:
+                logger.info("[InsightEngine] Invalid work estimate dropped.")
         return kept
 
     @field_validator("measures")
@@ -580,6 +608,10 @@ Un elemento non indicato si sostituisce.
   pavimento (`DEM-002`) dai anche `mq` in `measures`: il backend ne calcola lo smaltimento.
 - `unmapped_work_requests`: lavori edili chiesti dal cliente che non sono né in un pacchetto
   né nel listino, una frase breve in italiano ciascuno (es. "Vespaio aerato sotto il pavimento").
+- `unmapped_work_estimates`: per ogni richiesta di `unmapped_work_requests` di cui le misure della
+  stanza danno la quantità, `work` (lo stesso testo), `qty` e `unit` (`mq`, `ml` = metri lineari,
+  `cad` = pezzi, `mc`, `kg`). Il backend la prezza per il tecnico. Se la quantità non si ricava
+  dalle misure, non metterla: mai inventare quantità.
 
 **FASE 5 — VALUTA COMPLETEZZA**
 Assegna `completeness_score` (0.0-1.0):
@@ -642,6 +674,7 @@ nuovi. Vorrei spostare la colonna di scarico e fare un vespaio aerato sotto il p
 - element_choices: `sanitari` → `keep` (il backend prevede smontaggio e rimontaggio e avvisa il tecnico)
 - suggestions: `IMP-ID-003` qty 1, fase Impianti (spostamento colonna di scarico, fuori dal pacchetto)
 - unmapped_work_requests: "Vespaio aerato sotto il pavimento" (nessuna voce di listino)
+- unmapped_work_estimates: "Vespaio aerato sotto il pavimento", qty 6, unit `mq` (il pavimento è di 6 mq)
 
 ## Auto-Verifica Obbligatoria (Self-Correction)
 

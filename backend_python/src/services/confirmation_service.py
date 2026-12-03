@@ -173,7 +173,10 @@ def _expansion(
     """The section's lines, computed by code from its stored spec, with the team's
     checks the spec keeps (`team_checks`), once each; an item of another room
     (`room_type`, stored before P0.3) is quoted by hand."""
-    expansion = expand(analysis_from_spec(spec, ""), library, units, spec_measures(spec), room_type=room_type)
+    expansion = expand(
+        analysis_from_spec(spec, ""), library, units, spec_measures(spec), room_type=room_type,
+        prezzario=spec.prezzario_lines,
+    )
     shown = {w.message for w in expansion.warnings if w.kind == "admin_check"}
     checks = [ExpansionWarning("admin_check", note) for note in dict.fromkeys(team_checks(spec)) if note not in shown]
     return replace(expansion, warnings=[*expansion.warnings, *checks])

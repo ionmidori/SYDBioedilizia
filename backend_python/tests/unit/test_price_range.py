@@ -63,6 +63,11 @@ def test_extra_line_uses_model_qty(policy: PriceRangePolicy) -> None:
     assert line_uncertainty(_line(origin="extra"), {"mq": "confirmed"}, policy) == Decimal("0.25")
 
 
+def test_prezzario_line_uses_model_qty(policy: PriceRangePolicy) -> None:
+    """Its quantity is the model's estimate, like an extra line's."""
+    assert line_uncertainty(_line(origin="prezzario"), {}, policy) == Decimal("0.25")
+
+
 def test_line_without_measures_uses_no_measure(policy: PriceRangePolicy) -> None:
     assert line_uncertainty(_line(), {}, policy) == Decimal("0.05")
     assert line_uncertainty(_line(origin="rule"), {}, policy) == Decimal("0.05")

@@ -91,6 +91,22 @@ describe('QuoteItemsEditor', () => {
     expect(screen.getByTestId('item-description-1')).toBeInTheDocument();
   });
 
+  it('marks a line priced from the regional prezzario, with its full source once expanded', () => {
+    const source = 'Prezzario Regionale Lazio 2023 · art. A 3.01.15.f.';
+    const prz: QuoteItem = { ...base, sku: 'PRZ A 3.01.15.f.', description: 'Vespaio aerato', price_source: source };
+    setup({ items: [prz], saved: [prz] });
+
+    const trigger = screen.getByRole('button', { name: /4.1.*Vespaio aerato/i });
+    expect(within(trigger).getByText('Prezzario')).toBeInTheDocument();
+    fireEvent.click(trigger);
+    expect(screen.getByText(source)).toBeInTheDocument();
+  });
+
+  it('has no prezzario mark on a price-book line', () => {
+    setup();
+    expect(screen.queryByText('Prezzario')).not.toBeInTheDocument();
+  });
+
   it('removes a line once expanded', () => {
     const onChange = setup();
     fireEvent.click(screen.getByRole('button', { name: /4\.1.*Pittura pareti/i }));

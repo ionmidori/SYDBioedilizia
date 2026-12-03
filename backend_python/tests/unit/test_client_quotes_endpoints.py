@@ -347,6 +347,18 @@ class TestGetQuoteClientView:
         admin = self._get(self._approved() | {"items": [item]}, role="admin").json()
         assert admin["items"][0]["ai_reasoning"].startswith("Bagno: rivestimento")
 
+    def test_owner_never_sees_where_a_price_comes_from(self):
+        # A line priced from the regional prezzario carries its source for the team only.
+        item = {"sku": "PRZ A 3.01.15.f.", "description": "Vespaio aerato", "unit": "mq", "qty": 12,
+                "unit_price": 25.62, "total": 307.44,
+                "price_source": "Prezzario Regionale Lazio 2023 · art. A 3.01.15.f."}
+        for status_ in ("draft", "approved"):
+            body = self._get(self._approved() | {"status": status_, "items": [item]}).json()
+            assert body["items"][0]["description"] == "Vespaio aerato", status_
+            assert body["items"][0]["price_source"] is None, status_
+        admin = self._get(self._approved() | {"items": [item]}, role="admin").json()
+        assert admin["items"][0]["price_source"].startswith("Prezzario Regionale Lazio 2023")
+
     def test_admin_sees_everything(self):
         body = self._get(self._approved(), role="admin").json()
         assert body["reviewed_by"] == "admin-username"

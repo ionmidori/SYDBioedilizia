@@ -5,11 +5,12 @@ from decimal import Decimal
 
 import pytest
 from src.core.money import to_cents
-from src.schemas.intervention_spec import RoomInterventionSpec, StoredMeasure, StoredMeasureSource
+from src.schemas.intervention_spec import PrezzarioLine, RoomInterventionSpec, StoredMeasure, StoredMeasureSource
 from src.schemas.quote import ManualWorkItem, QuoteAiWarning, QuoteItem, QuoteRoom, RevisionRoomSpec
 from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, RoomSchema
+from src.services.assembly_library import load_library
 from src.services.intervention_expansion import ExpandedLine, Expansion, ExpansionWarning, LineOrigin, ManualWork
-from src.services.quote_build import UnitBuild, build_draft, build_draft_keeping
+from src.services.quote_build import UnitBuild, build_draft, build_draft_keeping, expand_stored_spec, price_book_units
 from src.services.quote_carry_over import (
     LEGACY_CHECK,
     LEGACY_SECTION_ID,
@@ -59,6 +60,46 @@ def test_rooms_become_sections_and_project_wide_lines_go_to_generale() -> None:
     assert [r.room_id for r in quote.rooms] == ["bagno1", "cucina1", DEFAULT_ROOM_ID]
     assert {i.room_id: i.qty for i in quote.items if i.sku == "SMAL-001"} == {DEFAULT_ROOM_ID: 1.0}
     assert quote.financials.subtotal == sum(i.total for i in quote.items)
+
+
+_VESPAIO = PrezzarioLine(work="Vespaio aerato", codice="A 3.01.15.f.", unit="mq",
+                         unit_price=Decimal("25.62"), qty=12, score=0.9)
+
+
+def _prezzario_spec() -> RoomInterventionSpec:
+    return RoomInterventionSpec(
+        unmapped_work_requests=["Vespaio aerato"], prezzario_lines=[_VESPAIO],
+        library_version="2.1.0", generated_at=utc_now(),
+    )
+
+
+def test_a_prezzario_line_is_priced_in_the_total_with_its_source() -> None:
+    library = load_library()
+    assert library is not None
+    expansion = expand_stored_spec(_prezzario_spec(), library, price_book_units())
+    assert expansion.manual_work == [], "re-expanded from the stored spec: no Pinecone, no manual work"
+
+    built = build_draft(PID, UID, [
+        _unit("bagno1", "Bagno", _line("BAG-RIV-001", "10", "mq"), *expansion.lines, spec=_spec("confirmed")),
+    ], ROOMS, to_quote=True)
+
+    [item] = [i for i in built.quote.items if i.sku == "PRZ A 3.01.15.f."]
+    assert (item.description, item.unit, item.qty, item.unit_price, item.total, item.room_id) == (
+        "Vespaio aerato", "mq", 12, 25.62, Decimal("307.44"), "bagno1",
+    )
+    assert item.price_source == "Prezzario Regionale Lazio 2023 · art. A 3.01.15.f."
+    assert built.quote.financials.subtotal == sum(i.total for i in built.quote.items)
+    assert all(i.price_source is None for i in built.quote.items if i.sku != item.sku)
+    assert built.manual_work == []
+    estimate = built.quote.estimate
+    assert estimate is not None
+    assert estimate.precision < 95, "the prezzario line widens the range like a model quantity"
+
+
+def test_an_unknown_sku_is_still_dropped() -> None:
+    """Only a prezzario line brings its own price: any other SKU the book lacks is dropped."""
+    built = build_draft(PID, UID, [_unit(None, None, _line("NOPE-001", "3", origin="extra"))], ROOMS, to_quote=False)
+    assert built.quote.items == []
 
 
 def test_a_quote_without_rooms_has_no_sections() -> None:
