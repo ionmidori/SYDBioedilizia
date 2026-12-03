@@ -99,7 +99,9 @@ async def _estimate(project_id: str, room_id: str) -> str:
             await repo.update_photo_estimate(project_id, room_id, None)
         return "no_photos"
     source_hash = hashlib.sha256(b"".join(bytes.fromhex(p[2]) for p in photos)).hexdigest()
-    if room.photo_estimate is not None and room.photo_estimate.source_hash == source_hash:
+    stored = room.photo_estimate
+    # An estimate made before P0.3 (`net` False) carries +5% scrap: measured again.
+    if stored is not None and stored.net and stored.source_hash == source_hash:
         return "unchanged"
 
     (reference, mime, reference_hash), others = photos[0], photos[1:]
@@ -109,6 +111,7 @@ async def _estimate(project_id: str, room_id: str) -> str:
     notes = [note for other in others if (note := await _difference(reference, mime, other))]
     await repo.update_photo_estimate(project_id, room_id, PhotoEstimate(
         source_hash=source_hash, reference_hash=reference_hash, measurements=measurements, notes=notes, at=utc_now(),
+        net=True,
     ))
     return "ok"
 

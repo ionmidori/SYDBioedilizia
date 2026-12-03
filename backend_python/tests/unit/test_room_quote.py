@@ -160,7 +160,7 @@ def _project(
          patch.object(quote_tools, "get_spec_store", return_value=store), \
        patch.object(quote_tools, "ConversationRepository") as conversations, \
          patch.object(quote_tools, "get_insight_engine") as get_engine, \
-         patch.object(quote_tools, "_run_measurement_vision", AsyncMock(return_value="\n\n## Misure: 6 mq")) as measure, \
+         patch.object(quote_tools, "_run_measurement_vision", AsyncMock(return_value=quote_tools._Measurement("\n\n## Misure: 6 mq", None))) as measure, \
          patch.object(quote_tools, "_structural_delta", AsyncMock(return_value="\n\n## Delta")) as delta, \
          patch.object(quote_tools, "save_ai_draft", saved), \
          patch.object(quote_tools, "gather_dossier_inputs", AsyncMock(return_value=None)), \

@@ -87,6 +87,8 @@ class PhotoEstimate(BaseModel):
     measurements: RoomMeasurements
     notes: list[_BriefItem] = Field(default_factory=list, max_length=20, description="What each other photo adds")
     at: datetime
+    # P0.3: estimates stored before it carry +5% scrap; missing in those documents.
+    net: bool = Field(default=False, description="Net measures (no scrap): False = an estimate made before P0.3, to redo")
 
 
 class RoomSchema(BaseModel):

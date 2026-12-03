@@ -43,6 +43,7 @@ from src.schemas.room import RoomBrief
 from src.services.assembly_library import referenced_skus
 from src.services.insight_engine import InsightAnalysis, PackageChoice, SKUItemSuggestion, SpecMeasure
 from src.services.room_geometry import DEFAULT_HEIGHT_M, derive_measures, height_assumed
+from src.vision.measure_room import RoomMeasurements
 
 logger = get_logger(__name__)
 
@@ -239,30 +240,63 @@ def _positive(value: float | None) -> Decimal | None:
     return to_decimal(value) if value is not None and value > 0 else None
 
 
-def _resolved(analysis: InsightAnalysis, brief: RoomBrief | None) -> dict[str, tuple[Decimal, StoredMeasureSource]]:
-    """Each measure of the room with its value and source, the most trusted one of each name."""
+def _from_photo(photo: RoomMeasurements | None) -> dict[str, Decimal]:
+    """What the room's photo measured (net, P0.3): floor, walls and perimeter, when read."""
+    if photo is None:
+        return {}
+    read = (
+        ("mq", photo.estimated_floor_mq),
+        ("mq_pareti", photo.estimated_walls_mq),
+        ("ml_perimetro", photo.estimated_perimeter_ml),
+    )
+    return {name: value for name, measured in read if (value := _positive(measured)) is not None}
+
+
+def _photo_height(photo: RoomMeasurements | None) -> Decimal | None:
+    """The photo's ceiling height, when it is a usable one (else None)."""
+    height = _positive(photo.estimated_height_m) if photo is not None else None
+    return None if height_assumed(height) else height
+
+
+def _wall_height(brief: RoomBrief, photo_height: Decimal | None) -> Decimal | None:
+    """The height the walls are calculated with: the client's, else the photo's (None: the default)."""
+    given = _positive(brief.height_m)
+    return given if not height_assumed(given) else photo_height
+
+
+def _resolved(
+    analysis: InsightAnalysis, brief: RoomBrief | None, photo: RoomMeasurements | None = None
+) -> dict[str, tuple[Decimal, StoredMeasureSource]]:
+    """Each measure of the room with its value and source, the most trusted one of each name.
+    The photo's own measures are offered before the model's: at the same rank the code's
+    value wins over the one the model copied from the measures block."""
     chosen: dict[str, tuple[Decimal, StoredMeasureSource]] = {}
 
     def offer(name: str, value: Decimal, source: StoredMeasureSource) -> None:
         if name not in chosen or _SOURCE_RANK[source] < _SOURCE_RANK[chosen[name][1]]:
             chosen[name] = (value, source)
 
+    for name, value in _from_photo(photo).items():
+        offer(name, value, "photo")
     for name, measure in _spec_measures(analysis).items():
         offer(name, to_decimal(measure.value), measure.source)
-    for name, (value, source) in _from_brief(brief).items():
+    for name, (value, source) in _from_brief(brief, _photo_height(photo)).items():
         offer(name, value, source)
     return chosen
 
 
-def _from_brief(brief: RoomBrief | None) -> dict[str, tuple[Decimal, StoredMeasureSource]]:
-    """What the room brief gives: its floor and walls, and what the code calculates from its dimensions."""
+def _from_brief(
+    brief: RoomBrief | None, photo_height: Decimal | None = None
+) -> dict[str, tuple[Decimal, StoredMeasureSource]]:
+    """What the room brief gives: its floor and walls, and what the code calculates from its
+    dimensions (with the photo's height when the client gave none)."""
     found: dict[str, tuple[Decimal, StoredMeasureSource]] = {}
     if brief is None:
         return found
     for name, floor_or_walls in (("mq", brief.floor_mq), ("mq_pareti", brief.walls_mq)):
         if (value := _positive(floor_or_walls)) is not None:
             found[name] = (value, "brief")
-    derived = derive_measures(_positive(brief.length_m), _positive(brief.width_m), _positive(brief.height_m))
+    derived = derive_measures(_positive(brief.length_m), _positive(brief.width_m), _wall_height(brief, photo_height))
     for name, value in derived.items():
         found.setdefault(name, (value, "calculated"))
     return found
@@ -283,20 +317,28 @@ def main_measures_covered(missing: Collection[str], given: Collection[str]) -> b
     return bool(given) and all(name in given for name in missing)
 
 
-def resolve_measures(analysis: InsightAnalysis, brief: RoomBrief | None) -> dict[str, Decimal]:
+def resolve_measures(
+    analysis: InsightAnalysis, brief: RoomBrief | None, photo: RoomMeasurements | None = None
+) -> dict[str, Decimal]:
     """The measures of the room, by order of source: what the client gave (the spec's
     declared ones, the brief's floor and walls), then what the code calculates from the
-    brief's dimensions (`derive_measures`), then the model's photo reading and estimates."""
-    return {name: value for name, (value, _) in _resolved(analysis, brief).items()}
+    brief's dimensions (`derive_measures`), then the photo (`photo`: the room's net
+    measurements, else the model's reading) and the estimates."""
+    return {name: value for name, (value, _) in _resolved(analysis, brief, photo).items()}
 
 
 def calculated_notes(
-    analysis: InsightAnalysis, brief: RoomBrief | None, stored: RoomInterventionSpec | None = None
+    analysis: InsightAnalysis,
+    brief: RoomBrief | None,
+    stored: RoomInterventionSpec | None = None,
+    *,
+    photo: RoomMeasurements | None = None,
 ) -> list[str]:
     """Checks for the team when the walls were calculated from the room's dimensions:
-    they are gross (doors and windows not subtracted) and the height may be assumed.
-    None once the client confirmed the walls on the card (`stored`): those are used instead."""
-    resolved = _resolved(analysis, brief)
+    they are gross (doors and windows not subtracted) and the height may be assumed or
+    read from the photo. None once the client confirmed the walls on the card (`stored`):
+    those are used instead."""
+    resolved = _resolved(analysis, brief, photo)
     confirmed_walls = stored is not None and any(
         m.name == "mq_pareti" and m.source == "confirmed" for m in stored.measures
     )
@@ -304,8 +346,10 @@ def calculated_notes(
         return []
     notes = ["Pareti lorde, calcolate dalle dimensioni della stanza: porte e finestre non sono sottratte"]
     if height_assumed(_positive(brief.height_m)):
-        height = f"{DEFAULT_HEIGHT_M:.2f}".replace(".", ",")
-        notes.append(f"Altezza della stanza non indicata dal cliente: assunta {height} m per le pareti")
+        from_photo = _photo_height(photo)
+        height = f"{from_photo or DEFAULT_HEIGHT_M:.2f}".replace(".", ",")
+        how = "stimata dalla foto" if from_photo is not None else "assunta"
+        notes.append(f"Altezza della stanza non indicata dal cliente: {how} {height} m per le pareti")
     return notes
 
 
@@ -689,13 +733,16 @@ def spec_from_analysis(
     library_version: str,
     now: datetime,
     brief: RoomBrief | None = None,
+    photo: RoomMeasurements | None = None,
 ) -> RoomInterventionSpec:
     """The spec to store on the room: what `expand` read from the analysis.
 
     `measures` are the ones the expansion used (`resolve_measures`, with the same
-    `brief`): each keeps its source ("brief", "calculated" or the model's). Packages are merged
-    like `expand` merges them, and only kept or reused elements are stored."""
-    sources: dict[str, StoredMeasureSource] = {name: source for name, (_, source) in _resolved(analysis, brief).items()}
+    `brief` and `photo`): each keeps its source ("brief", "calculated", "photo" or the model's).
+    Packages are merged like `expand` merges them, and only kept or reused elements are stored."""
+    sources: dict[str, StoredMeasureSource] = {
+        name: source for name, (_, source) in _resolved(analysis, brief, photo).items()
+    }
     return RoomInterventionSpec(
         measures=[
             StoredMeasure(name=name, value=float(value), source=sources.get(name, "brief"))

@@ -56,11 +56,13 @@ def _room(reference: str | None = None, estimate: PhotoEstimate | None = None) -
     )
 
 
-def _estimate(source_hash: str, reference: str = "f1", notes: list[str] | None = None) -> PhotoEstimate:
+def _estimate(
+    source_hash: str, reference: str = "f1", notes: list[str] | None = None, *, net: bool = True
+) -> PhotoEstimate:
     return PhotoEstimate(
         source_hash=source_hash,
         reference_hash=hashlib.sha256(_bytes(f"projects/{PROJECT}/{reference}.jpg")).hexdigest(),
-        measurements=MEASURES, notes=notes or [], at=utc_now(),
+        measurements=MEASURES, notes=notes or [], at=utc_now(), net=net,
     )
 
 
@@ -166,6 +168,27 @@ async def test_the_same_photos_are_not_measured_again(env):
     calls.measure.assert_not_awaited()
     calls.difference.assert_not_awaited()
     calls.repo.update_photo_estimate.assert_not_awaited()
+
+
+async def test_new_estimate_is_marked_net(env):
+    calls = env(_room(), [_file("f1")])
+    assert await vision.estimate_room(PROJECT, ROOM) == "ok"
+    assert calls.repo.update_photo_estimate.await_args.args[2].net is True
+
+
+async def test_gross_estimate_with_same_photos_is_measured_again(env):
+    """P0.3: an estimate stored before the fix carries +5%: the same photos are measured again."""
+    stored = _estimate(_hash(f"projects/{PROJECT}/f1.jpg"), net=False)
+    calls = env(_room(estimate=stored), [_file("f1")])
+    assert await vision.estimate_room(PROJECT, ROOM) == "ok"
+    calls.measure.assert_awaited_once()
+    assert calls.repo.update_photo_estimate.await_args.args[2].net is True
+
+
+def test_old_document_without_net_reads_as_gross():
+    stored = _estimate("0" * 64).model_dump()
+    del stored["net"]
+    assert PhotoEstimate.model_validate(stored).net is False
 
 
 async def test_a_new_photo_measures_the_room_again(env):
@@ -278,9 +301,24 @@ async def test_the_quote_reuses_the_stored_estimate(monkeypatch):
     measure = AsyncMock(return_value=MEASURES)
     monkeypatch.setattr(quote_tools, "measure_room_from_photo", measure)
     stored = _estimate("0" * 64, notes=["parete con finestra"])
-    block = await quote_tools._run_measurement_vision([f"projects/{PROJECT}/f1.jpg"], PROJECT, stored=stored)
+    measured = await quote_tools._run_measurement_vision([f"projects/{PROJECT}/f1.jpg"], PROJECT, stored=stored)
     measure.assert_not_awaited()
-    assert "18.0 mq" in block and "parete con finestra" in block
+    assert "18.0 mq" in measured.block and "parete con finestra" in measured.block
+    assert measured.measurements == MEASURES
+    quote_tools._measure_cache.clear()
+
+
+async def test_gross_stored_estimate_is_not_reused(monkeypatch):
+    """P0.3: an estimate stored before the fix (+5%) is measured again, never reused."""
+    monkeypatch.setattr(quote_tools, "session_media_path", lambda ref, sid: ref)
+    monkeypatch.setattr(quote_tools, "download_session_media", _read)
+    quote_tools._measure_cache.clear()
+    measure = AsyncMock(return_value=MEASURES)
+    monkeypatch.setattr(quote_tools, "measure_room_from_photo", measure)
+    stored = _estimate("0" * 64, net=False)
+    measured = await quote_tools._run_measurement_vision([f"projects/{PROJECT}/f1.jpg"], PROJECT, stored=stored)
+    measure.assert_awaited_once()
+    assert measured.measurements == MEASURES
     quote_tools._measure_cache.clear()
 
 
