@@ -92,6 +92,12 @@ class TestBuildSystemPrompt:
         prompt = engine._build_system_prompt(self._MOCK_PRICE, self._MOCK_ASSEMBLY)
         assert self._MOCK_PRICE in prompt
 
+    def test_system_prompt_keeps_measures_net(self, engine: InsightEngine) -> None:
+        """P0.3 (F-03): the library formulas add the scrap; a measure with +5% gets it twice."""
+        prompt = engine._build_system_prompt(self._MOCK_PRICE, self._MOCK_ASSEMBLY)
+        assert "mai nelle `measures`, che restano nette" in prompt
+        assert "nette e senza scarto" in prompt
+
     def test_system_prompt_contains_instructions(self, engine: InsightEngine) -> None:
         prompt = engine._build_system_prompt(self._MOCK_PRICE, self._MOCK_ASSEMBLY)
         assert "Geometra" in prompt or "Quantity Surveyor" in prompt

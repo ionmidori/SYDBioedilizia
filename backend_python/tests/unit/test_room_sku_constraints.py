@@ -170,3 +170,17 @@ def test_stored_spec_with_wrong_sku_is_fixed_on_reexpansion(library: AssemblyLib
     assert "BAG-RIV-001" not in {line.sku for line in expansion.lines}
     assert [m.origin for m in expansion.manual_work] == ["client_request"]
     assert expand_stored_spec(spec, library, units).lines, "without a room type nothing changes"
+
+
+def test_stored_wrong_room_items_each_get_their_own_manual_line(
+    library: AssemblyLibrary, units: dict[str, str]
+) -> None:
+    """Review finding: a stored spec has no model reasoning: each item still says what it is."""
+    spec = RoomInterventionSpec(
+        extra_items=[StoredExtraItem(sku="BAG-RIV-001", qty=3), StoredExtraItem(sku="BAG-MOB-001", qty=1)],
+        library_version=library.version, generated_at=datetime(2026, 12, 3, tzinfo=UTC),
+    )
+    works = [m.work for m in expand_stored_spec(spec, library, units, room_type="cucina").manual_work]
+    assert len(works) == 2
+    assert "BAG-RIV-001" in works[0] and "BAG-MOB-001" in works[1]
+    assert all("ultima analisi" not in w for w in works)

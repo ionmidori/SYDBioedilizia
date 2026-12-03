@@ -1449,9 +1449,19 @@ async def test_a_room_is_told_which_items_are_not_for_it():
         await _quote()
     calls = _calls_by_room(mocks["analyze"])
     bagno_context, cucina_context = calls["Bagno"][0], calls["Cucina"][0]
-    assert "voci da bagno (BAG-*)" in cucina_context and "unmapped_work_requests" in cucina_context
-    assert "voci da cucina (CUC-*)" not in cucina_context
-    assert "voci da cucina (CUC-*)" in bagno_context and "voci da bagno (BAG-*)" not in bagno_context
+    assert "Le voci e i pacchetti da bagno (BAG-*)" in cucina_context
+    assert "un lavoro da bagno chiesto qui va in `unmapped_work_requests`" in cucina_context
+    assert "da cucina (CUC-*)" not in cucina_context
+    assert "Le voci e i pacchetti da cucina (CUC-*)" in bagno_context
+    # The bathroom is never given a bathroom example of what does not belong to it.
+    assert "da bagno (BAG-*)" not in bagno_context and "lavoro da bagno" not in bagno_context
+
+
+def test_a_corridor_is_told_both_domains():
+    note = quote_tools._domain_note("corridoio")
+    assert "Le voci e i pacchetti da bagno (BAG-*) e da cucina (CUC-*)" in note
+    assert "un lavoro da bagno o da cucina chiesto qui" in note
+    assert quote_tools._domain_note("altro") == ""
 
 
 async def test_a_bathroom_tile_proposed_for_the_kitchen_is_quoted_by_hand():

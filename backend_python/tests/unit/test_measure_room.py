@@ -38,3 +38,6 @@ def test_insight_block_marks_measures_as_net() -> None:
     assert "**Pavimento (netto)**: 6.4 mq" in block
     assert "senza scarto" in block
     assert "fonte `photo`" in block
+    # The photo's walls are all the room's: `mq_pareti` is the part to treat.
+    assert "così come sono" not in block
+    assert "`mq_pareti` solo se si trattano tutte le pareti" in block

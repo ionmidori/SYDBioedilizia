@@ -278,8 +278,11 @@ def _resolved(
         if name not in chosen or _SOURCE_RANK[source] < _SOURCE_RANK[chosen[name][1]]:
             chosen[name] = (value, source)
 
+    # A measure given with two values (two rooms?) is decided by the brief or the client, never the photo.
+    conflicts = conflicting_measures(analysis)
     for name, value in _from_photo(photo).items():
-        offer(name, value, "photo")
+        if name not in conflicts:
+            offer(name, value, "photo")
     for name, measure in _spec_measures(analysis).items():
         offer(name, to_decimal(measure.value), measure.source)
     for name, (value, source) in _from_brief(brief, _photo_height(photo)).items():
@@ -585,13 +588,19 @@ def _apply_elements(decisions: Sequence[_ElementDecision], draft: _Draft) -> Non
 
 
 _MANUAL_WORK_CHARS = 120  # a manual work is one short line for the technician
+# Reasoning of a single line recomputed from a stored spec (the model's own is not stored).
+STORED_EXTRA_REASONING = "Voce singola dell'ultima analisi, ricalcolata con le misure confermate"
 
 
 def _out_of_room(suggestion: SKUItemSuggestion, room_type: str, notes: Mapping[str, str], draft: _Draft) -> None:
     """A bathroom or kitchen item proposed for another room (P0.3, F-05): quoted by
     hand, with a check for the team, never priced in the wrong room."""
     sku = suggestion.sku
-    work = suggestion.ai_reasoning.strip() or notes.get(sku) or sku
+    reasoning = suggestion.ai_reasoning.strip()
+    if not reasoning or reasoning == STORED_EXTRA_REASONING:
+        # A stored spec keeps no reasoning: the item says what it is, one line each.
+        reasoning = f"{notes.get(sku) or 'Voce di listino'} ({sku})"
+    work = reasoning
     logger.warning("[Expansion] Item of another room: quoted by hand.", extra={"sku": sku, "room_type": room_type})
     draft.add_manual(f"{shorten(work, _MANUAL_WORK_CHARS, placeholder='…')} (da valutare)", "client_request")
     draft.warnings.append(ExpansionWarning(

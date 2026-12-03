@@ -291,8 +291,9 @@ def format_measurements_for_insight(measurements: RoomMeasurements) -> str:
         "**Note misura**: " + (measurements.measurement_notes or "Medie italiane standard applicate."),
         "",
         "USA QUESTE MISURE come quantità base per gli SKU di pavimentazione, rivestimento e tinteggiatura.",
-        "Misure nette, senza scarto: riportale in `measures` con fonte `photo` così come sono, "
-        "lo scarto di posa lo aggiunge il sistema.",
+        "Misure nette, senza scarto, da usare come valori di partenza: `mq` = pavimento; "
+        "`mq_pareti` solo se si trattano tutte le pareti, altrimenti la parte da trattare. "
+        "Riportale con fonte `photo` senza aggiungere scarto: lo scarto di posa lo aggiunge il sistema.",
         "Non usare le medie italiane di default — hai dati reali dalla foto.",
     ]
     return "\n".join(lines)

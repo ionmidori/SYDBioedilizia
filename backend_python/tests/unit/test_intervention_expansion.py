@@ -550,3 +550,16 @@ def test_spec_from_analysis_keeps_photo_source() -> None:
         analysis, measures, library_version="v", now=datetime(2026, 12, 3, tzinfo=UTC), photo=_PHOTO,
     )
     assert {m.name: m.source for m in spec.measures} == {"mq": "photo", "mq_pareti": "photo", "ml_perimetro": "photo"}
+
+
+def test_photo_does_not_settle_conflicting_client_values(library: AssemblyLibrary, units: dict[str, str]) -> None:
+    """Review finding: "bagno 5 mq, cucina 12 mq" with a bathroom photo must still ask which
+    value is which room, not price the floor with the photo's 5 m²."""
+    analysis = _analysis(("ASM-PAVIMENTO", []), measures=[
+        SpecMeasure(name="mq", value=5, source="declared"), SpecMeasure(name="mq", value=12, source="declared"),
+    ])
+    photo = _PHOTO.model_copy(update={"estimated_floor_mq": 5.0})
+    measures = resolve_measures(analysis, None, photo)
+    assert "mq" not in measures
+    assert measures["mq_pareti"] == Decimal("20.0"), "a measure the model did not contradict still comes from the photo"
+    assert expand(analysis, library, units, measures).missing_measures == ["mq"]

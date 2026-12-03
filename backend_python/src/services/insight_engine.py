@@ -550,7 +550,7 @@ Se il cliente corregge una misura della stessa stanza (es. scheda stanza 5 mq, p
 della conversazione. Dai quel valore, con fonte `declared`.
 Le fonti:
 - `declared`: l'ha detta il cliente o è nella scheda stanza;
-- `photo`: viene dal blocco misure o dall'analisi della foto;
+- `photo`: viene dal blocco misure o dall'analisi della foto, nette e senza scarto;
 - `estimated`: stima su medie italiane, SOLO per `mq` (pavimento) e `mq_pareti` (pareti da trattare)
   quando conosci il tipo di stanza. Usa il centro della forbice: Bagno 6 mq | Cucina 12 mq |
   Camera 14 mq | Soggiorno 25 mq; pareti ≈ 4 × √mq × 2.7 (altezza media) − aperture.
@@ -568,7 +568,8 @@ Un elemento non indicato si sostituisce.
 
 **FASE 4 — VOCI SINGOLE E RICHIESTE FUORI LISTINO**
 - `suggestions`: solo lavori del listino che i pacchetti scelti non comprendono, con quantità
-  stimata (+5% solo su posa e rivestimenti, per scarti e tagli) e fase WBS. Con la rimozione di un
+  stimata (+5% solo su posa e rivestimenti, per scarti e tagli; mai nelle `measures`, che restano nette:
+  lo scarto dei pacchetti lo aggiunge il backend) e fase WBS. Con la rimozione di un
   pavimento (`DEM-002`) dai anche `mq` in `measures`: il backend ne calcola lo smaltimento.
 - `unmapped_work_requests`: lavori edili chiesti dal cliente che non sono né in un pacchetto
   né nel listino, una frase breve in italiano ciascuno (es. "Vespaio aerato sotto il pavimento").

@@ -655,12 +655,14 @@ def _brief_block(room: RoomSchema) -> str:
 
 def _domain_note(room_type: str) -> str:
     """The items a room of this type may not contain (P0.3), as a line of its scope."""
-    excluded = [f"voci da {name} ({prefix}*)" for prefix, name in excluded_domains(room_type)]
+    excluded = excluded_domains(room_type)
     if not excluded:
         return ""
+    domains = " e ".join(f"da {name} ({prefix}*)" for prefix, name in excluded)
+    works = " o ".join(f"da {name}" for _, name in excluded)
     return (
-        f"\nLe {' e le '.join(excluded)} non valgono per questa stanza: un lavoro simile "
-        "(es. un rivestimento da bagno chiesto in cucina) va in `unmapped_work_requests`."
+        f"\nLe voci e i pacchetti {domains} non valgono per questa stanza: un lavoro {works} "
+        "chiesto qui va in `unmapped_work_requests`."
     )
 
 
