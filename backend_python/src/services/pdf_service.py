@@ -247,7 +247,7 @@ class PdfService:
             bottomMargin=20 * mm,
             title=f"{_DOC_TITLE} {quote_number}".strip(),
             author=firm.legal_name,
-            subject="Bozza di preventivo",
+            subject="Bozza di preventivo generata automaticamente",
         )
 
         styles = getSampleStyleSheet()

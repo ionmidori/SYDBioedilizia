@@ -2,8 +2,10 @@
 
 To the client the quote goes to «SYD Bioedilizia»: no text the client reads, or the
 model reads and may repeat, names a team, a technician, a review or an automatic
-system. "Revisione" as a version of the quote is «versione». The admin's texts
-(dashboard, admin emails, logs, identifiers in the code) keep their words.
+system as who handles the request. "Revisione" as a version of the quote is «versione».
+The draft itself stays declared «generata automaticamente» (transparency on the AI,
+decision of 3 Dec 2026: `test_draft_disclosure.py`). The admin's texts (dashboard,
+admin emails, logs, identifiers in the code) keep their words.
 
 Sources: the fixed replies of the quote tool, the step guides, the card signals,
 the prompts and session block of the chat agents, the client's errors, the client's
@@ -23,8 +25,7 @@ from src.services.quote_state import CLIENT_STATUS_LABEL_IT, QuoteStatus, client
 from src.services.quote_step import SEND_BUTTON
 
 FORBIDDEN = re.compile(
-    r"\bteam\b|\btecnico\b|\brevision[ei]\b|\brevisionat\w*|\besamin\w*|sistema automatico"
-    r"|generat\w* automaticamente|\brev\.",
+    r"\bteam\b|\btecnico\b|\brevision[ei]\b|\brevisionat\w*|\besamin\w*|sistema automatico|\brev\.",
     re.IGNORECASE,
 )
 
