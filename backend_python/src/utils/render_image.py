@@ -65,7 +65,7 @@ def prepare_render_source(data: bytes, mime_type: str) -> RenderSource:
             image.thumbnail((MAX_RENDER_SOURCE_SIDE, MAX_RENDER_SOURCE_SIDE))
             buf = io.BytesIO()
             image.save(buf, format="JPEG", quality=_JPEG_QUALITY)
-    except (UnidentifiedImageError, OSError, ValueError) as exc:
+    except (UnidentifiedImageError, OSError, ValueError, SyntaxError, EOFError, Image.DecompressionBombError) as exc:
         logger.warning(
             "Foto del render non leggibile, uso i byte originali",
             extra={"mime_type": mime_type, "error": type(exc).__name__},

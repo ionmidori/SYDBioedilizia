@@ -292,7 +292,7 @@ B) L'analisi visiva della foto originale del cliente (stato attuale della stanza
 Se trovato il render, quello È lo scope primario del progetto.
 
 1. **SCOPE INHERITANCE**: Il preventivo deve includere i lavori necessari per passare dallo stato originale (foto cliente) allo stato del render.
-2. **PRESERVATION**: Controlla i keepElements del render.
+2. **PRESERVATION**: Controlla il campo keep_elements del risultato di generate_render.
    - Se l'utente ha mantenuto "pavimento" → il preventivo ESCLUDE demolizione/posa pavimento.
 3. **IMPLICAZIONI STILE**:
    - "Modern/Minimal" → intonaco liscio, battiscopa filomuro.

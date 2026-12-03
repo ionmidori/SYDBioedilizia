@@ -265,3 +265,9 @@ def test_prompts_ask_for_keep_elements_and_no_photo_url() -> None:
         ]
         assert calls
         assert all("keep_elements" in line for line in calls)
+
+
+def test_quote_agent_reads_the_field_the_render_returns() -> None:
+    """The render result carries `keep_elements`: the quote rule must name that field."""
+    assert "keepElements" not in MODE_B_SURVEYOR
+    assert "keep_elements" in MODE_B_SURVEYOR.split("PRESERVATION", 1)[1][:400]

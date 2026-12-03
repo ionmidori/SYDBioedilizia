@@ -1,6 +1,7 @@
 """Foto sorgente del render: proporzioni, orientamento e dimensione (audit F-04)."""
 
 import io
+from unittest.mock import patch
 
 import pytest
 from PIL import Image
@@ -73,4 +74,15 @@ def test_unreadable_bytes_fall_back() -> None:
 
     assert source.data == b"not an image"
     assert source.mime_type == "image/jpeg"
+    assert source.aspect_ratio == FALLBACK_ASPECT_RATIO
+
+
+def test_decompression_bomb_falls_back() -> None:
+    """A photo declaring a huge size (Pillow's DecompressionBombError) still renders
+    from the original bytes, like any photo Pillow cannot read."""
+    data = _image_bytes(200, 200, fmt="PNG")
+    with patch.object(Image, "MAX_IMAGE_PIXELS", 100):
+        source = prepare_render_source(data, "image/png")
+
+    assert source.data == data
     assert source.aspect_ratio == FALLBACK_ASPECT_RATIO
