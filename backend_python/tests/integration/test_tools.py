@@ -60,12 +60,10 @@ class TestRenderGeneration:
         # Arrange: Mock HTTP download
 
 
-        # NOTE: Patch src.vision.architect.generate_architectural_prompt because it is imported LOCALLY in the function
-        # NOTE: Patch src.vision.architect.generate_architectural_prompt because it is imported LOCALLY in the function
         with patch('src.tools.generate_render.download_image_smart', new_callable=AsyncMock) as mock_download:
             mock_download.return_value = (sample_image_bytes, "image/jpeg")
 
-            with patch('src.vision.architect.generate_architectural_prompt', new_callable=AsyncMock) as mock_architect:
+            with patch('src.tools.generate_render.generate_architectural_prompt', new_callable=AsyncMock) as mock_architect:
                 with patch('src.tools.generate_render.generate_image_i2i', new_callable=AsyncMock) as mock_i2i:
                      with patch('src.tools.generate_render._upload_base64_image_sync') as mock_upload:
                         # Configure mocks
@@ -151,11 +149,10 @@ class TestRenderGeneration:
 
 
         # NOTE: Patch src.vision.architect since it's locally imported
-        # NOTE: Patch src.vision.architect.generate_architectural_prompt because it is imported LOCALLY in the function
         with patch('src.tools.generate_render.download_image_smart', new_callable=AsyncMock) as mock_download:
             mock_download.return_value = (sample_image_bytes, "image/jpeg")
 
-            with patch('src.vision.architect.generate_architectural_prompt', new_callable=AsyncMock) as mock_architect:
+            with patch('src.tools.generate_render.generate_architectural_prompt', new_callable=AsyncMock) as mock_architect:
                 with patch('src.tools.generate_render.generate_image_i2i', new_callable=AsyncMock) as mock_i2i:
                      with patch('src.tools.generate_render._upload_base64_image_sync') as mock_upload:
                         # Make Architect fail

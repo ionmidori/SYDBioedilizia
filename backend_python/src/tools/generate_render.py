@@ -2,43 +2,16 @@ import asyncio
 import logging
 from typing import Any
 
-from pydantic import BaseModel, Field
 from src.api.gemini_imagen import generate_image_i2i, generate_image_t2i
 from src.db.projects.constants import FILE_ROOM_FIELD
 from src.repositories.conversation_repository import get_conversation_repository
 from src.repositories.room_repository import get_room_repository
 from src.storage.upload import upload_base64_image as _upload_base64_image_sync
 from src.utils.download import download_image_smart, session_media_path, storage_path_from_url
+from src.utils.render_image import prepare_render_source
+from src.vision.architect import generate_architectural_prompt
 
 logger = logging.getLogger(__name__)
-
-class GenerateRenderInput(BaseModel):
-    """Input schema for generate_render tool."""
-    model_config = {"extra": "forbid"}
-    prompt: str = Field(
-        ...,
-        description="Detailed description of the interior design to generate"
-    )
-    room_type: str = Field(
-        ...,
-        description="Type of room (e.g., 'kitchen', 'living room')"
-    )
-    style: str = Field(
-        ...,
-        description="Design style (e.g., 'modern', 'industrial')"
-    )
-    mode: str = Field(
-        default="creation",
-        description="creation (new design) or modification (transform existing photo)"
-    )
-    source_image_url: str | None = Field(
-        None,
-        description="URL of user's room photo (required for modification mode)"
-    )
-    keep_elements: list[str] | None = Field(
-        default_factory=list,
-        description="Elements to preserve in modification mode"
-    )
 
 async def generate_render_wrapper(
     prompt: str,
@@ -80,15 +53,16 @@ async def generate_render_wrapper(
 
             logger.info(f"[Render] ✅ Image downloaded: {len(source_bytes)} bytes, MIME: {source_mime_type}")
 
+            # Upright, at most 1536 px, with the photo's own aspect ratio (audit F-04).
+            source = await asyncio.to_thread(prepare_render_source, source_bytes, source_mime_type)
+
             # 🎨 USE ARCHITECT FOR ENHANCED PROMPT GENERATION (directly inspects source_bytes)
             try:
-                from src.vision.architect import generate_architectural_prompt
-
                 arch_output = await generate_architectural_prompt(
-                    image_bytes=source_bytes,
+                    image_bytes=source.data,
                     target_style=style,
                     keep_elements=keep_elements or [],
-                    mime_type=source_mime_type,
+                    mime_type=source.mime_type,
                     user_instructions=prompt
                 )
 
@@ -105,11 +79,12 @@ async def generate_render_wrapper(
 
             # Generate I2I
             result = await generate_image_i2i(
-                source_image_bytes=source_bytes,
+                source_image_bytes=source.data,
                 prompt=full_prompt,
                 keep_elements=keep_elements or [],
                 negative_prompt=negative_prompt,
-                mime_type=source_mime_type
+                mime_type=source.mime_type,
+                aspect_ratio=source.aspect_ratio,
             )
 
         # MODE: CREATION (T2I)
@@ -156,7 +131,8 @@ async def generate_render_wrapper(
                 "url": image_url,
                 "type": "render",
                 "name": f"Render {mode_label}",
-                "mimeType": f"image/{result.get('mime_type', 'png')}",
+                # Gemini already returns a full MIME type ("image/png").
+                "mimeType": result.get("mime_type") or "image/png",
                 "uploadedBy": "assistant",
                 "metadata": {
                     "source_file_id": source_file["id"] if source_file else None,
