@@ -7,24 +7,27 @@ the project-wide lines), computes the totals and the price range, and names the
 room of each manual work and warning for the team. No I/O but the cached price
 book; never logs the project id (for guests it is an access token).
 """
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
 from decimal import Decimal
 
 from src.core.logger import get_logger
 from src.core.money import line_total, sum_amounts
+from src.schemas.assembly_library import AssemblyLibrary
 from src.schemas.intervention_spec import RoomInterventionSpec, StoredMeasureSource
 from src.schemas.price_range import PriceEstimate
 from src.schemas.quote import (
     ManualWorkItem,
     QuoteAiWarning,
     QuoteFinancials,
+    QuoteItem,
     QuoteRoom,
     QuoteSchema,
     RevisionRoomSpec,
 )
 from src.schemas.room import DEFAULT_ROOM_ID, RoomSchema
-from src.services.intervention_expansion import Expansion
+from src.services.assembly_library import load_library
+from src.services.intervention_expansion import Expansion, ExpansionWarning, expand
 from src.services.price_range import PricedLine, estimate, load_price_range_policy
 from src.services.pricing_service import PricingService
 from src.services.quote_carry_over import (
@@ -36,6 +39,7 @@ from src.services.quote_carry_over import (
     sections_to_carry,
 )
 from src.services.room_aggregation import aggregate_rooms, load_rules, room_sections, with_subtotals
+from src.services.spec_confirmation import analysis_from_spec, spec_measures, team_checks
 
 logger = get_logger(__name__)
 
@@ -124,6 +128,81 @@ def _in_room_order(sections: Sequence[QuoteRoom], rooms: Sequence[RoomSchema]) -
     return sorted(renamed, key=lambda s: order.get(s.room_id, tail.get(s.room_id, len(order))))
 
 
+def expand_stored_spec(
+    spec: RoomInterventionSpec, library: AssemblyLibrary, book_units: Mapping[str, str]
+) -> Expansion:
+    """Deterministic expansion of a stored spec (0 ms, no LLM), with its team checks once each."""
+    expansion = expand(analysis_from_spec(spec, ""), library, book_units, spec_measures(spec))
+    shown = {w.message for w in expansion.warnings if w.kind == "admin_check"}
+    checks = [ExpansionWarning("admin_check", note) for note in dict.fromkeys(team_checks(spec)) if note not in shown]
+    return replace(expansion, warnings=[*expansion.warnings, *checks])
+
+
+def _apply_manual_overrides(items: list[QuoteItem], overrides: Sequence[QuoteItem]) -> list[QuoteItem]:
+    """Overlay team-edited lines (`manual_override=True`) onto re-expanded carried rooms."""
+    out = list(items)
+    for override in overrides:
+        match = next(
+            (
+                idx for idx, item in enumerate(out)
+                if item.room_id == override.room_id and item.sku == override.sku and not item.manual_override
+            ),
+            None,
+        )
+        if match is not None:
+            out[match] = override
+        else:
+            out.append(override)
+    return out
+
+
+def _reexpand_carried_units(
+    units: Sequence[UnitBuild],
+    rooms: Sequence[RoomSchema],
+    current: CurrentQuote,
+    archived_room_ids: set[str],
+    keep_archived: bool,
+    stored_specs: Mapping[str, RoomInterventionSpec] | None,
+) -> list[UnitBuild]:
+    """Re-expand untouched rooms that have a stored `RoomInterventionSpec` so they join
+    pre-aggregation (`SMAL-001`, singletons, volume discounts, and `PriceEstimate`)."""
+    if not stored_specs:
+        return []
+    library = load_library()
+    if library is None:
+        return []
+    analysed_ids = {u.section_id for u in units if u.section_id}
+    current_section_ids = (
+        {i.room_id for i in current.items if i.room_id}
+        | {r.room_id for r in current.rooms if r.room_id}
+        | {w.room_id for w in current.manual_work if w.room_id}
+    )
+    project_wide = load_rules().project_wide_skus
+    book_units = price_book_units()
+    reexpanded: list[UnitBuild] = []
+    for room in rooms:
+        rid = room.room_id
+        if rid == DEFAULT_ROOM_ID or rid in analysed_ids or rid not in stored_specs:
+            continue
+        if rid in archived_room_ids and not keep_archived:
+            continue
+        spec = stored_specs[rid]
+        expansion = expand_stored_spec(spec, library, book_units)
+        if not (expansion.lines or expansion.manual_work):
+            continue
+        in_current = rid in current_section_ids
+        only_project_wide = (
+            DEFAULT_ROOM_ID in current_section_ids
+            and bool(expansion.lines)
+            and not expansion.missing_measures
+            and all(line.sku in project_wide for line in expansion.lines)
+        )
+        if not (in_current or only_project_wide):
+            continue
+        reexpanded.append(UnitBuild(section_id=rid, label=room.label, expansion=expansion, spec=spec))
+    return reexpanded
+
+
 def build_draft(
     project_id: str,
     user_id: str,
@@ -132,6 +211,7 @@ def build_draft(
     *,
     to_quote: bool,
     carried: CarriedSections = NOTHING_CARRIED,
+    manual_overrides: Sequence[QuoteItem] = (),
 ) -> BuiltDraft:
     """The AI draft of `units`: one section per room when `to_quote` (the project
     has rooms to quote), `rooms` naming them; a quote without sections otherwise.
@@ -153,6 +233,8 @@ def build_draft(
         kept = [i for i in carried.items if i.sku not in project_wide or i.manual_override]
         labels = {r.room_id: r.label for r in rooms} | {LEGACY_SECTION_ID: LEGACY_SECTION_LABEL}
         items = aggregate_rooms([*quote.items, *joined], labels)
+        if manual_overrides:
+            items = _apply_manual_overrides(items, manual_overrides)
         sections = room_sections(rooms, items)
         if not carried.empty:
             items = [*items, *kept]
@@ -190,26 +272,79 @@ def build_draft_keeping(
     archived_room_ids: set[str],
     keep_archived: bool,
     rest_of_home_quoted: bool,
+    stored_specs: Mapping[str, RoomInterventionSpec] | None = None,
 ) -> tuple[BuiltDraft, CarriedSections]:
     """`build_draft` keeping the sections of `current` the units do not replace
     (src/services/quote_carry_over.py): the draft and what was carried. Shared by
-    the quote tool and the card's recalculation. The new draft's sections, "Generale"
-    included, are known only once built; a unit without lines replaces its section too."""
-    built = build_draft(project_id, user_id, units, rooms, to_quote=to_quote)
+    the quote tool and the card's recalculation.
+
+    Untouched rooms with a spec in `stored_specs` are re-expanded deterministically
+    BEFORE aggregation so `SMAL-001` shares, project singletons, volume discounts
+    and `PriceEstimate` are computed once over the whole home; team `manual_override`
+    lines are overlaid post-aggregation. Sections without specs fall back to
+    `sections_to_carry`."""
     if not to_quote or current is None:
-        return built, NOTHING_CARRIED
-    carried = sections_to_carry(
+        return build_draft(project_id, user_id, units, rooms, to_quote=to_quote), NOTHING_CARRIED
+
+    reexpanded = _reexpand_carried_units(units, rooms, current, archived_room_ids, keep_archived, stored_specs)
+    reexpanded_ids = {u.section_id for u in reexpanded if u.section_id}
+    all_units = [*units, *reexpanded]
+    overrides = [i for i in current.items if i.room_id in reexpanded_ids and i.manual_override]
+
+    built = build_draft(project_id, user_id, all_units, rooms, to_quote=True, manual_overrides=overrides)
+    live_room_ids = {room.room_id for room in rooms}
+    replaced_ids = {room.room_id for room in built.quote.rooms} | {u.section_id for u in all_units if u.section_id}
+
+    if stored_specs is not None and DEFAULT_ROOM_ID not in replaced_ids:
+        # If every carried room was re-expanded from stored_specs (no non-spec fallback sections),
+        # "Generale" is already fully recomputed by `all_units`: drop stale AI lines in Generale
+        # while still preserving team manual_override lines via `sections_to_carry`.
+        probe = sections_to_carry(
+            current,
+            replaced_ids | {DEFAULT_ROOM_ID},
+            live_room_ids,
+            archived_room_ids,
+            keep_archived=keep_archived,
+            rest_of_home_quoted=rest_of_home_quoted,
+        )
+        has_fallback_sections = (
+            bool(probe.rooms)
+            or bool(probe.manual_work)
+            or any(i.room_id != DEFAULT_ROOM_ID for i in probe.items)
+        )
+        if not has_fallback_sections:
+            replaced_ids = replaced_ids | {DEFAULT_ROOM_ID}
+
+    fallback = sections_to_carry(
         current,
-        {room.room_id for room in built.quote.rooms} | {u.section_id for u in units if u.section_id},
-        {room.room_id for room in rooms},
+        replaced_ids,
+        live_room_ids,
         archived_room_ids,
         keep_archived=keep_archived,
         rest_of_home_quoted=rest_of_home_quoted,
     )
-    if carried is NOTHING_CARRIED:
-        return built, NOTHING_CARRIED
+    final_built = (
+        built
+        if fallback is NOTHING_CARRIED
+        else build_draft(
+            project_id, user_id, all_units, rooms, to_quote=True, carried=fallback, manual_overrides=overrides
+        )
+    )
+
+    if not reexpanded_ids:
+        carried = fallback
+    else:
+        carried = CarriedSections(
+            items=[*(i for i in final_built.quote.items if i.room_id in reexpanded_ids), *fallback.items],
+            rooms=[*(r for r in final_built.quote.rooms if r.room_id in reexpanded_ids), *fallback.rooms],
+            manual_work=[*(m for m in final_built.manual_work if m.room_id in reexpanded_ids), *fallback.manual_work],
+            warnings=[*(w for w in final_built.ai_warnings if w.room_id in reexpanded_ids), *fallback.warnings],
+        )
+
+    if carried.empty:
+        return final_built, NOTHING_CARRIED
     logger.info(
         "[QuoteBuild] Sections carried over.",
         extra={"sections": [room.room_id for room in carried.rooms], "lines": len(carried.items)},
     )
-    return build_draft(project_id, user_id, units, rooms, to_quote=True, carried=carried), carried
+    return final_built, carried

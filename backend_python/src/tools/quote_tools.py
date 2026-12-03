@@ -1599,6 +1599,7 @@ async def suggest_quote_items_wrapper(
                 archived_room_ids=archived_room_ids,
                 keep_archived=relay,
                 rest_of_home_quoted=rest_of_home_quoted,
+                stored_specs=stored_specs,
             )
             return replace(built, ai_warnings=[*built.ai_warnings, *unassigned]), carried
 
