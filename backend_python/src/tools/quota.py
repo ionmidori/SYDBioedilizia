@@ -31,14 +31,12 @@ logger = logging.getLogger(__name__)
 # Anonymous users: Access is now BLOCKED by AuthGuard (Tier 1).
 QUOTA_LIMITS_ANONYMOUS = {
     "generate_render": 0,
-    "get_market_prices": 0,
     "upload_video": 0,
     "save_quote": 0,
 }
 
 QUOTA_LIMITS_AUTHENTICATED = {
     "generate_render": 2,
-    "get_market_prices": 2,
     "save_quote": 2,
     "upload_video": 1,
 }

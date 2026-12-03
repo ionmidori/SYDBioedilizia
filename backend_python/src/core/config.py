@@ -35,11 +35,6 @@ class Settings(BaseSettings):
     # Ideally, we enforce them.
     GEMINI_API_KEY: str | None = Field(default=None, description="Required for Gemini AI models")
     GOOGLE_API_KEY: str | None = Field(default=None, description="Legacy alias for GEMINI_API_KEY")
-    PERPLEXITY_API_KEY: str | None = Field(
-        default=None,
-        validation_alias=AliasChoices("PERPLEXITY_API_KEY", "PLEX_API_KEY"),
-        description="Required for Market Prices (Cloud Run mounts secret as PLEX_API_KEY).",
-    )
     PINECONE_API_KEY: str | None = Field(default=None, description="Required for RAG Vector Database")
 
     # ── RAG retrieval tuning ──────────────────────────────────────────────────

@@ -151,9 +151,12 @@ def test_quote_to_render_transition_hands_off_to_orchestrator_not_generate_rende
 
 
 def test_no_agent_carries_market_prices_tool_and_video_prompt_has_no_reference():
+    assert not hasattr(tools, "get_market_prices")
+    assert not hasattr(tools, "market_prices_adk")
     for agent in (agents.syd_orchestrator, agents.triage_agent, agents.design_agent, agents.quote_agent):
         tool_names = {getattr(t, "name", None) or getattr(t, "__name__", "") for t in agent.tools}
         assert "get_market_prices" not in tool_names, f"{agent.name} must not expose get_market_prices"
+        assert "market_prices" not in tool_names, f"{agent.name} must not expose market_prices"
     assert "get_market_prices" not in VIDEO_ANALYSIS_PROTOCOL
 
 
