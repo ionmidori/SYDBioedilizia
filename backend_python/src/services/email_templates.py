@@ -319,7 +319,7 @@ def client_quote_email(
     validity = f"Valida fino al: {format_date(valid_until)}" if valid_until else ""
     includes = f"IVA inclusa · valida fino al {format_date(valid_until)}" if valid_until else "IVA inclusa"
     notice = (
-        "Si tratta di una bozza, non di un preventivo definitivo: "
+        "Si tratta di una bozza generata automaticamente, non di un preventivo definitivo: "
         "te la confermiamo dopo un sopralluogo o un contatto telefonico, "
         "e importi e lavorazioni possono variare."
     )

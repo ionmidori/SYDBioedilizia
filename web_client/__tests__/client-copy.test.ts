@@ -1,7 +1,8 @@
 /**
  * The words the client reads about the quote (decision of 2 Dec 2026): the request goes to
  * «SYD Bioedilizia», never to a team, a technician, a review or an automatic system;
- * "revisione" as a version of the quote is «versione». Same rule as the backend guard
+ * "revisione" as a version of the quote is «versione». The draft itself stays declared
+ * «generata automaticamente» (transparency on the AI, decision of 3 Dec 2026). Same rule as the backend guard
  * (`backend_python/tests/unit/test_client_copy.py`). The admin console (`/admin`) keeps its words.
  *
  * Read: the quote journey of the client (card, send dialog, house dashboard, quotes page, the
@@ -23,7 +24,7 @@ const CLIENT_FILES = [
 ];
 
 const FORBIDDEN =
-    /\bteam\b|\btecnico\b|\brevision[ei]\b|\brevisionat\w*|\besamin\w*|sistema automatico|generat\w* automaticamente|\brev\./gi;
+    /\bteam\b|\btecnico\b|\brevision[ei]\b|\brevisionat\w*|\besamin\w*|sistema automatico|\brev\./gi;
 
 /** The source without comments and test ids: what can reach the screen. */
 function visibleSource(file: string): string {

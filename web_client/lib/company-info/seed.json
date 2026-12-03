@@ -262,9 +262,9 @@
         "50% a metà lavori",
         "20% a fine lavori"
       ],
-      "short_notice": "Bozza: non è un preventivo definitivo finché SYD Bioedilizia non la conferma (vedi «Natura del documento»).",
+      "short_notice": "Bozza generata automaticamente: non è un preventivo definitivo finché SYD Bioedilizia non la conferma (vedi «Natura del documento»).",
       "disclaimer_title": "Natura del documento",
-      "disclaimer": "Il presente documento è una BOZZA DI PREVENTIVO preparata sulla base delle informazioni fornite dal cliente. Non costituisce un preventivo definitivo né un'offerta vincolante. Diventa preventivo solo dopo la verifica e l'approvazione di SYD Bioedilizia, sulla base di un sopralluogo o di un contatto telefonico con il cliente. Quantità, lavorazioni e importi sono indicativi e possono variare in base a quanto verificato in cantiere.",
+      "disclaimer": "Il presente documento è una BOZZA DI PREVENTIVO generata automaticamente sulla base delle informazioni fornite dal cliente. Non costituisce un preventivo definitivo né un'offerta vincolante. Diventa preventivo solo dopo la verifica e l'approvazione di SYD Bioedilizia, sulla base di un sopralluogo o di un contatto telefonico con il cliente. Quantità, lavorazioni e importi sono indicativi e possono variare in base a quanto verificato in cantiere.",
       "signature_label": "Per presa visione della bozza"
     },
     "home_services": [

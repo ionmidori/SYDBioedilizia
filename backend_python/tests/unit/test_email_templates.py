@@ -39,7 +39,7 @@ def test_client_email_content():
     assert "€ 1.234,56" in mail.text and "Valida fino al: 10/11/2026" in mail.text
     assert "in allegato (PDF)" in mail.text
     # what the document is: an automatic draft confirmed by a technician
-    assert "Si tratta di una bozza, non di un preventivo definitivo" in mail.text
+    assert "Si tratta di una bozza generata automaticamente, non di un preventivo definitivo" in mail.text
     assert "sopralluogo" in mail.text and "contatto telefonico" in mail.text
     assert f"Area riservata: {dashboard_quotes_url()}" in mail.text
     assert _web_links(mail.html) == [dashboard_quotes_url()]
