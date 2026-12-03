@@ -73,6 +73,7 @@ def _project(specs: dict[str, RoomInterventionSpec], status: QuoteStatusView | N
     transaction = object()
     mocks: dict[str, Any] = {
         "stored": stored, "status": status, "status_in_transaction": status, "meanwhile": [], "outcome": outcome,
+        "pending_proposal": False,
     }
     store = MagicMock()
     store.load_all = AsyncMock(side_effect=lambda pid, transaction=None: dict(stored))
@@ -109,6 +110,8 @@ def _project(specs: dict[str, RoomInterventionSpec], status: QuoteStatusView | N
          patch.object(confirmation_service, "read_current_quote", AsyncMock(return_value=current)), \
          patch.object(confirmation_service, "gather_dossier_inputs", AsyncMock(return_value=None)), \
          patch.object(confirmation_service, "get_async_firestore_client"), \
+         patch.object(confirmation_service, "has_pending_proposal",
+                      AsyncMock(side_effect=lambda _db, _pid: mocks["pending_proposal"])), \
          patch.object(PricingService, "ensure_fresh", AsyncMock()), \
          patch("src.services.insight_engine.get_insight_engine", side_effect=model), \
          patch("src.core.models.get_genai_client", side_effect=model):
@@ -279,6 +282,18 @@ async def test_state_of_a_quote_with_the_team_is_read_only() -> None:
     with _project({}, None):
         state = await confirmation_state(PID)
     assert (state.sections, state.editable, state.precision) == ([], True, None)
+
+
+@pytest.mark.parametrize(("status", "waiting", "expected"), [
+    ("pending_review", True, True),   # with the admin, a change waits for the button
+    ("pending_review", False, False),  # with the admin, nothing waits
+    ("draft", True, False),            # a leftover from before the admin sent it back: no button
+])
+async def test_the_card_says_when_a_change_waits_for_the_button(status: str, waiting: bool, expected: bool) -> None:
+    with _project({"bagno1": BAGNO}, _draft(status)) as mocks:
+        mocks["pending_proposal"] = waiting
+        state = await confirmation_state(PID)
+    assert state.proposal_pending is expected
 
 
 async def test_generale_is_the_last_section() -> None:

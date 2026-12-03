@@ -103,3 +103,15 @@ async def test_sending_after_the_status_left_relay_drops_it():
         await quote_followup.send_pending_proposal(db, PID, now=NOW)
     assert db.get_data(*PENDING_PATH) is None
     assert db.get_data(*PROPOSAL_PATH) is None and _outbox(db) == []
+
+
+async def test_a_staged_change_is_pending_until_sent():
+    db = FakeDb()
+    _seed(db)
+    assert await quote_followup.has_pending_proposal(db, PID) is False
+
+    await quote_followup.stage_proposal(db, PID, proposal=_draft(), now=NOW)
+    assert await quote_followup.has_pending_proposal(db, PID) is True
+
+    await quote_followup.send_pending_proposal(db, PID, now=NOW)
+    assert await quote_followup.has_pending_proposal(db, PID) is False

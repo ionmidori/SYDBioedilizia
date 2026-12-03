@@ -136,6 +136,12 @@ def pending_ref(db: Any, project_id: str) -> Any:
     return db.collection("projects").document(project_id).collection("private_data").document(PENDING_PROPOSAL_DOC)
 
 
+async def has_pending_proposal(db: Any, project_id: str) -> bool:
+    """A change waits for the client's button (the card shows it)."""
+    snap = await pending_ref(db, project_id).get()
+    return bool(snap.exists)
+
+
 async def _stage_tx(
     transaction: Any, db: Any, project_id: str, now: datetime, *, proposal: ProposalDraft
 ) -> ProposalStaged | None:

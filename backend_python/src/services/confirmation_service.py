@@ -62,6 +62,7 @@ from src.services.quote_drafts import (
     read_quote_status,
     save_ai_draft,
 )
+from src.services.quote_followup import has_pending_proposal
 from src.services.quote_state import ai_draft_action
 from src.services.spec_confirmation import (
     analysis_from_spec,
@@ -249,24 +250,33 @@ def _section_state(section: _Section, expansion: Expansion, library: AssemblyLib
 
 
 def _state(
-    computed: Sequence[tuple[_Section, Expansion]], library: AssemblyLibrary, *, editable: bool, precision: int | None
+    computed: Sequence[tuple[_Section, Expansion]], library: AssemblyLibrary, *, editable: bool, precision: int | None,
+    proposal_pending: bool = False,
 ) -> ConfirmationState:
     return ConfirmationState(
         sections=[_section_state(s, expansion, library) for s, expansion in computed],
         editable=editable,
         precision=precision,
+        proposal_pending=proposal_pending,
     )
+
+
+def _with_admin(status: QuoteStatusView | None) -> bool:
+    return status is not None and ai_draft_action(status.status, status.delivery_status) == "relay"
 
 
 async def confirmation_view(project_id: str) -> tuple[ConfirmationState, list[RoomSchema]]:
     """The card's state and the rooms it was built from (the room sheet reads both)."""
-    units, status = await asyncio.gather(
-        _units(project_id), read_quote_status(get_async_firestore_client(), project_id)
+    db = get_async_firestore_client()
+    units, status, waiting = await asyncio.gather(
+        _units(project_id), read_quote_status(db, project_id), has_pending_proposal(db, project_id)
     )
     library = _library()
     state = _state(
         _computed(units.sections, library, price_book_units()), library,
         editable=_editable(status), precision=status.precision if status else None,
+        # A change left from before the admin sent the quote back is not offered (the button would 409).
+        proposal_pending=waiting and _with_admin(status),
     )
     return state, units.rooms
 

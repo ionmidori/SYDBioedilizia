@@ -107,6 +107,9 @@ class ConfirmationState(BaseModel):
     editable: bool
     # Precision of the draft's price range (0-100); None without a draft or a range.
     precision: int | None
+    # A change asked in the chat while the admin has the quote waits for the card's
+    # button (POST /api/quote/{id}/proposal/submit).
+    proposal_pending: bool = False
 
 
 class ConfirmationResult(BaseModel):
