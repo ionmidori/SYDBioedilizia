@@ -129,21 +129,6 @@ async def pricing_engine_tool(sku: str, qty: float) -> dict[str, Any]:
     }
 
 
-# ─── Market Prices ───────────────────────────────────────────────────────────
-
-@instrumented_tool("market_prices")
-async def get_market_prices(query: str) -> str:
-    """Fetches live market prices for renovation materials and services.
-
-    Uses the Perplexity Sonar API to retrieve real-time pricing data.
-
-    Args:
-        query: Search query (e.g. 'average cost per m2 bathroom tiles Italy').
-    """
-    from src.tools.market_prices import get_market_prices_wrapper
-    return await get_market_prices_wrapper(query)
-
-
 # ─── Customer listino (quick price ranges) ───────────────────────────────────
 
 @instrumented_tool("search_listino")
@@ -742,7 +727,6 @@ async def save_contact_phone(phone: str, session_id: str, tool_context) -> str:
 # ─── FunctionTool wrappers (ADK 1.26: pass func directly) ────────────────────
 
 pricing_engine_tool_adk = FunctionTool(pricing_engine_tool)
-market_prices_adk = FunctionTool(get_market_prices)
 
 generate_render_adk = FunctionTool(generate_render)
 show_project_gallery_adk = FunctionTool(show_project_gallery)

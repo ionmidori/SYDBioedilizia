@@ -39,7 +39,6 @@ def test_only_the_agents_that_confirm_can_ask_for_the_login():
 _PRICED_TOOLS = [
     ("search_prezzario", {"query": "parquet"}, "src.tools.rag_tools.search_prezzario"),
     ("retrieve_price_by_code", {"codice_articolo": "A 3.01.15.f."}, "src.tools.rag_tools.retrieve_price_by_code"),
-    ("get_market_prices", {"query": "piastrelle"}, "src.tools.market_prices.get_market_prices_wrapper"),
     ("search_listino", {"query": "finestra PVC"}, "src.tools.listino_tools.search_listino"),
 ]
 
