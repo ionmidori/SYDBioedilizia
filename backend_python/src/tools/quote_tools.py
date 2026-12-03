@@ -58,7 +58,8 @@ from src.services.reply_reading import asks_removal
 from src.services.room_aggregation import load_rules
 from src.services.room_archive import is_archived, last_activity
 from src.services.room_mentions import message_rooms
-from src.services.room_photo_vision import photo_estimate_block
+from src.services.room_photo_vision import photo_estimate_block, schedule_room_vision
+from src.services.room_sku_domain import excluded_domains
 from src.services.spec_confirmation import (
     apply_confirmations,
     capped_checks,
@@ -77,6 +78,7 @@ from src.utils.datetime_utils import utc_now
 from src.utils.download import MediaUnavailableError, download_session_media, session_media_path
 from src.vision.measure_room import (
     MeasurementError,
+    RoomMeasurements,
     format_measurements_for_insight,
     measure_room_from_photo,
 )
@@ -218,17 +220,37 @@ def _extract_vision_context(history: list[dict[str, Any]]) -> str:
 # one instance. The key is the content hash, so a hit requires having read the
 # bytes from one of the session's own files first.
 _MEASURE_CACHE_MAX = 128
-_measure_cache: OrderedDict[str, str] = OrderedDict()
 
 
-def _cached_measurement(key: str) -> str | None:
+@dataclass(frozen=True)
+class _Measurement:
+    """A photo measurement: the block the InsightEngine reads, and the net measures
+    the resolver reads (None: nothing measured)."""
+    block: str
+    measurements: RoomMeasurements | None
+
+
+NO_MEASUREMENT = _Measurement("", None)
+_measure_cache: OrderedDict[str, _Measurement] = OrderedDict()
+
+
+def _net_estimate(stored: PhotoEstimate | None) -> PhotoEstimate | None:
+    """The room's stored estimate, unless it was made before P0.3 (+5% scrap): never used then."""
+    return stored if stored is not None and stored.net else None
+
+
+def _stored_measurement(stored: PhotoEstimate) -> _Measurement:
+    return _Measurement(photo_estimate_block(stored), stored.measurements)
+
+
+def _cached_measurement(key: str) -> _Measurement | None:
     value = _measure_cache.get(key)
     if value is not None:
         _measure_cache.move_to_end(key)
     return value
 
 
-def _remember_measurement(key: str, value: str) -> None:
+def _remember_measurement(key: str, value: _Measurement) -> None:
     _measure_cache[key] = value
     _measure_cache.move_to_end(key)
     while len(_measure_cache) > _MEASURE_CACHE_MAX:
@@ -241,18 +263,21 @@ def _is_render_path(path: str) -> bool:
 
 async def _run_measurement_vision(
     media_urls: list[str], session_id: str, *, stored: PhotoEstimate | None = None
-) -> str:
+) -> _Measurement:
     """
     Reads the first accessible photo and runs the RoomMeasurementAgent on it.
     `stored`: the room's estimate from its photos (room_photo_vision), used
-    instead of a new measurement when it was made from this same photo.
+    instead of a new measurement when it was made from this same photo (and is net:
+    an estimate made before P0.3 carries +5% scrap and is measured again).
 
-    Returns a formatted measurements block for injection into InsightEngine context,
-    or an empty string on failure (non-fatal — InsightEngine falls back to defaults).
+    Returns the measurements block for the InsightEngine context and the net
+    measures for the resolver, or NO_MEASUREMENT on failure (non-fatal — the
+    InsightEngine falls back to defaults).
 
     Photos are read by Storage path (download_session_media): only this session's
     files, and still readable after the signed URL in the history has expired.
     """
+    stored = _net_estimate(stored)
     for url in media_urls:
         path = session_media_path(url, session_id)
         if path is None:
@@ -274,7 +299,7 @@ async def _run_measurement_vision(
             cache_key = hashlib.sha256(content).hexdigest()
             cached = _cached_measurement(cache_key)
             if cached is None and stored is not None and stored.reference_hash == cache_key:
-                cached = photo_estimate_block(stored)
+                cached = _stored_measurement(stored)
                 _remember_measurement(cache_key, cached)
             if cached is not None:
                 logger.info("[MeasureRoom] Reusing the measurement of this photo.")
@@ -284,9 +309,9 @@ async def _run_measurement_vision(
                 measure_room_from_photo(content, mime_type),
                 timeout=settings.MEASURE_ROOM_TIMEOUT_SECONDS,
             )
-            block = format_measurements_for_insight(measurements)
-            _remember_measurement(cache_key, block)
-            return block
+            measured = _Measurement(format_measurements_for_insight(measurements), measurements)
+            _remember_measurement(cache_key, measured)
+            return measured
 
         except TimeoutError:
             # Best-effort: the InsightEngine falls back to Italian averages.
@@ -294,7 +319,7 @@ async def _run_measurement_vision(
                 "[MeasureRoom] Measurement timed out.",
                 extra={"timeout_s": settings.MEASURE_ROOM_TIMEOUT_SECONDS},
             )
-            return ""
+            return NO_MEASUREMENT
         except Exception as exc:  # noqa: BLE001
             # Never log the URL: the history holds signed URLs (bearer credentials).
             msg = str(exc) if isinstance(exc, (MeasurementError, MediaUnavailableError)) else ""
@@ -304,7 +329,7 @@ async def _run_measurement_vision(
             )
             continue
 
-    return ""  # No accessible image found — InsightEngine uses defaults
+    return NO_MEASUREMENT  # No accessible image found — InsightEngine uses defaults
 
 
 _STRUCTURAL_VISION_PROMPT = (
@@ -485,6 +510,8 @@ class _QuoteUnit:
     context: str
     media: list[str]
     general: bool = False
+    # The room's net photo measurements (P0.3): the resolver reads them as data.
+    photo: RoomMeasurements | None = None
 
     @property
     def section_id(self) -> str | None:
@@ -509,6 +536,8 @@ class _Analysed:
     fresh: RoomInterventionSpec | None
     # Checks for the team on measures the code calculated (gross walls, assumed height).
     calculation_notes: tuple[str, ...] = ()
+    # The unit's room type: items of another room are quoted by hand (P0.3, F-05).
+    room_type: str | None = None
 
 
 @dataclass(frozen=True)
@@ -586,7 +615,8 @@ async def _single_unit(history: list[dict[str, Any]], session_id: str) -> _Quote
     # 3. Agentic Vision: measure room surfaces from original photo
     # Runs Gemini 2.5 Flash + Python code execution to get real mq values.
     # Non-fatal: if no photo or analysis fails, InsightEngine uses Italian averages.
-    measurement_context = await _run_measurement_vision(media_urls, session_id)
+    measured = await _run_measurement_vision(media_urls, session_id)
+    measurement_context = measured.block
     if measurement_context:
         logger.info("[QuoteTool] Room measurements injected from agentic vision.")
     else:
@@ -612,13 +642,28 @@ async def _single_unit(history: list[dict[str, Any]], session_id: str) -> _Quote
         + "\n\n## Conversazione Progetto\n"
         + build_chat_summary(history)
     )
-    return _QuoteUnit(room=None, context=context, media=media_urls[-_QUOTE_MEDIA_MAX:])
+    return _QuoteUnit(
+        room=None, context=context, media=media_urls[-_QUOTE_MEDIA_MAX:], photo=measured.measurements
+    )
 
 
 def _brief_block(room: RoomSchema) -> str:
     """The room's brief (scheda stanza) as context, empty when nothing is known."""
     lines = brief_lines(room, photo_estimate=False, dimensions=False)
     return "\n\n## Scheda stanza\n" + "\n".join(lines) if lines else ""
+
+
+def _domain_note(room_type: str) -> str:
+    """The items a room of this type may not contain (P0.3), as a line of its scope."""
+    excluded = excluded_domains(room_type)
+    if not excluded:
+        return ""
+    domains = " e ".join(f"da {name} ({prefix}*)" for prefix, name in excluded)
+    works = " o ".join(f"da {name}" for _, name in excluded)
+    return (
+        f"\nLe voci e i pacchetti {domains} non valgono per questa stanza: un lavoro {works} "
+        "chiesto qui va in `unmapped_work_requests`."
+    )
 
 
 def _room_scope(room: RoomSchema, others: list[str]) -> str:
@@ -638,6 +683,7 @@ def _room_scope(room: RoomSchema, others: list[str]) -> str:
         "singole proponilo solo se nessun pacchetto scelto lo comprende e ci sono demolizioni: come quantità "
         f"indica la frazione di un container da {rules.container_capacity_mc:f} m³ riempita dalle macerie di "
         "QUESTA stanza (es. 0.4)."
+        + _domain_note(room.room_type)
     )
 
 
@@ -681,6 +727,10 @@ async def _room_unit(
     room, `named`), its photos, measures and render delta of its own media. A
     message of its chip that names another room is that room's (`rooms`), when that
     room can see it (it is in the chat window, `order`)."""
+    if room.photo_estimate is not None and not room.photo_estimate.net:
+        # Stored before P0.3 (+5% scrap): the quote never writes an estimate back, the
+        # room's own measurement does, so the next quote finds a net one.
+        schedule_room_vision(project_id, room.room_id)
     tagged, room_files = await asyncio.gather(
         ConversationRepository().get_context(session_id, limit=_ROOM_HISTORY_MESSAGES, room_id=room.room_id),
         get_room_repository().files_for_room(project_id, room.room_id),  # newest first
@@ -707,17 +757,19 @@ async def _room_unit(
         source = project_files.get(source_id or "") or (photos[0] if photos else None)
         return await _structural_delta(_file_ref(source), _file_ref(render), session_id) if source else ""
 
-    async def measure() -> str:
+    async def measure() -> _Measurement:
         # The client's measures come first: a photo estimate is for the team, not worth a model call.
         if _measures_covered(room):
             logger.info("[QuoteTool] Room measures already given: no photo measurement.", extra={"room_id": room.room_id})
             # What the photos already gave stays in the analysis (no model call for it).
-            return photo_estimate_block(room.photo_estimate) if room.photo_estimate is not None else ""
+            stored = _net_estimate(room.photo_estimate)
+            return _stored_measurement(stored) if stored is not None else NO_MEASUREMENT
         return await _run_measurement_vision(
             [_file_ref(f) for f in candidates], session_id, stored=room.photo_estimate
         )
 
-    measurement_context, structural_delta = await asyncio.gather(measure(), render_delta())
+    measured, structural_delta = await asyncio.gather(measure(), render_delta())
+    measurement_context = measured.block
 
     general_text = build_chat_summary(general[-_GENERAL_CONTEXT_MESSAGES:])
     context = (
@@ -735,7 +787,9 @@ async def _room_unit(
         extra={"room_id": room.room_id, "messages": len(room_messages), "media": len(media),
                "measured": bool(measurement_context), "render_delta": bool(structural_delta)},
     )
-    return _QuoteUnit(room=room, context=context, media=[_file_ref(f) for f in reversed(media)])
+    return _QuoteUnit(
+        room=room, context=context, media=[_file_ref(f) for f in reversed(media)], photo=measured.measurements
+    )
 
 
 async def _rooms_to_quote(
@@ -820,7 +874,9 @@ def _build_spec(
         return None
     try:
         brief = unit.room.brief if unit.room else None
-        fresh = spec_from_analysis(analysis, measures, library_version=library.version, now=utc_now(), brief=brief)
+        fresh = spec_from_analysis(
+            analysis, measures, library_version=library.version, now=utc_now(), brief=brief, photo=unit.photo
+        )
     except ValidationError as exc:
         _spec_warning(unit.spec_key, exc)
         return None
@@ -887,7 +943,7 @@ async def _saved_for_the_card(
         if written is None:
             return result
         stored = written if not same_confirmations(written, result.before) else result.before
-        lines = _expansion(analysed.validated, analysed.measures, analysed.library, stored)
+        lines = _expansion(analysed.validated, analysed.measures, analysed.library, stored, analysed.room_type)
         expansion, spec = _checked(analysed, lines, stored, written)
         on_card = result.unit.spec_key != CHAT_SPEC_KEY or chat_on_card(stored_specs)
         return replace(result, expansion=expansion, spec=spec, on_card=on_card)
@@ -900,10 +956,12 @@ def _expansion(
     measures: Mapping[str, Decimal],
     library: AssemblyLibrary | None,
     stored: RoomInterventionSpec | None,
+    room_type: str | None = None,
 ) -> Expansion:
-    """The unit's lines, computed by code, with what the client confirmed on the card (`stored`)."""
+    """The unit's lines, computed by code, with what the client confirmed on the card
+    (`stored`); an item of another room (`room_type`) is quoted by hand."""
     for_expansion, used = expansion_inputs(analysis, measures, stored)
-    return expand(for_expansion, library or _NO_LIBRARY, price_book_units(), used)
+    return expand(for_expansion, library or _NO_LIBRARY, price_book_units(), used, room_type=room_type)
 
 
 _OFF_BOOK_CHARS = 120  # a manual work is one short line for the technician
@@ -928,8 +986,9 @@ async def _analyse(
     the card (`stored_specs`, None: not readable), and the spec stored (not with
     `persist_specs` False: a proposal for the team leaves the card as it is)."""
     # 7. Analyze with Insight Engine (uses Gemini response_schema structured output)
+    room_type = unit.room.room_type if unit.room else None
     analysis = await get_insight_engine().analyze_project_for_quote(
-        [{"role": "user", "content": unit.context}], unit.media, session_id=session_id
+        [{"role": "user", "content": unit.context}], unit.media, session_id=session_id, room_type=room_type,
     )
     # Validation Pattern: SKU existence check. No ensure_fresh() here: the price book
     # was renewed before the prompt was built (insight engine), and renewing it
@@ -950,11 +1009,11 @@ async def _analyse(
     })
     library = load_library()
     # "Generale" has no brief of its own measures: its floor is not the rest of the home's.
-    measures = resolve_measures(validated, unit.room.brief if unit.room else None)
+    measures = resolve_measures(validated, unit.room.brief if unit.room else None, unit.photo)
     stored = before = stored_specs.get(unit.spec_key) if stored_specs is not None else None
-    expansion = _expansion(validated, measures, library, stored)
+    expansion = _expansion(validated, measures, library, stored, room_type)
     brief = unit.room.brief if unit.room else None
-    calculation = calculated_notes(validated, brief, stored)
+    calculation = calculated_notes(validated, brief, stored, photo=unit.photo)
     # Built from the model's values: one that differs from a confirmed value is a proposal.
     fresh = _build_spec(unit, validated, measures, library, expansion, calculation)
     spec: RoomInterventionSpec | None = None
@@ -963,12 +1022,12 @@ async def _analyse(
         if spec is not None and not same_confirmations(spec, stored):
             # The client confirmed on the card during the analysis: the lines follow it.
             stored = spec
-            expansion = _expansion(validated, measures, library, stored)
+            expansion = _expansion(validated, measures, library, stored, room_type)
     # The card shows the whole chat only while no room has a spec (`_sections`).
     on_card = spec is not None and (unit.spec_key != CHAT_SPEC_KEY or chat_on_card(stored_specs or {}))
     analysed = _Analysed(
         validated=validated, measures=measures, library=library, fresh=fresh,
-        calculation_notes=tuple(calculation),
+        calculation_notes=tuple(calculation), room_type=room_type,
     )
     expansion, spec = _checked(analysed, expansion, stored, spec)
     return _UnitResult(
@@ -1007,7 +1066,7 @@ async def _with_late_confirmations(results: list[_UnitResult], project_id: str) 
         now = latest.get(result.unit.spec_key)
         if result.on_card and result.spec is not None and now is not None and not same_confirmations(now, result.spec):
             analysed = result.analysed
-            lines = _expansion(analysed.validated, analysed.measures, analysed.library, now)
+            lines = _expansion(analysed.validated, analysed.measures, analysed.library, now, analysed.room_type)
             expansion, _ = _checked(analysed, lines, now, now)
             result = replace(result, expansion=expansion, spec=now)
         updated.append(result)

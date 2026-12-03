@@ -17,11 +17,13 @@ from src.services.intervention_expansion import (
     Expansion,
     ManualWork,
     MissingMeasure,
+    calculated_notes,
     evaluate_formula,
     expand,
     resolve_measures,
     spec_from_analysis,
 )
+from src.vision.measure_room import RoomMeasurements
 
 
 @pytest.fixture(scope="module")
@@ -498,3 +500,75 @@ def test_line_records_formula_measures(library: AssemblyLibrary, units: dict[str
     extra = next(line for line in rule.lines if line.sku == "DEM-002")
     assert (smal.origin, smal.measures) == ("rule", ("mq",))
     assert (extra.origin, extra.measures) == ("extra", ())
+
+
+# ── P0.3: the photo's measures reach the resolver as data (F-03) ─────────────
+
+_PHOTO = RoomMeasurements(
+    room_type="altro", estimated_floor_mq=6.0, estimated_walls_mq=20.0,
+    estimated_ceiling_mq=6.0, estimated_perimeter_ml=10.0, estimated_height_m=2.4,
+)
+
+
+def test_resolve_measures_reads_the_photo() -> None:
+    assert resolve_measures(InsightAnalysis(summary="s"), None, _PHOTO) == {
+        "mq": Decimal("6.0"), "mq_pareti": Decimal("20.0"), "ml_perimetro": Decimal("10.0"),
+    }
+
+
+def test_photo_beats_the_models_photo_copy_but_not_the_client() -> None:
+    def floor(source: str, value: float, brief: RoomBrief | None = None, photo_mq: float = 6.0) -> Decimal:
+        analysis = InsightAnalysis(summary="s", measures=[SpecMeasure(name="mq", value=value, source=source)])
+        return resolve_measures(analysis, brief, _PHOTO.model_copy(update={"estimated_floor_mq": photo_mq}))["mq"]
+
+    assert floor("photo", 6.7) == Decimal("6.0"), "the code's photo value, not the model's copy"
+    assert floor("declared", 8) == Decimal("8")
+    assert floor("photo", 6.7, RoomBrief(floor_mq=7)) == Decimal("7")
+    assert floor("estimated", 6, photo_mq=6.5) == Decimal("6.5")
+
+
+def test_a_photo_without_a_measure_offers_nothing_for_it() -> None:
+    photo = _PHOTO.model_copy(update={"estimated_walls_mq": 0.0, "estimated_perimeter_ml": 0.0})
+    assert resolve_measures(InsightAnalysis(summary="s"), None, photo) == {"mq": Decimal("6.0")}
+
+
+def test_photo_height_used_when_brief_has_no_height() -> None:
+    analysis = InsightAnalysis(summary="s")
+    brief = RoomBrief(length_m=4, width_m=5)
+    assert resolve_measures(analysis, brief, _PHOTO)["mq_pareti"] == Decimal("43.20")
+    notes = calculated_notes(analysis, brief, photo=_PHOTO)
+    assert any("stimata dalla foto 2,40 m" in n for n in notes)
+    assert not any("assunta" in n for n in notes)
+    # The client's height still wins over the photo's.
+    assert resolve_measures(analysis, RoomBrief(length_m=4, width_m=5, height_m=3), _PHOTO)["mq_pareti"] == Decimal("54")
+
+
+def test_spec_from_analysis_keeps_photo_source() -> None:
+    analysis = InsightAnalysis(summary="s")
+    measures = resolve_measures(analysis, None, _PHOTO)
+    spec = spec_from_analysis(
+        analysis, measures, library_version="v", now=datetime(2026, 12, 3, tzinfo=UTC), photo=_PHOTO,
+    )
+    assert {m.name: m.source for m in spec.measures} == {"mq": "photo", "mq_pareti": "photo", "ml_perimetro": "photo"}
+
+
+def test_photo_does_not_settle_conflicting_client_values(library: AssemblyLibrary, units: dict[str, str]) -> None:
+    """Review finding: "bagno 5 mq, cucina 12 mq" with a bathroom photo must still ask which
+    value is which room, not price the floor with the photo's 5 m²."""
+    analysis = _analysis(("ASM-PAVIMENTO", []), measures=[
+        SpecMeasure(name="mq", value=5, source="declared"), SpecMeasure(name="mq", value=12, source="declared"),
+    ])
+    photo = _PHOTO.model_copy(update={"estimated_floor_mq": 5.0})
+    measures = resolve_measures(analysis, None, photo)
+    assert "mq" not in measures
+    assert measures["mq_pareti"] == Decimal("20.0"), "a measure the model did not contradict still comes from the photo"
+    assert expand(analysis, library, units, measures).missing_measures == ["mq"]
+
+
+def test_a_default_photo_height_is_not_called_measured() -> None:
+    """The vision model falls back to 2.70 m when it cannot see the ceiling: not a measure."""
+    analysis = InsightAnalysis(summary="s")
+    photo = _PHOTO.model_copy(update={"estimated_height_m": 2.7})
+    notes = calculated_notes(analysis, RoomBrief(length_m=4, width_m=5), photo=photo)
+    assert any("assunta 2,70 m" in n for n in notes)
+    assert not any("stimata dalla foto" in n for n in notes)

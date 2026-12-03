@@ -115,7 +115,7 @@ def _history(history: list[dict[str, Any]]):
 
 
 def _engine(analyses: dict[str, InsightAnalysis]):
-    async def analyze(chat_history, media_urls=None, *, session_id=None):
+    async def analyze(chat_history, media_urls=None, *, session_id=None, room_type=None):
         label = _unit_label(chat_history[0]["content"])
         if label not in analyses:
             label = next(name for name in analyses if f"Stanza da quotare: {name}" in chat_history[0]["content"])
@@ -160,14 +160,16 @@ def _project(
          patch.object(quote_tools, "get_spec_store", return_value=store), \
        patch.object(quote_tools, "ConversationRepository") as conversations, \
          patch.object(quote_tools, "get_insight_engine") as get_engine, \
-         patch.object(quote_tools, "_run_measurement_vision", AsyncMock(return_value="\n\n## Misure: 6 mq")) as measure, \
+         patch.object(quote_tools, "_run_measurement_vision", AsyncMock(return_value=quote_tools._Measurement("\n\n## Misure: 6 mq", None))) as measure, \
          patch.object(quote_tools, "_structural_delta", AsyncMock(return_value="\n\n## Delta")) as delta, \
          patch.object(quote_tools, "save_ai_draft", saved), \
          patch.object(quote_tools, "gather_dossier_inputs", AsyncMock(return_value=None)), \
+         patch.object(quote_tools, "schedule_room_vision") as schedule, \
          patch.object(quote_tools, "get_async_firestore_client"):
         conversations.return_value.get_context = AsyncMock(side_effect=_history(history))
         get_engine.return_value.analyze_project_for_quote = analyze
-        yield {"analyze": analyze, "measure": measure, "delta": delta, "saved": saved, "repo": repo, "store": store}
+        yield {"analyze": analyze, "measure": measure, "delta": delta, "saved": saved, "repo": repo, "store": store,
+               "schedule": schedule}
 
 
 async def _quote() -> str:
@@ -242,7 +244,7 @@ async def test_rooms_run_in_parallel_within_the_limit():
     files = [_file(f"f{n}", f"r{n}") for n in range(6)]
     running = peak = 0
 
-    async def analyze(chat_history, media_urls=None, *, session_id=None):
+    async def analyze(chat_history, media_urls=None, *, session_id=None, room_type=None):
         nonlocal running, peak
         running += 1
         peak = max(peak, running)
@@ -272,7 +274,7 @@ async def test_a_room_short_of_data_asks_its_questions_instead_of_a_partial_quot
 
 
 async def test_an_engine_failure_in_one_room_fails_the_quote():
-    async def analyze(chat_history, media_urls=None, *, session_id=None):
+    async def analyze(chat_history, media_urls=None, *, session_id=None, room_type=None):
         if "Stanza da quotare: Cucina" in chat_history[0]["content"]:
             raise InsightEngineError("boom")
         return ANALYSES["Bagno"]
@@ -1429,3 +1431,50 @@ def test_the_agent_relays_the_room_questions_word_for_word():
     from src.prompts.components.modes import ROOMS_PROTOCOL
 
     assert "parola per parola" in ROOMS_PROTOCOL.split("per lavori su tutta la casa")[1].split("\n   - ")[0]
+
+
+# ── P0.3 (F-05): each room is analysed with its own domain ──────────────────
+
+
+async def test_each_room_is_analysed_with_its_room_type():
+    with _project() as mocks:
+        await _quote()
+    types = {
+        _unit_label(call.args[0][0]["content"]): call.kwargs.get("room_type")
+        for call in mocks["analyze"].await_args_list
+    }
+    assert types == {"Bagno": "bagno", "Cucina": "cucina"}
+
+
+async def test_a_room_is_told_which_items_are_not_for_it():
+    with _project() as mocks:
+        await _quote()
+    calls = _calls_by_room(mocks["analyze"])
+    bagno_context, cucina_context = calls["Bagno"][0], calls["Cucina"][0]
+    assert "Le voci e i pacchetti da bagno (BAG-*)" in cucina_context
+    assert "un lavoro da bagno chiesto qui va in `unmapped_work_requests`" in cucina_context
+    assert "da cucina (CUC-*)" not in cucina_context
+    assert "Le voci e i pacchetti da cucina (CUC-*)" in bagno_context
+    # The bathroom is never given a bathroom example of what does not belong to it.
+    assert "da bagno (BAG-*)" not in bagno_context and "lavoro da bagno" not in bagno_context
+
+
+def test_a_corridor_is_told_both_domains():
+    note = quote_tools._domain_note("corridoio")
+    assert "Le voci e i pacchetti da bagno (BAG-*) e da cucina (CUC-*)" in note
+    assert "un lavoro da bagno o da cucina chiesto qui" in note
+    assert quote_tools._domain_note("altro") == ""
+
+
+async def test_a_bathroom_tile_proposed_for_the_kitchen_is_quoted_by_hand():
+    """P0.3 (F-05): the kitchen's paraschizzi came out as BAG-RIV-001 (audit 3 Dec)."""
+    tile = _s("BAG-RIV-001", 3).model_copy(update={"ai_reasoning": "Paraschizzi in ceramica"})
+    analyses = {**ANALYSES, "Cucina": InsightAnalysis(summary="Cucina", completeness_score=0.9, suggestions=[tile])}
+    with _project(analyses=analyses) as mocks:
+        await _quote()
+    quote = mocks["saved"].await_args.args[2]
+    assert "BAG-RIV-001" not in {i.sku for i in quote.items}
+    request = mocks["saved"].await_args.args[3]
+    assert ("Paraschizzi in ceramica (da valutare)", "cucina1", "client_request") in [
+        (m.work, m.room_id, m.origin) for m in request.manual_work
+    ]

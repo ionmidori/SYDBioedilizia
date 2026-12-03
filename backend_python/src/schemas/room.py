@@ -20,13 +20,14 @@ from pydantic import (
     Field,
     StringConstraints,
     ValidationError,
+    ValidationInfo,
     ValidatorFunctionWrapHandler,
     field_serializer,
     field_validator,
     model_validator,
 )
 
-from src.schemas.intervention_spec import RoomInterventionSpec
+from src.schemas.intervention_spec import RoomInterventionSpec, net_stored_spec
 from src.vision.measure_room import RoomMeasurements
 
 # Same values as the room picker in the chat gallery (`ROOM_TYPES` in web_client/types/room.ts).
@@ -87,6 +88,8 @@ class PhotoEstimate(BaseModel):
     measurements: RoomMeasurements
     notes: list[_BriefItem] = Field(default_factory=list, max_length=20, description="What each other photo adds")
     at: datetime
+    # P0.3: estimates stored before it carry +5% scrap; missing in those documents.
+    net: bool = Field(default=False, description="Net measures (no scrap): False = an estimate made before P0.3, to redo")
 
 
 class RoomSchema(BaseModel):
@@ -120,10 +123,13 @@ class RoomSchema(BaseModel):
     @field_validator("intervention_spec", "photo_estimate", mode="wrap")
     @classmethod
     def _readable_backend_field(
-        cls, value: object, handler: ValidatorFunctionWrapHandler
+        cls, value: object, handler: ValidatorFunctionWrapHandler, info: ValidationInfo
     ) -> RoomInterventionSpec | PhotoEstimate | None:
         """A backend field that does not read (a newer format during a rollout) reads as
-        None, so it never breaks the room or its listing (SpecStore skips such a spec)."""
+        None, so it never breaks the room or its listing (SpecStore skips such a spec).
+        A spec stored before P0.3 is read with net photo measures (`net_stored_spec`)."""
+        if info.field_name == "intervention_spec":
+            value = net_stored_spec(value)
         try:
             return handler(value)
         except ValidationError:

@@ -7,6 +7,8 @@ from datetime import UTC, datetime
 import pytest
 from src.schemas.intervention_spec import RoomInterventionSpec, StoredMeasure, StoredMeasureSource
 from src.schemas.room import PhotoEstimate, RoomBrief, RoomSchema
+from src.services.insight_engine import InsightAnalysis, PackageChoice
+from src.tools import quote_tools
 from src.utils.datetime_utils import utc_now
 from src.vision.measure_room import RoomMeasurements
 from tests.unit.test_room_quote import ANALYSES, FILES, HISTORY, _project, _quote
@@ -106,9 +108,9 @@ async def test_no_calculation_no_note() -> None:
     assert await _warnings_for(RoomBrief(floor_mq=6, walls_mq=20)) == []
 
 
-def _stored_estimate() -> PhotoEstimate:
+def _stored_estimate(*, net: bool = True) -> PhotoEstimate:
     return PhotoEstimate(
-        source_hash="a" * 64, reference_hash=hashlib.sha256(b"photo").hexdigest(), at=utc_now(),
+        source_hash="a" * 64, reference_hash=hashlib.sha256(b"photo").hexdigest(), at=utc_now(), net=net,
         measurements=RoomMeasurements(
             room_type="bagno", estimated_floor_mq=5.5, estimated_walls_mq=21.0,
             estimated_ceiling_mq=5.5, estimated_perimeter_ml=9.0,
@@ -130,6 +132,30 @@ async def test_skipping_the_measurement_still_gives_the_model_the_stored_photo_e
     room = room.model_copy(update={"photo_estimate": _stored_estimate()})
     context = await _context_of(room)
     assert "21.0" in context  # the stored estimate's walls
+
+
+async def test_a_gross_stored_estimate_is_not_given_to_the_model() -> None:
+    """P0.3: an estimate stored before the fix carries +5%: never used, not even as text."""
+    room = _bagno(spec=_spec(("mq", "declared"), ("mq_pareti", "declared")))
+    room = room.model_copy(update={"photo_estimate": _stored_estimate(net=False)})
+    assert "21.0" not in await _context_of(room)
+
+
+async def test_the_photo_measures_reach_the_spec_as_data() -> None:
+    """P0.3: the photo's floor reaches the resolver even when the model does not copy it."""
+    floor = InsightAnalysis(summary="Pavimento nuovo", packages=[PackageChoice(assembly_id="ASM-PAVIMENTO")])
+    photo = RoomMeasurements(
+        room_type="bagno", estimated_floor_mq=6.0, estimated_walls_mq=20.0,
+        estimated_ceiling_mq=6.0, estimated_perimeter_ml=10.0,
+    )
+    history = [m for m in HISTORY if m.get("room_id") == "bagno1"]
+    files = [f for f in FILES if f["roomId"] == "bagno1"]
+    with _project(rooms=[_bagno()], files=files, history=history, analyses={"Bagno": floor}) as mocks:
+        mocks["measure"].return_value = quote_tools._Measurement("\n\n## Misure", photo)
+        await _quote()
+    measures = {m.name: (m.value, m.source) for m in mocks["store"].written["bagno1"].measures}
+    assert measures["mq"] == (6.0, "photo")
+    assert measures["mq_pareti"] == (20.0, "photo")
 
 
 async def test_the_quote_model_is_not_given_the_dimensions_to_calculate_with() -> None:
@@ -166,3 +192,16 @@ async def test_the_old_spec_of_a_cleared_room_does_not_skip_the_measurement() ->
     """Review finding (PR 3): what the client confirmed before the clear no longer counts."""
     room = _bagno(spec=_spec(("mq", "confirmed"), ("mq_pareti", "confirmed"))).model_copy(update={"cleared_at": NOW})
     assert await _measured_rooms(room) == 1
+
+
+@pytest.mark.parametrize(("net", "covered"), [(False, True), (False, False), (True, False)])
+async def test_a_gross_stored_estimate_is_measured_again_in_the_background(net: bool, covered: bool) -> None:
+    """P0.3: the quote does not write the estimate back: the room's own measurement does,
+    so the next quote finds a net one instead of measuring the photo again."""
+    spec = _spec(("mq", "declared"), ("mq_pareti", "declared")) if covered else None
+    room = _bagno(spec=spec).model_copy(update={"photo_estimate": _stored_estimate(net=net)})
+    history = [m for m in HISTORY if m.get("room_id") == "bagno1"]
+    files = [f for f in FILES if f["roomId"] == "bagno1"]
+    with _project(rooms=[room], files=files, history=history, analyses={"Bagno": ANALYSES["Bagno"]}) as mocks:
+        await _quote()
+    assert [c.args[1] for c in mocks["schedule"].call_args_list] == ([] if net else ["bagno1"])

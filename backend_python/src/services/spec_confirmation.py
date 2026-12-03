@@ -23,10 +23,13 @@ from src.schemas.intervention_spec import (
     StoredMeasureSource,
 )
 from src.services.insight_engine import ElementChoice, InsightAnalysis
-from src.services.intervention_expansion import ACTION_LABELS, conflict_check, requested_actions
+from src.services.intervention_expansion import (
+    ACTION_LABELS,
+    STORED_EXTRA_REASONING,
+    conflict_check,
+    requested_actions,
+)
 
-# Reasoning of a single line recomputed from the stored spec (the model's own is not stored).
-_STORED_EXTRA_REASONING = "Voce singola dell'ultima analisi, ricalcolata con le misure confermate"
 # A measure label ends with its unit: "pavimento della stanza (m²)".
 _LABEL_UNIT = re.compile(r"(.+) \(([^()]+)\)")
 # Values nobody gave: a photo reading, the model's estimate. The client confirms them on the card.
@@ -326,7 +329,7 @@ def analysis_from_spec(spec: RoomInterventionSpec, summary: str) -> InsightAnaly
         "packages": [{"assembly_id": p.assembly_id, "conditions": list(p.conditions)} for p in spec.packages],
         "element_choices": [{"element": c.element, "action": c.action} for c in spec.element_choices],
         "suggestions": [
-            {"sku": item.sku, "qty": item.qty, "ai_reasoning": _STORED_EXTRA_REASONING} for item in spec.extra_items
+            {"sku": item.sku, "qty": item.qty, "ai_reasoning": STORED_EXTRA_REASONING} for item in spec.extra_items
         ],
         "unmapped_work_requests": list(spec.unmapped_work_requests),
     })

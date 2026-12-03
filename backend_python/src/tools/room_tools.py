@@ -67,8 +67,9 @@ def brief_lines(
         ("Decisioni prese", "; ".join(brief.decisions)),
     ]
     estimate = room.photo_estimate
-    if estimate is not None and photo_estimate:
-        # SYD's estimate, kept apart from the measures the client gave.
+    if estimate is not None and estimate.net and photo_estimate:
+        # SYD's estimate, kept apart from the measures the client gave. One made
+        # before P0.3 carries +5% scrap: hidden until the room is measured again.
         m = estimate.measurements
         fields.append((
             "Stima da foto, non confermata dal cliente",

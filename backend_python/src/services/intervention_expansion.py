@@ -16,6 +16,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from decimal import ROUND_HALF_UP, Context, Decimal, DivisionByZero, InvalidOperation, Overflow
+from textwrap import shorten
 from typing import Literal
 
 from src.core.logger import get_logger
@@ -43,6 +44,8 @@ from src.schemas.room import RoomBrief
 from src.services.assembly_library import referenced_skus
 from src.services.insight_engine import InsightAnalysis, PackageChoice, SKUItemSuggestion, SpecMeasure
 from src.services.room_geometry import DEFAULT_HEIGHT_M, derive_measures, height_assumed
+from src.services.room_sku_domain import assembly_allowed, sku_allowed, sku_domain
+from src.vision.measure_room import RoomMeasurements
 
 logger = get_logger(__name__)
 
@@ -239,30 +242,67 @@ def _positive(value: float | None) -> Decimal | None:
     return to_decimal(value) if value is not None and value > 0 else None
 
 
-def _resolved(analysis: InsightAnalysis, brief: RoomBrief | None) -> dict[str, tuple[Decimal, StoredMeasureSource]]:
-    """Each measure of the room with its value and source, the most trusted one of each name."""
+def _from_photo(photo: RoomMeasurements | None) -> dict[str, Decimal]:
+    """What the room's photo measured (net, P0.3): floor, walls and perimeter, when read."""
+    if photo is None:
+        return {}
+    read = (
+        ("mq", photo.estimated_floor_mq),
+        ("mq_pareti", photo.estimated_walls_mq),
+        ("ml_perimetro", photo.estimated_perimeter_ml),
+    )
+    return {name: value for name, measured in read if (value := _positive(measured)) is not None}
+
+
+def _photo_height(photo: RoomMeasurements | None) -> Decimal | None:
+    """The photo's ceiling height, when it is a usable one (else None). The vision
+    model's default (2.70 m, when it cannot see the ceiling) is not a measure."""
+    height = _positive(photo.estimated_height_m) if photo is not None else None
+    return None if height_assumed(height) or height == DEFAULT_HEIGHT_M else height
+
+
+def _wall_height(brief: RoomBrief, photo_height: Decimal | None) -> Decimal | None:
+    """The height the walls are calculated with: the client's, else the photo's (None: the default)."""
+    given = _positive(brief.height_m)
+    return given if not height_assumed(given) else photo_height
+
+
+def _resolved(
+    analysis: InsightAnalysis, brief: RoomBrief | None, photo: RoomMeasurements | None = None
+) -> dict[str, tuple[Decimal, StoredMeasureSource]]:
+    """Each measure of the room with its value and source, the most trusted one of each name.
+    The photo's own measures are offered before the model's: at the same rank the code's
+    value wins over the one the model copied from the measures block."""
     chosen: dict[str, tuple[Decimal, StoredMeasureSource]] = {}
 
     def offer(name: str, value: Decimal, source: StoredMeasureSource) -> None:
         if name not in chosen or _SOURCE_RANK[source] < _SOURCE_RANK[chosen[name][1]]:
             chosen[name] = (value, source)
 
+    # A measure given with two values (two rooms?) is decided by the brief or the client, never the photo.
+    conflicts = conflicting_measures(analysis)
+    for name, value in _from_photo(photo).items():
+        if name not in conflicts:
+            offer(name, value, "photo")
     for name, measure in _spec_measures(analysis).items():
         offer(name, to_decimal(measure.value), measure.source)
-    for name, (value, source) in _from_brief(brief).items():
+    for name, (value, source) in _from_brief(brief, _photo_height(photo)).items():
         offer(name, value, source)
     return chosen
 
 
-def _from_brief(brief: RoomBrief | None) -> dict[str, tuple[Decimal, StoredMeasureSource]]:
-    """What the room brief gives: its floor and walls, and what the code calculates from its dimensions."""
+def _from_brief(
+    brief: RoomBrief | None, photo_height: Decimal | None = None
+) -> dict[str, tuple[Decimal, StoredMeasureSource]]:
+    """What the room brief gives: its floor and walls, and what the code calculates from its
+    dimensions (with the photo's height when the client gave none)."""
     found: dict[str, tuple[Decimal, StoredMeasureSource]] = {}
     if brief is None:
         return found
     for name, floor_or_walls in (("mq", brief.floor_mq), ("mq_pareti", brief.walls_mq)):
         if (value := _positive(floor_or_walls)) is not None:
             found[name] = (value, "brief")
-    derived = derive_measures(_positive(brief.length_m), _positive(brief.width_m), _positive(brief.height_m))
+    derived = derive_measures(_positive(brief.length_m), _positive(brief.width_m), _wall_height(brief, photo_height))
     for name, value in derived.items():
         found.setdefault(name, (value, "calculated"))
     return found
@@ -283,20 +323,28 @@ def main_measures_covered(missing: Collection[str], given: Collection[str]) -> b
     return bool(given) and all(name in given for name in missing)
 
 
-def resolve_measures(analysis: InsightAnalysis, brief: RoomBrief | None) -> dict[str, Decimal]:
+def resolve_measures(
+    analysis: InsightAnalysis, brief: RoomBrief | None, photo: RoomMeasurements | None = None
+) -> dict[str, Decimal]:
     """The measures of the room, by order of source: what the client gave (the spec's
     declared ones, the brief's floor and walls), then what the code calculates from the
-    brief's dimensions (`derive_measures`), then the model's photo reading and estimates."""
-    return {name: value for name, (value, _) in _resolved(analysis, brief).items()}
+    brief's dimensions (`derive_measures`), then the photo (`photo`: the room's net
+    measurements, else the model's reading) and the estimates."""
+    return {name: value for name, (value, _) in _resolved(analysis, brief, photo).items()}
 
 
 def calculated_notes(
-    analysis: InsightAnalysis, brief: RoomBrief | None, stored: RoomInterventionSpec | None = None
+    analysis: InsightAnalysis,
+    brief: RoomBrief | None,
+    stored: RoomInterventionSpec | None = None,
+    *,
+    photo: RoomMeasurements | None = None,
 ) -> list[str]:
     """Checks for the team when the walls were calculated from the room's dimensions:
-    they are gross (doors and windows not subtracted) and the height may be assumed.
-    None once the client confirmed the walls on the card (`stored`): those are used instead."""
-    resolved = _resolved(analysis, brief)
+    they are gross (doors and windows not subtracted) and the height may be assumed or
+    read from the photo. None once the client confirmed the walls on the card (`stored`):
+    those are used instead."""
+    resolved = _resolved(analysis, brief, photo)
     confirmed_walls = stored is not None and any(
         m.name == "mq_pareti" and m.source == "confirmed" for m in stored.measures
     )
@@ -304,8 +352,10 @@ def calculated_notes(
         return []
     notes = ["Pareti lorde, calcolate dalle dimensioni della stanza: porte e finestre non sono sottratte"]
     if height_assumed(_positive(brief.height_m)):
-        height = f"{DEFAULT_HEIGHT_M:.2f}".replace(".", ",")
-        notes.append(f"Altezza della stanza non indicata dal cliente: assunta {height} m per le pareti")
+        from_photo = _photo_height(photo)
+        height = f"{from_photo or DEFAULT_HEIGHT_M:.2f}".replace(".", ",")
+        how = "stimata dalla foto" if from_photo is not None else "assunta"
+        notes.append(f"Altezza della stanza non indicata dal cliente: {how} {height} m per le pareti")
     return notes
 
 
@@ -538,22 +588,52 @@ def _apply_elements(decisions: Sequence[_ElementDecision], draft: _Draft) -> Non
 # ── Extra lines, dependency rules, live price book ────────────────────────────
 
 
+_MANUAL_WORK_CHARS = 120  # a manual work is one short line for the technician
+# Reasoning of a single line recomputed from a stored spec (the model's own is not stored).
+STORED_EXTRA_REASONING = "Voce singola dell'ultima analisi, ricalcolata con le misure confermate"
+
+
+def _out_of_room(suggestion: SKUItemSuggestion, room_type: str, notes: Mapping[str, str], draft: _Draft) -> None:
+    """A bathroom or kitchen item proposed for another room (P0.3, F-05): quoted by
+    hand, with a check for the team, never priced in the wrong room."""
+    sku = suggestion.sku
+    reasoning = suggestion.ai_reasoning.strip()
+    if not reasoning or reasoning == STORED_EXTRA_REASONING:
+        # A stored spec keeps no reasoning: the item says what it is, one line each.
+        reasoning = f"{notes.get(sku) or 'Voce di listino'} ({sku})"
+    work = reasoning
+    logger.warning("[Expansion] Item of another room: quoted by hand.", extra={"sku": sku, "room_type": room_type})
+    draft.add_manual(f"{shorten(work, _MANUAL_WORK_CHARS, placeholder='…')} (da valutare)", "client_request")
+    draft.warnings.append(ExpansionWarning(
+        "admin_check",
+        f"{sku}: voce da {sku_domain(sku)} proposta per una stanza {room_type}, spostata nei lavori da valutare",
+        (sku,),
+    ))
+
+
 def _add_extras(
     suggestions: Sequence[SKUItemSuggestion],
     covered: set[str],
     price_book_units: Mapping[str, str],
     draft: _Draft,
+    *,
+    room_type: str | None = None,
+    notes: Mapping[str, str] | None = None,
 ) -> None:
     """The model's single lines outside the packages. A SKU the chosen packages
     cover (`covered`: their lines before the element choices) is dropped: the
     package line wins, and a line an element choice removed stays removed.
-    An unknown SKU is left out (quote_tools reports it)."""
+    An unknown SKU is left out (quote_tools reports it). A SKU of another room
+    (`room_type`, `room_sku_domain`) becomes work quoted by hand."""
     for suggestion in suggestions:
         if suggestion.sku in covered:
             logger.info("[Expansion] Extra line already in a package: dropped.", extra={"sku": suggestion.sku})
             continue
         if suggestion.sku not in price_book_units:
             logger.info("[Expansion] Extra line not in the price book: dropped.", extra={"sku": suggestion.sku})
+            continue
+        if room_type is not None and not sku_allowed(suggestion.sku, room_type):
+            _out_of_room(suggestion, room_type, notes or {}, draft)
             continue
         value = to_decimal(suggestion.qty)
         if value > MAX_QTY:  # before rounding, like the package lines
@@ -645,11 +725,15 @@ def expand(
     library: AssemblyLibrary,
     price_book_units: Mapping[str, str],
     measures: Mapping[str, Decimal],
+    *,
+    room_type: str | None = None,
 ) -> Expansion:
     """The quote lines of a spec, computed from the library formulas.
 
     Fixed order: packages → element choices → extra lines → dependency rules →
-    live price-book check → requests outside the price book."""
+    live price-book check → requests outside the price book. `room_type`: a
+    package or a single line made for another room (`room_sku_domain`) is
+    quoted by hand, with a check for the team (None: no constraint)."""
     draft = _Draft()
     conflicts = conflicting_measures(analysis)
     for name, values in conflicts.items():
@@ -662,6 +746,16 @@ def expand(
         if assembly is None:
             draft.warnings.append(ExpansionWarning("unknown_package", f"Pacchetto sconosciuto ignorato: {assembly_id}"))
             continue
+        if room_type is not None and not assembly_allowed(assembly, room_type):
+            logger.warning(
+                "[Expansion] Package of another room: quoted by hand.",
+                extra={"assembly_id": assembly_id, "room_type": room_type},
+            )
+            draft.warnings.append(ExpansionWarning(
+                "admin_check", f"Pacchetto {assembly.name} non adatto a una stanza {room_type}: spostato nei lavori da valutare",
+            ))
+            draft.add_manual(f"{assembly.name} (da valutare)", "package")
+            continue
         if assembly_id in repeated:
             draft.warnings.append(ExpansionWarning("admin_check", repeated[assembly_id]))
         chosen.append(assembly)
@@ -670,7 +764,9 @@ def expand(
     actions = requested_actions(analysis)
     _flag_shared_choices(chosen, actions, draft)
     _apply_elements(_decide_elements(chosen, actions, draft), draft)
-    _add_extras(analysis.suggestions, covered, price_book_units, draft)
+    _add_extras(
+        analysis.suggestions, covered, price_book_units, draft, room_type=room_type, notes=_library_notes(library)
+    )
     _apply_rules(library, measures, draft)
     _check_price_book(library, price_book_units, draft)
     for request in analysis.unmapped_work_requests:
@@ -689,13 +785,16 @@ def spec_from_analysis(
     library_version: str,
     now: datetime,
     brief: RoomBrief | None = None,
+    photo: RoomMeasurements | None = None,
 ) -> RoomInterventionSpec:
     """The spec to store on the room: what `expand` read from the analysis.
 
     `measures` are the ones the expansion used (`resolve_measures`, with the same
-    `brief`): each keeps its source ("brief", "calculated" or the model's). Packages are merged
-    like `expand` merges them, and only kept or reused elements are stored."""
-    sources: dict[str, StoredMeasureSource] = {name: source for name, (_, source) in _resolved(analysis, brief).items()}
+    `brief` and `photo`): each keeps its source ("brief", "calculated", "photo" or the model's).
+    Packages are merged like `expand` merges them, and only kept or reused elements are stored."""
+    sources: dict[str, StoredMeasureSource] = {
+        name: source for name, (_, source) in _resolved(analysis, brief, photo).items()
+    }
     return RoomInterventionSpec(
         measures=[
             StoredMeasure(name=name, value=float(value), source=sources.get(name, "brief"))

@@ -45,7 +45,7 @@ async def test_slow_measurement_is_cut_by_the_timeout(monkeypatch):
 
     with patch.object(quote_tools, "measure_room_from_photo", new=never_ends):
         started = asyncio.get_running_loop().time()
-        assert await quote_tools._run_measurement_vision([URL], "s1") == ""
+        assert await quote_tools._run_measurement_vision([URL], "s1") == quote_tools.NO_MEASUREMENT
         assert asyncio.get_running_loop().time() - started < 2
 
 
@@ -55,7 +55,8 @@ async def test_the_same_photo_is_measured_once():
         first = await quote_tools._run_measurement_vision([URL], "s1")
         # Same bytes, freshly re-signed URL → still a cache hit.
         second = await quote_tools._run_measurement_vision([URL.replace("SECRET", "OTHER")], "s1")
-    assert first and first == second
+    assert first.block and first == second
+    assert first.measurements == MEASURES
     measure.assert_awaited_once()
 
 
@@ -68,7 +69,7 @@ async def test_photo_is_read_by_path_after_the_signed_url_expired():
         return b"jpeg-bytes", "image/jpeg"
 
     with patch.object(quote_tools, "download_session_media", new=read),          patch.object(quote_tools, "measure_room_from_photo", new=AsyncMock(return_value=MEASURES)):
-        assert await quote_tools._run_measurement_vision([URL], "s1")
+        assert (await quote_tools._run_measurement_vision([URL], "s1")).block
     assert reads == ["user-uploads/s1/photo.jpg"]
 
 
@@ -77,7 +78,7 @@ async def test_another_sessions_photo_is_never_read():
     read = AsyncMock(return_value=(b"jpeg-bytes", "image/jpeg"))
     foreign = URL.replace("/s1/", "/s2/")
     with patch.object(quote_tools, "download_session_media", new=read),          patch.object(quote_tools, "measure_room_from_photo", new=AsyncMock(return_value=MEASURES)):
-        assert await quote_tools._run_measurement_vision([foreign], "s1") == ""
+        assert await quote_tools._run_measurement_vision([foreign], "s1") == quote_tools.NO_MEASUREMENT
     read.assert_not_awaited()
 
 
@@ -86,14 +87,14 @@ async def test_cache_never_answers_without_a_successful_read(monkeypatch):
     outside the session) never yields a cached measurement."""
     measure = AsyncMock(return_value=MEASURES)
     with patch.object(quote_tools, "measure_room_from_photo", new=measure):
-        assert await quote_tools._run_measurement_vision([URL], "s1")  # photo cached
+        assert (await quote_tools._run_measurement_vision([URL], "s1")).block  # photo cached
 
     async def missing(ref, session_id, **_):
         raise MediaUnavailableError("media file not found")
 
     monkeypatch.setattr(quote_tools, "download_session_media", missing)
     with patch.object(quote_tools, "measure_room_from_photo", new=measure):
-        assert await quote_tools._run_measurement_vision([URL], "s1") == ""
+        assert await quote_tools._run_measurement_vision([URL], "s1") == quote_tools.NO_MEASUREMENT
     measure.assert_awaited_once()
 
 
@@ -101,14 +102,14 @@ async def test_renders_are_not_measured():
     render = f"https://storage.googleapis.com/{BUCKET}/renders/s1/r.png?X-Goog-Signature=SECRET"
     measure = AsyncMock(return_value=MEASURES)
     with patch.object(quote_tools, "measure_room_from_photo", new=measure):
-        assert await quote_tools._run_measurement_vision([render], "s1") == ""
+        assert await quote_tools._run_measurement_vision([render], "s1") == quote_tools.NO_MEASUREMENT
     measure.assert_not_awaited()
 
 
 async def test_failures_never_log_the_signed_url(caplog):
     caplog.set_level(logging.WARNING, logger="src.tools.quote_tools")
     with patch.object(quote_tools, "measure_room_from_photo", new=AsyncMock(side_effect=RuntimeError(URL))):
-        assert await quote_tools._run_measurement_vision([URL], "s1") == ""
+        assert await quote_tools._run_measurement_vision([URL], "s1") == quote_tools.NO_MEASUREMENT
     logged = " ".join(r.getMessage() + str(r.__dict__) for r in caplog.records)
     assert "Measurement failed" in logged
     assert "SECRET" not in logged and "photo.jpg" not in logged

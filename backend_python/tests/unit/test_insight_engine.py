@@ -92,6 +92,12 @@ class TestBuildSystemPrompt:
         prompt = engine._build_system_prompt(self._MOCK_PRICE, self._MOCK_ASSEMBLY)
         assert self._MOCK_PRICE in prompt
 
+    def test_system_prompt_keeps_measures_net(self, engine: InsightEngine) -> None:
+        """P0.3 (F-03): the library formulas add the scrap; a measure with +5% gets it twice."""
+        prompt = engine._build_system_prompt(self._MOCK_PRICE, self._MOCK_ASSEMBLY)
+        assert "mai nelle `measures`, che restano nette" in prompt
+        assert "nette e senza scarto" in prompt
+
     def test_system_prompt_contains_instructions(self, engine: InsightEngine) -> None:
         prompt = engine._build_system_prompt(self._MOCK_PRICE, self._MOCK_ASSEMBLY)
         assert "Geometra" in prompt or "Quantity Surveyor" in prompt
@@ -365,6 +371,19 @@ class TestAnalyzeProjectForQuote:
         skus = [str(item["sku"]) for item in PricingService.load_price_book()]
         sent = mock_generate.await_args.kwargs["config"].response_schema
         assert sent is response_schema_for(assembly_library.load_library(), skus)
+
+    @pytest.mark.asyncio
+    async def test_gemini_gets_the_schema_of_the_room_type(self, engine: InsightEngine) -> None:
+        """P0.3 (F-05): a kitchen's analysis is offered no bathroom item or package."""
+        expected = InsightAnalysis(summary="ok")
+        with patch.object(engine.client.aio.models, "generate_content", new_callable=AsyncMock) as mock_generate:
+            mock_generate.return_value = self._make_mock_response(expected)
+            await engine.analyze_project_for_quote(
+                chat_history=[{"role": "user", "content": "cucina"}], room_type="cucina"
+            )
+        skus = [str(item["sku"]) for item in PricingService.load_price_book()]
+        sent = mock_generate.await_args.kwargs["config"].response_schema
+        assert sent is response_schema_for(assembly_library.load_library(), skus, room_type="cucina")
 
     @pytest.mark.asyncio
     async def test_value_outside_the_lists_is_parsed_not_rejected(self, engine: InsightEngine) -> None:

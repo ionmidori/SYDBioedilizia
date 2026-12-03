@@ -129,10 +129,17 @@ def _in_room_order(sections: Sequence[QuoteRoom], rooms: Sequence[RoomSchema]) -
 
 
 def expand_stored_spec(
-    spec: RoomInterventionSpec, library: AssemblyLibrary, book_units: Mapping[str, str]
+    spec: RoomInterventionSpec,
+    library: AssemblyLibrary,
+    book_units: Mapping[str, str],
+    *,
+    room_type: str | None = None,
 ) -> Expansion:
-    """Deterministic expansion of a stored spec (0 ms, no LLM), with its team checks once each."""
-    expansion = expand(analysis_from_spec(spec, ""), library, book_units, spec_measures(spec))
+    """Deterministic expansion of a stored spec (0 ms, no LLM), with its team checks once each.
+    `room_type`: items of another room, stored before P0.3, are quoted by hand."""
+    expansion = expand(
+        analysis_from_spec(spec, ""), library, book_units, spec_measures(spec), room_type=room_type
+    )
     shown = {w.message for w in expansion.warnings if w.kind == "admin_check"}
     checks = [ExpansionWarning("admin_check", note) for note in dict.fromkeys(team_checks(spec)) if note not in shown]
     return replace(expansion, warnings=[*expansion.warnings, *checks])
@@ -187,7 +194,7 @@ def _reexpand_carried_units(
         if rid in archived_room_ids and not keep_archived:
             continue
         spec = stored_specs[rid]
-        expansion = expand_stored_spec(spec, library, book_units)
+        expansion = expand_stored_spec(spec, library, book_units, room_type=room.room_type)
         if not (expansion.lines or expansion.manual_work):
             continue
         in_current = rid in current_section_ids
