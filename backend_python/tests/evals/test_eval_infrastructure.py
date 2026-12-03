@@ -126,6 +126,9 @@ class TestAgentModule:
         assert "quote" in sub_agent_names
 
 
+_VERTEX = {"GOOGLE_GENAI_USE_VERTEXAI": "true", "GOOGLE_CLOUD_PROJECT": "p", "GOOGLE_CLOUD_LOCATION": "global"}
+
+
 class TestRunEvalsExitCode:
     """run_evals.py must fail loudly: a swallowed error hides broken evals (issue #479)."""
 
@@ -137,9 +140,25 @@ class TestRunEvalsExitCode:
 
         monkeypatch.setattr(run_evals, "run_all", _boom)
         monkeypatch.setattr("sys.argv", ["run_evals.py"])
+        for name, value in _VERTEX.items():
+            monkeypatch.setenv(name, value)
         with pytest.raises(SystemExit) as exc:
             run_evals.main()
         assert exc.value.code == 1
+
+    def test_main_refuses_the_gemini_api_before_any_model_call(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Evals run on Vertex like production (3 Dec 2026): the Gemini API with a key is an error."""
+        from tests.evals import run_evals
+
+        async def _never(*_args: object, **_kwargs: object) -> None:
+            raise AssertionError("no eval may run outside Vertex")
+
+        monkeypatch.setattr(run_evals, "run_all", _never)
+        monkeypatch.setattr("sys.argv", ["run_evals.py"])
+        monkeypatch.setenv("GOOGLE_GENAI_USE_VERTEXAI", "false")
+        with pytest.raises(SystemExit) as exc:
+            run_evals.main()
+        assert exc.value.code == 2
 
 
 class TestMultiRoomEval:
