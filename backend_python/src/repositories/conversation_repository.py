@@ -6,7 +6,7 @@ from google.cloud import firestore as async_firestore
 from google.cloud.firestore_v1 import FieldFilter
 from pydantic import BaseModel
 
-from src.core.exceptions import ChatMerged, PermissionDenied
+from src.core.exceptions import ChatMerged, PermissionDenied, SessionUnavailable
 from src.db.batching import BatchWriter
 from src.db.firebase_client import get_async_firestore_client, get_firestore_client
 from src.db.projects import sync_project_cover
@@ -377,17 +377,25 @@ class ConversationRepository:
         ``is_guest`` (required) decides retention: a guest session expires 30 days
         after its last write; a registered user's session never does, and one that
         still carries an expiry becomes permanent here (claim or account upgrade).
+
+        Fail closed (audit F-13): the session doc with its owner is what lets the
+        client read the chat, so a failed read or write of it raises
+        ``SessionUnavailable`` and the turn does not start. The project copy and
+        the permanence cleanup are best effort: logged, never blocking.
+
+        Raises:
+            PermissionDenied: the session belongs to another user.
+            ChatMerged: the chat was merged into the user's chat.
+            SessionUnavailable: Firestore failed on the session doc.
         """
+        expiry_update: dict[str, Any] = {}
         try:
             db = self._get_async_db()
-
             session_ref = db.collection('sessions').document(session_id)
             doc = await session_ref.get()
-
-            if not doc.exists:
-                # Determine owner
+            session_data = (doc.to_dict() or {}) if doc.exists else None
+            if session_data is None:
                 owner_id = user_id if user_id else f"guest_{session_id[:8]}"
-
                 await session_ref.set({
                     'sessionId': session_id,
                     'userId': owner_id,
@@ -400,24 +408,8 @@ class ConversationRepository:
                     **expiry_fields(is_guest=is_guest),
                 })
                 logger.info("[Repo] Created new session")
-
-                # Sync to Projects collection
-                project_ref = db.collection('projects').document(session_id)
-                project_snap = await project_ref.get()
-                if not project_snap.exists:
-                    await project_ref.set({
-                        'id': session_id,
-                        'name': DEFAULT_CHAT_TITLE,
-                        'userId': owner_id,
-                        'createdAt': async_firestore.SERVER_TIMESTAMP,
-                        'updatedAt': async_firestore.SERVER_TIMESTAMP,
-                        'status': 'active'
-                    })
-                    logger.info("[Repo] 🚀 Sync: Created project from session")
             else:
-                session_data = doc.to_dict() or {}
                 current_owner = session_data.get('userId', '')
-
                 _check_session_owner(session_id, current_owner, user_id)
                 # A chat merged into the user's chat is kept as it was: a turn
                 # written here would never reach the chat the user now reads.
@@ -426,44 +418,72 @@ class ConversationRepository:
 
                 # After the ownership check: a foreign session is never touched.
                 update_data: dict[str, Any] = expiry_fields(is_guest=is_guest)
-
                 # An ownerless session gets its first writer as owner (like save_message).
                 if user_id and not current_owner:
                     update_data['userId'] = user_id
                     update_data['updatedAt'] = async_firestore.SERVER_TIMESTAMP
-
-                    # Also update project
-                    project_ref = db.collection('projects').document(session_id)
-                    project_snap = await project_ref.get()
-                    if project_snap.exists:
-                        await project_ref.update({'userId': user_id, 'updatedAt': async_firestore.SERVER_TIMESTAMP})
-                    logger.info("[Repo] Session ownership transferred")
-
-                if update_data:
                     await session_ref.update(update_data)
-
-                # Backfill check
-                project_ref = db.collection('projects').document(session_id)
-                project_snap = await project_ref.get()
-                if not project_snap.exists:
-                     session_data = doc.to_dict() or {}
-                     await project_ref.set({
-                        'id': session_id,
-                        'name': session_data.get('title', 'Progetto Recuperato'),
-                        'userId': session_data.get('userId', user_id or 'unknown'),
-                        'createdAt': session_data.get('createdAt', async_firestore.SERVER_TIMESTAMP),
-                        'updatedAt': async_firestore.SERVER_TIMESTAMP,
-                        'status': 'active'
-                    })
-                     logger.info("[Repo] 🚀 Sync: Backfilled missing project")
-
-                # Last: claim and projection are done even if this cleanup fails.
-                await self._make_permanent_if_marked(db, session_id, session_data, is_guest=is_guest)
-
+                    logger.info("[Repo] Session ownership transferred")
+                else:
+                    # The owner is already there: refreshing the expiry is not
+                    # worth refusing the turn (done below, best effort).
+                    expiry_update = update_data
         except (PermissionDenied, ChatMerged):
             raise
         except Exception as e:
-            logger.error(f"[Repo] Error ensuring session: {str(e)}", exc_info=True)
+            logger.error("[Repo] Error ensuring session", exc_info=True)
+            raise SessionUnavailable() from e
+
+        if expiry_update:
+            try:
+                await session_ref.update(expiry_update)
+            except Exception:
+                logger.warning("[Repo] Could not refresh the session expiry", exc_info=True)
+
+        try:
+            await self._sync_session_project(db, session_id, session_data, user_id)
+        except Exception:
+            logger.warning("[Repo] Could not sync the session's project", exc_info=True)
+        if session_data is not None:
+            try:
+                # Last: claim and projection are done even if this cleanup fails.
+                await self._make_permanent_if_marked(db, session_id, session_data, is_guest=is_guest)
+            except Exception:
+                logger.warning("[Repo] Could not make the session permanent", exc_info=True)
+
+    async def _sync_session_project(
+        self, db: Any, session_id: str, session_data: dict[str, Any] | None, user_id: str | None
+    ) -> None:
+        """Keep `projects/{id}` alongside its session: created with a new session,
+        given the session's new owner, or backfilled when it is missing."""
+        project_ref = db.collection('projects').document(session_id)
+        project_snap = await project_ref.get()
+        if session_data is None:
+            if not project_snap.exists:
+                await project_ref.set({
+                    'id': session_id,
+                    'name': DEFAULT_CHAT_TITLE,
+                    'userId': user_id if user_id else f"guest_{session_id[:8]}",
+                    'createdAt': async_firestore.SERVER_TIMESTAMP,
+                    'updatedAt': async_firestore.SERVER_TIMESTAMP,
+                    'status': 'active'
+                })
+                logger.info("[Repo] 🚀 Sync: Created project from session")
+            return
+        transferred = bool(user_id and not session_data.get('userId'))
+        if project_snap.exists:
+            if transferred:
+                await project_ref.update({'userId': user_id, 'updatedAt': async_firestore.SERVER_TIMESTAMP})
+            return
+        await project_ref.set({
+            'id': session_id,
+            'name': session_data.get('title', 'Progetto Recuperato'),
+            'userId': session_data.get('userId') or user_id or 'unknown',
+            'createdAt': session_data.get('createdAt', async_firestore.SERVER_TIMESTAMP),
+            'updatedAt': async_firestore.SERVER_TIMESTAMP,
+            'status': 'active'
+        })
+        logger.info("[Repo] 🚀 Sync: Backfilled missing project")
 
     async def save_file_metadata(
         self,

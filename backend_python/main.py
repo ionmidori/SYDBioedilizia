@@ -12,7 +12,14 @@ from typing import Any, cast
 from fastapi import BackgroundTasks, Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
-from google.api_core.exceptions import GoogleAPICallError
+from google.api_core.exceptions import (
+    Aborted,
+    DeadlineExceeded,
+    GoogleAPICallError,
+    InternalServerError,
+    RetryError,
+    ServiceUnavailable,
+)
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
@@ -20,7 +27,7 @@ from src.auth.jwt_handler import verify_token
 from src.core.chat_timing import start_turn
 from src.core.config import settings
 from src.core.context import bind_session, set_request_id
-from src.core.exceptions import AppException, ChatMerged, PermissionDenied
+from src.core.exceptions import AppException, SessionUnavailable
 from src.core.logger import get_logger, setup_logging
 from src.core.models import validate_configured_models
 from src.core.rate_limit import charge_extra, limiter
@@ -695,6 +702,29 @@ async def chat_stream_generator(
 
 
 
+# Firestore errors worth one more try before a turn is refused (audit F-13).
+# RetryError: the SDK already retried UNAVAILABLE/DEADLINE_EXCEEDED and gave up.
+_TRANSIENT_SESSION_ERRORS = (ServiceUnavailable, DeadlineExceeded, InternalServerError, Aborted, RetryError)
+_SESSION_RETRY_DELAY_SECONDS = 0.3
+
+
+async def _ensure_chat_session(repo: Any, session_id: str, user_session: UserSession) -> None:
+    """Open the chat session before the stream, fail closed.
+
+    A session without its owner would let the turn run but lock the client out
+    of its own chat (Firestore rules read `userId`), so a failure refuses the
+    turn with `SessionUnavailable` (503). A transient Firestore error is tried
+    once more first."""
+    try:
+        await repo.ensure_session(session_id, user_session.uid, is_guest=user_session.is_guest)
+    except SessionUnavailable as exc:
+        if not isinstance(exc.__cause__, _TRANSIENT_SESSION_ERRORS):
+            raise
+        logger.warning("ensure_session hit a transient Firestore error: retrying once")
+        await asyncio.sleep(_SESSION_RETRY_DELAY_SECONDS)
+        await repo.ensure_session(session_id, user_session.uid, is_guest=user_session.is_guest)
+
+
 async def _is_project_room(project_id: str, room_id: str) -> bool:
     """True if the room belongs to the project; a failed lookup leaves the turn untagged."""
     try:
@@ -829,14 +859,14 @@ async def chat_stream(
         if room_check is not None:
             room_check.cancel()
         raise
+    # 🛡️ Fail closed (audit F-13): no session doc with its owner, no turn —
+    # PermissionDenied 403, ChatMerged 409, SessionUnavailable 503.
     try:
-        await repo.ensure_session(body.session_id, user_session.uid, is_guest=user_session.is_guest)
-    except (PermissionDenied, ChatMerged):
+        await _ensure_chat_session(repo, body.session_id, user_session)
+    except BaseException:
         if room_check is not None:
             room_check.cancel()
         raise
-    except Exception as e:  # noqa: BLE001
-        logger.error(f"Failed to ensure session before stream: {e}")
     if room_check is not None and not await room_check:
         logger.warning("Unknown room for this project: turn not tagged")
         body.room_id = None

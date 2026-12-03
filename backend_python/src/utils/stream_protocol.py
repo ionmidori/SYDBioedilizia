@@ -1,7 +1,8 @@
 
 import json
 import logging
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -203,7 +204,7 @@ async def stream_reasoning(step_data: dict[str, Any]) -> AsyncGenerator[dict[str
 
 
 async def to_ui_message_stream(
-    source: AsyncIterator[dict[str, Any]],
+    source: AsyncGenerator[dict[str, Any], None],
     message_id: str | None = None,
 ) -> AsyncGenerator[str, None]:
     """
@@ -219,35 +220,38 @@ async def to_ui_message_stream(
 
     Errors raised by `source` are surfaced as a v6 `error` chunk and the stream
     is closed cleanly. On client disconnect (GeneratorExit) nothing is yielded,
-    avoiding "async generator ignored GeneratorExit" runtime errors.
+    avoiding "async generator ignored GeneratorExit" runtime errors, and
+    `source` is closed right away (not later by the garbage collector), so the
+    chat turn behind it winds down while the abort signal is set.
     """
     text_open = False
     start_chunk: dict[str, Any] = {"type": "start"}
     if message_id:
         start_chunk["messageId"] = message_id
     yield _sse(start_chunk)
-    try:
-        async for chunk in source:
-            ctype = chunk.get("type")
-            if ctype == "text-delta":
-                if not text_open:
-                    yield _sse({"type": "text-start", "id": TEXT_PART_ID})
-                    text_open = True
-                yield _sse(chunk)
-            else:
-                if text_open:
-                    yield _sse({"type": "text-end", "id": TEXT_PART_ID})
-                    text_open = False
-                yield _sse(chunk)
-        if text_open:
-            yield _sse({"type": "text-end", "id": TEXT_PART_ID})
-            text_open = False
-        yield _sse({"type": "finish"})
-        yield _DONE
-    except Exception as exc:  # noqa: BLE001 — convert any error into a clean v6 error frame
-        logger.error("Error while streaming UI message: %s", exc, exc_info=True)
-        if text_open:
-            yield _sse({"type": "text-end", "id": TEXT_PART_ID})
-        yield _sse({"type": "error", "errorText": "Errore durante la generazione della risposta."})
-        yield _sse({"type": "finish"})
-        yield _DONE
+    async with aclosing(source):
+        try:
+            async for chunk in source:
+                ctype = chunk.get("type")
+                if ctype == "text-delta":
+                    if not text_open:
+                        yield _sse({"type": "text-start", "id": TEXT_PART_ID})
+                        text_open = True
+                    yield _sse(chunk)
+                else:
+                    if text_open:
+                        yield _sse({"type": "text-end", "id": TEXT_PART_ID})
+                        text_open = False
+                    yield _sse(chunk)
+            if text_open:
+                yield _sse({"type": "text-end", "id": TEXT_PART_ID})
+                text_open = False
+            yield _sse({"type": "finish"})
+            yield _DONE
+        except Exception as exc:  # noqa: BLE001 — convert any error into a clean v6 error frame
+            logger.error("Error while streaming UI message: %s", exc, exc_info=True)
+            if text_open:
+                yield _sse({"type": "text-end", "id": TEXT_PART_ID})
+            yield _sse({"type": "error", "errorText": "Errore durante la generazione della risposta."})
+            yield _sse({"type": "finish"})
+            yield _DONE

@@ -8,14 +8,14 @@ which could return a wrong-but-similar article.
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from src.services.rag_service import RAGUnavailableError
 from src.tools import rag_tools
 from src.tools.rag_tools import _codice_variants, retrieve_price_by_code
 
 
 def _make_rag_service(search_side_effect):
-    """Build a mock RAGService with pc truthy and an async search()."""
+    """Build a mock RAGService with an async search()."""
     svc = MagicMock()
-    svc.pc = object()  # truthy → passes the "configured" guard
     svc.search = AsyncMock(side_effect=search_side_effect)
     return svc
 
@@ -93,10 +93,39 @@ async def test_not_found_when_both_searches_empty():
     assert "non trovato" in out
 
 
-@pytest.mark.asyncio
-async def test_returns_unavailable_when_pinecone_down():
+def _down_service() -> MagicMock:
     svc = MagicMock()
-    svc.pc = None
+    svc.search = AsyncMock(side_effect=RAGUnavailableError("down"))
+    svc.search_multi_namespace = AsyncMock(side_effect=RAGUnavailableError("down"))
+    return svc
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("call", [
+    lambda: rag_tools.retrieve_knowledge("norma"),
+    lambda: rag_tools.search_prezzario("demolizione"),
+    lambda: rag_tools.retrieve_price_by_code("A 3.01.15.f."),
+])
+async def test_outage_is_reported_not_read_as_no_results(call):
+    """An unreachable knowledge base tells the agent so, instead of 'nothing found'."""
+    with patch.object(rag_tools, "get_rag_service", return_value=_down_service()):
+        out = await call()
+    assert out.startswith("SERVIZIO_PREZZARIO_TEMPORANEAMENTE_NON_DISPONIBILE")
+    assert "non trovato" not in out.lower() and "nessun" not in out.lower()
+
+
+@pytest.mark.asyncio
+async def test_exact_lookup_outage_skips_semantic_fallback():
+    svc = _down_service()
     with patch.object(rag_tools, "get_rag_service", return_value=svc):
-        out = await retrieve_price_by_code("A 3.01.15.f.")
-    assert "non è" in out and "raggiungibile" in out
+        await retrieve_price_by_code("A 3.01.15.f.")
+    assert svc.search.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_no_results_message_is_italian():
+    svc = MagicMock()
+    svc.search_multi_namespace = AsyncMock(return_value=[])
+    with patch.object(rag_tools, "get_rag_service", return_value=svc):
+        out = await rag_tools.retrieve_knowledge("norma")
+    assert out.startswith("Nessuna informazione")

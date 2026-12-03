@@ -6,13 +6,13 @@ Provides:
     - retrieve_price_by_code: Exact lookup of a price-list article by its code
     - search_prezzario: Semantic search specifically in the price list
 """
-import logging
 import re
 
-from src.services.rag_service import NAMESPACE_PREZZARIO, get_rag_service
+from src.core.logger import get_logger
+from src.services.rag_service import NAMESPACE_PREZZARIO, RAGUnavailableError, get_rag_service
 from src.utils.data_sanitizer import sanitize_input
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # F-08: conservative PII scrub applied to retrieved document text before it is
 # handed to the LLM, so any custom-ingested document (e.g. a project spec) can't
@@ -37,6 +37,7 @@ def _redact_pii(text: str) -> str:
 # instruction so the agent surfaces the degradation to the user instead of
 # silently answering without official data.
 _RAG_UNAVAILABLE = (
+    "SERVIZIO_PREZZARIO_TEMPORANEAMENTE_NON_DISPONIBILE. "
     "ATTENZIONE: la knowledge base ufficiale (prezzario/normative) non è "
     "raggiungibile in questo momento. Informa l'utente che i prezzi ufficiali "
     "non sono disponibili ora e NON inventare importi: invita a riprovare più tardi."
@@ -59,10 +60,6 @@ async def retrieve_knowledge(query: str) -> str:
     """
     rag_service = get_rag_service()
 
-    if not rag_service.pc:
-        logger.error("[RAG] retrieve_knowledge called but Pinecone is not configured.")
-        return _RAG_UNAVAILABLE
-
     try:
         results = await rag_service.search_multi_namespace(
             query=query,
@@ -70,7 +67,7 @@ async def retrieve_knowledge(query: str) -> str:
         )
 
         if not results:
-            return "No relevant information found in the knowledge base."
+            return "Nessuna informazione pertinente trovata nella knowledge base."
 
         formatted_output = "Relevant findings from knowledge base:\n\n"
         for idx, result in enumerate(results, 1):
@@ -98,8 +95,11 @@ async def retrieve_knowledge(query: str) -> str:
             formatted_output += f"{content}\n\n"
 
         return formatted_output
-    except Exception as e:
-        logger.error(f"RAG retrieve_knowledge error: {e}", exc_info=True)
+    except RAGUnavailableError:
+        logger.error("[RAG] knowledge base unavailable", extra={"tool": "retrieve_knowledge"})
+        return _RAG_UNAVAILABLE
+    except Exception:
+        logger.error("[RAG] tool error", extra={"tool": "retrieve_knowledge"}, exc_info=True)
         return _RAG_UNAVAILABLE
 
 
@@ -120,10 +120,6 @@ async def search_prezzario(query: str, categoria: str = "") -> str:
         code, description, unit of measure, and unit price.
     """
     rag_service = get_rag_service()
-
-    if not rag_service.pc:
-        logger.error("[RAG] search_prezzario called but Pinecone is not configured.")
-        return _RAG_UNAVAILABLE
 
     try:
         filter_dict = None
@@ -158,8 +154,11 @@ async def search_prezzario(query: str, categoria: str = "") -> str:
             formatted_output += f" | Categoria: {categoria_art} | Score: {score:.2f}\n\n"
 
         return formatted_output
-    except Exception as e:
-        logger.error(f"RAG search_prezzario error: {e}", exc_info=True)
+    except RAGUnavailableError:
+        logger.error("[RAG] knowledge base unavailable", extra={"tool": "search_prezzario"})
+        return _RAG_UNAVAILABLE
+    except Exception:
+        logger.error("[RAG] tool error", extra={"tool": "search_prezzario"}, exc_info=True)
         return _RAG_UNAVAILABLE
 
 
@@ -192,10 +191,6 @@ async def retrieve_price_by_code(codice_articolo: str) -> str:
         Full details of the matching article, or a message if not found.
     """
     rag_service = get_rag_service()
-
-    if not rag_service.pc:
-        logger.error("[RAG] retrieve_price_by_code called but Pinecone is not configured.")
-        return _RAG_UNAVAILABLE
 
     if not codice_articolo or not codice_articolo.strip():
         return "Codice articolo non valido o vuoto."
@@ -257,6 +252,9 @@ async def retrieve_price_by_code(codice_articolo: str) -> str:
             output += "\n⚠️ Nota: corrispondenza approssimativa (codice esatto non trovato)."
 
         return output
-    except Exception as e:
-        logger.error(f"RAG retrieve_price_by_code error: {e}", exc_info=True)
+    except RAGUnavailableError:
+        logger.error("[RAG] knowledge base unavailable", extra={"tool": "retrieve_price_by_code"})
+        return _RAG_UNAVAILABLE
+    except Exception:
+        logger.error("[RAG] tool error", extra={"tool": "retrieve_price_by_code"}, exc_info=True)
         return _RAG_UNAVAILABLE

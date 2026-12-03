@@ -79,7 +79,7 @@ async def main_async(args):
     logger.info(f"Loaded {len(articles)} articles from {json_path}")
 
     rag = RAGService()
-    if not rag.index:
+    if not rag.create_index_if_missing():
         logger.error("RAGService failed to initialize. Check PINECONE_API_KEY.")
         return
 

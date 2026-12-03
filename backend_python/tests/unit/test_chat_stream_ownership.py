@@ -14,7 +14,7 @@ from google.api_core.exceptions import ServiceUnavailable
 from httpx import ASGITransport, AsyncClient
 from main import ChatRequest, app
 from src.auth.jwt_handler import verify_token
-from src.core.exceptions import ChatMerged, PermissionDenied
+from src.core.exceptions import ChatMerged, PermissionDenied, SessionUnavailable
 from src.schemas.internal import UserSession
 from src.services.orchestrator_factory import get_orchestrator
 from tests.unit.firestore_fakes import FakeDb
@@ -218,3 +218,52 @@ async def test_a_failed_user_message_save_still_resolves_the_future(_overrides, 
 
     assert resp.status_code == 200
     assert futures[0].done() and futures[0].exception() is None
+
+
+def _unavailable(cause: Exception) -> SessionUnavailable:
+    """SessionUnavailable as ensure_session raises it: chained to the Firestore error."""
+    try:
+        raise SessionUnavailable() from cause
+    except SessionUnavailable as exc:
+        return exc
+
+
+@pytest.mark.asyncio
+async def test_a_session_that_cannot_be_opened_refuses_the_turn(_overrides, db, monkeypatch):
+    """Audit F-13: fail closed, a turn never runs on a session without its owner."""
+    monkeypatch.setattr("main._SESSION_RETRY_DELAY_SECONDS", 0)
+    app.dependency_overrides[verify_token] = lambda: ANONYMOUS
+    repo = _repo(side_effect=_unavailable(ServiceUnavailable("firestore down")))
+
+    resp = await _post(repo, {**_BODY, "sessionId": "guest-chat"})
+
+    assert resp.status_code == 503
+    assert resp.json()["error_code"] == "SESSION_UNAVAILABLE"
+    assert repo.ensure_session.await_count == 2  # a transient error is tried once more
+    _overrides.stream_chat.assert_not_called()
+    repo.save_message.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_transient_session_error_is_tried_once_more(_overrides, db, monkeypatch):
+    monkeypatch.setattr("main._SESSION_RETRY_DELAY_SECONDS", 0)
+    app.dependency_overrides[verify_token] = lambda: ANONYMOUS
+    repo = _repo(side_effect=[_unavailable(ServiceUnavailable("blip")), None])
+
+    resp = await _post(repo, {**_BODY, "sessionId": "guest-chat"})
+
+    assert resp.status_code == 200
+    assert repo.ensure_session.await_count == 2
+    _overrides.stream_chat.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_a_non_transient_session_error_is_not_retried(_overrides, db):
+    app.dependency_overrides[verify_token] = lambda: ANONYMOUS
+    repo = _repo(side_effect=_unavailable(ValueError("bad credentials")))
+
+    resp = await _post(repo, {**_BODY, "sessionId": "guest-chat"})
+
+    assert resp.status_code == 503
+    assert repo.ensure_session.await_count == 1
+    _overrides.stream_chat.assert_not_called()
