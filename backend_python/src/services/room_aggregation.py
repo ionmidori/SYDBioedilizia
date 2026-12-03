@@ -11,11 +11,7 @@ no "combined savings" are shown:
 - `smaltimento_rule`: the debris of every room in as many containers
   (`container_sku`, `capacity_mc` m³ each) as the whole home fills;
 - `keep_separate_skus`: never merged, each line stays as the room proposed it;
-- every other SKU: lines of the same room merged into one (quantities summed);
-- `volume_discounts`: a SKU prefix whose quantity over the whole home reaches a
-  tier gets that discount on the unit price of each of its lines. A room counts
-  its largest line of the prefix, not their sum: screed and tiles under `PAV-`
-  are the same floor, not twice its area.
+- every other SKU: lines of the same room merged into one (quantities summed).
 
 Project-wide lines go to the "Generale" section (`DEFAULT_ROOM_ID`). Quantities
 and amounts only through `src/core/money.py`. Missing or unreadable rules mean
@@ -32,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from src.core.logger import get_logger
-from src.core.money import discounted_unit_price, line_total, sum_amounts, sum_quantities, to_decimal, whole_units
+from src.core.money import line_total, sum_amounts, sum_quantities, to_decimal, whole_units
 from src.schemas.quote import QuoteItem, QuoteRoom
 from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, RoomSchema
 
@@ -42,29 +38,12 @@ RULES_PATH = Path(__file__).parent.parent / "data" / "aggregation_rules.json"
 
 
 @dataclass(frozen=True)
-class VolumeTier:
-    min_qty: Decimal
-    discount: Decimal
-
-
-@dataclass(frozen=True)
-class VolumeDiscount:
-    sku_prefix: str
-    # Highest threshold first.
-    tiers: tuple[VolumeTier, ...]
-
-    def discount_for(self, qty: Decimal) -> Decimal | None:
-        return next((t.discount for t in self.tiers if qty >= t.min_qty), None)
-
-
-@dataclass(frozen=True)
 class AggregationRules:
     singleton_skus: frozenset[str] = frozenset()
     keep_separate_skus: frozenset[str] = frozenset()
     overhead_skus: frozenset[str] = frozenset()
     container_sku: str = "SMAL-001"
     container_capacity_mc: Decimal = Decimal(7)
-    volume_discounts: tuple[VolumeDiscount, ...] = ()
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> AggregationRules:
@@ -75,18 +54,6 @@ class AggregationRules:
             overhead_skus=frozenset((raw.get("shared_overhead_skus") or {}).get("skus") or []),
             container_sku=smaltimento.get("container_sku", "SMAL-001"),
             container_capacity_mc=to_decimal(smaltimento.get("capacity_mc", 7)),
-            volume_discounts=tuple(
-                VolumeDiscount(
-                    sku_prefix=rule["sku_prefix"],
-                    tiers=tuple(sorted(
-                        (VolumeTier(to_decimal(t["min_qty"]), to_decimal(t["discount_pct"])) for t in rule["tiers"]),
-                        key=lambda t: t.min_qty,
-                        reverse=True,
-                    )),
-                )
-                for rule in raw.get("volume_discounts") or []
-                if rule.get("sku_prefix") and rule.get("tiers")
-            ),
         )
 
     @property
@@ -167,30 +134,6 @@ def _merge_room_lines(items: Sequence[QuoteItem], rules: AggregationRules) -> li
     return out
 
 
-def _apply_volume_discounts(items: list[QuoteItem], rules: AggregationRules) -> list[QuoteItem]:
-    discounted: set[int] = set()
-    for rule in rules.volume_discounts:
-        matching = [n for n, i in enumerate(items) if i.sku.startswith(rule.sku_prefix) and n not in discounted]
-        if not matching:
-            continue
-        # Per room the largest line (one surface), then the rooms added up.
-        surface: dict[str | None, Decimal] = {}
-        for n in matching:
-            qty = to_decimal(items[n].qty)
-            surface[items[n].room_id] = max(qty, surface.get(items[n].room_id, qty))
-        home_qty = sum_quantities(surface.values())
-        discount = rule.discount_for(home_qty)
-        if discount is None:
-            continue
-        for n in matching:
-            item = items[n]
-            note = _note(item, f"Sconto volume {discount * 100:.0f}% ({home_qty.normalize():f} {item.unit} in tutta la casa)")
-            price = float(discounted_unit_price(item.unit_price, discount))
-            items[n] = _priced(item, to_decimal(item.qty), room_id=item.room_id or DEFAULT_ROOM_ID, unit_price=price, note=note)
-            discounted.add(n)
-    return items
-
-
 def aggregate_rooms(
     items: Sequence[QuoteItem],
     room_labels: Mapping[str, str] | None = None,
@@ -208,7 +151,6 @@ def aggregate_rooms(
             room_lines.append(item)
     out = _merge_room_lines(room_lines, rules)
     out += [_project_line(sku, lines, rules, labels) for sku, lines in project.items()]
-    out = _apply_volume_discounts(out, rules)
     logger.info("[RoomAggregation] Rooms merged.", extra={"lines_in": len(items), "lines_out": len(out)})
     return out
 

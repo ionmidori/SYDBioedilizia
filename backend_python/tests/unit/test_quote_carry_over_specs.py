@@ -7,14 +7,15 @@ manual_override preservation and quote_tools wiring:
 - Case B: Cucina re-analysis removing demolitions -> SMAL-001 drops to 1 container
   (only Bagno's 0.69); removing all demolitions drops stale Generale SMAL-001.
 - Case C: Carried Bagno (30 mq PAV-001) + new Soggiorno (25 mq PAV-001)
-  -> 5% volume discount (home_qty=55 >= 50) applied to BOTH rooms.
+  -> NO automatic volume discount: both rooms keep the price-book unit price
+  (discounts are reserved for the future admin discount system).
 - Case D: Carried Bagno (estimated, ~€8,000) + new Ingresso (declared, ~€600)
   -> PriceEstimate precision reflects the dominant estimated weight, never scaled 14x.
 """
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 
-from src.core.money import discounted_unit_price, to_cents
+from src.core.money import to_cents
 from src.schemas.intervention_spec import (
     RoomInterventionSpec,
     StoredExtraItem,
@@ -254,11 +255,10 @@ def test_case_b_removing_all_demolitions_drops_stale_generale_smal() -> None:
     assert DEFAULT_ROOM_ID not in [r.room_id for r in built.quote.rooms]
 
 
-def test_case_c_volume_discount_applies_across_carried_and_new_rooms() -> None:
+def test_case_c_no_automatic_volume_discount_across_carried_and_new_rooms() -> None:
     """Case C: Bagno (30 mq PAV-001) carried + Soggiorno (25 mq PAV-001) new
-    -> 5% volume discount (home_qty = 55 >= 50) applies to BOTH rooms."""
+    -> NO automatic volume discount: both rooms keep the base price-book unit price."""
     base_price = _book_price("PAV-001")
-    expected_discounted = float(discounted_unit_price(base_price, Decimal("0.05")))
 
     bagno_spec = _spec(extra_items=[StoredExtraItem(sku="PAV-001", qty=30)])
     turn1 = build_draft(
@@ -266,7 +266,7 @@ def test_case_c_volume_discount_applies_across_carried_and_new_rooms() -> None:
         [_unit("bagno1", "Bagno", _line("PAV-001", "30", origin="extra"), spec=bagno_spec)],
         ROOMS, to_quote=True,
     )
-    assert turn1.quote.items[0].unit_price == base_price  # 30 < 50 -> no discount yet
+    assert turn1.quote.items[0].unit_price == base_price
     current = _current_from(turn1)
 
     soggiorno_unit = _unit("soggiorno1", "Soggiorno", _line("PAV-001", "25", origin="extra"))
@@ -278,7 +278,7 @@ def test_case_c_volume_discount_applies_across_carried_and_new_rooms() -> None:
     )
 
     pav_by_room = {i.room_id: i.unit_price for i in built.quote.items if i.sku == "PAV-001"}
-    assert pav_by_room == {"bagno1": expected_discounted, "soggiorno1": expected_discounted}
+    assert pav_by_room == {"bagno1": base_price, "soggiorno1": base_price}
 
 
 def test_case_d_price_estimate_reflects_carried_room_uncertainty() -> None:
@@ -327,7 +327,6 @@ def test_manual_override_on_carried_room_and_generale_preserved() -> None:
     """Admin manual_override lines in a carried room (edited price or added SKU) and in
     Generale survive pre-aggregation spec carry-over untouched."""
     base_price = _book_price("PAV-001")
-    expected_discounted = float(discounted_unit_price(base_price, Decimal("0.05")))
 
     bagno_spec = _spec(extra_items=[StoredExtraItem(sku="PAV-001", qty=30)])
     admin_pav = QuoteItem(
@@ -362,7 +361,7 @@ def test_manual_override_on_carried_room_and_generale_preserved() -> None:
     bagno_pav = next(i for i in built.quote.items if i.room_id == "bagno1" and i.sku == "PAV-001")
     soggiorno_pav = next(i for i in built.quote.items if i.room_id == "soggiorno1" and i.sku == "PAV-001")
     assert (bagno_pav.unit_price, bagno_pav.total, bagno_pav.manual_override) == (120.0, Decimal("3600.00"), True)
-    assert soggiorno_pav.unit_price == expected_discounted
+    assert soggiorno_pav.unit_price == base_price
     assert any(i.sku == "ADMIN-001" and i.room_id == "bagno1" and i.manual_override for i in built.quote.items)
     assert any(i.sku == "ADMIN-GEN" and i.room_id == DEFAULT_ROOM_ID and i.manual_override for i in built.quote.items)
     assert built.quote.financials.subtotal == sum((to_cents(i.total) for i in built.quote.items), Decimal(0))

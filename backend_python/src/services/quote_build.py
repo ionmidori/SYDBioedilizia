@@ -279,10 +279,9 @@ def build_draft_keeping(
     the quote tool and the card's recalculation.
 
     Untouched rooms with a spec in `stored_specs` are re-expanded deterministically
-    BEFORE aggregation so `SMAL-001` shares, project singletons, volume discounts
-    and `PriceEstimate` are computed once over the whole home; team `manual_override`
-    lines are overlaid post-aggregation. Sections without specs fall back to
-    `sections_to_carry`."""
+    BEFORE aggregation so `SMAL-001` shares, project singletons, and `PriceEstimate`
+    are computed once over the whole home; team `manual_override` lines are overlaid
+    post-aggregation. Sections without specs fall back to `sections_to_carry`."""
     if not to_quote or current is None:
         return build_draft(project_id, user_id, units, rooms, to_quote=to_quote), NOTHING_CARRIED
 
