@@ -11,7 +11,7 @@ import type { ConfirmationState, SectionState } from '@/types/confirmation';
 /**
  * The card is the summary of the request (card-recap flow, PR A): what the client said and what
  * the code computed is accepted, only what is missing is asked under "Da completare", and the
- * "Invia al team" button of the card is the only way the request reaches the team (U1).
+ * "Invia richiesta" button of the card is the only way the request reaches the team (U1).
  */
 
 jest.mock('@/lib/confirmations-api', () => ({
@@ -93,7 +93,7 @@ function renderCard(props: { onQuoteSent?: () => void; onProposalSent?: () => vo
   );
 }
 
-const sendButton = () => screen.findByRole('button', { name: 'Invia al team' });
+const sendButton = () => screen.findByRole('button', { name: 'Invia richiesta' });
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -134,7 +134,7 @@ describe('ConfirmationCard — the summary of the request', () => {
   });
 });
 
-describe('ConfirmationCard — "Invia al team"', () => {
+describe('ConfirmationCard — "Invia richiesta"', () => {
   it('sends from the card: the dialog, the request, then the signal for the chat', async () => {
     submitQuote.mockResolvedValue({ project_id: 'chat-1', status: 'pending_review', duplicate: false });
     const onQuoteSent = jest.fn();
@@ -144,8 +144,8 @@ describe('ConfirmationCard — "Invia al team"', () => {
     const button = await sendButton();
     await waitFor(() => expect(button).not.toHaveAttribute('aria-disabled'));
     await user.click(button);
-    const dialog = await screen.findByRole('dialog', { name: 'Invia al team' });
-    await user.click(within(dialog).getByRole('button', { name: 'Invia al team' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Invia richiesta' });
+    await user.click(within(dialog).getByRole('button', { name: 'Invia richiesta' }));
 
     await waitFor(() => expect(submitQuote).toHaveBeenCalledWith('chat-1', expect.any(String)));
     await waitFor(() => expect(onQuoteSent).toHaveBeenCalledTimes(1));
@@ -160,10 +160,10 @@ describe('ConfirmationCard — "Invia al team"', () => {
     const button = await sendButton();
     await waitFor(() => expect(button).not.toHaveAttribute('aria-disabled'));
     await user.click(button);
-    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Invia al team' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Invia richiesta' }));
 
     await waitFor(() => expect(submitQuote).toHaveBeenCalled());
-    expect(await screen.findByText(/La richiesta è con il nostro team/)).toBeInTheDocument();
+    expect(await screen.findByText(/La richiesta è già da SYD Bioedilizia/)).toBeInTheDocument();
     expect(onQuoteSent).not.toHaveBeenCalled();
   });
 
@@ -193,11 +193,11 @@ describe('ConfirmationCard — "Invia al team"', () => {
     renderCard();
 
     await screen.findByRole('region', { name: 'Riepilogo della richiesta' });
-    expect(screen.queryByRole('button', { name: 'Invia al team' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Invia richiesta' })).not.toBeInTheDocument();
   });
 });
 
-describe('ConfirmationCard — "Invia al team" in the edge cases (final review of PR A)', () => {
+describe('ConfirmationCard — "Invia richiesta" in the edge cases (final review of PR A)', () => {
   it('keeps the confirmation of the send on screen when the card turns read-only', async () => {
     submitQuote.mockResolvedValue({ project_id: 'chat-1', status: 'pending_review', duplicate: false });
     getState.mockResolvedValueOnce(state()).mockResolvedValue(state({ editable: false }));
@@ -207,7 +207,7 @@ describe('ConfirmationCard — "Invia al team" in the edge cases (final review o
     const button = await sendButton();
     await waitFor(() => expect(button).not.toHaveAttribute('aria-disabled'));
     await user.click(button);
-    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Invia al team' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Invia richiesta' }));
 
     expect(await screen.findByText(/Richiesta inviata/)).toBeInTheDocument();
     // The card is read again after the send (the quote is with the team): the message stays.
@@ -236,7 +236,7 @@ describe('ConfirmationCard — "Invia al team" in the edge cases (final review o
     renderCard();
 
     await waitFor(() => expect(getQuote).toHaveBeenCalled());
-    expect(screen.queryByRole('button', { name: 'Invia al team' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Invia richiesta' })).not.toBeInTheDocument();
   });
 });
 
@@ -325,6 +325,6 @@ describe('ConfirmationCard — a change waiting for the button', () => {
     renderCard();
 
     await waitFor(() => expect(getQuote).toHaveBeenCalled());
-    expect(screen.queryByRole('button', { name: 'Invia al team' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Invia richiesta' })).not.toBeInTheDocument();
   });
 });

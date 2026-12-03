@@ -59,7 +59,7 @@ beforeEach(() => {
 });
 
 describe('QuoteListClient — unified active house quote + deduplicated additional quotes', () => {
-    it('renders HouseQuotePanel for active house draft (with zero € and Invia al team) and deduplicates additional quotes', async () => {
+    it('renders HouseQuotePanel for active house draft (with zero € and Invia richiesta) and deduplicates additional quotes', async () => {
         getQuote.mockResolvedValue({
             project_id: 'chat-1',
             user_id: 'u1',
@@ -144,10 +144,10 @@ describe('QuoteListClient — unified active house quote + deduplicated addition
 
         renderQuotesPage();
 
-        const dropdownTrigger = await screen.findByRole('button', { name: /Revisioni precedenti \(1\)/i });
+        const dropdownTrigger = await screen.findByRole('button', { name: /Versioni precedenti \(1\)/i });
         await user.click(dropdownTrigger);
 
-        const rev2Item = await screen.findByRole('menuitem', { name: /Rev\. 2/i });
+        const rev2Item = await screen.findByRole('menuitem', { name: /Versione 2/i });
         await user.click(rev2Item);
 
         await waitFor(() => expect(getQuotePdfUrl).toHaveBeenCalledWith('chat-1', 2));

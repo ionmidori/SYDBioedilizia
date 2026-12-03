@@ -31,7 +31,7 @@ function blockedNote(sections: readonly SectionState[], total = sections.length)
     : 'Stima non aggiornata: manca ancora una misura.';
 }
 
-/** Why "Invia al team" waits: the rooms with something to complete (named when all have a name). */
+/** Why "Invia richiesta" waits: the rooms with something to complete (named when all have a name). */
 function completeNote(sections: readonly SectionState[]): string {
   const rooms = sections.flatMap((section) => (section.label === null ? [] : [section.label]));
   return rooms.length > 0 && rooms.length === sections.length
@@ -60,7 +60,7 @@ interface VoiceRef {
  * it too. Never an amount: only the precision of the estimate. What the client said and what the
  * code computed is accepted; only what is missing is asked, on top under "Da completare", with one
  * "Conferma". Everything else is a summary, each voice with its own "Modifica" while the quote is a
- * draft. Its "Invia al team" button is the only way the request reaches the team: the click is the
+ * draft. Its "Invia richiesta" button is the only way the request reaches the team: the click is the
  * consent (U1). Nothing when there is nothing to show, or when the state cannot be read (a guest
  * gets 403).
  */
@@ -77,7 +77,7 @@ export function ConfirmationCard({
    * (the chat then restarts the agent by itself). Never for a change to something already confirmed.
    */
   onAllConfirmed?: () => void;
-  /** Called once the "Invia al team" button sent the request (not when it was already with the team). */
+  /** Called once the "Invia richiesta" button sent the request (not when it was already with the team). */
   onQuoteSent?: () => void;
   /** Called once the button sent the change waiting for the client (`proposal_pending`, not a duplicate). */
   onProposalSent?: () => void;
@@ -131,7 +131,7 @@ export function ConfirmationCard({
         onClick={() => enabled && setSendOpen(true)}
       >
         <Send aria-hidden="true" className="size-4" />
-        Invia al team
+        Invia richiesta
       </Button>
       {hint && (
         <p id={sendHintId} className="text-xs text-ink-muted">
@@ -210,7 +210,7 @@ export function ConfirmationCard({
   }
 
   const saving = mutation.isPending ? origin : null;
-  // "Invia al team": the card is a draft, nothing to complete, the request has works (U1).
+  // "Invia richiesta": the card is a draft, nothing to complete, the request has works (U1).
   const toComplete = data.sections.filter((section) => section.pending);
   let sendHint: string | null = null;
   if (toComplete.length > 0) sendHint = completeNote(toComplete);

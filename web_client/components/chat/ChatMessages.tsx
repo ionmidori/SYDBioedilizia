@@ -19,7 +19,7 @@ interface ChatMessagesProps {
     onImageClick?: (url: string) => void;
     onQuickPrompt?: (prompt: string) => void;
     /**
-     * A signal of the card (the last confirmation saved, or the request sent with "Invia al team"):
+     * A signal of the card (the last confirmation saved, or the request sent with "Invia richiesta"):
      * the chat restarts the agent (stable function).
      */
     onCardSignal?: (event: ChatEvent) => void;

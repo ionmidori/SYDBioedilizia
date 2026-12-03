@@ -10,7 +10,7 @@ import type { ConfirmationState, MeasureState, SectionState } from '@/types/conf
 jest.mock('@/lib/confirmations-api', () => ({
   confirmationsApi: { getState: jest.fn(), confirm: jest.fn() },
 }));
-// The card reads the house quote for its "Invia al team" button (ConfirmationCardRecap.test.tsx).
+// The card reads the house quote for its "Invia richiesta" button (ConfirmationCardRecap.test.tsx).
 jest.mock('@/lib/quotes-api', () => ({
   quotesApi: { getQuote: jest.fn().mockResolvedValue(null), submitQuote: jest.fn() },
 }));
@@ -981,8 +981,8 @@ describe('ConfirmationCard — opening the room sheet (card-recap PR C)', () => 
 
     expect(onOpenRoom).toHaveBeenCalledWith('bagno1');
     expect(screen.getByRole('button', { name: 'Apri scheda Cucina' })).toBeInTheDocument();
-    // The card's main action stays "Invia al team".
-    expect(screen.getByRole('button', { name: 'Invia al team' })).toBeInTheDocument();
+    // The card's main action stays "Invia richiesta".
+    expect(screen.getByRole('button', { name: 'Invia richiesta' })).toBeInTheDocument();
   });
 
   it('no sheet for "Generale" nor for a project without rooms', async () => {

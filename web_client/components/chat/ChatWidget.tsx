@@ -413,7 +413,7 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
     // Typing Indicator
     const typingMessage = useTypingIndicator(isLoading);
 
-    // A signal of the card (the last confirmation, or the request sent with "Invia al team"): the
+    // A signal of the card (the last confirmation, or the request sent with "Invia richiesta"): the
     // agent restarts by itself, with a hidden turn (the chat waits for a reply in progress). A failure
     // of the turn reaches the usual error banner, and its "Riprova" sends the signal again; a failure
     // before the request starts is only logged here.

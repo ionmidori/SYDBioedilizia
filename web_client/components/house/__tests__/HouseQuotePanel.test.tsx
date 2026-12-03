@@ -69,10 +69,10 @@ describe('HouseQuotePanel — the quote of the house', () => {
         expect(openChat).toHaveBeenCalledTimes(1);
         expect(openChat).toHaveBeenCalledWith('Vorrei preparare il preventivo della mia casa.');
         expect(replace).not.toHaveBeenCalled();
-        expect(screen.queryByRole('button', { name: 'Invia al team' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Invia richiesta' })).not.toBeInTheDocument();
     });
 
-    it('shows a draft by room, without prices, with "Invia al team"', async () => {
+    it('shows a draft by room, without prices, with "Invia richiesta"', async () => {
         getQuote.mockResolvedValue(DRAFT);
         renderPanel();
 
@@ -82,7 +82,7 @@ describe('HouseQuotePanel — the quote of the house', () => {
         ]);
         expect(screen.getByRole('region', { name: 'Cucina' })).toHaveTextContent('Tinteggiatura');
         expect(screen.queryByText(/€/)).not.toBeInTheDocument();
-        expect(screen.getByRole('button', { name: 'Invia al team' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Invia richiesta' })).toBeInTheDocument();
         expect(screen.getByText(/scrivi in chat/)).toBeInTheDocument();
     });
 
@@ -105,20 +105,20 @@ describe('HouseQuotePanel — the quote of the house', () => {
         expect(screen.queryByTestId('quote-precision')).not.toBeInTheDocument();
     });
 
-    it('offers no "Invia al team" for a draft with no work yet', async () => {
+    it('offers no "Invia richiesta" for a draft with no work yet', async () => {
         getQuote.mockResolvedValue({ ...DRAFT, items: [], rooms: [] });
         renderPanel();
 
         expect(await screen.findByText(/in preparazione/)).toBeInTheDocument();
-        expect(screen.queryByRole('button', { name: 'Invia al team' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Invia richiesta' })).not.toBeInTheDocument();
     });
 
     it.each(['pending_review', 'in_review'])('says a %s quote is with the team, with nothing to press', async (status) => {
         getQuote.mockResolvedValue({ ...DRAFT, status });
         renderPanel();
 
-        expect(await screen.findByTestId('quote-with-team')).toHaveTextContent('Inviato al team, in revisione');
-        expect(screen.queryByRole('button', { name: 'Invia al team' })).not.toBeInTheDocument();
+        expect(await screen.findByTestId('quote-with-team')).toHaveTextContent('Inviato a SYD Bioedilizia, in lavorazione');
+        expect(screen.queryByRole('button', { name: 'Invia richiesta' })).not.toBeInTheDocument();
     });
 
     it('shows an approved quote with its total and PDF', async () => {
@@ -139,10 +139,10 @@ describe('HouseQuotePanel — the quote of the house', () => {
         submitQuote.mockResolvedValue({ project_id: 'chat-1', status: 'pending_review', duplicate: false });
         renderPanel();
 
-        fireEvent.click(await screen.findByRole('button', { name: 'Invia al team' }));
-        const dialog = screen.getByRole('dialog', { name: 'Invia al team' });
+        fireEvent.click(await screen.findByRole('button', { name: 'Invia richiesta' }));
+        const dialog = screen.getByRole('dialog', { name: 'Invia richiesta' });
         expect(submitQuote).not.toHaveBeenCalled();
-        fireEvent.click(within(dialog).getByRole('button', { name: 'Invia al team' }));
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Invia richiesta' }));
 
         await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Richiesta inviata'));
         expect(submitQuote.mock.calls[0][0]).toBe('chat-1');
@@ -153,8 +153,8 @@ describe('HouseQuotePanel — the quote of the house', () => {
         submitQuote.mockResolvedValue({ project_id: 'chat-1', status: 'pending_review', duplicate: false });
         renderPanel();
 
-        fireEvent.click(await screen.findByRole('button', { name: 'Invia al team' }));
-        fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Invia al team' }));
+        fireEvent.click(await screen.findByRole('button', { name: 'Invia richiesta' }));
+        fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Invia richiesta' }));
 
         expect(await screen.findByTestId('quote-with-team')).toBeInTheDocument();
         expect(within(screen.getByRole('dialog')).getByRole('status')).toHaveTextContent('Richiesta inviata');
@@ -166,13 +166,13 @@ describe('HouseQuotePanel — the quote of the house', () => {
             .mockRejectedValueOnce({ error_code: 'NETWORK' })
             .mockResolvedValueOnce({ project_id: 'chat-1', status: 'pending_review', duplicate: true });
         renderPanel();
-        fireEvent.click(await screen.findByRole('button', { name: 'Invia al team' }));
-        const send = () => fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Invia al team' }));
+        fireEvent.click(await screen.findByRole('button', { name: 'Invia richiesta' }));
+        const send = () => fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Invia richiesta' }));
 
         send();
         await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Invio non riuscito'));
         send();
-        await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('è con il nostro team'));
+        await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('è già da SYD Bioedilizia'));
         expect(submitQuote.mock.calls[0][1]).toBe(submitQuote.mock.calls[1][1]);
     });
 
@@ -180,8 +180,8 @@ describe('HouseQuotePanel — the quote of the house', () => {
         getQuote.mockResolvedValue(DRAFT);
         submitQuote.mockRejectedValue({ error_code: 'QUOTE_EMPTY', message: 'The quote has no items yet' });
         renderPanel();
-        fireEvent.click(await screen.findByRole('button', { name: 'Invia al team' }));
-        fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Invia al team' }));
+        fireEvent.click(await screen.findByRole('button', { name: 'Invia richiesta' }));
+        fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Invia richiesta' }));
 
         await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('non ha ancora lavorazioni'));
     });
@@ -215,11 +215,11 @@ describe('HouseQuotePanel — a quote the client received, and its next revision
         getQuoteHistory.mockResolvedValue({ in_progress: progress('draft'), sent: SENT });
         renderPanel();
 
-        const revision = await screen.findByRole('region', { name: 'Nuova revisione' });
+        const revision = await screen.findByRole('region', { name: 'Nuova versione' });
         expect(revision).toHaveTextContent('Porta nuova');
         expect(revision).toHaveTextContent('Termoarredo');
         expect(revision).not.toHaveTextContent('€');
-        expect(within(revision).getByRole('button', { name: 'Invia al team' })).toBeInTheDocument();
+        expect(within(revision).getByRole('button', { name: 'Invia richiesta' })).toBeInTheDocument();
         expect(screen.getByTestId('quote-card')).toHaveAttribute('data-quote-status', 'sent');
         expect(screen.getByText(/resta valido/)).toBeInTheDocument();
     });
@@ -229,19 +229,19 @@ describe('HouseQuotePanel — a quote the client received, and its next revision
         getQuoteHistory.mockResolvedValue({ in_progress: { state: 'with_team', items: [], rooms: [] }, sent: SENT });
         renderPanel();
 
-        const revision = await screen.findByRole('region', { name: 'Nuova revisione' });
-        expect(revision).toHaveTextContent('Inviata al team, in revisione');
+        const revision = await screen.findByRole('region', { name: 'Nuova versione' });
+        expect(revision).toHaveTextContent('Inviata a SYD Bioedilizia, in lavorazione');
         expect(within(revision).queryByRole('region')).not.toBeInTheDocument(); // no empty section
-        expect(screen.queryByRole('button', { name: 'Invia al team' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Invia richiesta' })).not.toBeInTheDocument();
     });
 
     it('says when the team declined the new revision', async () => {
         getQuoteHistory.mockResolvedValue({ in_progress: { state: 'rejected', items: [], rooms: [] }, sent: SENT });
         renderPanel();
 
-        const revision = await screen.findByRole('region', { name: 'Nuova revisione' });
+        const revision = await screen.findByRole('region', { name: 'Nuova versione' });
         expect(revision).toHaveTextContent(/non ha accolto/);
-        expect(screen.queryByRole('button', { name: 'Invia al team' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Invia richiesta' })).not.toBeInTheDocument();
     });
 
     it('lists the older revisions received in a Radix dropdown, with their PDF', async () => {
@@ -251,12 +251,12 @@ describe('HouseQuotePanel — a quote the client received, and its next revision
         const open = jest.spyOn(window, 'open').mockImplementation(() => null);
         renderPanel();
 
-        const trigger = await screen.findByRole('button', { name: /Revisioni precedenti \(1\)/i });
+        const trigger = await screen.findByRole('button', { name: /Versioni precedenti \(1\)/i });
         await user.click(trigger);
 
         const items = await screen.findAllByRole('menuitem');
         expect(items).toHaveLength(1); // rev. 3 is the card above
-        expect(items[0]).toHaveTextContent('Rev. 2');
+        expect(items[0]).toHaveTextContent('Versione 2');
         expect(items[0]).toHaveTextContent('05 ott 2026');
         await user.click(items[0]);
 
@@ -272,13 +272,13 @@ describe('HouseQuotePanel — a quote the client received, and its next revision
         getQuoteHistory.mockResolvedValue({ in_progress: null, sent: SENT });
         renderPanel();
 
-        const trigger = await screen.findByRole('button', { name: /Revisioni precedenti \(2\)/i });
+        const trigger = await screen.findByRole('button', { name: /Versioni precedenti \(2\)/i });
         await user.click(trigger);
 
         const items = await screen.findAllByRole('menuitem');
         expect(items.map((item) => item.textContent)).toEqual([
-            expect.stringContaining('Rev. 3'),
-            expect.stringContaining('Rev. 2'),
+            expect.stringContaining('Versione 3'),
+            expect.stringContaining('Versione 2'),
         ]);
     });
 
@@ -287,6 +287,6 @@ describe('HouseQuotePanel — a quote the client received, and its next revision
         renderPanel();
 
         expect(await screen.findByTestId('quote-card')).toBeInTheDocument();
-        expect(screen.queryByRole('button', { name: /Revisioni precedenti/i })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Versioni precedenti/i })).not.toBeInTheDocument();
     });
 });

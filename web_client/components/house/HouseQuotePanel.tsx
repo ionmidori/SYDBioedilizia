@@ -114,7 +114,7 @@ function SendToTeamButton({ onClick }: { onClick: () => void }) {
             className="flex items-center justify-center gap-2 min-h-11 w-full touch-manipulation select-none rounded-xl bg-primary text-on-primary hover:bg-primary-hover text-sm font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary"
         >
             <Send aria-hidden="true" className="w-4 h-4" />
-            Invia al team
+            Invia richiesta
         </button>
     );
 }
@@ -129,16 +129,16 @@ function RevisionBox({
 }) {
     return (
         <section
-            aria-label="Nuova revisione"
+            aria-label="Nuova versione"
             data-testid="quote-revision"
             data-revision-state={revision.state}
             className="space-y-4 p-4 rounded-xl border border-line bg-accent-subtle/60"
         >
             <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold text-ink">Nuova revisione</h3>
+                <h3 className="text-sm font-semibold text-ink">Nuova versione</h3>
                 <StatusBadge tone={revision.state === 'rejected' ? 'danger' : 'warning'}>
                     {revision.state === 'with_team'
-                        ? 'In revisione'
+                        ? 'In lavorazione'
                         : revision.state === 'rejected'
                           ? 'Non accolta'
                           : 'Bozza'}
@@ -147,18 +147,18 @@ function RevisionBox({
             {revision.state === 'with_team' && (
                 <p className="flex items-center gap-2 text-sm font-medium text-success-ink">
                     <CheckCircle2 aria-hidden="true" className="w-4 h-4 shrink-0" />
-                    Inviata al team, in revisione
+                    Inviata a SYD Bioedilizia, in lavorazione
                 </p>
             )}
             {revision.state === 'rejected' && (
                 <p className="flex items-center gap-2 text-sm text-danger-ink">
                     <XCircle aria-hidden="true" className="w-4 h-4 shrink-0" />
-                    Il team non ha accolto queste modifiche: scrivi in chat per prepararne altre.
+                    SYD Bioedilizia non ha accolto queste modifiche: scrivi in chat per prepararne altre.
                 </p>
             )}
             {revision.items.length > 0 && <DraftSections lines={revision} />}
             <p className="text-xs text-ink-muted">
-                Il preventivo che hai ricevuto resta valido finché il team non ti invia quello
+                Il preventivo che hai ricevuto resta valido finché SYD Bioedilizia non ti invia quello
                 aggiornato.
             </p>
             {revision.state === 'draft' && <SendToTeamButton onClick={onSubmit} />}
@@ -204,7 +204,7 @@ function OlderRevisionsDropdown({
                         className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-line bg-canvas px-3.5 text-sm font-medium text-ink hover:bg-surface-muted transition-colors touch-manipulation select-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary"
                     >
                         <History className="h-4 w-4 text-ink-muted" aria-hidden="true" />
-                        <span className="tabular-nums">Revisioni precedenti ({older.length})</span>
+                        <span className="tabular-nums">Versioni precedenti ({older.length})</span>
                         <ChevronDown className="h-4 w-4 text-ink-subtle" aria-hidden="true" />
                     </button>
                 </DropdownMenuTrigger>
@@ -223,7 +223,7 @@ function OlderRevisionsDropdown({
                                 className="flex items-center justify-between gap-3"
                             >
                                 <span className="min-w-0 truncate tabular-nums">
-                                    Rev. {entry.revision} · {formatDate(entry.sent_at)}
+                                    Versione {entry.revision} · {formatDate(entry.sent_at)}
                                     {entry.grand_total > 0 && ` · ${formatEuro(entry.grand_total)}`}
                                 </span>
                                 {entry.pdf_available && (
@@ -243,7 +243,7 @@ function OlderRevisionsDropdown({
 
             {failedRev !== null && (
                 <p role="alert" className="text-xs text-danger-ink">
-                    PDF della revisione {failedRev} non disponibile al momento.
+                    PDF della versione {failedRev} non disponibile al momento.
                 </p>
             )}
         </div>
@@ -252,7 +252,7 @@ function OlderRevisionsDropdown({
 
 /**
  * The active quote of the house, by state: none yet -> ask in chat; draft -> room lines
- * without prices + "Invia al team"; with team -> review status; approved/sent/rejected ->
+ * without prices + "Invia richiesta"; with team -> review status; approved/sent/rejected ->
  * QuoteCard with total & PDF + Radix dropdown for older revisions.
  */
 export function HouseQuotePanel({ chatId }: { chatId: string }) {
@@ -346,7 +346,7 @@ export function HouseQuotePanel({ chatId }: { chatId: string }) {
                         </p>
                     )}
                     <p className="text-xs text-ink-muted">
-                        I prezzi arrivano con il preventivo approvato dal nostro team.
+                        I prezzi arrivano con il preventivo di SYD Bioedilizia.
                     </p>
                     <SendToTeamButton onClick={() => setSubmitOpen(true)} />
                 </>
@@ -358,7 +358,7 @@ export function HouseQuotePanel({ chatId }: { chatId: string }) {
                     className="flex items-center gap-2 text-sm font-medium text-success-ink"
                 >
                     <CheckCircle2 aria-hidden="true" className="w-4 h-4 shrink-0" />
-                    Inviato al team, in revisione
+                    Inviato a SYD Bioedilizia, in lavorazione
                 </p>
             )}
 
