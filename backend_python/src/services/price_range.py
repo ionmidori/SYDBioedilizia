@@ -48,7 +48,7 @@ def line_uncertainty(
     line: ExpandedLine, sources: Mapping[str, StoredMeasureSource], policy: PriceRangePolicy
 ) -> Decimal:
     """The share a line's amount may be off by."""
-    if line.origin == "extra":
+    if line.origin in ("extra", "prezzario"):  # the model gave the quantity
         return policy.model_qty
     if not line.measures:
         return policy.no_measure

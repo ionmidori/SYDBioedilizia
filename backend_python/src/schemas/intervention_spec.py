@@ -12,12 +12,14 @@ Written by the quote tool and by the client's confirmation cards (step 3); the
 background brief refresh owns `brief` only. `RoomSchema` leaves the spec out of
 every serialization: the client reads it through the confirmation API.
 """
+import re
 from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from src.core.money import Money
 from src.schemas.assembly_library import MEASURE_LABELS, ElementAction
 
 # "brief": the measure came from the room brief (scheda stanza), not from the model.
@@ -69,6 +71,52 @@ class StoredExtraItem(BaseModel):
     qty: float = Field(ge=0)
 
 
+# Source of a line priced from the regional prezzario (user decision, 3 Dec 2026): the
+# articles on Pinecone (namespace "prezzario") come from this price list.
+PREZZARIO_SOURCE = "Prezzario Regionale Lazio 2023"
+# Units a work outside the price book is estimated in (InsightEngine) and priced in.
+PrezzarioUnit = Literal["mq", "ml", "cad", "mc", "kg"]
+# SKU of a prezzario line: stable per article, so the (room, SKU) key of diff and ledger holds.
+PREZZARIO_SKU_PREFIX = "PRZ "
+
+
+def prezzario_label(sku: str) -> str:
+    """A neutral name of a prezzario line, from its SKU: its description is the client's words."""
+    return f"{PREZZARIO_SOURCE} · art. {sku.removeprefix(PREZZARIO_SKU_PREFIX)}"
+
+_DA_VALUTARE = re.compile(r"\(\s*da valutare\s*\)", re.IGNORECASE)
+
+
+def untagged_work(work: str) -> str:
+    """A work outside the price book without its "(da valutare)" tag and extra spaces."""
+    return " ".join(_DA_VALUTARE.sub(" ", work).split())
+
+
+def work_key(work: str) -> str:
+    """A work outside the price book as the code compares it: no case, no extra
+    spaces, no "(da valutare)" tag (the model writes the same work both ways)."""
+    return untagged_work(work).casefold()
+
+
+class PrezzarioLine(BaseModel):
+    """A work the price book lacks, priced from a prezzario article for the admin
+    draft (`src/services/prezzario_fallback.py`). Looked up once, when the model
+    analyses the unit: stored on the spec, so a re-expansion never asks Pinecone."""
+    model_config = ConfigDict(extra="forbid")
+
+    work: str = Field(min_length=1, max_length=300)  # the client's words: the line's description
+    codice: str = Field(min_length=1, max_length=40)
+    unit: PrezzarioUnit
+    unit_price: Money = Field(gt=0)
+    qty: MeasureValue = Field(gt=0)
+    score: float = Field(ge=0)
+
+    @property
+    def price_source(self) -> str:
+        """Where the price comes from, for the team only (`QuoteItem.price_source`)."""
+        return prezzario_label(f"{PREZZARIO_SKU_PREFIX}{self.codice}")
+
+
 # Bounds of the team's checks kept on a spec (`capped_checks` keeps a write within them:
 # a spec that does not read is ignored and never overwritten).
 ADMIN_CHECKS_MAX = 20
@@ -101,6 +149,9 @@ class RoomInterventionSpec(BaseModel):
     element_choices: list[StoredElementChoice] = Field(default_factory=list)
     extra_items: list[StoredExtraItem] = Field(default_factory=list)
     unmapped_work_requests: list[str] = Field(default_factory=list)
+    # The requests above priced from the prezzario. Left out of a dump when empty, like
+    # `admin_checks`: a backend rolled back past this field still reads the spec.
+    prezzario_lines: list[PrezzarioLine] = Field(default_factory=list, exclude_if=lambda lines: not lines)
     # Measures a formula needed and nobody gave: the card asks for them.
     missing_measures: list[str] = Field(default_factory=list)
     # Measure → the different values the model gave for it (several rooms in one unit?).

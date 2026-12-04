@@ -185,13 +185,31 @@ class PricingService:
     def create_quote_from_skus(cls, project_id: str, user_id: str, sku_list: list[dict[str, Any]]) -> QuoteSchema:
         """
         sku_list: List of dicts with {"sku": str, "qty": float, "ai_reasoning": Optional[str],
-        "room_id": Optional[str]}
+        "room_id": Optional[str]}. A line priced from the regional prezzario also brings
+        "price_source", "unit_price", "unit" and "description" (`quote_build._priced_line`):
+        it is the only line priced outside the price book; any other unknown SKU is dropped.
         """
         items = []
         for sku_data in sku_list:
             sku = sku_data["sku"]
             qty = sku_data["qty"]
             reasoning = sku_data.get("ai_reasoning")
+
+            if sku_data.get("price_source") and sku_data.get("unit_price") is not None:
+                items.append(QuoteItem(
+                    sku=sku,
+                    description=sku_data["description"],
+                    unit=sku_data["unit"],
+                    qty=qty,
+                    unit_price=float(sku_data["unit_price"]),
+                    total=line_total(qty, sku_data["unit_price"]),
+                    ai_reasoning=reasoning,
+                    category=None,
+                    manual_override=False,
+                    room_id=sku_data.get("room_id"),
+                    price_source=sku_data["price_source"],
+                ))
+                continue
 
             master_item = cls.get_item_by_sku(sku)
             if master_item:
@@ -209,6 +227,7 @@ class PricingService:
                     category=master_item.get("category"),
                     manual_override=False,
                     room_id=sku_data.get("room_id"),
+                    price_source=None,
                 )
                 items.append(item)
             else:

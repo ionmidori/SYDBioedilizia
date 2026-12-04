@@ -9,6 +9,7 @@ from decimal import Decimal
 import pytest
 from pydantic import ValidationError
 from src.schemas.assembly_library import FORMULA_VARIABLES, AssemblyLibrary, ElementAction
+from src.schemas.intervention_spec import PrezzarioLine
 from src.schemas.room import RoomBrief
 from src.services import assembly_library, price_book
 from src.services.insight_engine import ElementChoice, InsightAnalysis, PackageChoice, SKUItemSuggestion, SpecMeasure
@@ -394,6 +395,49 @@ def test_unmapped_requests_become_manual_work(library: AssemblyLibrary, units: d
     requests = ["Vespaio aerato sotto il pavimento", "  ", "Vespaio aerato sotto il pavimento"]
     result = _run(library, units, _analysis(unmapped=requests))
     assert _manual(result) == [("Vespaio aerato sotto il pavimento", "client_request")]
+
+
+_VESPAIO = "Vespaio aerato sotto il pavimento"
+_PRZ = PrezzarioLine(work=f"{_VESPAIO} (da valutare)", codice="A 3.01.15.f.", unit="mq",
+                     unit_price=Decimal("25.62"), qty=12, score=0.9)
+
+
+def test_a_prezzario_line_prices_its_request(library: AssemblyLibrary, units: dict[str, str]) -> None:
+    """The work stops being manual: it becomes a priced line with the client's words."""
+    analysis = _analysis(unmapped=[_VESPAIO, "Nicchia in cartongesso"])
+    result = expand(analysis, library, units, {}, prezzario=[_PRZ])
+
+    assert _manual(result) == [("Nicchia in cartongesso", "client_request")]
+    [line] = result.lines
+    assert (line.sku, line.qty, line.origin, line.unit, line.unit_price) == (
+        "PRZ A 3.01.15.f.", Decimal("12"), "prezzario", "mq", Decimal("25.62"),
+    )
+    assert line.description == _VESPAIO, "the client's words, without the tag"
+    assert line.price_source == _PRZ.price_source
+
+
+def test_a_repeated_request_is_priced_once(library: AssemblyLibrary, units: dict[str, str]) -> None:
+    result = expand(_analysis(unmapped=[_VESPAIO, _VESPAIO.upper()]), library, units, {}, prezzario=[_PRZ])
+    assert [line.origin for line in result.lines] == ["prezzario"]
+    assert result.manual_work == []
+
+
+def test_a_prezzario_line_of_no_request_is_not_added(library: AssemblyLibrary, units: dict[str, str]) -> None:
+    """A stored line whose request is gone (the client dropped it) prices nothing."""
+    result = expand(_analysis(unmapped=["Nicchia in cartongesso"]), library, units, {}, prezzario=[_PRZ])
+    assert result.lines == []
+    assert _manual(result) == [("Nicchia in cartongesso", "client_request")]
+
+
+def test_the_spec_keeps_the_prezzario_lines() -> None:
+    analysis = _analysis(unmapped=[_VESPAIO])
+    spec = spec_from_analysis(
+        analysis, {}, library_version="v", now=datetime(2026, 12, 4, tzinfo=UTC), prezzario=[_PRZ],
+    )
+    assert spec.prezzario_lines == [_PRZ]
+    assert "prezzario_lines" not in spec_from_analysis(
+        analysis, {}, library_version="v", now=datetime(2026, 12, 4, tzinfo=UTC),
+    ).model_dump(), "an empty list is not written: a rolled-back backend still reads the spec"
 
 
 # ── Rules and choices: edge cases ────────────────────────────────────────────

@@ -38,6 +38,9 @@ class QuoteItem(BaseModel):
     category: str | None = Field(None, description="Category of the work (e.g., Demolitions)")
     manual_override: bool = Field(False, description="Whether the item was manually edited by admin")
     room_id: str | None = Field(None, description="Room section of the line (see QuoteRoom); None on a quote without rooms")
+    # A line the price book lacks, priced from the regional prezzario (e.g. "Prezzario Regionale
+    # Lazio 2023 · art. A 3.01.15.f."): the team's badge; never sent to the client.
+    price_source: str | None = Field(None, max_length=200, description="Source of a price not from the SYD price book")
 
 
 class QuoteRoom(BaseModel):

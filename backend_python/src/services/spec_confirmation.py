@@ -248,7 +248,8 @@ def confirmations_only(spec: RoomInterventionSpec | None) -> RoomInterventionSpe
         return None
     return spec.model_copy(update={
         "measures": measures, "element_choices": choices, "packages": [], "extra_items": [],
-        "unmapped_work_requests": [], "missing_measures": [], "conflicts": {}, "admin_checks": [],
+        "unmapped_work_requests": [], "prezzario_lines": [], "missing_measures": [], "conflicts": {},
+        "admin_checks": [],
     })
 
 

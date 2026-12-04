@@ -20,7 +20,7 @@ from src.repositories.conversation_repository import ConversationRepository
 from src.repositories.room_repository import get_room_repository
 from src.repositories.spec_store import CHAT_SPEC_KEY, chat_on_card, get_spec_store
 from src.schemas.assembly_library import AssemblyLibrary
-from src.schemas.intervention_spec import RoomInterventionSpec, StoredAdminCheck
+from src.schemas.intervention_spec import PrezzarioLine, RoomInterventionSpec, StoredAdminCheck
 from src.schemas.quote import ManualWorkItem, QuoteAiWarning, QuoteRequest
 from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, ROOM_TYPES, PhotoEstimate, RoomSchema
 from src.services.assembly_library import load_library
@@ -42,6 +42,7 @@ from src.services.intervention_expansion import (
     resolve_measures,
     spec_from_analysis,
 )
+from src.services.prezzario_fallback import price_unmapped
 from src.services.pricing_service import PricingService
 from src.services.quote_build import BuiltDraft, UnitBuild, build_draft_keeping, price_book_units
 from src.services.quote_carry_over import CarriedSections, CurrentQuote, priced_labels
@@ -538,6 +539,8 @@ class _Analysed:
     calculation_notes: tuple[str, ...] = ()
     # The unit's room type: items of another room are quoted by hand (P0.3, F-05).
     room_type: str | None = None
+    # Works outside the price book priced from the regional prezzario (looked up once).
+    prezzario: tuple[PrezzarioLine, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -574,11 +577,14 @@ class _UnitResult:
             return True
         if not self.analysis.missing_info:
             return False
+        # A prezzario line is a client's request (quoted by hand before 4 Dec 2026): it
+        # changes no gate, like the manual work it replaces.
+        book_lines = [line for line in self.lines if line.origin != "prezzario"]
         # "Generale" stops the quote only for lines of its own: home-wide ones
         # (protection, disposal, scaffolding) need no measure of the rest of the home.
-        if self.unit.general and all(line.sku in load_rules().project_wide_skus for line in self.lines):
+        if self.unit.general and all(line.sku in load_rules().project_wide_skus for line in book_lines):
             return False
-        return not self.lines or self.analysis.completeness_score < COMPLETENESS_THRESHOLD
+        return not book_lines or self.analysis.completeness_score < COMPLETENESS_THRESHOLD
 
     @property
     def asks_card(self) -> bool:
@@ -866,6 +872,7 @@ def _build_spec(
     library: AssemblyLibrary | None,
     expansion: Expansion,
     calculation_notes: Sequence[str] = (),
+    prezzario: Sequence[PrezzarioLine] = (),
 ) -> RoomInterventionSpec | None:
     """The spec of the model's analysis, with what the card asks for (missing
     measures, conflicting values) and the team's notes on calculated walls. None: no library, or it cannot be built.
@@ -875,7 +882,8 @@ def _build_spec(
     try:
         brief = unit.room.brief if unit.room else None
         fresh = spec_from_analysis(
-            analysis, measures, library_version=library.version, now=utc_now(), brief=brief, photo=unit.photo
+            analysis, measures, library_version=library.version, now=utc_now(), brief=brief, photo=unit.photo,
+            prezzario=prezzario,
         )
     except ValidationError as exc:
         _spec_warning(unit.spec_key, exc)
@@ -943,7 +951,9 @@ async def _saved_for_the_card(
         if written is None:
             return result
         stored = written if not same_confirmations(written, result.before) else result.before
-        lines = _expansion(analysed.validated, analysed.measures, analysed.library, stored, analysed.room_type)
+        lines = _expansion(
+            analysed.validated, analysed.measures, analysed.library, stored, analysed.room_type, analysed.prezzario
+        )
         expansion, spec = _checked(analysed, lines, stored, written)
         on_card = result.unit.spec_key != CHAT_SPEC_KEY or chat_on_card(stored_specs)
         return replace(result, expansion=expansion, spec=spec, on_card=on_card)
@@ -957,11 +967,15 @@ def _expansion(
     library: AssemblyLibrary | None,
     stored: RoomInterventionSpec | None,
     room_type: str | None = None,
+    prezzario: Sequence[PrezzarioLine] = (),
 ) -> Expansion:
     """The unit's lines, computed by code, with what the client confirmed on the card
-    (`stored`); an item of another room (`room_type`) is quoted by hand."""
+    (`stored`); an item of another room (`room_type`) is quoted by hand; a work outside
+    the price book found in the prezzario (`prezzario`) is priced from it."""
     for_expansion, used = expansion_inputs(analysis, measures, stored)
-    return expand(for_expansion, library or _NO_LIBRARY, price_book_units(), used, room_type=room_type)
+    return expand(
+        for_expansion, library or _NO_LIBRARY, price_book_units(), used, room_type=room_type, prezzario=prezzario
+    )
 
 
 _OFF_BOOK_CHARS = 120  # a manual work is one short line for the technician
@@ -1008,26 +1022,29 @@ async def _analyse(
         "suggestions": valid, "unmapped_work_requests": [*analysis.unmapped_work_requests, *off_book],
     })
     library = load_library()
+    # The works the price book lacks, priced from the regional prezzario for the team's
+    # draft: looked up once here and stored on the spec (re-expansions never search again).
+    prezzario = tuple(await price_unmapped(validated.unmapped_work_requests, analysis.unmapped_work_estimates))
     # "Generale" has no brief of its own measures: its floor is not the rest of the home's.
     measures = resolve_measures(validated, unit.room.brief if unit.room else None, unit.photo)
     stored = before = stored_specs.get(unit.spec_key) if stored_specs is not None else None
-    expansion = _expansion(validated, measures, library, stored, room_type)
+    expansion = _expansion(validated, measures, library, stored, room_type, prezzario)
     brief = unit.room.brief if unit.room else None
     calculation = calculated_notes(validated, brief, stored, photo=unit.photo)
     # Built from the model's values: one that differs from a confirmed value is a proposal.
-    fresh = _build_spec(unit, validated, measures, library, expansion, calculation)
+    fresh = _build_spec(unit, validated, measures, library, expansion, calculation, prezzario)
     spec: RoomInterventionSpec | None = None
     if fresh is not None and stored_specs is not None and persist_specs:
         spec = await _save_spec(project_id, unit.spec_key, fresh, stored, validated)
         if spec is not None and not same_confirmations(spec, stored):
             # The client confirmed on the card during the analysis: the lines follow it.
             stored = spec
-            expansion = _expansion(validated, measures, library, stored, room_type)
+            expansion = _expansion(validated, measures, library, stored, room_type, prezzario)
     # The card shows the whole chat only while no room has a spec (`_sections`).
     on_card = spec is not None and (unit.spec_key != CHAT_SPEC_KEY or chat_on_card(stored_specs or {}))
     analysed = _Analysed(
         validated=validated, measures=measures, library=library, fresh=fresh,
-        calculation_notes=tuple(calculation), room_type=room_type,
+        calculation_notes=tuple(calculation), room_type=room_type, prezzario=prezzario,
     )
     expansion, spec = _checked(analysed, expansion, stored, spec)
     return _UnitResult(
@@ -1066,7 +1083,9 @@ async def _with_late_confirmations(results: list[_UnitResult], project_id: str) 
         now = latest.get(result.unit.spec_key)
         if result.on_card and result.spec is not None and now is not None and not same_confirmations(now, result.spec):
             analysed = result.analysed
-            lines = _expansion(analysed.validated, analysed.measures, analysed.library, now, analysed.room_type)
+            lines = _expansion(
+                analysed.validated, analysed.measures, analysed.library, now, analysed.room_type, analysed.prezzario
+            )
             expansion, _ = _checked(analysed, lines, now, now)
             result = replace(result, expansion=expansion, spec=now)
         updated.append(result)

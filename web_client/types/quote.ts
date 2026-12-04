@@ -50,6 +50,9 @@ export const quoteItemSchema = z.object({
   manual_override: z.boolean().default(false),
   // Room section of the line (see QuoteRoom); null on a quote without rooms
   room_id: z.string().nullable().optional(),
+  // A line the price book lacks, priced from the regional prezzario (e.g. "Prezzario Regionale
+  // Lazio 2023 · art. A 3.01.15.f."): the team's badge; null in every client view.
+  price_source: z.string().max(200).nullable().optional(),
 });
 export type QuoteItem = z.infer<typeof quoteItemSchema>;
 

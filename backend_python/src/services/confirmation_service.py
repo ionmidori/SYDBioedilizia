@@ -52,7 +52,7 @@ from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, RoomSchema
 from src.services.assembly_library import load_library, package_elements
 from src.services.intervention_expansion import ACTION_LABELS, Expansion, ExpansionWarning, expand
 from src.services.pricing_service import PricingService
-from src.services.quote_build import BuiltDraft, UnitBuild, build_draft_keeping, price_book_units
+from src.services.quote_build import BuiltDraft, UnitBuild, build_draft_keeping, price_book_units, stored_prezzario
 from src.services.quote_dossier import gather_dossier_inputs
 from src.services.quote_drafts import (
     DraftGuard,
@@ -173,7 +173,10 @@ def _expansion(
     """The section's lines, computed by code from its stored spec, with the team's
     checks the spec keeps (`team_checks`), once each; an item of another room
     (`room_type`, stored before P0.3) is quoted by hand."""
-    expansion = expand(analysis_from_spec(spec, ""), library, units, spec_measures(spec), room_type=room_type)
+    expansion = expand(
+        analysis_from_spec(spec, ""), library, units, spec_measures(spec), room_type=room_type,
+        prezzario=stored_prezzario(spec),
+    )
     shown = {w.message for w in expansion.warnings if w.kind == "admin_check"}
     checks = [ExpansionWarning("admin_check", note) for note in dict.fromkeys(team_checks(spec)) if note not in shown]
     return replace(expansion, warnings=[*expansion.warnings, *checks])

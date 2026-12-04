@@ -149,8 +149,9 @@ def _strip_internal_fields(data: dict) -> dict:
 
 def _client_items(items: list[dict]) -> list[dict]:
     """🛡️ Lines without their reasoning: it names library formulas and coefficients
-    (e.g. "mq * 2.2 * 1.05 con mq=6"), for the team only."""
-    return [{**item, "ai_reasoning": None} for item in items]
+    (e.g. "mq * 2.2 * 1.05 con mq=6"), for the team only; nor the source of a price
+    the team took from the regional prezzario."""
+    return [{**item, "ai_reasoning": None, "price_source": None} for item in items]
 
 
 def _mask_draft_prices(data: dict) -> dict:

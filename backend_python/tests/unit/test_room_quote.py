@@ -16,6 +16,7 @@ from src.repositories.spec_store import CHAT_SPEC_KEY
 from src.schemas.intervention_spec import RoomInterventionSpec, StoredElementChoice, StoredMeasure, StoredPackage
 from src.schemas.quote import ManualWorkItem
 from src.schemas.room import DEFAULT_ROOM_ID, RoomBrief, RoomSchema
+from src.services import prezzario_fallback
 from src.services.assembly_library import load_library
 from src.services.insight_engine import (
     ElementChoice,
@@ -24,8 +25,9 @@ from src.services.insight_engine import (
     PackageChoice,
     SKUItemSuggestion,
     SpecMeasure,
+    UnmappedWorkEstimate,
 )
-from src.services.intervention_expansion import MEASURE_QUESTIONS
+from src.services.intervention_expansion import MEASURE_QUESTIONS, ExpandedLine, Expansion
 from src.services.pricing_service import PricingService
 from src.services.quote_drafts import DraftSaveOutcome, DraftSaveResult
 from src.services.quote_room_scope import MessageScope, RoomScopeKind, RoomScopeUnavailable
@@ -702,6 +704,49 @@ async def test_manual_work_and_warnings_reach_the_request():
     assert len(kept) == 1 and "DEM-002" in kept[0].skus
     # The label is stored with the item: a room with only manual work has no quote section to name it.
     assert (kept[0].room_id, kept[0].room_label) == ("bagno1", "Bagno")
+
+
+async def test_a_work_outside_the_price_book_is_priced_from_the_prezzario_once():
+    """User decision (3 Dec 2026): the draft prices it from the Prezzario Regionale Lazio 2023,
+    marked with its source; looked up once per analysis and stored on the room's spec."""
+    vespaio = "Vespaio aerato sotto il pavimento"
+    analysis = _bathroom(
+        unmapped_work_requests=[vespaio, "Nicchia decorativa"],
+        unmapped_work_estimates=[UnmappedWorkEstimate(work=vespaio, qty=6, unit="mq")],
+    )
+    rag = MagicMock()
+    rag.search = AsyncMock(return_value=[{"id": "a", "score": 0.9, "metadata": {
+        "codice": "A 3.01.15.f.", "unita_misura": "mq", "prezzo_euro": 25.62,
+    }}])
+    with _project(analyses={**ANALYSES, "Bagno": analysis}) as mocks,          patch.object(prezzario_fallback, "get_rag_service", return_value=rag):
+        reply = await _quote()
+
+    rag.search.assert_awaited_once()
+    quote, request = mocks["saved"].await_args.args[2], mocks["saved"].await_args.args[3]
+    [line] = [i for i in quote.items if i.sku == "PRZ A 3.01.15.f."]
+    assert (line.room_id, line.description, line.qty, line.total) == ("bagno1", vespaio, 6, Decimal("153.72"))
+    assert line.price_source == "Prezzario Regionale Lazio 2023 · art. A 3.01.15.f."
+    assert quote.financials.subtotal == sum_amounts(i.total for i in quote.items)
+    works = [m.work for m in request.manual_work if m.origin == "client_request"]
+    assert works == ["Nicchia decorativa"]
+    assert [x.codice for x in _saved_specs(mocks["store"])["bagno1"].prezzario_lines] == ["A 3.01.15.f."]
+    assert "25" not in reply and "€" not in reply, "the client gets no figure"
+
+
+def _only_priced_request(general: bool, completeness: float) -> quote_tools._UnitResult:
+    line = ExpandedLine(sku="PRZ A.1", qty=Decimal("6"), reasoning="r", origin="prezzario")
+    analysis = InsightAnalysis(summary="s", completeness_score=completeness, missing_info=["Quale pavimento?"])
+    unit = quote_tools._QuoteUnit(room=None, context="", media=[], general=general)
+    analysed = quote_tools._Analysed(validated=analysis, measures={}, library=None, fresh=None)
+    return quote_tools._UnitResult(
+        unit=unit, analysis=analysis, expansion=Expansion(lines=[line]), unknown_skus=[], analysed=analysed,
+    )
+
+
+@pytest.mark.parametrize(("general", "completeness", "needs_info"), [(False, 0.9, True), (True, 0.3, False)])
+def test_a_priced_request_changes_no_gate(general: bool, completeness: float, needs_info: bool):
+    """A prezzario line was a manual work before: the questions are asked (or not) as then."""
+    assert _only_priced_request(general, completeness).needs_info is needs_info
 
 
 async def test_client_reply_lists_the_work_quoted_by_hand():

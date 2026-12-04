@@ -64,6 +64,19 @@ class Settings(BaseSettings):
         description="Drop results whose relevance score is below this threshold. "
                     "0.0 disables filtering. Tune against eval_rag.py (rerank scores run higher).",
     )
+    PREZZARIO_FALLBACK_ENABLED: bool = Field(
+        default=True,
+        description="Price the works the price book lacks from the Prezzario Regionale Lazio 2023 "
+                    "in the admin draft (src/services/prezzario_fallback.py). Off: they stay manual work.",
+    )
+    PREZZARIO_FALLBACK_MIN_SCORE: float = Field(
+        default=0.85,
+        description="Lowest similarity (multilingual-e5-large cosine, no rerank) of a prezzario article "
+                    "used to price a work outside the price book; below it the work stays manual work "
+                    "\"(da valutare)\". Tuned 4 Dec 2026 on 12 real works: every wrong match scored "
+                    "<= 0.845 (paraschizzi, nicchia, parquet, mobile lavabo), the good ones 0.842-0.892. "
+                    "Scores are packed (0.82-0.89): re-check after a re-ingestion of the prezzario.",
+    )
 
     # ── Gemini model registry ────────────────────────────────────────────────
     # The ONLY place where Gemini model IDs live (see src/core/models.py). Every
