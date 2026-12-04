@@ -144,3 +144,17 @@ def test_a_bad_estimate_is_dropped_not_the_analysis() -> None:
         {"work": "c", "qty": 2, "unit": "ml"},
     ]})
     assert [e.work for e in analysis.unmapped_work_estimates] == ["c"]
+
+
+@pytest.mark.parametrize("hit", [
+    _hit("N/D", "mq", 20),  # the ingestion's code for an article without one
+    _hit("A.1", "mq", 0.004),  # rounds to 0.00
+    _hit("X" * 41, "mq", 20),  # longer than any article code
+])
+async def test_an_unusable_hit_never_fails_the_quote(hit: dict) -> None:
+    assert await _price([VESPAIO], [_estimate(VESPAIO)], _service([hit])) == []
+
+
+async def test_a_request_too_long_for_a_line_stays_manual() -> None:
+    long_request = "Vespaio " + "a" * 400
+    assert await _price([long_request], [_estimate(long_request)], _service([_hit("A.1", "mq", 20)])) == []

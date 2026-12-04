@@ -27,7 +27,7 @@ from src.services.insight_engine import (
     SpecMeasure,
     UnmappedWorkEstimate,
 )
-from src.services.intervention_expansion import MEASURE_QUESTIONS
+from src.services.intervention_expansion import MEASURE_QUESTIONS, ExpandedLine, Expansion
 from src.services.pricing_service import PricingService
 from src.services.quote_drafts import DraftSaveOutcome, DraftSaveResult
 from src.services.quote_room_scope import MessageScope, RoomScopeKind, RoomScopeUnavailable
@@ -731,6 +731,22 @@ async def test_a_work_outside_the_price_book_is_priced_from_the_prezzario_once()
     assert works == ["Nicchia decorativa"]
     assert [x.codice for x in _saved_specs(mocks["store"])["bagno1"].prezzario_lines] == ["A 3.01.15.f."]
     assert "25" not in reply and "€" not in reply, "the client gets no figure"
+
+
+def _only_priced_request(general: bool, completeness: float) -> quote_tools._UnitResult:
+    line = ExpandedLine(sku="PRZ A.1", qty=Decimal("6"), reasoning="r", origin="prezzario")
+    analysis = InsightAnalysis(summary="s", completeness_score=completeness, missing_info=["Quale pavimento?"])
+    unit = quote_tools._QuoteUnit(room=None, context="", media=[], general=general)
+    analysed = quote_tools._Analysed(validated=analysis, measures={}, library=None, fresh=None)
+    return quote_tools._UnitResult(
+        unit=unit, analysis=analysis, expansion=Expansion(lines=[line]), unknown_skus=[], analysed=analysed,
+    )
+
+
+@pytest.mark.parametrize(("general", "completeness", "needs_info"), [(False, 0.9, True), (True, 0.3, False)])
+def test_a_priced_request_changes_no_gate(general: bool, completeness: float, needs_info: bool):
+    """A prezzario line was a manual work before: the questions are asked (or not) as then."""
+    assert _only_priced_request(general, completeness).needs_info is needs_info
 
 
 async def test_client_reply_lists_the_work_quoted_by_hand():

@@ -55,8 +55,14 @@ class LearningLedgerEntry(BaseModel):
     @field_validator("ai_items", "approved_items")
     @classmethod
     def _without_reasoning(cls, items: list[QuoteItem]) -> list[QuoteItem]:
-        # A project-wide line lists the client's room names in its reasoning.
-        return [item.model_copy(update={"ai_reasoning": None}) for item in items]
+        # A project-wide line lists the client's room names in its reasoning; a line priced
+        # from the prezzario is described in the client's own words: its article names it.
+        return [
+            item.model_copy(update={"ai_reasoning": None} | (
+                {"description": item.price_source} if item.price_source else {}
+            ))
+            for item in items
+        ]
 
     @field_validator("manual_work")
     @classmethod
@@ -79,6 +85,6 @@ class LearningLedgerEntry(BaseModel):
     def _without_unmapped_work_requests(cls, specs: list[RevisionRoomSpec]) -> list[RevisionRoomSpec]:
         # Unmapped work requests preserve client free text verbatim.
         return [
-            s.model_copy(update={"spec": s.spec.model_copy(update={"unmapped_work_requests": []})})
+            s.model_copy(update={"spec": s.spec.model_copy(update={"unmapped_work_requests": [], "prezzario_lines": []})})
             for s in specs
         ]

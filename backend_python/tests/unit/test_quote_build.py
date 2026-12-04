@@ -4,6 +4,7 @@ import logging
 from decimal import Decimal
 
 import pytest
+from src.core.config import settings
 from src.core.money import to_cents
 from src.schemas.intervention_spec import PrezzarioLine, RoomInterventionSpec, StoredMeasure, StoredMeasureSource
 from src.schemas.quote import ManualWorkItem, QuoteAiWarning, QuoteItem, QuoteRoom, RevisionRoomSpec
@@ -94,6 +95,15 @@ def test_a_prezzario_line_is_priced_in_the_total_with_its_source() -> None:
     estimate = built.quote.estimate
     assert estimate is not None
     assert estimate.precision < 95, "the prezzario line widens the range like a model quantity"
+
+
+def test_switched_off_the_stored_prezzario_lines_go_back_to_the_technician(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "PREZZARIO_FALLBACK_ENABLED", False)
+    library = load_library()
+    assert library is not None
+    expansion = expand_stored_spec(_prezzario_spec(), library, price_book_units())
+    assert expansion.lines == []
+    assert [m.work for m in expansion.manual_work] == ["Vespaio aerato"]
 
 
 def test_an_unknown_sku_is_still_dropped() -> None:

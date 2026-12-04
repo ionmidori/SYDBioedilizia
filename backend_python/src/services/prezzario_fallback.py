@@ -16,6 +16,8 @@ from collections.abc import Mapping, Sequence
 from decimal import Decimal, InvalidOperation
 from typing import Any, get_args
 
+from pydantic import ValidationError
+
 from src.core.config import settings
 from src.core.logger import get_logger
 from src.schemas.intervention_spec import PrezzarioLine, PrezzarioUnit, untagged_work, work_key
@@ -47,6 +49,10 @@ def normalize_unit(raw: str) -> PrezzarioUnit | None:
     return _UNITS.get(raw.strip().casefold().rstrip("."))
 
 
+# What the ingestion stores when an article has no code (`scripts/ingest_prezzario.py`).
+_NO_CODE = frozenset({"", "n/d", "nd", "n.d.", "-"})
+
+
 def _price(value: object) -> Decimal | None:
     try:
         price = Decimal(str(value))
@@ -61,11 +67,18 @@ def _line(work: str, qty: float, unit: PrezzarioUnit, hits: Sequence[dict[str, A
         metadata = hit.get("metadata") or {}
         codice = str(metadata.get("codice") or "").strip()
         price = _price(metadata.get("prezzo_euro"))
-        if not codice or price is None or normalize_unit(str(metadata.get("unita_misura") or "")) != unit:
+        if codice.casefold() in _NO_CODE or price is None:
             continue
-        return PrezzarioLine(
-            work=work, codice=codice, unit=unit, unit_price=price, qty=qty, score=float(hit.get("score") or 0),
-        )
+        if normalize_unit(str(metadata.get("unita_misura") or "")) != unit:
+            continue
+        try:
+            return PrezzarioLine(
+                work=work, codice=codice, unit=unit, unit_price=price, qty=qty,
+                score=max(0.0, float(hit.get("score") or 0)),
+            )
+        except ValidationError:
+            # A long request or code, a price that rounds to 0.00: this hit prices nothing.
+            logger.info("[PrezzarioFallback] Unusable prezzario hit skipped.")
     return None
 
 

@@ -10,6 +10,7 @@ import pytest
 from src.schemas.confirmation import ChoiceConfirmation, ConfirmationUpdate, MeasureConfirmation, MeasureState
 from src.schemas.intervention_spec import (
     ADMIN_CHECKS_MAX,
+    PrezzarioLine,
     RoomInterventionSpec,
     StoredAdminCheck,
     StoredElementChoice,
@@ -190,13 +191,16 @@ def test_confirmations_only_keeps_what_the_client_confirmed() -> None:
         [_confirmed("mq", 8, proposed=6), StoredMeasure(name="mq_pareti", value=14, source="photo")],
         [StoredElementChoice(element="sanitari", action="keep", confirmed=True),
          StoredElementChoice(element="piatto_doccia", action="reuse")],
-    ).model_copy(update={"unmapped_work_requests": ["Vespaio"], "missing_measures": ["n_porte"]})
+    ).model_copy(update={"unmapped_work_requests": ["Vespaio"], "missing_measures": ["n_porte"], "prezzario_lines": [
+        PrezzarioLine(work="Vespaio", codice="A.1", unit="mq", unit_price=Decimal("20"), qty=6, score=0.9),
+    ]})
 
     kept = confirmations_only(chat)
     assert kept is not None
     assert kept.measures == [_confirmed("mq", 8, proposed=6)]
     assert kept.element_choices == [StoredElementChoice(element="sanitari", action="keep", confirmed=True)]
     assert kept.unmapped_work_requests == [] and kept.missing_measures == []
+    assert kept.prezzario_lines == [], "the chat's priced works are the new analysis's to find again"
 
 
 def test_confirmations_only_without_confirmations() -> None:

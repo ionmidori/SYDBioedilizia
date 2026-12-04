@@ -577,11 +577,14 @@ class _UnitResult:
             return True
         if not self.analysis.missing_info:
             return False
+        # A prezzario line is a client's request (quoted by hand before 4 Dec 2026): it
+        # changes no gate, like the manual work it replaces.
+        book_lines = [line for line in self.lines if line.origin != "prezzario"]
         # "Generale" stops the quote only for lines of its own: home-wide ones
         # (protection, disposal, scaffolding) need no measure of the rest of the home.
-        if self.unit.general and all(line.sku in load_rules().project_wide_skus for line in self.lines):
+        if self.unit.general and all(line.sku in load_rules().project_wide_skus for line in book_lines):
             return False
-        return not self.lines or self.analysis.completeness_score < COMPLETENESS_THRESHOLD
+        return not book_lines or self.analysis.completeness_score < COMPLETENESS_THRESHOLD
 
     @property
     def asks_card(self) -> bool:

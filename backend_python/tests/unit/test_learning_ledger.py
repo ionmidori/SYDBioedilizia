@@ -6,7 +6,7 @@ from decimal import Decimal
 
 import pytest
 from pydantic import ValidationError
-from src.schemas.intervention_spec import RoomInterventionSpec, StoredPackage
+from src.schemas.intervention_spec import PrezzarioLine, RoomInterventionSpec, StoredPackage
 from src.schemas.learning_ledger import LearningLedgerEntry
 from src.schemas.quote import QuoteFinancials, QuoteItem, QuoteRoom, RevisionRoomSpec
 from src.services import learning_ledger as ledger
@@ -172,6 +172,22 @@ def test_ledger_entry_has_no_client_or_quote_identifiers():
     assert all(i.ai_reasoning is None for i in [*entry.ai_items, *entry.approved_items])
     assert all(m.origin != "client_request" for m in entry.manual_work)
     assert all(s.spec.unmapped_work_requests == [] for s in entry.specs)
+
+
+def test_a_prezzario_line_leaves_no_client_text_in_the_entry():
+    """Its description and the spec's prezzario line are the client's request, verbatim."""
+    request = "Vespaio sotto la cucina di Mario Rossi"
+    line = PrezzarioLine(work=request, codice="A 3.01.15.f.", unit="mq", unit_price=Decimal("25.62"), qty=6, score=0.9)
+    spec = RevisionRoomSpec(room_id="bagno1", spec=RoomInterventionSpec(
+        unmapped_work_requests=[request], prezzario_lines=[line], library_version="2.0.0", generated_at=AI_AT,
+    ))
+    item = _item("PRZ A 3.01.15.f.") | {"description": request, "price_source": line.price_source}
+    entry = _build(_quote([item]), _ai_revision([item]) | {"specs": [spec]})
+    assert entry is not None
+
+    assert "Mario Rossi" not in json.dumps(entry.model_dump(), default=str)
+    assert {i.description for i in [*entry.ai_items, *entry.approved_items]} == {line.price_source}
+    assert all(s.spec.prezzario_lines == [] for s in entry.specs)
 
 
 def test_the_entry_rejects_a_field_it_does_not_know():

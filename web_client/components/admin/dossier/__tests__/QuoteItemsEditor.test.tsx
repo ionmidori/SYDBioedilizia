@@ -102,6 +102,17 @@ describe('QuoteItemsEditor', () => {
     expect(screen.getByText(source)).toBeInTheDocument();
   });
 
+  it('drops the prezzario source once the team changes the price or the unit', () => {
+    const prz: QuoteItem = { ...base, sku: 'PRZ A.1', description: 'Vespaio aerato', price_source: 'Prezzario X' };
+    const onChange = setup({ items: [prz], saved: [prz] });
+    fireEvent.click(screen.getByRole('button', { name: /4\.1.*Vespaio aerato/i }));
+
+    fireEvent.change(screen.getByTestId('item-qty-0'), { target: { value: '12' } });
+    expect(onChange).toHaveBeenLastCalledWith([expect.objectContaining({ qty: 12, price_source: 'Prezzario X' })]);
+    fireEvent.change(screen.getByTestId('item-price-0'), { target: { value: '45' } });
+    expect(onChange).toHaveBeenLastCalledWith([expect.objectContaining({ unit_price: 45, price_source: null })]);
+  });
+
   it('has no prezzario mark on a price-book line', () => {
     setup();
     expect(screen.queryByText('Prezzario')).not.toBeInTheDocument();

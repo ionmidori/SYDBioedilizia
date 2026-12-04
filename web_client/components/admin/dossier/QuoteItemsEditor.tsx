@@ -100,8 +100,15 @@ export function QuoteItemsEditor({
     }
   };
 
-  const update = (index: number, patch: Partial<QuoteItem>) =>
-    onChange(items.map((item, i) => (i === index ? { ...item, ...patch } : item)));
+  // A new price or unit is the team's own: the line no longer comes from the prezzario.
+  const update = (index: number, patch: Partial<QuoteItem>) => {
+    const repriced = 'unit_price' in patch || 'unit' in patch;
+    onChange(
+      items.map((item, i) =>
+        i === index ? { ...item, ...patch, ...(repriced && item.price_source ? { price_source: null } : {}) } : item,
+      ),
+    );
+  };
 
   const remove = (index: number) => onChange(items.filter((_, i) => i !== index));
 

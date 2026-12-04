@@ -12,10 +12,11 @@ from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Any
 
+from src.core.config import settings
 from src.core.logger import get_logger
 from src.core.money import line_total, sum_amounts
 from src.schemas.assembly_library import AssemblyLibrary
-from src.schemas.intervention_spec import RoomInterventionSpec, StoredMeasureSource
+from src.schemas.intervention_spec import PrezzarioLine, RoomInterventionSpec, StoredMeasureSource
 from src.schemas.price_range import PriceEstimate
 from src.schemas.quote import (
     ManualWorkItem,
@@ -68,6 +69,12 @@ class BuiltDraft:
 def price_book_units() -> dict[str, str]:
     """SKU → unit of the live price book, what `expand` checks the library lines against."""
     return {str(item["sku"]): str(item["unit"]) for item in PricingService.load_price_book()}
+
+
+def stored_prezzario(spec: RoomInterventionSpec) -> list[PrezzarioLine]:
+    """The prezzario lines of a stored spec, none when the fallback is switched off: its
+    works go back to the technician on the next recalculation."""
+    return spec.prezzario_lines if settings.PREZZARIO_FALLBACK_ENABLED else []
 
 
 def _sources(spec: RoomInterventionSpec | None) -> dict[str, StoredMeasureSource]:
@@ -159,7 +166,7 @@ def expand_stored_spec(
     `room_type`: items of another room, stored before P0.3, are quoted by hand."""
     expansion = expand(
         analysis_from_spec(spec, ""), library, book_units, spec_measures(spec), room_type=room_type,
-        prezzario=spec.prezzario_lines,
+        prezzario=stored_prezzario(spec),
     )
     shown = {w.message for w in expansion.warnings if w.kind == "admin_check"}
     checks = [ExpansionWarning("admin_check", note) for note in dict.fromkeys(team_checks(spec)) if note not in shown]
@@ -219,11 +226,13 @@ def _reexpand_carried_units(
         if not (expansion.lines or expansion.manual_work):
             continue
         in_current = rid in current_section_ids
+        # A prezzario line is a client's request (quoted by hand before 4 Dec 2026): it decides nothing here.
+        book_lines = [line for line in expansion.lines if line.origin != "prezzario"]
         only_project_wide = (
             DEFAULT_ROOM_ID in current_section_ids
-            and bool(expansion.lines)
+            and bool(book_lines)
             and not expansion.missing_measures
-            and all(line.sku in project_wide for line in expansion.lines)
+            and all(line.sku in project_wide for line in book_lines)
         )
         if not (in_current or only_project_wide):
             continue
