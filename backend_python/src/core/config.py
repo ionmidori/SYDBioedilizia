@@ -70,10 +70,12 @@ class Settings(BaseSettings):
                     "in the admin draft (src/services/prezzario_fallback.py). Off: they stay manual work.",
     )
     PREZZARIO_FALLBACK_MIN_SCORE: float = Field(
-        default=0.82,
+        default=0.85,
         description="Lowest similarity (multilingual-e5-large cosine, no rerank) of a prezzario article "
                     "used to price a work outside the price book; below it the work stays manual work "
-                    "\"(da valutare)\". Provisional (4 Dec 2026): tune on real works before relying on it.",
+                    "\"(da valutare)\". Tuned 4 Dec 2026 on 12 real works: every wrong match scored "
+                    "<= 0.845 (paraschizzi, nicchia, parquet, mobile lavabo), the good ones 0.842-0.892. "
+                    "Scores are packed (0.82-0.89): re-check after a re-ingestion of the prezzario.",
     )
 
     # ── Gemini model registry ────────────────────────────────────────────────
