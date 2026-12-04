@@ -18,6 +18,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.core.money import Money
+from src.schemas.intervention_spec import PREZZARIO_SKU_PREFIX, prezzario_label
 from src.schemas.quote import ManualWorkItem, QuoteAiWarning, QuoteItem, RevisionChange, RevisionRoomSpec
 from src.schemas.room import RoomType
 
@@ -57,9 +58,10 @@ class LearningLedgerEntry(BaseModel):
     def _without_reasoning(cls, items: list[QuoteItem]) -> list[QuoteItem]:
         # A project-wide line lists the client's room names in its reasoning; a line priced
         # from the prezzario is described in the client's own words: its article names it.
+        # Told by its SKU, which an edit keeps (a new price drops `price_source`).
         return [
             item.model_copy(update={"ai_reasoning": None} | (
-                {"description": item.price_source} if item.price_source else {}
+                {"description": prezzario_label(item.sku)} if item.sku.startswith(PREZZARIO_SKU_PREFIX) else {}
             ))
             for item in items
         ]

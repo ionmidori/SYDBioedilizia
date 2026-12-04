@@ -76,6 +76,13 @@ class StoredExtraItem(BaseModel):
 PREZZARIO_SOURCE = "Prezzario Regionale Lazio 2023"
 # Units a work outside the price book is estimated in (InsightEngine) and priced in.
 PrezzarioUnit = Literal["mq", "ml", "cad", "mc", "kg"]
+# SKU of a prezzario line: stable per article, so the (room, SKU) key of diff and ledger holds.
+PREZZARIO_SKU_PREFIX = "PRZ "
+
+
+def prezzario_label(sku: str) -> str:
+    """A neutral name of a prezzario line, from its SKU: its description is the client's words."""
+    return f"{PREZZARIO_SOURCE} · art. {sku.removeprefix(PREZZARIO_SKU_PREFIX)}"
 
 _DA_VALUTARE = re.compile(r"\(\s*da valutare\s*\)", re.IGNORECASE)
 
@@ -107,7 +114,7 @@ class PrezzarioLine(BaseModel):
     @property
     def price_source(self) -> str:
         """Where the price comes from, for the team only (`QuoteItem.price_source`)."""
-        return f"{PREZZARIO_SOURCE} · art. {self.codice}"
+        return prezzario_label(f"{PREZZARIO_SKU_PREFIX}{self.codice}")
 
 
 # Bounds of the team's checks kept on a spec (`capped_checks` keeps a write within them:

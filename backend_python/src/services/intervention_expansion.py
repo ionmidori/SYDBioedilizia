@@ -32,6 +32,7 @@ from src.schemas.assembly_library import (
     validate_formula,
 )
 from src.schemas.intervention_spec import (
+    PREZZARIO_SKU_PREFIX,
     PrezzarioLine,
     PrezzarioUnit,
     RoomInterventionSpec,
@@ -75,8 +76,6 @@ MEASURE_QUESTIONS: Mapping[str, str] = {
 
 # "prezzario": a work the price book lacks, priced from the regional prezzario (prezzario_fallback).
 LineOrigin = Literal["package", "extra", "rule", "prezzario"]
-# SKU of a prezzario line: stable per article, so the (room, SKU) key of diff and ledger holds.
-PREZZARIO_SKU_PREFIX = "PRZ "
 ManualOrigin = ManualWorkOriginType  # stored as is in QuoteRequest.manual_work
 WarningKind = Literal[
     "element_kept_but_demolished",

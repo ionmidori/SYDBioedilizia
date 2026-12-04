@@ -190,6 +190,15 @@ def test_a_prezzario_line_leaves_no_client_text_in_the_entry():
     assert all(s.spec.prezzario_lines == [] for s in entry.specs)
 
 
+def test_a_prezzario_line_the_team_repriced_still_leaves_no_client_text():
+    """A new price drops the line's source: the SKU still tells the line came from a request."""
+    item = _item("PRZ A 3.01.15.f.") | {"description": "Vespaio di Mario Rossi", "price_source": None}
+    entry = _build(_quote([item]), _ai_revision([item]))
+    assert entry is not None
+    assert "Mario Rossi" not in json.dumps(entry.model_dump(), default=str)
+    assert {i.description for i in entry.approved_items} == {"Prezzario Regionale Lazio 2023 · art. A 3.01.15.f."}
+
+
 def test_the_entry_rejects_a_field_it_does_not_know():
     entry = _build(_quote([_item("PIT-001")]), _ai_revision([_item("PIT-001")]))
     assert entry is not None
