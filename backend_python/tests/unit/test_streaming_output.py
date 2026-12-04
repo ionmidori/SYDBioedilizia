@@ -156,7 +156,7 @@ async def test_orchestrator_streams_partials_without_duplicating_final(
     mock_get_session, mock_get_repo, mock_settings
 ):
     _setup_mocks(mock_get_session, mock_get_repo, mock_settings)
-    partial_fc = _make_function_call_event("search_listino")
+    partial_fc = _make_function_call_event("get_company_info")
     partial_fc.partial = True  # partial function calls must be ignored
     events = [
         _make_text_event("Ecco ", partial=True),
@@ -202,7 +202,7 @@ async def test_tool_results_are_saved_concurrently_but_before_the_reply(
 
     _setup_mocks(mock_get_session, mock_get_repo, mock_settings)
     events = [
-        _make_function_call_event("search_listino"),
+        _make_function_call_event("get_company_info"),
         _make_function_response_event(),
         _make_text_event("Costa 30 euro al metro quadro.", partial=False),
     ]
@@ -228,7 +228,7 @@ async def test_saved_messages_follow_the_user_retention(
 
     _setup_mocks(mock_get_session, mock_get_repo, mock_settings)
     events = [
-        _make_function_call_event("search_listino"),
+        _make_function_call_event("get_company_info"),
         _make_function_response_event(),
         _make_text_event("Fatto.", partial=False),
     ]

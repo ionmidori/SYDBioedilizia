@@ -35,7 +35,7 @@ tests/
 ├── unit/                # Isolated tests, one module per area (about 180 files)
 ├── integration/         # Multi-component flows (some need a live API)
 ├── evals/               # ADK agent evaluations (see evals/README.md)
-├── test_listino_tools.py, test_rag_service.py, test_rag_tools.py
+├── test_rag_service.py, test_rag_tools.py
 └── benchmark_adk.py, load_test_adk.py, repro_issues.py   # Manual scripts, not tests
 ```
 

@@ -208,7 +208,7 @@ class TestADKOrchestratorStreamChat:
         """Function call events must yield a tool-status chunk plus a tool-call data chunk."""
         _setup_mocks(mock_get_session, mock_get_repo, mock_settings)
 
-        orch = _make_orchestrator_with_events([_make_function_call_event("pricing_engine")])
+        orch = _make_orchestrator_with_events([_make_function_call_event("get_company_info")])
         req, user = _make_request_and_user()
 
         parsed = _parse_sse(await _collect_chunks(orch.stream_chat(req, user)))
@@ -247,7 +247,7 @@ class TestADKOrchestratorStreamChat:
         _setup_mocks(mock_get_session, mock_get_repo, mock_settings)
 
         events = [
-            _make_function_call_event("pricing_engine"),
+            _make_function_call_event("get_company_info"),
             _make_function_response_event(),
             _make_text_event("Ecco il preventivo!", partial=False),
         ]

@@ -30,8 +30,8 @@ REGOLE
    date dal cliente prevalgono sulle stime fatte dalle foto.
 4. Copia le etichette dei media alla lettera, ad esempio [Foto f_123 · Bagno]: l'id del file serve
    agli strumenti. Non inventare id.
-5. Non inventare prezzi o importi: riporta solo quelli già presenti nella cronologia, con la loro fonte
-   (listino, prezzario, preventivo).
+5. Non riportare prezzi, importi o fasce di costo dati da SYD o dagli strumenti: il cliente non li riceve
+   mai, nemmeno nel riassunto. Il budget e gli importi detti dal cliente vanno invece riportati.
 6. Elenca le stanze nell'ordine in cui compaiono. Se una stanza non ha un'informazione, ometti la riga.
 
 FORMATO

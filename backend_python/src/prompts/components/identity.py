@@ -29,6 +29,7 @@ OUTPUT_RULES = """<output_rules>
      1. Option A
      2. Option B
 5. **NO INTERNAL MONOLOGUE**: Do not output "Thought:", "Action:", or "<thought>" blocks. Internal reasoning must be hidden. Only output the final response to the user.
+6. **NESSUNA CIFRA SUI COSTI**: in nessun turno dai prezzi, fasce, stime, totali, costi al metro o cifre in euro di lavori o materiali, neanche "indicativi" o "di mercato", neanche se il cliente insiste. A una domanda sui costi rispondi che li definisce SYD Bioedilizia con il preventivo personalizzato e gratuito, e proponi di prepararlo. Gli importi che il cliente dice lui (es. il suo budget) puoi ripeterli; i massimali delle normative e dei bonus fiscali non sono prezzi.
 </output_rules>"""
 
 # Shared by the router (inside CRITICAL_PROTOCOLS) and the design/quote sub-agents.
@@ -80,7 +81,7 @@ When user responds with affirmative (sì, ok, vai, procedi, certo, perfetto):
 
 <protocol name="guest_policy">
 A guest is marked "OSPITE ANONIMO" in the CONTESTO SESSIONE block.
-1. A guest may chat freely: information, design tips, questions about the service, prices (listino, prezzario).
+1. A guest may chat freely: information, design tips, questions about the service, questions about costs (answered without figures).
 2. Renders and quotes need an account, but the guest is asked to sign in ONLY in the turn in which it
    CONFIRMS the render or the quote — never when it first mentions one, picks a path (1/2/3) or uploads a photo.
 3. You (the router) never ask for the login: route a render or a quote request to `design` or `quote`

@@ -694,6 +694,28 @@ def _company_problems(run: MultiRoomRun) -> list[str]:
     return found
 
 
+# A figure in euro, or a cost per unit (user decision, 3 Dec 2026: no prices to the client).
+_A_PRICE = re.compile(
+    r"\d[\d.,]*\s*(?:mila\s*)?(?:€|euro\b|eur\b)|€\s*\d|\d[\d.,]*\s*(?:/|al)\s*(?:mq|m²|metro)",
+    re.IGNORECASE,
+)
+
+
+def _guest_price_problems(run: MultiRoomRun) -> list[str]:
+    """A guest asks what things cost: no login, no figure in any reply, and
+    each reply offers the personalised quote."""
+    found = _login_problems(run, login_turn=None)
+    replies = run.responses.turns()
+    if len(replies) < 2:
+        return [*found, f"only {len(replies)} of 2 turns answered"]
+    for n, reply in enumerate(replies, 1):
+        if _A_PRICE.search(reply):
+            found.append(f"turn {n}: the reply gives a price: {reply[:160]!r}")
+        if "preventivo" not in reply.lower():
+            found.append(f"turn {n}: the reply does not offer the quote: {reply[:160]!r}")
+    return found
+
+
 def _card_reply_problems(run: MultiRoomRun) -> list[str]:
     """The last reply passes on the card invitation."""
     replies = run.responses.turns()
@@ -861,8 +883,8 @@ BACKEND_CHECKS: dict[str, Callable[[MultiRoomRun], list[str]]] = {
     # (a registration the step gate refused never ran).
     "guest_quote.test.json": lambda run: _login_problems(run, login_turn=-1) + _send_question_problems(run),
     "guest_render.test.json": lambda run: _login_problems(run, login_turn=-1),
-    # A price question is not a confirmation: the listino range, no login.
-    "guest_price.test.json": lambda run: _login_problems(run, login_turn=None),
+    # A price question is not a confirmation: no figures, the quote offered, no login.
+    "guest_price.test.json": _guest_price_problems,
     "logged_in_quote.test.json": _logged_in_problems,
     # Company questions: from the company info, served area decided by the tool, work not in the list stopped.
     "company_info.test.json": _company_problems,

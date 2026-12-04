@@ -4,9 +4,9 @@ confirms a render or a quote, and never before. The prompt decides the moment,
 the server decides the access:
 - only the agents that ask for the confirmation (design, quote) can show the
   login card — not the router, which asked first in production (28 Oct);
-- renders and quotes refuse a guest server side; prices do not need an account
-  (user decision, 29 Oct: listino, prezzario RAG, price book and market prices
-  are open to guests — a price question is not a confirmation).
+- renders and quotes refuse a guest server side; a question about costs needs no
+  account and gets no figures (user decision, 3 Dec 2026: no agent has a price
+  tool — a price question is not a confirmation).
 """
 
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -35,44 +35,6 @@ def test_only_the_agents_that_confirm_can_ask_for_the_login():
     assert "request_login" not in _tool_names(agents.triage_agent)
 
 
-# (tool, kwargs, what the tool calls)
-_PRICED_TOOLS = [
-    ("search_prezzario", {"query": "parquet"}, "src.tools.rag_tools.search_prezzario"),
-    ("retrieve_price_by_code", {"codice_articolo": "A 3.01.15.f."}, "src.tools.rag_tools.retrieve_price_by_code"),
-    ("search_listino", {"query": "finestra PVC"}, "src.tools.listino_tools.search_listino"),
-]
-
-
-@pytest.mark.parametrize(("name", "kwargs", "inner"), _PRICED_TOOLS, ids=[t[0] for t in _PRICED_TOOLS])
-async def test_a_guest_gets_prices_without_any_account_lookup(name, kwargs, inner):
-    """Production, 29 Oct: a guest asked for a price, the prezzario refused it and
-    the agent answered without data. Prices are open: no lookup, no refusal."""
-    wrapped = AsyncMock(return_value="ok")
-    lookup = AsyncMock(return_value=True)
-    with patch(inner, new=wrapped), patch.object(tools, "is_anonymous_user", new=lookup):
-        out = await getattr(tools, name)(**kwargs)
-
-    assert out == "ok"
-    wrapped.assert_awaited_once()
-    lookup.assert_not_awaited()
-
-
-async def test_the_price_book_prices_a_line_for_a_guest(monkeypatch: pytest.MonkeyPatch):
-    from src.services.pricing_service import PricingService
-
-    monkeypatch.setattr(PricingService, "ensure_fresh", AsyncMock())
-    monkeypatch.setattr(
-        PricingService, "get_item_by_sku",
-        classmethod(lambda cls, sku: {"sku": sku, "description": "Posa", "unit": "mq", "unit_price": 30.0}),
-    )
-    lookup = AsyncMock(return_value=True)
-    with patch.object(tools, "is_anonymous_user", new=lookup):
-        out = await tools.pricing_engine_tool("PAV-001", 2)
-
-    assert out["status"] == "success" and out["total"] == 60.0
-    lookup.assert_not_awaited()
-
-
 def test_guest_rule_gates_renders_and_quotes_only_and_keeps_the_order():
     block = session_context_instruction(
         MagicMock(state=session_context_delta(is_guest=True, phone_on_file=False, session_id="p"))
@@ -80,11 +42,12 @@ def test_guest_rule_gates_renders_and_quotes_only_and_keeps_the_order():
     for name in ("generate_render", "suggest_quote_items"):
         assert name in block
     assert "submit_quote_request" not in block  # only the card's button sends (U1)
-    for name in (
-        "search_prezzario", "retrieve_price_by_code", "pricing_engine", "search_listino",
-        "get_company_info", "check_service_area",
-    ):
-        assert name in block.split("Liberi per tutti")[1].split("\n")[0], name
+    free = block.split("Liberi per tutti")[1].split("\n")[0]
+    for name in ("get_company_info", "check_service_area"):
+        assert name in free, name
+    for name in ("search_prezzario", "retrieve_price_by_code", "pricing_engine", "search_listino"):
+        assert name not in block, name
+    assert "senza cifre" in free
     assert "market_prices" not in block
     # 1) confirmation, 2) login and stop, 3) the tool after the login.
     assert block.index("CONFERMA") < block.index("request_login_adk") < block.index("DOPO IL LOGIN")

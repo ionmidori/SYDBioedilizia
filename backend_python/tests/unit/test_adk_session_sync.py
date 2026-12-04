@@ -485,10 +485,10 @@ async def test_parallel_calls_of_one_tool_keep_their_own_call_ids(mock_get_sessi
 
     _setup_mocks(mock_get_session, mock_get_repo, mock_settings)
     events = [
-        _id_less_event("search_listino", call_id="c1"),
-        _id_less_event("search_listino", call_id="c2"),
-        _id_less_event("search_listino", response=True),
-        _id_less_event("search_listino", response=True),
+        _id_less_event("get_company_info", call_id="c1"),
+        _id_less_event("get_company_info", call_id="c2"),
+        _id_less_event("get_company_info", response=True),
+        _id_less_event("get_company_info", response=True),
     ]
     orch = ADKOrchestrator.__new__(ADKOrchestrator)
     orch.runner = MagicMock()

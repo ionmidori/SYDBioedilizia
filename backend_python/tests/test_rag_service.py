@@ -126,25 +126,6 @@ async def test_search_raises_on_timeout():
         await svc.search("x")
 
 
-@pytest.mark.asyncio
-async def test_multi_namespace_keeps_the_hits_of_the_namespaces_that_answer():
-    """One namespace down (e.g. normative) must not hide the prices found."""
-    svc = _service_with_hits([])
-    svc.index.search.side_effect = [_FakeResp([_hit("A 1.", 0.9)]), RuntimeError("down")]
-    with patch.object(config.settings, "RAG_RERANK_ENABLED", False), \
-         patch.object(config.settings, "RAG_MIN_SCORE", 0.0):
-        res = await svc.search_multi_namespace("x")
-    assert [r["metadata"]["codice"] for r in res] == ["A 1."]
-
-
-@pytest.mark.asyncio
-async def test_multi_namespace_raises_when_every_namespace_fails():
-    svc = _service_with_hits([])
-    svc.index.search.side_effect = RuntimeError("down")
-    with patch.object(config.settings, "RAG_RERANK_ENABLED", False), pytest.raises(RAGUnavailableError):
-        await svc.search_multi_namespace("x")
-
-
 def test_the_chat_singleton_does_no_network_on_creation():
     """Built from async tools: the Pinecone round-trip waits for the first search."""
     with patch.object(rag_module, "_rag_service_singleton", None), \

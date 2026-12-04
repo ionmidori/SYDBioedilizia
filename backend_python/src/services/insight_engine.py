@@ -55,8 +55,8 @@ class SKUItemSuggestion(BaseModel):
     sku: str = Field(..., description="The SKU from the Master Price Book. Must be an exact match.")
     # ge (minimum) — NOT gt (exclusiveMinimum): the genai Schema model rejects
     # exclusiveMinimum (extra_forbidden) and the response_schema conversion
-    # would crash every suggest_quote_items call. 0.01 matches pricing_engine's
-    # lower bound. Regression: tests/unit/test_insight_schema_genai.py
+    # would crash every suggest_quote_items call. 0.01 is the smallest quantity
+    # a line can have. Regression: tests/unit/test_insight_schema_genai.py
     qty: float = Field(..., ge=0.01, description="Estimated quantity (must be >= 0.01)")
     ai_reasoning: str = Field(..., description="Why this item is necessary based on chat/images")
     phase: Literal[

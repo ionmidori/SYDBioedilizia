@@ -134,8 +134,8 @@ def test_an_unknown_place_is_asked_not_refused():
     assert "chiedi all'utente in quale comune si trova" in _flat(COMPANY_INFO_PROTOCOL)
 
 
-def test_a_price_question_follows_the_role_rules():
-    assert "segui le regole del tuo ruolo" in _flat(COMPANY_INFO_PROTOCOL)
+def test_a_price_question_follows_the_no_figures_rule():
+    assert "segui la regola DOMANDE DI PREZZO (nessuna cifra al cliente)" in _flat(COMPANY_INFO_PROTOCOL)
     assert "come di consueto" not in COMPANY_INFO_PROTOCOL
 
 

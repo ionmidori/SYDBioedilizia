@@ -40,6 +40,6 @@ Non richiedono alcuna pratica edilizia (né CILA né SCIA) gli interventi di man
 Necessaria per manutenzione straordinaria "pesante" (es. modifiche a parti strutturali come muri portanti), restauro e risanamento conservativo, e ristrutturazione edilizia che porta ad un organismo edilizio in tutto o in parte diverso dal precedente.
 
 ## 4. Linee Guida di SYD Bioedilizia (Appalti Base)
-- Quando SYD Bioedilizia prende in carico un bagno, si consiglia *sempre* lo sradicamento dei vecchi impianti in piombo e ferro per installare multistrato (costo medio 2.500€ per il blocco idrico in un bagno standard di 5mq).
+- Quando SYD Bioedilizia prende in carico un bagno, si consiglia *sempre* lo sradicamento dei vecchi impianti in piombo e ferro per installare multistrato.
 - I preventivi di pavimentazione per SYD includono una voce obbligatoria per demolizione e smaltimento del calcinaccio se non si sovrappone.
 - Se l'utente chiede un pavimento, chiedi sempre se la casa ha un impianto di riscaldamento a pavimento (massetto radiante) in quanto le colle e le temperature di dilatazione cambiano radicalmente.
