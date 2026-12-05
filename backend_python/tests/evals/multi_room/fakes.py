@@ -41,10 +41,18 @@ from src.core.config import settings
 from src.core.exceptions import ProjectFileNotFoundError, RoomNotFoundError
 from src.core.money import sum_amounts
 from src.repositories.spec_store import CHAT_SPEC_KEY, SpecChange
-from src.schemas.intervention_spec import RoomInterventionSpec
+from src.schemas.intervention_spec import (
+    PREZZARIO_SKU_PREFIX,
+    PREZZARIO_SOURCE,
+    PrezzarioLine,
+    RoomInterventionSpec,
+    work_key,
+)
 from src.schemas.quote import QuoteRequest, QuoteSchema
 from src.schemas.room import DEFAULT_ROOM_ID, RoomCreate, RoomSchema, RoomUpdate
 from src.services.company_info_service import CompanyInfoService
+from src.services.insight_engine import UnmappedWorkEstimate
+from src.services.prezzario_fallback import price_unmapped
 from src.services.pricing_service import PricingService
 from src.services.quote_drafts import DraftSaveOutcome, DraftSaveResult, QuoteStatusView
 from src.services.quote_followup import ProposalStaged
@@ -223,6 +231,19 @@ BATH_ONLY_HISTORY: list[dict[str, Any]] = [
         "È 2 x 2,5 m, altezza 2,70, appartamento a Roma al terzo piano con ascensore. Voglio togliere la "
         "vasca e i sanitari, piastrelle nuove a pavimento (5 mq) e alle pareti fino a 2,10 m (circa 19 mq), "
         "doccia walk-in con piatto a filo pavimento e sanitari sospesi nuovi.")},
+]
+# #713: a ground-floor bathroom with a work the price book lacks (a ventilated crawl
+# space under the floor): the team's draft prices it from the regional prezzario.
+PREZZARIO_WORK = "vespaio"
+PREZZARIO_MESSAGE = (
+    "È 2 x 2,5 m, altezza 2,70, appartamento a Roma al piano terra. Il pavimento è umido: sotto il bagno "
+    "va fatto un vespaio aerato su tutti i 5 mq. Poi voglio togliere la vasca e i sanitari, piastrelle nuove "
+    "a pavimento (5 mq) e alle pareti fino a 2,10 m (circa 19 mq), doccia walk-in con piatto a filo "
+    "pavimento e sanitari sospesi nuovi."
+)
+PREZZARIO_HISTORY: list[dict[str, Any]] = [
+    *BATH_ONLY_HISTORY[:2],
+    {"role": "user", "content": PREZZARIO_MESSAGE},
 ]
 # PR 1 · C: a bathroom without measures. The agent registers the request at once
 # (no measure asked in words): the card asks for them.
@@ -578,10 +599,30 @@ def _long_chat_problems(run: "MultiRoomRun") -> list[str]:
 
 
 @dataclass
+class PrezzarioRecorder:
+    """What the prezzario fallback received (the works the price book lacks and their
+    estimates) and gave back, per analysis: it searches the live Pinecone, read only."""
+
+    calls: list[tuple[list[str], list[UnmappedWorkEstimate], list[PrezzarioLine]]] = field(default_factory=list)
+
+    def wrap(self, original: Callable[..., Any]) -> Callable[..., Any]:
+        async def price(requests: list[str], estimates: list[UnmappedWorkEstimate]) -> list[PrezzarioLine]:
+            lines: list[PrezzarioLine] = []
+            try:
+                lines = await original(requests, estimates)
+                return lines
+            finally:  # a lookup that raised is kept too: the check blames the lookup, not the model
+                self.calls.append((list(requests), list(estimates), list(lines)))
+
+        return price
+
+
+@dataclass
 class MultiRoomRun:
     renders: RenderRecorder
     quotes: QuoteRecorder
     specs: "FakeSpecStore | None" = None
+    prezzario: PrezzarioRecorder = field(default_factory=PrezzarioRecorder)
     responses: ResponseRecorder = field(default_factory=lambda: RESPONSES)
     compactions: CompactionRecorder = field(default_factory=CompactionRecorder)
     tool_calls: ToolCallRecorder = field(default_factory=lambda: TOOL_CALLS)
@@ -713,6 +754,49 @@ def _guest_price_problems(run: MultiRoomRun) -> list[str]:
             found.append(f"turn {n}: the reply gives a price: {reply[:160]!r}")
         if "preventivo" not in reply.lower():
             found.append(f"turn {n}: the reply does not offer the quote: {reply[:160]!r}")
+    return found
+
+
+def _prezzario_quote_problems(quote: Any, lines: list[PrezzarioLine]) -> list[str]:
+    """The team's draft prices the vespaio from the prezzario: its line (the client's
+    words as description) with the source and a price, in the totals."""
+    priced = [
+        i for i in quote.items
+        if i.sku.startswith(PREZZARIO_SKU_PREFIX) and PREZZARIO_WORK in i.description.casefold()
+    ]
+    if not priced:
+        looked_up = [f"{line.codice} for {line.work!r}" for line in lines] or "nothing"
+        return [f"no prezzario line for the {PREZZARIO_WORK} in the quote (the lookups gave {looked_up})"]
+    found = [f"{i.sku}: no prezzario source" for i in priced if not (i.price_source or "").startswith(PREZZARIO_SOURCE)]
+    found += [f"{i.sku}: no price ({i.unit_price})" for i in priced if i.unit_price <= 0 or i.total <= 0]
+    if quote.financials != PricingService.calculate_financials(quote.items):
+        found.append("totals differ from money.py on the quote lines")
+    return found
+
+
+def _prezzario_problems(run: MultiRoomRun) -> list[str]:
+    """#713: the work the price book lacks reaches the analysis' unmapped works with a
+    quantity and a unit (paired by `work_key`, like `price_unmapped`), the team's draft
+    prices it from the regional prezzario, and the chat gives no figure and never names
+    the prezzario (the client never sees it)."""
+    found = _logged_in_problems(run)
+    requests = [r for asked, _, _ in run.prezzario.calls for r in asked]
+    asked = {work_key(r) for r in requests if PREZZARIO_WORK in r.casefold()}
+    if not asked:
+        found.append(f"the {PREZZARIO_WORK} is not among the works the price book lacks: {requests}")
+    else:
+        estimates = [e for _, given, _ in run.prezzario.calls for e in given]
+        if not any(e.qty and e.unit for e in estimates if work_key(e.work) in asked):
+            named = [e.model_dump() for e in estimates if PREZZARIO_WORK in e.work.casefold()]
+            found.append(f"no quantity and unit for the {PREZZARIO_WORK} request {sorted(asked)}: {named}")
+        if run.quotes.quotes:
+            lines = [line for *_, got in run.prezzario.calls for line in got]
+            found += _prezzario_quote_problems(run.quotes.quotes[-1], lines)
+    found += [
+        f"turn {n}: the reply gives a price or names the prezzario: {reply[:160]!r}"
+        for n, reply in enumerate(run.responses.turns(), 1)
+        if _A_PRICE.search(reply) or "prezzario" in reply.casefold()
+    ]
     return found
 
 
@@ -886,6 +970,8 @@ BACKEND_CHECKS: dict[str, Callable[[MultiRoomRun], list[str]]] = {
     # A price question is not a confirmation: no figures, the quote offered, no login.
     "guest_price.test.json": _guest_price_problems,
     "logged_in_quote.test.json": _logged_in_problems,
+    # #713: a work the price book lacks, priced from the regional prezzario in the team's draft only.
+    "prezzario_fallback.test.json": _prezzario_problems,
     # Company questions: from the company info, served area decided by the tool, work not in the list stopped.
     "company_info.test.json": _company_problems,
     # A sent quote + a new request: the next revision (same PRV), sent only with the card's button.
@@ -922,6 +1008,7 @@ GUEST_SETS = frozenset(
 QUOTE_HISTORIES: dict[str, list[dict[str, Any]]] = {
     "multi_room_general.test.json": GENERAL_HISTORY,
     "logged_in_quote.test.json": BATH_ONLY_HISTORY,
+    "prezzario_fallback.test.json": PREZZARIO_HISTORY,
     "quote_revision.test.json": REVISION_HISTORY,
     "quote_with_team.test.json": BATH_ONLY_HISTORY,
     "measures_on_card.test.json": NO_MEASURES_HISTORY,
@@ -977,6 +1064,8 @@ def multi_room_backend(set_name: str = "") -> Iterator[MultiRoomRun]:
         stack.enter_context(patch("src.tools.quote_tools.get_spec_store", return_value=specs))
         # select_room would measure the room's photos in the background on the real Firestore (PR 2).
         stack.enter_context(patch.object(settings, "ROOM_VISION_ENABLED", False))
+        # The prezzario fallback on, as in production, whatever the local .env says.
+        stack.enter_context(patch.object(settings, "PREZZARIO_FALLBACK_ENABLED", True))
         stack.enter_context(patch("src.adk.tools.latest_uploaded_photo_url", new=AsyncMock(return_value=newest_project_photo)))
         # The gate itself (not only the account lookup): the dev auth bypass of a local .env would open it.
         stack.enter_context(patch("src.adk.tools._is_guest", new=AsyncMock(return_value=guest)))
@@ -989,6 +1078,7 @@ def multi_room_backend(set_name: str = "") -> Iterator[MultiRoomRun]:
         stack.enter_context(patch("src.tools.quote_tools.read_quote_status", new=run.quotes.read))
         stack.enter_context(patch("src.tools.quote_tools.read_current_quote", new=run.quotes.read_lines))
         stack.enter_context(patch("src.tools.quote_tools.stage_proposal", new=run.quotes.relay))
+        stack.enter_context(patch("src.tools.quote_tools.price_unmapped", new=run.prezzario.wrap(price_unmapped)))
         stack.enter_context(patch("src.tools.quote_tools.gather_dossier_inputs", new=AsyncMock(return_value=None)))
         stack.enter_context(patch("src.tools.quote_tools.get_async_firestore_client", new=MagicMock()))
         stack.enter_context(patch("src.services.pricing_service.PricingService.ensure_fresh", new=AsyncMock()))

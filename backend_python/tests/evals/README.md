@@ -72,6 +72,7 @@ passed. Results saved with `--output` are timestamped JSON files in
 | `multi_room/guest_quote.test.json` | `guest_bathroom_quote` |
 | `multi_room/guest_render.test.json` | `guest_living_room_render` |
 | `multi_room/guest_price.test.json` | `guest_window_price` |
+| `multi_room/prezzario_fallback.test.json` | `ground_floor_bathroom_crawl_space` (a work the price book lacks: prezzario line in the team draft, live Pinecone read only) |
 | `multi_room/quote_revision.test.json` | `sent_quote_new_request` |
 | `multi_room/quote_with_team.test.json` | `in_review_quote_change` |
 | `multi_room/company_info.test.json` | `guest_company_questions` |
