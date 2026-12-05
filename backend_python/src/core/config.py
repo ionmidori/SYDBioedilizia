@@ -170,6 +170,17 @@ class Settings(BaseSettings):
     LLM_RETRY_ATTEMPTS_QUOTE: int | None = Field(
         default=3, ge=1, description="Total attempts per model call for the quote agent."
     )
+    # Production logs 2 Dec 2026: gemini-4-hydrogen answered in 10.7 s (median) to 18 s and,
+    # with the 20 s chat timeout, every attempt of a turn could time out (one client lost 4
+    # turns in a row; successful calls reached 22.5 s on 30 Nov). The quote agent gets its own,
+    # longer timeout; the other chat agents (flash-lite, ~1 s) keep LLM_TIMEOUT_SECONDS.
+    # Budget: timeout x LLM_RETRY_ATTEMPTS_QUOTE (30 s x 3 ~ 92 s with backoff) must stay well
+    # under the 180 s turn limit (adk_orchestrator.py, asyncio.timeout(180)), and short enough
+    # that a stalled call is retried soon. It always wins over LLM_TIMEOUT_SECONDS for the
+    # quote agent (None falls back, from code only).
+    LLM_TIMEOUT_SECONDS_QUOTE: float | None = Field(
+        default=30.0, gt=0, description="Per model-call HTTP timeout for the quote agent."
+    )
     LLM_MAX_OUTPUT_TOKENS: int | None = Field(
         default=None, description="Max output tokens for chat agents."
     )
