@@ -24,5 +24,7 @@ documentation:
     `jsonPayload.message="Inner ADK run_async error captured"` (or `Outer ADKOrchestrator execution error.`) and, just before it,
     `jsonPayload.message:"CircuitBreaker:vertex_ai"` (ReadTimeout = the model did not answer).
     Follow the conversation with `jsonPayload.session_ref`. If it repeats, consider
-    LLM_TIMEOUT_SECONDS or MODEL_QUOTE / MODEL_INSIGHT.
+    LLM_TIMEOUT_SECONDS (router, triage, design), LLM_TIMEOUT_SECONDS_QUOTE /
+    LLM_RETRY_ATTEMPTS_QUOTE (quote agent; keep timeout x attempts well under the 180 s
+    turn limit) or MODEL_QUOTE / MODEL_INSIGHT.
   mimeType: text/markdown

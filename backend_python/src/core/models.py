@@ -84,10 +84,17 @@ def get_model_profile(role: ModelRole) -> ModelProfile:
         role=role,
         model=model,
         thinking_level=thinking.lower() if thinking else None,
-        timeout_seconds=settings.LLM_TIMEOUT_SECONDS if is_chat else None,
+        timeout_seconds=_timeout_seconds(role) if is_chat else None,
         retry_attempts=_retry_attempts(role) if is_chat else None,
         max_output_tokens=settings.LLM_MAX_OUTPUT_TOKENS if is_chat else None,
     )
+
+
+def _timeout_seconds(role: ModelRole) -> float | None:
+    """The quote agent's own timeout when set (`LLM_TIMEOUT_SECONDS_QUOTE`), else the chat one."""
+    if role is ModelRole.QUOTE and settings.LLM_TIMEOUT_SECONDS_QUOTE is not None:
+        return settings.LLM_TIMEOUT_SECONDS_QUOTE
+    return settings.LLM_TIMEOUT_SECONDS
 
 
 def _retry_attempts(role: ModelRole) -> int | None:
