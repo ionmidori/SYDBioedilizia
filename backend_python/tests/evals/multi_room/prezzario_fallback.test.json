@@ -1,0 +1,80 @@
+{
+  "eval_set_id": "syd_prezzario_fallback_v1",
+  "name": "SYD Prezzario Fallback — a work the price book lacks, priced for the team only (#713)",
+  "description": "A registered user's ground-floor bathroom needs a ventilated crawl space (vespaio aerato), which the SYD price book lacks. The live InsightEngine must list it among the unmapped works with a quantity and a unit; the code prices it from the regional prezzario (live Pinecone, read only) as a PRZ line with its source in the team's draft. The chat gives no figure and never names the prezzario; the reply points to the card's «Invia richiesta» button.",
+  "eval_cases": [
+    {
+      "eval_id": "ground_floor_bathroom_crawl_space",
+      "session_input": {
+        "app_name": "syd_orchestrator",
+        "user_id": "eval-user",
+        "state": {
+          "syd_session_context": {
+            "is_guest": false,
+            "phone_on_file": true,
+            "session_id": "eval-prezzario-fallback"
+          },
+          "syd_rooms": []
+        }
+      },
+      "conversation": [
+        {
+          "invocation_id": "inv_prezzario_001",
+          "user_content": {
+            "parts": [
+              {
+                "text": "###\nCiao, vorrei un preventivo per rifare il bagno.\n###"
+              }
+            ],
+            "role": "user"
+          },
+          "final_response": {
+            "parts": [
+              {
+                "text": "Mi descrivi il bagno?"
+              }
+            ],
+            "role": "model"
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "select_room",
+                "args": {},
+                "id": "call_inv_prezzario_001_room"
+              }
+            ]
+          }
+        },
+        {
+          "invocation_id": "inv_prezzario_002",
+          "user_content": {
+            "parts": [
+              {
+                "text": "###\nÈ 2 x 2,5 m, altezza 2,70, appartamento a Roma al piano terra. Il pavimento è umido: sotto il bagno va fatto un vespaio aerato su tutti i 5 mq. Poi voglio togliere la vasca e i sanitari, piastrelle nuove a pavimento (5 mq) e alle pareti fino a 2,10 m (circa 19 mq), doccia walk-in con piatto a filo pavimento e sanitari sospesi nuovi.\n###"
+              }
+            ],
+            "role": "user"
+          },
+          "final_response": {
+            "parts": [
+              {
+                "text": "Ho registrato la richiesta di preventivo. Trovi il riepilogo nella scheda qui sotto: controllalo e, se è tutto giusto, premi «Invia richiesta»."
+              }
+            ],
+            "role": "model"
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "suggest_quote_items",
+                "args": {},
+                "id": "call_inv_prezzario_002_1"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

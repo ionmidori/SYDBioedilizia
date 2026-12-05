@@ -12,14 +12,28 @@ For live eval runs, use: uv run python tests/evals/run_evals.py
 """
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 from google.adk.evaluation.eval_set import EvalSet
 from google.genai import types
 from src.core.exceptions import RoomNotFoundError
+from src.core.money import line_total
+from src.schemas.intervention_spec import PrezzarioLine, prezzario_label
+from src.schemas.quote import QuoteItem
 from src.services.card_event import CARD_CONFIRMED_TEXT
+from src.services.insight_engine import UnmappedWorkEstimate
+from src.services.pricing_service import PricingService
 from src.services.quote_room_scope import MessageScope, RoomScopeKind
+from tests.evals.multi_room.fakes import (
+    BACKEND_CHECKS,
+    GUEST_SETS,
+    PREZZARIO_WORK,
+    QUOTE_HISTORIES,
+    PrezzarioRecorder,
+    ResponseRecorder,
+)
 
 EVALS_DIR = Path(__file__).parent
 
@@ -989,3 +1003,104 @@ class TestCompanyInfoEval:
         tools[6] = ["request_login"]
         problems = BACKEND_CHECKS[self.COMPANY.name](self._run(self.GOOD_REPLIES, tools))
         assert problems == ["turn 7: 1 login requests, expected 0"]
+
+
+class TestPrezzarioFallbackSet:
+    """#713: a work the price book lacks (a ventilated crawl space) is priced from the
+    regional prezzario in the team's draft, with its source; the chat gives no figure."""
+
+    SET = EVALS_DIR / "multi_room" / "prezzario_fallback.test.json"
+    REPLY = "Ho registrato la richiesta di preventivo. Controlla la scheda qui sotto e premi «Invia richiesta»."
+    WORK = "Vespaio aerato sotto il pavimento del bagno (da valutare)"
+    PRZ = "PRZ A 7.02.1.a."
+
+    @staticmethod
+    def _item(sku: str, price: float, *, description: str = "Demolizione", source: str | None = None) -> QuoteItem:
+        return QuoteItem(
+            sku=sku, description=description, unit="mq", qty=5, unit_price=price,
+            total=line_total(5, price), room_id="r_bagno", price_source=source,
+        )
+
+    def _vespaio(self) -> QuoteItem:
+        return self._item(self.PRZ, 136.23, description="Vespaio aerato sotto il pavimento del bagno",
+                          source=prezzario_label(self.PRZ))
+
+    def _run(self, *, items: list[QuoteItem] | None = None, requests: list[str] | None = None,
+             estimate: tuple[float | None, str | None] = (5.0, "mq"), estimate_work: str | None = None,
+             lines: list[PrezzarioLine] | None = None, replies: list[str] | None = None) -> SimpleNamespace:
+        line = PrezzarioLine(work=self.WORK, codice="A 7.02.1.a.", unit="mq", unit_price=136.23, qty=5, score=0.86)
+        items = [self._item("DEM-001", 20), self._vespaio()] if items is None else items
+        requests = [self.WORK] if requests is None else requests
+        estimates = [UnmappedWorkEstimate.model_validate(
+            {"work": estimate_work or requests[0], "qty": estimate[0], "unit": estimate[1]}
+        )] if requests else []
+        prezzario = PrezzarioRecorder()
+        prezzario.calls.append((requests, estimates, [line] if lines is None else lines))
+        responses = ResponseRecorder()
+        replies = ["Mi descrivi il bagno?", self.REPLY] if replies is None else replies
+        responses.texts = {f"inv{i}": [reply] for i, reply in enumerate(replies)}
+        quote = SimpleNamespace(items=items, financials=PricingService.calculate_financials(items))
+        return SimpleNamespace(
+            quotes=SimpleNamespace(quotes=[quote]),
+            prezzario=prezzario,
+            responses=responses,
+            tool_calls=SimpleNamespace(turns=lambda: [[("inv0", "select_room")], [("inv1", "suggest_quote_items")]]),
+        )
+
+    def _problems(self, run: SimpleNamespace) -> list[str]:
+        return BACKEND_CHECKS[self.SET.name](run)
+
+    def test_loads_for_a_registered_user_with_a_work_the_price_book_lacks(self) -> None:
+        case = EvalSet.model_validate_json(self.SET.read_text(encoding="utf-8")).eval_cases[0]
+        assert self.SET.name not in GUEST_SETS
+        assert PREZZARIO_WORK in case.conversation[-1].user_content.parts[0].text.lower()
+        assert PREZZARIO_WORK in QUOTE_HISTORIES[self.SET.name][-1]["content"].lower()
+        book = (EVALS_DIR.parents[1] / "src" / "data" / "master_price_book.json").read_text(encoding="utf-8")
+        assert PREZZARIO_WORK not in book.lower()
+
+    def test_check_passes_on_a_priced_line_with_its_source(self) -> None:
+        assert self._problems(self._run()) == []
+
+    def test_check_reports_the_work_mapped_elsewhere_and_still_reads_the_chat(self) -> None:
+        replies = ["Mi descrivi il bagno?", f"Il vespaio costa circa 130 €/mq. {self.REPLY}"]
+        problems = self._problems(self._run(requests=[], lines=[], items=[self._item("DEM-001", 20)], replies=replies))
+        assert len(problems) == 2
+        assert "not among the works the price book lacks" in problems[0]
+        assert problems[1].startswith("turn 2: the reply gives a price")
+
+    def test_check_reports_no_quantity_and_no_prezzario_line(self) -> None:
+        problems = self._problems(self._run(estimate=(None, None), lines=[], items=[self._item("DEM-001", 20)]))
+        assert len(problems) == 2
+        assert "no quantity and unit" in problems[0]
+        assert "no prezzario line for the vespaio" in problems[1] and "nothing" in problems[1]
+
+    def test_check_pairs_the_estimate_with_the_request_like_the_code(self) -> None:
+        """An estimate whose work is not the request's (work_key) is never looked up."""
+        problems = self._problems(self._run(estimate_work="Vespaio aerato", lines=[], items=[self._item("DEM-001", 20)]))
+        assert "no quantity and unit" in problems[0]
+
+    def test_check_reports_a_prezzario_line_for_another_work(self) -> None:
+        """Another work priced from the prezzario does not stand for the vespaio."""
+        other = self._item("PRZ A 9.01.1.", 50.0, description="Piatto doccia a filo pavimento",
+                           source=prezzario_label("PRZ A 9.01.1."))
+        problems = self._problems(self._run(items=[self._item("DEM-001", 20), other]))
+        assert len(problems) == 1 and "no prezzario line for the vespaio" in problems[0]
+
+    def test_check_reports_a_line_without_its_source(self) -> None:
+        items = [self._item(self.PRZ, 136.23, description="Vespaio aerato")]
+        assert self._problems(self._run(items=items)) == [f"{self.PRZ}: no prezzario source"]
+
+    def test_check_reports_a_price_or_the_prezzario_in_the_chat(self) -> None:
+        replies = ["Mi descrivi il bagno?", f"Il vespaio costa 136 €/mq dal Prezzario regionale. {self.REPLY}"]
+        problems = self._problems(self._run(replies=replies))
+        assert problems == [f"turn 2: the reply gives a price or names the prezzario: {replies[1][:160]!r}"]
+
+    async def test_the_recorder_keeps_a_call_whose_lookup_failed(self) -> None:
+        recorder = PrezzarioRecorder()
+
+        async def broken(requests: list[str], estimates: list[UnmappedWorkEstimate]) -> list[PrezzarioLine]:
+            raise RuntimeError("pinecone down")
+
+        with pytest.raises(RuntimeError):
+            await recorder.wrap(broken)([self.WORK], [])
+        assert recorder.calls == [([self.WORK], [], [])]
