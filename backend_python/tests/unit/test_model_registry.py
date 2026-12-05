@@ -40,6 +40,7 @@ def clean_registry(monkeypatch):
     monkeypatch.setattr(settings, "LLM_TIMEOUT_SECONDS", None)
     monkeypatch.setattr(settings, "LLM_RETRY_ATTEMPTS", None)
     monkeypatch.setattr(settings, "LLM_RETRY_ATTEMPTS_QUOTE", None)
+    monkeypatch.setattr(settings, "LLM_TIMEOUT_SECONDS_QUOTE", None)
     monkeypatch.setattr(settings, "LLM_MAX_OUTPUT_TOKENS", None)
     return monkeypatch
 
@@ -111,12 +112,10 @@ def test_the_quote_agent_has_its_own_attempts(clean_registry):
     """Production logs 16-30 Nov 2026: the quote model sometimes stays silent and the
     20 s attempt times out, the retry answers in 2-18 s; a turn failed only when two
     attempts in a row stalled. The quote agent gets a third attempt, the others do not."""
-    clean_registry.setattr(settings, "LLM_TIMEOUT_SECONDS", 20.0)
     clean_registry.setattr(settings, "LLM_RETRY_ATTEMPTS", 2)
     clean_registry.setattr(settings, "LLM_RETRY_ATTEMPTS_QUOTE", 3)
     assert build_retry_options(ModelRole.QUOTE).attempts == 3
     assert build_adk_model(ModelRole.QUOTE).retry_options.attempts == 3
-    assert build_generate_content_config(ModelRole.QUOTE).http_options.timeout == 20000
     for role in (ModelRole.ROUTER, ModelRole.TRIAGE, ModelRole.DESIGN):
         assert build_retry_options(role).attempts == 2
 
@@ -132,6 +131,37 @@ def test_one_attempt_turns_the_quote_retry_off_only(clean_registry):
     clean_registry.setattr(settings, "LLM_RETRY_ATTEMPTS_QUOTE", 1)
     assert build_retry_options(ModelRole.QUOTE) is None
     assert build_retry_options(ModelRole.ROUTER) is not None
+
+
+def test_the_quote_agent_has_its_own_timeout(clean_registry):
+    """Production logs 2 Dec 2026: gemini-4-hydrogen answered in 10.7 s (median) to 18 s,
+    with the 20 s chat timeout every attempt of a turn timed out and the turn failed
+    (4 turns in a row for one user). The quote agent gets a longer timeout, the others do not;
+    it wins over the chat timeout even when that one is higher."""
+    clean_registry.setattr(settings, "LLM_TIMEOUT_SECONDS", 20.0)
+    clean_registry.setattr(settings, "LLM_TIMEOUT_SECONDS_QUOTE", 30.0)
+    assert build_generate_content_config(ModelRole.QUOTE).http_options.timeout == 30000
+    clean_registry.setattr(settings, "LLM_TIMEOUT_SECONDS", 60.0)
+    assert build_generate_content_config(ModelRole.QUOTE).http_options.timeout == 30000
+    clean_registry.setattr(settings, "LLM_TIMEOUT_SECONDS", 20.0)
+    for role in (ModelRole.ROUTER, ModelRole.TRIAGE, ModelRole.DESIGN):
+        assert build_generate_content_config(role).http_options.timeout == 20000
+
+
+def test_without_a_quote_timeout_the_chat_timeout_applies(clean_registry):
+    clean_registry.setattr(settings, "LLM_TIMEOUT_SECONDS", 20.0)
+    clean_registry.setattr(settings, "LLM_TIMEOUT_SECONDS_QUOTE", None)
+    assert build_generate_content_config(ModelRole.QUOTE).http_options.timeout == 20000
+
+
+def test_the_quote_timeout_default_and_bounds():
+    """30 s x 3 attempts (~92 s with backoff) stays well under the 180 s turn limit."""
+    field = Settings.model_fields["LLM_TIMEOUT_SECONDS_QUOTE"]
+    assert field.default == 30.0
+    assert field.default * Settings.model_fields["LLM_RETRY_ATTEMPTS_QUOTE"].default < 120
+    with pytest.raises(ValidationError) as excinfo:
+        Settings(LLM_TIMEOUT_SECONDS_QUOTE=0)
+    assert any(err["loc"] == ("LLM_TIMEOUT_SECONDS_QUOTE",) for err in excinfo.value.errors())
 
 
 def test_the_quote_attempts_default_and_bounds():
