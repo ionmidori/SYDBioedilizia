@@ -85,6 +85,7 @@ export interface BlogPost {
   breadcrumbLabel: string;
   seo: BlogSeo;
   body: BlogBlock[];
-  faqHeading: string;
-  faq: BlogFaq[];
+  /** Optional: an article whose questions live on /faq has none. */
+  faqHeading?: string;
+  faq?: BlogFaq[];
 }

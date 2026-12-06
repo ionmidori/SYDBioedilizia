@@ -99,7 +99,7 @@ describe.each(
   "characterization: %s",
   (slug, post) => {
     const fixture = loadFixture(slug);
-    const faqQuestions = new Set(post.faq.map((f) => normalise(f.question)));
+    const faqQuestions = new Set((post.faq ?? []).map((f) => normalise(f.question)));
     const calloutTexts = new Set(
       post.body.flatMap((b) =>
         b.type === "callout" ? [`p:${plain(b.text)}`] : [],
