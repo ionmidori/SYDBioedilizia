@@ -109,14 +109,18 @@ export function blogPostJsonLd(post: BlogPost) {
           },
         ],
       },
-      {
-        "@type": "FAQPage",
-        mainEntity: post.faq.map((faq) => ({
-          "@type": "Question",
-          name: faq.question,
-          acceptedAnswer: { "@type": "Answer", text: faq.answer },
-        })),
-      },
+      ...(post.faq?.length
+        ? [
+            {
+              "@type": "FAQPage",
+              mainEntity: post.faq.map((faq) => ({
+                "@type": "Question",
+                name: faq.question,
+                acceptedAnswer: { "@type": "Answer", text: faq.answer },
+              })),
+            },
+          ]
+        : []),
     ],
   };
 }

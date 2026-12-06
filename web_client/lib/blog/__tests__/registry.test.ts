@@ -66,7 +66,8 @@ describe("BLOG_POSTS", () => {
         expect(post.title.trim()).not.toBe("");
         expect(post.seo.description.trim()).not.toBe("");
         expect(post.body.length).toBeGreaterThan(0);
-        expect(post.faq.length).toBeGreaterThan(0);
+        // FAQ are optional: an article whose questions live on /faq has none.
+        if (post.faq) expect(post.faq.length).toBeGreaterThan(0);
         expect(post.image).toMatch(/^https:\/\//);
         expect(post.image).not.toContain("w=800");
         expect(post.image).toContain("w=1200");
@@ -79,7 +80,7 @@ describe("BLOG_POSTS", () => {
           post.excerpt,
           ...Object.values(post.seo),
           ...post.body.flatMap(inlineTexts),
-          ...post.faq.flatMap((f) => [f.question, f.answer]),
+          ...(post.faq ?? []).flatMap((f) => [f.question, f.answer]),
         ];
         texts.forEach((t) => {
           expect(t).not.toMatch(/&(apos|quot|amp|lt|gt);/);

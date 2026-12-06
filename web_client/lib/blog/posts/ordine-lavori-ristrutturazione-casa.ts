@@ -65,7 +65,7 @@ export const ordineLavoriRistrutturazioneCasa: BlogPost = {
     },
     {
       type: "p",
-      text: "Prima di ogni scelta serve una fotografia reale dell'immobile. Un sopralluogo tecnico dovrebbe verificare almeno:",
+      text: "Prima di ogni scelta serve una fotografia reale dell'immobile. Un sopralluogo in casa dovrebbe verificare almeno:",
     },
     {
       type: "ul",
@@ -97,7 +97,7 @@ export const ordineLavoriRistrutturazioneCasa: BlogPost = {
     },
     {
       type: "p",
-      text: "A seconda dell'intervento può servire una pratica edilizia diversa: la manutenzione ordinaria rientra in genere tra i lavori liberi, mentre spostare tramezzi, modificare la distribuzione o intervenire su parti strutturali e prospetti richiede una comunicazione o un'autorizzazione al comune. Le regole variano per tipo di lavoro e per comune: la classificazione corretta spetta al tecnico abilitato che segue la pratica.",
+      text: "A seconda dell'intervento può servire una pratica edilizia diversa: la manutenzione ordinaria rientra in genere tra i lavori liberi, mentre spostare tramezzi, modificare la distribuzione o intervenire su parti strutturali e prospetti richiede una comunicazione o un'autorizzazione al comune. Le regole variano per tipo di lavoro e per comune: la classificazione corretta spetta al professionista abilitato che segue la pratica.",
     },
     {
       type: "p",
@@ -125,7 +125,7 @@ export const ordineLavoriRistrutturazioneCasa: BlogPost = {
     },
     {
       type: "p",
-      text: "Rifare solo il bagno non coincide con rifare la rete: se le tubazioni dell'appartamento sono datate, conviene valutare con il tecnico se intervenire anche sui tratti a monte, prima di posare pavimenti e rivestimenti nuovi.",
+      text: "Rifare solo il bagno non coincide con rifare la rete: se le tubazioni dell'appartamento sono datate, conviene valutare con un professionista se intervenire anche sui tratti a monte, prima di posare pavimenti e rivestimenti nuovi.",
     },
     {
       type: "h3",
@@ -195,41 +195,8 @@ export const ordineLavoriRistrutturazioneCasa: BlogPost = {
         "**Regola d'oro:** ciò che viene coperto va deciso prima; le finiture si cambiano più facilmente degli impianti.",
         "**Capitolato:** un elenco scritto di lavorazioni e materiali rende i preventivi confrontabili.",
         "**Imprevisti:** nelle demolizioni emergono spesso criticità nascoste, quindi prevedi un margine di budget.",
-        "**Normativa:** titolo edilizio e procedure dipendono dal tipo di intervento e dal comune; verifica sempre con un tecnico abilitato.",
+        "**Normativa:** titolo edilizio e procedure dipendono dal tipo di intervento e dal comune; verifica sempre con un professionista abilitato.",
       ],
-    },
-  ],
-  faqHeading: "FAQ: Domande Frequenti sull'Ordine dei Lavori",
-  faq: [
-    {
-      question: "Qual è l'ordine corretto dei lavori in una ristrutturazione?",
-      answer:
-        "In genere: verifiche e progetto, pratiche edilizie, demolizioni, impianti (idraulico, elettrico, riscaldamento), massetti e isolamenti, intonaci e serramenti, rivestimenti e pavimenti, tinteggiatura, montaggio di sanitari e porte, collaudi e consegna. L'arredo si inserisce solo a lavori conclusi.",
-    },
-    {
-      question: "Si rifanno prima gli impianti o i pavimenti?",
-      answer:
-        "Prima gli impianti. Tubazioni, scarichi e cavidotti vanno posati con la casa aperta e coperti dal massetto: se si posano prima i pavimenti nuovi, qualunque modifica successiva obbliga a demolirli.",
-    },
-    {
-      question: "Quanto tempo prima di iniziare conviene definire il progetto?",
-      answer:
-        "Il progetto e il capitolato vanno chiusi prima dell'avvio del cantiere, perché le scelte su impianti, bagni e cucina condizionano tracce e massetti. I tempi variano con la complessità dell'intervento e con quelli delle pratiche edilizie e condominiali.",
-    },
-    {
-      question: "Serve un permesso per ristrutturare un appartamento?",
-      answer:
-        "Dipende dai lavori. La manutenzione ordinaria rientra in genere tra i lavori liberi, mentre spostare tramezzi, modificare la distribuzione o intervenire su parti strutturali e prospetti richiede una comunicazione o un'autorizzazione al comune. Le regole variano per comune: la classificazione corretta spetta a un tecnico abilitato.",
-    },
-    {
-      question: "Si può ristrutturare restando a vivere in casa?",
-      answer:
-        "È possibile per interventi limitati o per cantieri organizzati per fasi, ma polvere, rumore e assenza temporanea di servizi (acqua, cucina, bagno) incidono sulla vivibilità. Per ristrutturazioni complete con demolizioni e rifacimento degli impianti è in genere più pratico lasciare l'immobile durante i lavori.",
-    },
-    {
-      question: "Quando si compra l'arredo, prima o dopo i lavori?",
-      answer:
-        "Le scelte vanno fatte prima, perché misure di cucina, bagno e armadi decidono impianti e prese, ma la consegna e il montaggio dell'arredo avvengono a lavori finiti, con superfici asciutte e pulizie completate.",
     },
   ],
 };
