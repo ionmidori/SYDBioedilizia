@@ -97,7 +97,7 @@ export const ordineLavoriRistrutturazioneCasa: BlogPost = {
     },
     {
       type: "p",
-      text: "A seconda dell'intervento serve un titolo edilizio diverso: interventi di sola manutenzione ordinaria possono rientrare nell'edilizia libera, mentre interventi di manutenzione straordinaria, come lo spostamento di tramezzi o la modifica della distribuzione, richiedono in genere una **CILA** (Comunicazione di Inizio Lavori Asseverata). Anche il rinnovo degli impianti, se non cambia distribuzione o struttura, può rientrare tra i lavori liberi, ma dipende dal caso. Interventi su parti strutturali o sui prospetti possono richiedere una **SCIA** o altri titoli. Le regole variano per tipo di lavoro e per comune: la classificazione corretta spetta al tecnico abilitato che segue la pratica.",
+      text: "A seconda dell'intervento può servire una pratica edilizia diversa: la manutenzione ordinaria rientra in genere tra i lavori liberi, mentre spostare tramezzi, modificare la distribuzione o intervenire su parti strutturali e prospetti richiede una comunicazione o un'autorizzazione al comune. Le regole variano per tipo di lavoro e per comune: la classificazione corretta spetta al tecnico abilitato che segue la pratica.",
     },
     {
       type: "p",
@@ -219,7 +219,7 @@ export const ordineLavoriRistrutturazioneCasa: BlogPost = {
     {
       question: "Serve un permesso per ristrutturare un appartamento?",
       answer:
-        "Dipende dai lavori. Gli interventi di manutenzione ordinaria possono rientrare nell'edilizia libera, mentre spostare tramezzi o modificare la distribuzione richiede in genere una CILA; lavori su parti strutturali o prospetti possono richiedere una SCIA o altri titoli. Le regole variano per comune: la classificazione corretta spetta a un tecnico abilitato.",
+        "Dipende dai lavori. La manutenzione ordinaria rientra in genere tra i lavori liberi, mentre spostare tramezzi, modificare la distribuzione o intervenire su parti strutturali e prospetti richiede una comunicazione o un'autorizzazione al comune. Le regole variano per comune: la classificazione corretta spetta a un tecnico abilitato.",
     },
     {
       question: "Si può ristrutturare restando a vivere in casa?",
