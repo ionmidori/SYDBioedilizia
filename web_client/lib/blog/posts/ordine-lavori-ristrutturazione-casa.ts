@@ -4,7 +4,6 @@ export const ordineLavoriRistrutturazioneCasa: BlogPost = {
   slug: "ordine-lavori-ristrutturazione-casa",
   title: "Ordine dei Lavori in una Ristrutturazione: la Guida Passo Passo",
   indexTitle: "Ristrutturare Casa: l'Ordine Giusto dei Lavori",
-  author: "Team Ristrutturazioni",
   subtitle:
     "Dalle verifiche iniziali alla consegna: la sequenza delle fasi di una ristrutturazione e le decisioni da chiudere prima di ogni passaggio, per non rifare un lavoro due volte.",
   badge: "Guida",
