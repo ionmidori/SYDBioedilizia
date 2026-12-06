@@ -4,6 +4,7 @@
  */
 import type { BlogPost } from "./types";
 import { bonusRistrutturazioni20252026 } from "./posts/bonus-ristrutturazioni-2025-2026";
+import { ordineLavoriRistrutturazioneCasa } from "./posts/ordine-lavori-ristrutturazione-casa";
 import { costiRistrutturazioneCasa2026 } from "./posts/costi-ristrutturazione-casa-2026";
 import { isolamentoAcusticoInterni } from "./posts/isolamento-acustico-interni";
 import { pavimentiResinaVantaggi } from "./posts/pavimenti-resina-vantaggi";
@@ -16,6 +17,7 @@ export type { BlogBlock, BlogFaq, BlogPost, BlogSeo } from "./types";
 
 /** Newest first: the order of the /blog index. */
 export const BLOG_POSTS: readonly BlogPost[] = [
+  ordineLavoriRistrutturazioneCasa,
   costiRistrutturazioneCasa2026,
   smartRemodelRistrutturazioneSenzaDemolire,
   tendenzeLayoutInterni2026,
