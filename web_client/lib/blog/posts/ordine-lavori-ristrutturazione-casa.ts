@@ -12,13 +12,13 @@ export const ordineLavoriRistrutturazioneCasa: BlogPost = {
     "In che ordine si fanno i lavori di una ristrutturazione? Verifiche, demolizioni, impianti, massetti e finiture: la sequenza e le scelte da fare prima di chiudere muri e pavimenti.",
   image:
     "https://images.unsplash.com/photo-1504148455328-c376907d081c?q=80&w=1200&auto=format&fit=crop",
-  date: "6 Dic 2026",
+  date: "06 Dic 2026",
   datePublished: "2026-12-06",
   breadcrumbLabel: "Ordine dei Lavori",
   seo: {
     title: "Ordine dei Lavori di una Ristrutturazione: Guida",
     description:
-      "In che ordine fare i lavori di una ristrutturazione? Verifiche, demolizioni, impianti, massetti e finiture: la sequenza corretta e le decisioni da prendere prima.",
+      "In che ordine fare i lavori di una ristrutturazione? Verifiche, demolizioni, impianti, massetti e finiture: la sequenza giusta e le scelte da fare prima.",
   },
   body: [
     {
@@ -42,8 +42,8 @@ export const ordineLavoriRistrutturazioneCasa: BlogPost = {
         },
         {
           icon: "check",
-          title: "Si finisce dall'alto",
-          text: "Nelle finiture si lavora dall'alto verso il basso, per non sporcare il già fatto.",
+          title: "Finiture protette",
+          text: "Nelle pitture si lavora dall'alto verso il basso, proteggendo ciò che è già posato.",
         },
       ],
     },
@@ -52,16 +52,12 @@ export const ordineLavoriRistrutturazioneCasa: BlogPost = {
       text: "L'ordine in cui si eseguono i lavori è la parte meno visibile di una ristrutturazione, ma è quella che decide **tempi, costi e qualità del risultato**. Un impianto spostato dopo la posa del pavimento o una presa dimenticata prima dell'intonaco significano demolire e rifare: per questo la regola di base è semplice, **prima si decide, poi si costruisce, infine si finisce**.",
     },
     {
-      type: "p",
-      text: "Secondo l'Osservatorio ProntoPro 2026, che analizza i dati della propria piattaforma, le richieste di ristrutturazioni complete sono cresciute del 31,2% tra febbraio 2025 e febbraio 2026 rispetto ai dodici mesi precedenti. È un dato di una singola piattaforma, non dell'intero mercato, ma conferma quanto sia diffuso il bisogno di capire come si organizza un cantiere completo.",
-    },
-    {
       type: "h2",
       text: "Quali sono le fasi di una ristrutturazione, in sequenza?",
     },
     {
       type: "p",
-      text: "Pur con differenze da casa a casa, le fasi seguono quasi sempre questa progressione: **verifiche e progetto, pratiche e preparazione del cantiere, demolizioni, impianti e opere murarie, massetti e isolamenti, intonaci e serramenti, pavimenti e rivestimenti, finiture, collaudi e consegna**. L'arredo viene dopo, non durante.",
+      text: "Pur con differenze da casa a casa, le fasi seguono quasi sempre questa progressione: **verifiche e progetto, pratiche e preparazione del cantiere, demolizioni, impianti, massetti e opere murarie, intonaci e serramenti, pavimenti e rivestimenti, finiture, collaudi e consegna**. L'arredo viene dopo, non durante.",
     },
     {
       type: "h2",
@@ -101,7 +97,7 @@ export const ordineLavoriRistrutturazioneCasa: BlogPost = {
     },
     {
       type: "p",
-      text: "A seconda dell'intervento serve un titolo edilizio diverso: interventi di sola manutenzione ordinaria possono rientrare nell'edilizia libera, mentre lavori come lo spostamento di tramezzi o il rifacimento completo degli impianti richiedono in genere una **CILA** (Comunicazione di Inizio Lavori Asseverata). Interventi su parti strutturali o sui prospetti possono richiedere una **SCIA** o altri titoli. Le regole variano per tipo di lavoro e per comune: la classificazione corretta spetta al tecnico abilitato che segue la pratica.",
+      text: "A seconda dell'intervento serve un titolo edilizio diverso: interventi di sola manutenzione ordinaria possono rientrare nell'edilizia libera, mentre interventi di manutenzione straordinaria, come lo spostamento di tramezzi o la modifica della distribuzione, richiedono in genere una **CILA** (Comunicazione di Inizio Lavori Asseverata). Anche il rinnovo degli impianti, se non cambia distribuzione o struttura, può rientrare tra i lavori liberi, ma dipende dal caso. Interventi su parti strutturali o sui prospetti possono richiedere una **SCIA** o altri titoli. Le regole variano per tipo di lavoro e per comune: la classificazione corretta spetta al tecnico abilitato che segue la pratica.",
     },
     {
       type: "p",
@@ -159,15 +155,15 @@ export const ordineLavoriRistrutturazioneCasa: BlogPost = {
     },
     {
       type: "p",
-      text: "Si chiudono le tracce, si intonacano e rasano le pareti e si posano o sostituiscono i serramenti, curando i raccordi con isolamento e intonaco. Solo con superfici asciutte e planari si può passare alle finiture, perché umidità residua e irregolarità si ripresentano come difetti su pitture e rivestimenti.",
+      text: "Si chiudono le tracce, si intonacano e rasano le pareti e si posano o sostituiscono i serramenti (i controtelai si fissano prima dell'intonaco, gli infissi di norma dopo), curando i raccordi con isolamento e intonaco. Solo con superfici asciutte e planari si può passare alle finiture, perché umidità residua e irregolarità si ripresentano come difetti su pitture e rivestimenti.",
     },
     {
       type: "h2",
-      text: "8. Pavimenti, rivestimenti e finiture, dall'alto verso il basso",
+      text: "8. Rivestimenti, pavimenti e finiture",
     },
     {
       type: "p",
-      text: "L'ordine abituale prevede **rivestimenti di bagno e cucina, pavimenti, poi tinteggiatura**, con il montaggio di sanitari, rubinetteria, porte e frutti elettrici a seguire. Nelle pitture si lavora dall'alto verso il basso (soffitti, pareti, battiscopa) e si proteggono i pavimenti già posati. Le pitture a basse emissioni di composti organici volatili riducono l'inquinamento dell'aria interna, ma l'Istituto Superiore di Sanità ricorda che anche pitture, collanti e materiali di finitura possono emettere sostanze: è utile leggere le schede tecniche e arieggiare i locali dopo i lavori.",
+      text: "L'ordine abituale prevede **rivestimenti di bagno e cucina, pavimenti, poi tinteggiatura (con i pavimenti già protetti)**, con il montaggio di sanitari, rubinetteria, porte e frutti elettrici a seguire. Nelle pitture si lavora dall'alto verso il basso (soffitti, pareti, battiscopa) e si proteggono i pavimenti già posati. Le pitture a basse emissioni di composti organici volatili riducono l'inquinamento dell'aria interna, ma l'Istituto Superiore di Sanità ricorda che anche pitture, collanti e materiali di finitura possono emettere sostanze: è utile leggere le schede tecniche e arieggiare i locali dopo i lavori.",
     },
     {
       type: "h2",
@@ -223,7 +219,7 @@ export const ordineLavoriRistrutturazioneCasa: BlogPost = {
     {
       question: "Serve un permesso per ristrutturare un appartamento?",
       answer:
-        "Dipende dai lavori. Gli interventi di manutenzione ordinaria possono rientrare nell'edilizia libera, mentre spostare tramezzi o rifare gli impianti richiede in genere una CILA; lavori su parti strutturali o prospetti possono richiedere una SCIA o altri titoli. Le regole variano per comune: la classificazione corretta spetta a un tecnico abilitato.",
+        "Dipende dai lavori. Gli interventi di manutenzione ordinaria possono rientrare nell'edilizia libera, mentre spostare tramezzi o modificare la distribuzione richiede in genere una CILA; lavori su parti strutturali o prospetti possono richiedere una SCIA o altri titoli. Le regole variano per comune: la classificazione corretta spetta a un tecnico abilitato.",
     },
     {
       question: "Si può ristrutturare restando a vivere in casa?",

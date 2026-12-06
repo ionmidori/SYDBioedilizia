@@ -92,7 +92,7 @@ describe("blog route", () => {
 });
 
 describe.each(
-  BLOG_POSTS.filter((p) => p.slug in ORIGINAL_INDEX_TITLES).map(
+  BLOG_POSTS.filter((p) => Object.hasOwn(ORIGINAL_INDEX_TITLES, p.slug)).map(
     (p) => [p.slug, p] as const,
   ),
 )(
