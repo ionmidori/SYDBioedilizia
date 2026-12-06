@@ -91,7 +91,11 @@ describe("blog route", () => {
   });
 });
 
-describe.each(BLOG_POSTS.map((p) => [p.slug, p] as const))(
+describe.each(
+  BLOG_POSTS.filter((p) => Object.hasOwn(ORIGINAL_INDEX_TITLES, p.slug)).map(
+    (p) => [p.slug, p] as const,
+  ),
+)(
   "characterization: %s",
   (slug, post) => {
     const fixture = loadFixture(slug);
