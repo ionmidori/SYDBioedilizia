@@ -25,11 +25,10 @@ test("blog index lists articles and an article renders with valid JSON-LD", asyn
     .first()
     .textContent();
   const graph = JSON.parse(ld ?? "{}")["@graph"] as Array<{ "@type": string }>;
-  expect(graph.map((node) => node["@type"])).toEqual([
-    "Article",
-    "BreadcrumbList",
-    "FAQPage",
-  ]);
+  // FAQPage only when the article carries its own FAQ (some live on /faq).
+  const types = graph.map((node) => node["@type"]);
+  expect(types.slice(0, 2)).toEqual(["Article", "BreadcrumbList"]);
+  expect(types.slice(2).every((type) => type === "FAQPage")).toBe(true);
 
   expect(pageErrors.map((e) => e.message)).toEqual([]);
 });

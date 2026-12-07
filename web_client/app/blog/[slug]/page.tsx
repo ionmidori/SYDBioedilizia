@@ -76,17 +76,18 @@ export default async function BlogArticlePage({ params }: { params: Params }) {
                 <span>Di {post.author ?? SITE_NAME}</span>
                 <span aria-hidden="true">·</span>
                 <time dateTime={post.datePublished}>{post.date}</time>
-                {post.dateModified && post.dateModified > post.datePublished && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span>
-                      Aggiornato:{" "}
-                      <time dateTime={post.dateModified}>
-                        {formatIsoDateIt(post.dateModified)}
-                      </time>
-                    </span>
-                  </>
-                )}
+                {post.dateModified &&
+                  post.dateModified > post.datePublished && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        Aggiornato:{" "}
+                        <time dateTime={post.dateModified}>
+                          {formatIsoDateIt(post.dateModified)}
+                        </time>
+                      </span>
+                    </>
+                  )}
               </div>
               <div className="relative aspect-[1200/630] w-full overflow-hidden rounded-2xl border border-line bg-surface mt-6">
                 <Image
@@ -103,26 +104,24 @@ export default async function BlogArticlePage({ params }: { params: Params }) {
 
             <ArticleBody blocks={post.body} />
 
-            <section className="mt-16 not-prose border-t border-line pt-12">
-              <h2 className="text-2xl font-serif font-bold mb-8 text-ink">
-                {post.faqHeading}
-              </h2>
-              <div className="space-y-4">
-                {post.faq.map((faq) => (
-                  <div
-                    key={faq.question}
-                    className="bg-surface p-5 rounded-lg border border-line"
-                  >
-                    <h3 className="font-bold mb-2">
-                      {faq.question}
-                    </h3>
-                    <p className="text-sm text-ink-muted">
-                      {faq.answer}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            </section>
+            {post.faq?.length ? (
+              <section className="mt-16 not-prose border-t border-line pt-12">
+                <h2 className="text-2xl font-serif font-bold mb-8 text-ink">
+                  {post.faqHeading}
+                </h2>
+                <div className="space-y-4">
+                  {post.faq.map((faq) => (
+                    <div
+                      key={faq.question}
+                      className="bg-surface p-5 rounded-lg border border-line"
+                    >
+                      <h3 className="font-bold mb-2">{faq.question}</h3>
+                      <p className="text-sm text-ink-muted">{faq.answer}</p>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            ) : null}
           </article>
         </div>
       </main>

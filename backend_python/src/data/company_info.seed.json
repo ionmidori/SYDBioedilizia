@@ -415,6 +415,10 @@
       {
         "name": "Servizi SYD",
         "icon": "Wrench"
+      },
+      {
+        "name": "Guida ai lavori",
+        "icon": "Hammer"
       }
     ],
     "faq": [
@@ -733,6 +737,96 @@
           {
             "type": "p",
             "text": "I materiali restano protetti nel tuo account personale secondo la normativa vigente: puoi consultare ogni dettaglio nella pagina dedicata alla privacy (/privacy)."
+          }
+        ]
+      },
+      {
+        "slug": "ordine-corretto-lavori-ristrutturazione",
+        "question": "Qual è l'ordine corretto dei lavori in una ristrutturazione?",
+        "category": "Guida ai lavori",
+        "answer": [
+          {
+            "type": "lead",
+            "text": "In genere si procede così: **verifiche e progetto, pratiche edilizie, demolizioni, impianti, massetti e isolamenti, intonaci e serramenti, rivestimenti e pavimenti, tinteggiatura, montaggio di sanitari e porte, collaudi e consegna**."
+          },
+          {
+            "type": "p",
+            "text": "L'arredo si inserisce solo a lavori conclusi: le sue misure vanno però decise prima, perché condizionano impianti e prese."
+          }
+        ]
+      },
+      {
+        "slug": "impianti-prima-dei-pavimenti",
+        "question": "Si rifanno prima gli impianti o i pavimenti?",
+        "category": "Guida ai lavori",
+        "answer": [
+          {
+            "type": "lead",
+            "text": "**Prima gli impianti.** Tubazioni, scarichi e cavidotti vanno posati con la casa aperta e coperti dal massetto."
+          },
+          {
+            "type": "p",
+            "text": "Se si posano prima i pavimenti nuovi, qualunque modifica successiva obbliga a demolirli."
+          }
+        ]
+      },
+      {
+        "slug": "quando-definire-progetto-ristrutturazione",
+        "question": "Quanto tempo prima di iniziare conviene definire il progetto?",
+        "category": "Guida ai lavori",
+        "answer": [
+          {
+            "type": "lead",
+            "text": "Il progetto e il capitolato vanno **chiusi prima dell'avvio del cantiere**, perché le scelte su impianti, bagni e cucina condizionano tracce e massetti."
+          },
+          {
+            "type": "p",
+            "text": "I tempi variano con la complessità dell'intervento e con quelli delle pratiche edilizie e condominiali."
+          }
+        ]
+      },
+      {
+        "slug": "serve-permesso-ristrutturare-appartamento",
+        "question": "Serve un permesso per ristrutturare un appartamento?",
+        "category": "Guida ai lavori",
+        "answer": [
+          {
+            "type": "lead",
+            "text": "**Dipende dai lavori.** La manutenzione ordinaria rientra in genere tra i lavori liberi."
+          },
+          {
+            "type": "p",
+            "text": "Spostare tramezzi, modificare la distribuzione o intervenire su parti strutturali e prospetti richiede una comunicazione o un'autorizzazione al comune. Le regole variano per comune: la classificazione corretta spetta a un professionista abilitato."
+          }
+        ]
+      },
+      {
+        "slug": "ristrutturare-vivendo-in-casa",
+        "question": "Si può ristrutturare restando a vivere in casa?",
+        "category": "Guida ai lavori",
+        "answer": [
+          {
+            "type": "lead",
+            "text": "È possibile **per interventi limitati o per cantieri organizzati per fasi**."
+          },
+          {
+            "type": "p",
+            "text": "Polvere, rumore e assenza temporanea di servizi (acqua, cucina, bagno) incidono sulla vivibilità. Per ristrutturazioni complete con demolizioni e rifacimento degli impianti è in genere più pratico lasciare l'immobile durante i lavori."
+          }
+        ]
+      },
+      {
+        "slug": "arredo-prima-o-dopo-i-lavori",
+        "question": "Quando si compra l'arredo, prima o dopo i lavori?",
+        "category": "Guida ai lavori",
+        "answer": [
+          {
+            "type": "lead",
+            "text": "**Le scelte vanno fatte prima, la consegna dopo.** Le misure di cucina, bagno e armadi decidono impianti e prese."
+          },
+          {
+            "type": "p",
+            "text": "Consegna e montaggio avvengono a lavori finiti, con superfici asciutte e pulizie completate."
           }
         ]
       }
