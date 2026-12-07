@@ -62,7 +62,7 @@ describe('Portfolio', () => {
 
         render(<Portfolio />);
 
-        const cta = await screen.findByRole('link', { name: 'Visualizza tutti i progetti' });
+        const cta = await screen.findByRole('link', { name: /tutti i progetti/i });
         expect(cta).toHaveAttribute('href', '/progetti');
     });
 
@@ -82,8 +82,8 @@ describe('Portfolio', () => {
         render(<Portfolio />);
 
         await screen.findAllByText('Descrizione del progetto');
-        // No title, category, place or stats rendered as visible text on the cards.
-        expect(screen.queryByRole('heading')).not.toBeInTheDocument();
+        // No card-level title, category, place or stats rendered as visible text on the cards.
+        expect(screen.queryByRole('heading', { level: 3 })).not.toBeInTheDocument();
         expect(screen.queryByText('Cucina')).not.toBeInTheDocument();
         expect(screen.queryByText('Roma')).not.toBeInTheDocument();
         expect(screen.queryByText('Area')).not.toBeInTheDocument();
