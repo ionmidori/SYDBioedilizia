@@ -100,8 +100,12 @@ describe('ScrollSequenceCanvas', () => {
     expect(scrim).toHaveAttribute('data-visible', 'false');
     expect(beatOne.querySelector('button')).toHaveAttribute('tabindex', '-1');
 
-    // 0.30 -> Beat 1 visible with active pencil DatumConnector
-    setScrollProgress(0.3);
+    // 0.40 -> still the drone flight, nothing over it
+    setScrollProgress(0.4);
+    expect(scrim).toHaveAttribute('data-visible', 'false');
+
+    // 0.66 -> Beat 1 (rendering) visible with active pencil DatumConnector
+    setScrollProgress(0.66);
     expect(beatOne).toHaveAttribute('data-visible', 'true');
     expect(beatOne).toHaveAttribute('aria-hidden', 'false');
     expect(beatOne.querySelector('[data-datum-variant="pencil"] [data-datum-line]')).toHaveAttribute(
@@ -114,29 +118,66 @@ describe('ScrollSequenceCanvas', () => {
     const beatOneCta = beatOne.querySelector('button') as HTMLButtonElement;
     expect(beatOneCta).toHaveAttribute('tabindex', '0');
     await user.click(beatOneCta);
-    expect(openChat).toHaveBeenCalledWith(expect.stringMatching(/preventivo/i));
+    expect(openChat).toHaveBeenLastCalledWith(expect.stringMatching(/rendering/i));
 
-    // 0.50 -> mid-transition pure video
-    setScrollProgress(0.5);
+    // 0.78 -> mid-transition pure video
+    setScrollProgress(0.78);
     expect(beatOne).toHaveAttribute('data-visible', 'false');
     expect(beatTwo).toHaveAttribute('data-visible', 'false');
     expect(scrim).toHaveAttribute('data-visible', 'false');
 
-    // 0.70 -> Beat 2 visible
-    setScrollProgress(0.7);
+    // 0.88 -> Beat 2 (quote) visible
+    setScrollProgress(0.88);
     expect(beatTwo).toHaveAttribute('data-visible', 'true');
     expect(beatOne).toHaveAttribute('data-visible', 'false');
     expect(scrim).toHaveAttribute('data-visible', 'true');
 
     const beatTwoCta = beatTwo.querySelector('button') as HTMLButtonElement;
     await user.click(beatTwoCta);
-    expect(openChat).toHaveBeenCalledWith(expect.stringMatching(/rendering/i));
+    expect(openChat).toHaveBeenLastCalledWith(expect.stringMatching(/preventivo/i));
 
-    // 0.92 -> exit pure video
-    setScrollProgress(0.92);
+    // 0.99 -> exit pure video
+    setScrollProgress(0.99);
     expect(beatOne).toHaveAttribute('data-visible', 'false');
     expect(beatTwo).toHaveAttribute('data-visible', 'false');
     expect(scrim).toHaveAttribute('data-visible', 'false');
+  });
+
+  it('redraws at rest when a closer frame finishes loading', () => {
+    const pending = new Map<number, () => void>();
+    class FakeImage {
+      complete = true;
+      naturalWidth = 1280;
+      naturalHeight = 720;
+      onload: (() => void) | null = null;
+      index = -1;
+      set src(url: string) {
+        this.index = Number(/frame-(\d+)/.exec(url)?.[1]) - 1;
+        pending.set(this.index, () => this.onload?.());
+      }
+    }
+    const originalImage = window.Image;
+    const originalObserver = window.IntersectionObserver;
+    window.Image = FakeImage as unknown as typeof Image;
+    // @ts-expect-error -- without the API the component loads the frames at once
+    delete window.IntersectionObserver;
+    const drawImage = jest.fn();
+    getContextSpy.mockReturnValue({ clearRect: jest.fn(), drawImage });
+
+    try {
+      render(<ScrollSequenceCanvas />);
+      const canvas = screen.getByRole('img', { name: /trasformazione architettonica/i });
+      Object.assign(canvas, { width: 1280, height: 720 });
+
+      // At rest on frame 0, only the far last frame is there: then a closer one arrives
+      act(() => pending.get(136)?.());
+      expect(drawImage.mock.lastCall?.[0].index).toBe(136);
+      act(() => pending.get(0)?.());
+      expect(drawImage.mock.lastCall?.[0].index).toBe(0);
+    } finally {
+      window.Image = originalImage;
+      window.IntersectionObserver = originalObserver;
+    }
   });
 
   it('collapses sticky runway and renders static finished plate + stacked statements under prefers-reduced-motion', () => {

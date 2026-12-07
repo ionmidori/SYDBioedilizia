@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { DatumConnector } from '@/components/home/DatumConnector';
+import { useMediaQuery } from '@/hooks/use-media-query';
 import { openChat } from '@/lib/chat-events';
 import {
   SYD_SEQUENCE_MANIFEST,
@@ -17,6 +18,7 @@ const DESKTOP_DAMPING_LAMBDA = 11;
 const SNAP_EPSILON = 0.015;
 const REDRAW_EPSILON = 0.02;
 const PRELOAD_BATCH_SIZE = 8;
+const PRELOAD_COARSE_STEP = 6;
 const MOBILE_URL_BAR_RESIZE_THRESHOLD_PX = 140;
 
 function clamp(value: number, min: number, max: number): number {
@@ -95,7 +97,7 @@ export function ScrollSequenceCanvas(): ReactElement {
   const runwayRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
-  const [reducedMotion, setReducedMotion] = useState(false);
+  const reducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)');
   const [variant, setVariant] = useState<SequenceVariant>('desktop');
   const [activeBeat, setActiveBeat] = useState<0 | 1 | null>(null);
   const [shouldLoadFrames, setShouldLoadFrames] = useState(false);
@@ -107,24 +109,19 @@ export function ScrollSequenceCanvas(): ReactElement {
   const lastTickTimeRef = useRef<number | null>(null);
   const rafIdRef = useRef<number | null>(null);
 
-  // Sync reduced-motion and desktop/mobile media queries
+  // Sync desktop/mobile media query
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return;
 
-    const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
     const desktopQuery = window.matchMedia('(min-width: 1024px)');
 
-    const updateMotion = () => setReducedMotion(motionQuery.matches);
     const updateVariant = () => setVariant(desktopQuery.matches ? 'desktop' : 'mobile');
 
-    updateMotion();
     updateVariant();
 
-    motionQuery.addEventListener?.('change', updateMotion);
     desktopQuery.addEventListener?.('change', updateVariant);
 
     return () => {
-      motionQuery.removeEventListener?.('change', updateMotion);
       desktopQuery.removeEventListener?.('change', updateVariant);
     };
   }, []);
@@ -185,7 +182,8 @@ export function ScrollSequenceCanvas(): ReactElement {
     drawNearestLoadedFrame(currentFrameRef.current);
   }, [drawNearestLoadedFrame, variant]);
 
-  // Deferred preload trigger via IntersectionObserver
+  // Frames load once the runway really enters the viewport: it starts right under the 100svh
+  // hero, so any positive margin would download the sequence for visitors who never scroll
   useEffect(() => {
     if (reducedMotion) return;
     if (typeof window === 'undefined') return;
@@ -204,7 +202,7 @@ export function ScrollSequenceCanvas(): ReactElement {
           observer.disconnect();
         }
       },
-      { rootMargin: '400px 0px' },
+      { rootMargin: '-1px 0px' },
     );
 
     observer.observe(el);
@@ -232,11 +230,16 @@ export function ScrollSequenceCanvas(): ReactElement {
         }
         const img = new window.Image();
         img.decoding = 'async';
+        img.fetchPriority = 'low';
         img.onload = () => {
           const commitFrame = () => {
             if (!cancelled) {
+              const distance = Math.abs(currentFrameRef.current - index);
+              const isNearest = images.every(
+                (frame, i) => !frame || Math.abs(currentFrameRef.current - i) >= distance,
+              );
               images[index] = img;
-              if (index === 0 || Math.abs(currentFrameRef.current - index) <= 1) {
+              if (isNearest || distance <= 1) {
                 drawNearestLoadedFrame(currentFrameRef.current);
               }
             }
@@ -255,10 +258,12 @@ export function ScrollSequenceCanvas(): ReactElement {
 
     const loadAll = async () => {
       await Promise.all([loadIndex(0), loadIndex(total - 1)]);
-      const remaining: number[] = [];
-      for (let i = 1; i < total - 1; i++) {
-        remaining.push(i);
-      }
+      // Coarse pass first, so a fast scroll finds a close frame while the rest still loads
+      const inner = Array.from({ length: total - 2 }, (_, i) => i + 1);
+      const remaining = [
+        ...inner.filter((i) => i % PRELOAD_COARSE_STEP === 0),
+        ...inner.filter((i) => i % PRELOAD_COARSE_STEP !== 0),
+      ];
       for (let i = 0; i < remaining.length; i += PRELOAD_BATCH_SIZE) {
         if (cancelled) break;
         const batch = remaining.slice(i, i + PRELOAD_BATCH_SIZE);
@@ -336,10 +341,12 @@ export function ScrollSequenceCanvas(): ReactElement {
       const scrollable = Math.max(1, rect.height - window.innerHeight);
       const progress = clamp(-rect.top / scrollable, 0, 1);
 
-      targetFrameRef.current = progress * (frameCount - 1);
+      // The desktop flight moves fast: resting between two frames would show a double image
+      const position = progress * (frameCount - 1);
+      targetFrameRef.current = variant === 'desktop' ? Math.round(position) : position;
       scheduleTick();
 
-      const nextBeat = getActiveSequenceBeat(progress);
+      const nextBeat = getActiveSequenceBeat(variant, progress);
       setActiveBeat((prev) => (prev === nextBeat ? prev : nextBeat));
     };
 
@@ -427,7 +434,7 @@ export function ScrollSequenceCanvas(): ReactElement {
       <div
         ref={runwayRef}
         data-sequence-runway
-        className="relative w-full min-h-[260svh] md:min-h-[300svh]"
+        className="relative w-full min-h-[260svh] md:min-h-[300svh] lg:min-h-[520svh] motion-reduce:min-h-0"
       >
         <div
           data-full-bleed="true"

@@ -19,8 +19,11 @@ export const EMPTY_COMPANY_SOCIAL: CompanySocial = {
 };
 
 // Only separators/markdown before the @: never another platform's handle or an email domain.
-const INSTAGRAM_PATTERN = /\binstagram\b[\s:*_–—-]*@([a-zA-Z0-9._]+)/i;
-const TIKTOK_PATTERN = /\btiktok\b[\s:*_–—-]*@([a-zA-Z0-9._]+)/i;
+// A full profile link is accepted too, as in the JSON-LD (`extractSocialUrls`).
+const INSTAGRAM_PATTERN =
+  /\binstagram\b[\s:*_–—-]*@([a-zA-Z0-9._]+)|https:\/\/(?:www\.)?instagram\.com\/(?!(?:p|reel|reels|explore|stories)\/)([a-zA-Z0-9._]+)/i;
+const TIKTOK_PATTERN =
+  /\btiktok\b[\s:*_–—-]*@([a-zA-Z0-9._]+)|https:\/\/(?:www\.)?tiktok\.com\/@([a-zA-Z0-9._]+)/i;
 
 function extractLines(blocks: readonly Block[]): string[] {
   const lines: string[] = [];
@@ -66,7 +69,7 @@ export function parseSocialLinks(sections: readonly Section[]): CompanySocial {
   for (const line of extractLines(socialSection.blocks)) {
     if (!instagram) {
       const match = INSTAGRAM_PATTERN.exec(line);
-      const username = match ? cleanHandle(match[1]) : '';
+      const username = match ? cleanHandle(match[1] ?? match[2]) : '';
       if (username) {
         instagram = {
           platform: 'instagram',
@@ -78,7 +81,7 @@ export function parseSocialLinks(sections: readonly Section[]): CompanySocial {
 
     if (!tiktok) {
       const match = TIKTOK_PATTERN.exec(line);
-      const username = match ? cleanHandle(match[1]) : '';
+      const username = match ? cleanHandle(match[1] ?? match[2]) : '';
       if (username) {
         tiktok = {
           platform: 'tiktok',

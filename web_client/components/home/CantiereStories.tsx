@@ -1,5 +1,6 @@
 'use client';
 
+import Image from 'next/image';
 import { useEffect, useId, useMemo, useRef, useState, type ReactElement } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import type { SocialLink } from '@/lib/company-info/social';
@@ -260,12 +261,11 @@ export function CantiereStories({
                         />
                       </svg>
                       <span className="h-9 w-9 overflow-hidden rounded-full bg-surface-muted border border-line">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
+                        <Image
                           src={slide.imageSrc}
                           alt=""
-                          loading="lazy"
-                          decoding="async"
+                          width={36}
+                          height={36}
                           className="h-full w-full object-cover transition-transform duration-300 [@media(hover:hover)]:group-hover:scale-105 motion-reduce:transition-none"
                         />
                       </span>

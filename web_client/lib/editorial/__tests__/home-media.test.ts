@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import {
   HERO_MINIMAL_MEDIA,
   MATERIAL_BRIDGE_MEDIA,
@@ -11,9 +13,9 @@ import {
 describe('home-media manifest', () => {
   it('returns padded desktop and mobile sequence frame URLs with clamping', () => {
     expect(getSequenceFrameUrl('desktop', 0)).toBe('/editorial/syd-sequence/desktop/frame-001.webp');
-    expect(getSequenceFrameUrl('desktop', 59)).toBe('/editorial/syd-sequence/desktop/frame-060.webp');
+    expect(getSequenceFrameUrl('desktop', 136)).toBe('/editorial/syd-sequence/desktop/frame-137.webp');
     expect(getSequenceFrameUrl('desktop', -5)).toBe('/editorial/syd-sequence/desktop/frame-001.webp');
-    expect(getSequenceFrameUrl('desktop', 999)).toBe('/editorial/syd-sequence/desktop/frame-060.webp');
+    expect(getSequenceFrameUrl('desktop', 999)).toBe('/editorial/syd-sequence/desktop/frame-137.webp');
 
     expect(getSequenceFrameUrl('mobile', 0)).toBe('/editorial/syd-sequence/mobile/frame-001.webp');
     expect(getSequenceFrameUrl('mobile', 71)).toBe('/editorial/syd-sequence/mobile/frame-072.webp');
@@ -21,31 +23,35 @@ describe('home-media manifest', () => {
     expect(getSequenceFrameUrl('mobile', 500)).toBe('/editorial/syd-sequence/mobile/frame-072.webp');
   });
 
-  it('activates sequence beats strictly inside the approved scroll windows', () => {
-    // Entry pure video
-    expect(getActiveSequenceBeat(0)).toBeNull();
-    expect(getActiveSequenceBeat(0.05)).toBeNull();
-    expect(getActiveSequenceBeat(0.15)).toBeNull();
+  it.each([
+    ['mobile', 0.42, 0.68, 0.74, 0.95],
+    ['desktop', 0.56, 0.76, 0.8, 0.97],
+  ] as const)(
+    'activates %s beats strictly inside their scroll windows',
+    (variant, oneStart, oneEnd, twoStart, twoEnd) => {
+      expect(getActiveSequenceBeat(variant, 0)).toBeNull();
+      expect(getActiveSequenceBeat(variant, oneStart - 0.01)).toBeNull();
+      expect(getActiveSequenceBeat(variant, oneStart)).toBe(0);
+      expect(getActiveSequenceBeat(variant, oneEnd)).toBe(0);
+      expect(getActiveSequenceBeat(variant, (oneEnd + twoStart) / 2)).toBeNull();
+      expect(getActiveSequenceBeat(variant, twoStart)).toBe(1);
+      expect(getActiveSequenceBeat(variant, twoEnd)).toBe(1);
+      expect(getActiveSequenceBeat(variant, 1)).toBeNull();
+    },
+  );
 
-    // Beat 1: Preventivo (0.16 - 0.44)
-    expect(getActiveSequenceBeat(0.16)).toBe(0);
-    expect(getActiveSequenceBeat(0.3)).toBe(0);
-    expect(getActiveSequenceBeat(0.44)).toBe(0);
+  it('presents the rendering first and the quote second', () => {
+    expect(SYD_SEQUENCE_MANIFEST.beats.map((beat) => beat.eyebrow)).toEqual([
+      '01 · Rendering 3D',
+      '02 · Preventivo',
+    ]);
+  });
 
-    // Mid-transition pure video
-    expect(getActiveSequenceBeat(0.45)).toBeNull();
-    expect(getActiveSequenceBeat(0.5)).toBeNull();
-    expect(getActiveSequenceBeat(0.55)).toBeNull();
-
-    // Beat 2: Rendering 3D (0.56 - 0.84)
-    expect(getActiveSequenceBeat(0.56)).toBe(1);
-    expect(getActiveSequenceBeat(0.7)).toBe(1);
-    expect(getActiveSequenceBeat(0.84)).toBe(1);
-
-    // Exit pure video
-    expect(getActiveSequenceBeat(0.85)).toBeNull();
-    expect(getActiveSequenceBeat(0.92)).toBeNull();
-    expect(getActiveSequenceBeat(1)).toBeNull();
+  it.each(['mobile', 'desktop'] as const)('ships exactly the %s frames it declares', (variant) => {
+    const { basePath, frameCount } = SYD_SEQUENCE_MANIFEST[variant];
+    const files = fs.readdirSync(path.join(process.cwd(), 'public', basePath));
+    expect(files).toHaveLength(frameCount);
+    expect(files).toContain(path.basename(getSequenceFrameUrl(variant, frameCount - 1)));
   });
 
   it('references curated /editorial/*.webp plates and never references .glb assets', () => {

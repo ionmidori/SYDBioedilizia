@@ -1,5 +1,6 @@
 'use client';
 
+import Image from 'next/image';
 import { useEffect, type ReactElement, type RefObject } from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { ArrowUpRight, ChevronLeft, ChevronRight, X } from 'lucide-react';
@@ -123,11 +124,12 @@ export function StoryViewerDialog({
 
           {/* Full-bleed real project photograph */}
           <div className="relative min-h-0 flex-1 overflow-hidden bg-shade">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
+            <Image
               src={slide.imageSrc}
               alt={slide.imageAlt}
-              className="h-full w-full object-cover"
+              fill
+              sizes="(min-width: 768px) 480px, 100vw"
+              className="object-cover"
             />
 
             {/* Top & bottom contrast scrims for legible controls and caption */}
@@ -168,7 +170,7 @@ export function StoryViewerDialog({
 
           {/* Bottom caption + real Instagram profile CTA */}
           <div className="absolute inset-x-0 bottom-0 z-20 p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
-            <p className="text-sm font-light leading-relaxed text-on-scrim">
+            <p className="line-clamp-4 text-sm font-light leading-relaxed text-on-scrim">
               {slide.description}
             </p>
 

@@ -49,6 +49,8 @@ describe('parseSocialLinks', () => {
 
   it.each([
     ['**Instagram:** @syd_bioedilizia', '@syd_bioedilizia'],
+    ['Instagram: https://www.instagram.com/syd_bioedilizia/', '@syd_bioedilizia'],
+    ['Guarda https://www.instagram.com/reel/abc123/', undefined],
     ['Instagram: in arrivo, TikTok: @syd.bioedilizia', undefined],
     ['Instagram: scrivici a info@example.it', undefined],
   ])('reads only the handle that follows the platform name: %s', (line, handle) => {

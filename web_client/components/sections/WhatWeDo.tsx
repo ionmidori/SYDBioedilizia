@@ -1,18 +1,18 @@
-'use client';
+"use client";
 
-import { useRef, useState, type ReactElement } from 'react';
+import { useRef, useState, type ReactElement } from "react";
 import {
   motion,
   useScroll,
   useSpring,
   useTransform,
   type MotionValue,
-} from 'framer-motion';
-import { Plus } from 'lucide-react';
-import { useMediaQuery } from '@/hooks/use-media-query';
-import { activities } from '@/lib/activities-data';
-import { MATERIAL_BRIDGE_MEDIA } from '@/lib/editorial/home-media';
-import { cn } from '@/lib/utils';
+} from "framer-motion";
+import { Plus } from "lucide-react";
+import { useMediaQuery } from "@/hooks/use-media-query";
+import { activities } from "@/lib/activities-data";
+import { MATERIAL_BRIDGE_MEDIA } from "@/lib/editorial/home-media";
+import { cn } from "@/lib/utils";
 
 interface WordTrack {
   readonly opacityInput: number[];
@@ -68,7 +68,11 @@ function BridgeWord({
   progress: MotionValue<number>;
   reduceMotion: boolean;
 }): ReactElement {
-  const opacity = useTransform(progress, track.opacityInput, track.opacityOutput);
+  const opacity = useTransform(
+    progress,
+    track.opacityInput,
+    track.opacityOutput,
+  );
   const y = useTransform(progress, track.yInput, track.yOutput);
   const scale = useTransform(progress, track.scaleInput, track.scaleOutput);
 
@@ -96,14 +100,16 @@ function BridgeWord({
  * into the asymmetric hairline method accordion (01-06).
  */
 export function WhatWeDo(): ReactElement {
-  const [openId, setOpenId] = useState<string | null>(activities[0]?.id ?? null);
+  const [openId, setOpenId] = useState<string | null>(
+    activities[0]?.id ?? null,
+  );
   const bridgeRef = useRef<HTMLDivElement>(null);
   // Not framer's useReducedMotion(): it is already true while hydrating, so React would keep
   // the server's animated markup (words at opacity 0). This one hydrates as false, then updates.
-  const reduceMotion = useMediaQuery('(prefers-reduced-motion: reduce)');
+  const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const { scrollYProgress } = useScroll({
     target: bridgeRef,
-    offset: ['start start', 'end end'],
+    offset: ["start start", "end end"],
   });
   const smoothProgress = useSpring(scrollYProgress, {
     stiffness: 120,
@@ -122,14 +128,16 @@ export function WhatWeDo(): ReactElement {
         ref={bridgeRef}
         data-material-bridge
         className={cn(
-          'relative w-full bg-shade',
-          reduceMotion ? 'h-[56svh] md:h-[68svh]' : 'min-h-[280svh]',
+          "relative w-full bg-shade",
+          reduceMotion
+            ? "h-[56svh] md:h-[68svh]"
+            : "min-h-[280svh] motion-reduce:min-h-0",
         )}
       >
         <div
           className={cn(
-            'w-full overflow-clip bg-shade',
-            reduceMotion ? 'relative h-full' : 'sticky top-0 h-[100svh]',
+            "w-full overflow-clip bg-shade",
+            reduceMotion ? "relative h-full" : "sticky top-0 h-[100svh]",
           )}
         >
           <picture className="block h-full w-full">
@@ -159,15 +167,17 @@ export function WhatWeDo(): ReactElement {
               <p
                 className={cn(
                   reduceMotion
-                    ? 'flex flex-col gap-2 sm:gap-3 md:flex-row md:gap-x-6'
-                    : 'relative flex h-24 items-center',
+                    ? "flex flex-col gap-2 sm:gap-3 md:flex-row md:gap-x-6"
+                    : "relative flex h-24 items-center",
                 )}
               >
                 {MATERIAL_BRIDGE_MEDIA.words.map((word, index) => (
                   <BridgeWord
                     key={word}
                     word={word}
-                    track={WORD_TRACKS[index] ?? WORD_TRACKS[WORD_TRACKS.length - 1]}
+                    track={
+                      WORD_TRACKS[index] ?? WORD_TRACKS[WORD_TRACKS.length - 1]
+                    }
                     progress={smoothProgress}
                     reduceMotion={reduceMotion}
                   />
@@ -189,55 +199,64 @@ export function WhatWeDo(): ReactElement {
               Come lavoriamo
             </h2>
             <p className="mt-4 font-sans text-base font-light leading-relaxed text-ink-muted">
-              Dalla singola lavorazione alla ristrutturazione integrale: squadre specializzate,
-              materiali certificati e impianti a norma, con un unico referente dal sopralluogo alla consegna.
+              Dalla singola lavorazione alla ristrutturazione integrale: squadre
+              specializzate, materiali certificati e impianti a norma, con un
+              unico referente dal sopralluogo alla consegna.
             </p>
           </div>
 
           <div className="lg:col-span-8">
             <ol className="border-y border-line divide-y divide-line">
               {activities.map((activity, index) => {
-                const ordinal = String(index + 1).padStart(2, '0');
+                const ordinal = String(index + 1).padStart(2, "0");
                 const isOpen = openId === activity.id;
                 const panelId = `what-we-do-panel-${activity.id}`;
 
                 return (
                   <li key={activity.id}>
-                    <button
-                      type="button"
-                      aria-expanded={isOpen}
-                      aria-controls={panelId}
-                      onClick={() => setOpenId((prev) => (prev === activity.id ? null : activity.id))}
-                      className="group flex w-full items-center justify-between gap-4 py-5 md:py-6 min-h-14 text-left cursor-pointer touch-manipulation select-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
-                    >
-                      <span className="flex items-center gap-3.5 min-w-0">
-                        <span className="font-sans text-xs font-medium tabular-nums tracking-[0.08em] text-ink-muted shrink-0">
-                          {ordinal}
+                    <h3>
+                      <button
+                        type="button"
+                        aria-expanded={isOpen}
+                        aria-controls={panelId}
+                        onClick={() =>
+                          setOpenId((prev) =>
+                            prev === activity.id ? null : activity.id,
+                          )
+                        }
+                        className="group flex w-full items-center justify-between gap-4 py-5 md:py-6 min-h-14 text-left cursor-pointer touch-manipulation select-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
+                      >
+                        <span className="flex items-center gap-3.5 min-w-0">
+                          <span className="font-sans text-xs font-medium tabular-nums tracking-[0.08em] text-ink-muted shrink-0">
+                            {ordinal}
+                          </span>
+                          <span
+                            aria-hidden="true"
+                            className="hidden md:block h-px w-8 origin-left scale-x-0 bg-accent transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] [@media(hover:hover)]:group-hover:scale-x-100 motion-reduce:transition-none"
+                          />
+                          <span className="font-serif text-xl sm:text-2xl font-normal tracking-[-0.015em] text-ink transition-colors duration-200 [@media(hover:hover)]:group-hover:text-primary-ink">
+                            {activity.title}
+                          </span>
                         </span>
-                        <span
-                          aria-hidden="true"
-                          className="hidden md:block h-px w-8 origin-left scale-x-0 bg-accent transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] [@media(hover:hover)]:group-hover:scale-x-100 motion-reduce:transition-none"
-                        />
-                        <span className="font-serif text-xl sm:text-2xl font-normal tracking-[-0.015em] text-ink transition-colors duration-200 [@media(hover:hover)]:group-hover:text-primary-ink">
-                          {activity.title}
-                        </span>
-                      </span>
 
-                      <Plus
-                        aria-hidden="true"
-                        strokeWidth={1.5}
-                        className={cn(
-                          'h-5 w-5 shrink-0 text-ink-subtle transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
-                          isOpen && 'rotate-45 text-ink',
-                        )}
-                      />
-                    </button>
+                        <Plus
+                          aria-hidden="true"
+                          strokeWidth={1.5}
+                          className={cn(
+                            "h-5 w-5 shrink-0 text-ink-subtle transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+                            isOpen && "rotate-45 text-ink",
+                          )}
+                        />
+                      </button>
+                    </h3>
 
                     <div
                       id={panelId}
                       className={cn(
-                        'grid transition-[grid-template-rows,visibility] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
-                        isOpen ? 'visible grid-rows-[1fr]' : 'invisible grid-rows-[0fr]',
+                        "grid transition-[grid-template-rows,visibility] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+                        isOpen
+                          ? "visible grid-rows-[1fr]"
+                          : "invisible grid-rows-[0fr]",
                       )}
                     >
                       <div className="overflow-hidden">

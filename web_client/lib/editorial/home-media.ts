@@ -1,10 +1,17 @@
 export type SequenceVariant = 'mobile' | 'desktop';
 
+export interface SequenceBeatWindow {
+  readonly start: number;
+  readonly end: number;
+}
+
 export interface SequenceVariantSpec {
   readonly frameCount: number;
   readonly width: number;
   readonly height: number;
   readonly basePath: string;
+  /** Scroll progress windows in which beat 1 and beat 2 are readable. */
+  readonly beatWindows: readonly [SequenceBeatWindow, SequenceBeatWindow];
 }
 
 export interface SequenceBeat {
@@ -14,8 +21,6 @@ export interface SequenceBeat {
   readonly subtitle: string;
   readonly ctaLabel: string;
   readonly chatPrompt: string;
-  readonly start: number;
-  readonly end: number;
 }
 
 export const SYD_SEQUENCE_MANIFEST: {
@@ -24,41 +29,48 @@ export const SYD_SEQUENCE_MANIFEST: {
   readonly desktopFallbackUrl: string;
   readonly beats: readonly [SequenceBeat, SequenceBeat];
 } = {
+  // Both variants fly over Rome and through the window into the sketch (desktop: frames 1-77,
+  // mobile: 1-28), then the sketch becomes the finished room. The beats sit on that second
+  // part: rendering while the drawing turns real, quote on the finished room.
   mobile: {
     frameCount: 72,
     width: 480,
     height: 854,
     basePath: '/editorial/syd-sequence/mobile',
+    beatWindows: [
+      { start: 0.42, end: 0.68 },
+      { start: 0.74, end: 0.95 },
+    ],
   },
   desktop: {
-    frameCount: 60,
+    frameCount: 137,
     width: 1280,
     height: 720,
     basePath: '/editorial/syd-sequence/desktop',
+    beatWindows: [
+      { start: 0.56, end: 0.76 },
+      { start: 0.8, end: 0.97 },
+    ],
   },
   desktopFallbackUrl: '/editorial/syd-sequence/desktop-finished.webp',
   beats: [
     {
       id: '01',
-      eyebrow: '01 · Preventivo',
-      title: 'Dalla foto al computo trasparente',
-      subtitle:
-        'Carica gli scatti del tuo appartamento e ottieni una bozza strutturata voce per voce, pronta per la verifica tecnica.',
-      ctaLabel: 'Avvia bozza',
-      chatPrompt: 'Vorrei avviare una bozza di preventivo a partire dalle foto di casa.',
-      start: 0.16,
-      end: 0.44,
-    },
-    {
-      id: '02',
-      eyebrow: '02 · Rendering 3D',
+      eyebrow: '01 · Rendering 3D',
       title: 'Vedi la tua casa prima del cantiere',
       subtitle:
         'Esplora luci, volumi e materiali sul tuo ambiente reale prima di confermare le lavorazioni.',
       ctaLabel: 'Crea rendering',
       chatPrompt: 'Vorrei creare un rendering 3D fotorealistico del mio appartamento.',
-      start: 0.56,
-      end: 0.84,
+    },
+    {
+      id: '02',
+      eyebrow: '02 · Preventivo',
+      title: 'Dalla foto al computo trasparente',
+      subtitle:
+        'Carica gli scatti del tuo appartamento e ottieni una bozza strutturata voce per voce, pronta per la verifica tecnica.',
+      ctaLabel: 'Avvia bozza',
+      chatPrompt: 'Vorrei avviare una bozza di preventivo a partire dalle foto di casa.',
     },
   ],
 };
@@ -70,8 +82,8 @@ export function getSequenceFrameUrl(variant: SequenceVariant, index: number): st
   return `${spec.basePath}/frame-${padded}.webp`;
 }
 
-export function getActiveSequenceBeat(progress: number): 0 | 1 | null {
-  const [beatOne, beatTwo] = SYD_SEQUENCE_MANIFEST.beats;
+export function getActiveSequenceBeat(variant: SequenceVariant, progress: number): 0 | 1 | null {
+  const [beatOne, beatTwo] = SYD_SEQUENCE_MANIFEST[variant].beatWindows;
   if (progress >= beatOne.start && progress <= beatOne.end) return 0;
   if (progress >= beatTwo.start && progress <= beatTwo.end) return 1;
   return null;
