@@ -8,7 +8,7 @@ import { ProjectCard } from '@/components/portfolio/ProjectCard';
 import { RowArrow } from '@/components/portfolio/RowArrow';
 import { cn } from '@/lib/utils';
 import { prefersReducedMotion } from '@/lib/reduced-motion';
-import { PORTFOLIO_RAIL_LIMIT, withExamples, type PortfolioItem } from '@/lib/portfolio';
+import { EXAMPLE_LABEL, PORTFOLIO_RAIL_LIMIT, withExamples, type PortfolioItem } from '@/lib/portfolio';
 import { usePortfolioProjects } from '@/lib/portfolio/use-portfolio-projects';
 
 export function Portfolio({
@@ -21,12 +21,14 @@ export function Portfolio({
 }): ReactElement {
   const realProjects = usePortfolioProjects(initial);
   const projects = useMemo(() => withExamples(realProjects), [realProjects]);
+  const hasExamples = projects.some((project) => project.isExample);
   const [activeRailIndex, setActiveRailIndex] = useState(0);
   const [openRailId, setOpenRailId] = useState<string | null>(null);
   const [openGridId, setOpenGridId] = useState<string | null>(null);
 
   const railProjects = projects.slice(0, PORTFOLIO_RAIL_LIMIT);
   const activeProject = railProjects[Math.min(activeRailIndex, railProjects.length - 1)];
+  const plateCounter = `${String(Math.min(activeRailIndex + 1, railProjects.length)).padStart(2, '0')} / ${String(railProjects.length).padStart(2, '0')}`;
 
   // ── Desktop row (lg+): horizontal scroll driven by the arrow buttons ──
   const rowRef = useRef<HTMLDivElement>(null);
@@ -71,18 +73,28 @@ export function Portfolio({
       className={cn('relative bg-canvas text-ink py-20 md:py-28 border-t border-line', className)}
     >
       <div className="container mx-auto px-4 md:px-6">
-        {/* Split editorial header: monumental title left, subtitle + archive link right */}
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-10 md:mb-12">
-          <h2
-            id="portfolio-title"
-            className="font-serif text-3xl sm:text-4xl lg:text-5xl font-normal tracking-[-0.02em] leading-[1.1] text-ink"
-          >
-            Progetti realizzati
-          </h2>
+        {/* Split editorial header: monumental title left (with mobile 01/06 plate index), subtitle + archive link right */}
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 md:gap-6 mb-8 md:mb-12">
+          <div className="flex items-baseline justify-between gap-4">
+            <h2
+              id="portfolio-title"
+              className="font-serif text-3xl sm:text-4xl lg:text-5xl font-normal tracking-[-0.02em] leading-[1.1] text-ink"
+            >
+              Progetti in evidenza
+            </h2>
+            <span
+              aria-hidden="true"
+              className="md:hidden font-sans text-xs font-medium tabular-nums tracking-[0.12em] text-ink-muted shrink-0"
+            >
+              {plateCounter}
+            </span>
+          </div>
 
-          <div className="flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-8">
+          <div className="flex flex-col sm:flex-row sm:items-end md:items-center justify-between gap-3 sm:gap-8">
             <p className="max-w-xs font-sans text-sm font-light leading-relaxed text-ink-muted">
-              Spazi completati a Roma. Clicca su una fotografia per aprire la nota di progetto.
+              {hasExamples
+                ? `Le schede «${EXAMPLE_LABEL}» sono foto di riferimento, non lavori realizzati da noi.`
+                : 'Spazi completati a Roma e provincia.'}
             </p>
 
             <div className="flex items-center gap-4 shrink-0">
@@ -92,6 +104,7 @@ export function Portfolio({
               >
                 <span>Tutti i progetti</span>
                 <ArrowRight
+                  strokeWidth={1.5}
                   className="h-4 w-4 transition-transform duration-200 [@media(hover:hover)]:group-hover:translate-x-1 motion-reduce:transition-none"
                   aria-hidden="true"
                 />
@@ -105,19 +118,21 @@ export function Portfolio({
           </div>
         </div>
 
-        {/* ── Mobile: horizontal snap rail ── */}
+        {/* ── Mobile: manual 1:1 architectural snap gallery (zero autoplay, hairline ticks) ── */}
         <div className="md:hidden">
           <p className="sr-only" aria-live="polite">
             Progetto {activeRailIndex + 1} di {railProjects.length}: {activeProject?.title}
           </p>
 
           <SnapRail
-            ariaLabel="Progetti in evidenza"
-            itemWidth="85vw"
+            ariaLabel="Galleria dei progetti"
+            itemWidth="86vw"
+            gap="0.75rem"
             align="center"
             showDots
-            activeDotClassName="bg-primary"
-            autoPlay
+            indicatorVariant="ticks"
+            activeDotClassName="bg-ink"
+            dotsClassName="mt-5"
             onActiveChange={handleActiveChange}
             className="-mx-4"
           >
@@ -125,9 +140,9 @@ export function Portfolio({
               <ProjectCard
                 key={project.id}
                 project={project}
-                sizes="85vw"
+                sizes="86vw"
                 eager={false}
-                className="aspect-[3/4] w-full rounded-none shadow-none"
+                className="aspect-[4/5] w-full rounded-none shadow-none"
                 isOpen={openRailId === project.id}
                 onToggle={() =>
                   setOpenRailId((prev) => (prev === project.id ? null : project.id))

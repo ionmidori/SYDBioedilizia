@@ -1,10 +1,10 @@
 /**
- * Example projects (stock photos): the gallery adds them AFTER the real projects
- * until it has `PORTFOLIO_MIN_CARDS` cards, so it never looks empty while the
- * portfolio is growing. They are not work of the company, so they are always
- * shown with an "Esempio" label, carry no place, size, duration or budget, and
- * never reach structured data (JSON-LD). Each real project published from the
- * Console pushes one of them out.
+ * Example reference plates (local curated architectural interiors): the gallery
+ * adds them AFTER the real projects until it has `PORTFOLIO_MIN_CARDS` cards,
+ * so it never looks empty while the portfolio is growing. They are not work of
+ * the company, so they are always shown with an "Esempio" label, carry no
+ * place, size, duration or budget, and never reach structured data (JSON-LD).
+ * Each real project published from the Console pushes one of them out.
  */
 import type { PortfolioItem } from './types';
 
@@ -16,8 +16,8 @@ export const exampleProjects: PortfolioItem[] = [
         title: 'Soggiorno moderno',
         category: 'Soggiorno',
         location: '',
-        image: 'https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?q=80&w=1974&auto=format&fit=crop',
-        description: 'Stile minimalista con tocchi caldi in legno e grandi aperture verso l’esterno.',
+        image: '/editorial/examples/example-01.webp',
+        description: 'Intonaci caldi, rovere naturale e luce radente per un soggiorno essenziale.',
         stats: NO_STATS,
     },
     {
@@ -25,8 +25,8 @@ export const exampleProjects: PortfolioItem[] = [
         title: 'Cucina minimal',
         category: 'Cucina',
         location: '',
-        image: 'https://images.unsplash.com/photo-1556911220-e15b29be8c8f?q=80&w=2070&auto=format&fit=crop',
-        description: 'Open space con isola centrale in marmo e illuminazione LED integrata.',
+        image: '/editorial/examples/example-02.webp',
+        description: 'Isola monolitica, volumi puliti e dettagli in legno naturale a vista.',
         stats: NO_STATS,
     },
     {
@@ -34,17 +34,17 @@ export const exampleProjects: PortfolioItem[] = [
         title: 'Bagno spa',
         category: 'Bagno',
         location: '',
-        image: 'https://images.unsplash.com/photo-1552321554-5fefe8c9ef14?q=80&w=1974&auto=format&fit=crop',
-        description: 'Vasca freestanding e finiture in pietra per un bagno padronale.',
+        image: '/editorial/examples/example-03.webp',
+        description: 'Vasca scultorea e pareti materiche in pietra e calce con luce naturale.',
         stats: NO_STATS,
     },
     {
         id: 'example-4',
-        title: 'Loft industriale',
+        title: 'Open space luminoso',
         category: 'Intero Appartamento',
         location: '',
-        image: 'https://images.unsplash.com/photo-1505691938895-1758d7feb511?q=80&w=2070&auto=format&fit=crop',
-        description: 'Spazio aperto con soppalco in ferro e mattoni a vista.',
+        image: '/editorial/examples/example-04.webp',
+        description: 'Distribuzione fluida tra zona giorno e cucina con grandi vetrate e pietra.',
         stats: NO_STATS,
     },
     {
@@ -52,17 +52,17 @@ export const exampleProjects: PortfolioItem[] = [
         title: 'Camera zen',
         category: 'Camera da letto',
         location: '',
-        image: 'https://images.unsplash.com/photo-1598928506311-c55ded91a20c?q=80&w=2070&auto=format&fit=crop',
-        description: 'Ispirazione Japandi: toni neutri e materiali naturali per il riposo.',
+        image: '/editorial/examples/example-05.webp',
+        description: 'Toni calce, lino naturale e legno massello per una zona notte silenziosa.',
         stats: NO_STATS,
     },
     {
         id: 'example-6',
-        title: 'Home office',
+        title: 'Studio domestico',
         category: 'Ufficio',
         location: '',
-        image: 'https://images.unsplash.com/photo-1593640408182-31c70c8268f5?q=80&w=2042&auto=format&fit=crop',
-        description: 'Studio domestico per lo smart working, con insonorizzazione e cablaggio dedicato.',
+        image: '/editorial/examples/example-06.webp',
+        description: 'Partizioni vetrate in legno naturale per uno spazio di lavoro luminoso e raccolto.',
         stats: NO_STATS,
     },
 ];

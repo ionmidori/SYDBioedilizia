@@ -18,9 +18,9 @@ export function RowArrow({
             onClick={onClick}
             disabled={disabled}
             aria-label={direction === 'prev' ? 'Progetti precedenti' : 'Progetti successivi'}
-            className="flex h-11 w-11 items-center justify-center rounded-full border border-line bg-surface text-ink-muted shadow-xs transition-colors hover:bg-primary-subtle hover:text-primary-ink hover:border-primary/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+            className="flex h-11 w-11 items-center justify-center rounded-none border border-line bg-canvas text-ink transition-colors duration-200 [@media(hover:hover)]:hover:border-ink [@media(hover:hover)]:hover:text-primary-ink focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas disabled:border-line disabled:text-ink-subtle disabled:pointer-events-none cursor-pointer"
         >
-            <Icon className="w-5 h-5" aria-hidden="true" />
+            <Icon className="w-5 h-5" strokeWidth={1.5} aria-hidden="true" />
         </button>
     );
 }

@@ -165,6 +165,23 @@ describe('SnapRail', () => {
         expect(dots[1]).toHaveAttribute('aria-pressed', 'true');
     });
 
+    it('supports architectural hairline ticks when indicatorVariant="ticks"', () => {
+        const { container } = render(
+            <SnapRail ariaLabel="Rail" showDots indicatorVariant="ticks">
+                <div>Uno</div>
+                <div>Due</div>
+            </SnapRail>,
+        );
+
+        const group = container.querySelector('[data-indicator-variant="ticks"]');
+        expect(group).toBeInTheDocument();
+
+        const buttons = screen.getAllByRole('button', { name: /Vai all'elemento/ });
+        expect(buttons[0]).toHaveAttribute('aria-pressed', 'true');
+        expect(buttons[0].querySelector('span')).toHaveClass('rounded-none');
+        expect(buttons[1].querySelector('span')).toHaveClass('rounded-none');
+    });
+
     it('limits the dots to dotCount so a trailing card gets none', () => {
         render(
             <SnapRail ariaLabel="Rail" showDots dotCount={2}>

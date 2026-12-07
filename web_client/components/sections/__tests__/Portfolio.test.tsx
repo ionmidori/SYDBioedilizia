@@ -17,7 +17,7 @@ describe('Portfolio (dedicated minimal section)', () => {
   it('renders monumental heading, link to /progetti, RowArrow controls, and zero category filters', () => {
     render(<Portfolio initial={[PROJECT]} />);
 
-    expect(screen.getByRole('heading', { level: 2, name: /progetti realizzati/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: /progetti in evidenza/i })).toBeInTheDocument();
     const archiveLink = screen.getByRole('link', { name: /tutti i progetti/i });
     expect(archiveLink).toHaveAttribute('href', '/progetti');
 
@@ -62,5 +62,26 @@ describe('Portfolio (dedicated minimal section)', () => {
     } finally {
       global.fetch = originalFetch;
     }
+  });
+
+  it('renders an architectural plate counter (01 / 06), hairline ticks, and concise editorial subtitle without UI-instruction copy', () => {
+    const { container } = render(<Portfolio initial={[PROJECT]} />);
+
+    expect(screen.getByText('01 / 06')).toBeInTheDocument();
+    expect(container.querySelector('[data-indicator-variant="ticks"]')).toBeInTheDocument();
+    expect(screen.queryByText(/clicca su una fotografia/i)).not.toBeInTheDocument();
+  });
+
+  it('disables autoplay on the mobile gallery so no viewport autoplay observer mounts', () => {
+    const observers = ((global as unknown as {
+      __intersectionObservers?: Array<{ options?: { root?: unknown }; elements: Set<Element> }>;
+    }).__intersectionObservers = []);
+
+    render(<Portfolio initial={[PROJECT]} />);
+    const rail = screen.getByRole('region', { name: 'Galleria dei progetti' });
+
+    // SnapRail mounts a viewport-rooted observer (root == null) on the rail ONLY when autoPlay is enabled.
+    const railAutoplayObservers = observers.filter((o) => !o.options?.root && o.elements.has(rail));
+    expect(railAutoplayObservers).toHaveLength(0);
   });
 });

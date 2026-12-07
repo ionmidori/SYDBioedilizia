@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import {
     EXAMPLE_LABEL,
     PORTFOLIO_MIN_CARDS,
@@ -82,6 +84,14 @@ describe('withExamples', () => {
             expect(example.stats).toEqual({ area: '', duration: '', budget: '' });
         }
         expect(EXAMPLE_LABEL).toBe('Esempio');
+    });
+
+    it('uses local curated editorial WebP plates that exist on disk', () => {
+        for (const example of exampleProjects) {
+            expect(example.image).toMatch(/^\/editorial\/examples\/example-\d{2}\.webp$/);
+            const assetPath = path.join(process.cwd(), 'public', example.image!.replace(/^\//, ''));
+            expect(fs.existsSync(assetPath)).toBe(true);
+        }
     });
 });
 

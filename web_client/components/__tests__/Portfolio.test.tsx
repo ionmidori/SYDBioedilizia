@@ -167,6 +167,23 @@ describe('Portfolio', () => {
         });
     });
 
+    it('frames cards and row controls with sharp architectural geometry and zero floating pills', async () => {
+        mockPortfolioResponse([makeProject({ id: 'a' })]);
+
+        const { container } = render(<Portfolio />);
+        await screen.findAllByText('Descrizione del progetto');
+
+        const cards = container.querySelectorAll('button[aria-expanded]');
+        expect(cards.length).toBeGreaterThan(0);
+        cards.forEach((card) => {
+            expect(card).toHaveClass('rounded-none');
+            expect(card.querySelectorAll('.rounded-full')).toHaveLength(0);
+        });
+
+        expect(screen.getByRole('button', { name: 'Progetti precedenti' })).toHaveClass('rounded-none');
+        expect(screen.getByRole('button', { name: 'Progetti successivi' })).toHaveClass('rounded-none');
+    });
+
     it('uses the server-rendered projects without fetching again', async () => {
         global.fetch = jest.fn();
         const projects = [makeProject({ id: 'a', title: 'Bagno vero' })];
