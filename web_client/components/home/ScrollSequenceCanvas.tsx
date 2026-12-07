@@ -16,7 +16,6 @@ import { cn } from '@/lib/utils';
 const MOBILE_DAMPING_LAMBDA = 8.5;
 const DESKTOP_DAMPING_LAMBDA = 11;
 const SNAP_EPSILON = 0.015;
-const REDRAW_EPSILON = 0.02;
 const PRELOAD_BATCH_SIZE = 8;
 const PRELOAD_COARSE_STEP = 6;
 const MOBILE_URL_BAR_RESIZE_THRESHOLD_PX = 140;
@@ -30,8 +29,6 @@ function drawCoverImage(
   img: HTMLImageElement,
   canvasWidth: number,
   canvasHeight: number,
-  alpha: number,
-  clearFirst: boolean,
 ): void {
   const imgWidth = img.naturalWidth || img.width;
   const imgHeight = img.naturalHeight || img.height;
@@ -53,14 +50,8 @@ function drawCoverImage(
     sy = (imgHeight - sh) * 0.5;
   }
 
-  if (clearFirst) {
-    ctx.clearRect(0, 0, canvasWidth, canvasHeight);
-  }
-  ctx.globalAlpha = alpha;
+  ctx.clearRect(0, 0, canvasWidth, canvasHeight);
   ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvasWidth, canvasHeight);
-  if (alpha !== 1) {
-    ctx.globalAlpha = 1;
-  }
 }
 
 function findNearestLoaded(
@@ -135,23 +126,10 @@ export function ScrollSequenceCanvas(): ReactElement {
     const frames = framesRef.current;
     if (frames.length === 0) return;
 
-    const clampedPos = clamp(framePosition, 0, frames.length - 1);
-    const floorIdx = Math.floor(clampedPos);
-    const ceilIdx = Math.min(frames.length - 1, Math.ceil(clampedPos));
-    const frac = clampedPos - floorIdx;
-
-    const baseImg = findNearestLoaded(frames, floorIdx);
-    if (!baseImg) return;
-
-    drawCoverImage(ctx, baseImg, canvas.width, canvas.height, 1, true);
-
-    // Sub-frame crossfade eliminates discrete frame stepping on slow mobile thumb drags
-    if (frac > 0.02 && ceilIdx !== floorIdx) {
-      const nextImg = frames[ceilIdx];
-      if (nextImg && nextImg.complete && nextImg.naturalWidth > 0 && nextImg !== baseImg) {
-        drawCoverImage(ctx, nextImg, canvas.width, canvas.height, frac, false);
-      }
-    }
+    // Always one whole frame: the camera moves between frames, so blending two of them
+    // shows a double image. Smoothness comes from the number of frames.
+    const img = findNearestLoaded(frames, Math.round(framePosition));
+    if (img) drawCoverImage(ctx, img, canvas.width, canvas.height);
   }, []);
 
   const resizeCanvas = useCallback(() => {
@@ -239,7 +217,7 @@ export function ScrollSequenceCanvas(): ReactElement {
                 (frame, i) => !frame || Math.abs(currentFrameRef.current - i) >= distance,
               );
               images[index] = img;
-              if (isNearest || distance <= 1) {
+              if (isNearest) {
                 drawNearestLoadedFrame(currentFrameRef.current);
               }
             }
@@ -304,7 +282,7 @@ export function ScrollSequenceCanvas(): ReactElement {
 
       if (Math.abs(delta) < SNAP_EPSILON) {
         currentFrameRef.current = target;
-        if (Math.abs(target - lastDrawnFrameRef.current) >= 0.001) {
+        if (target !== lastDrawnFrameRef.current) {
           lastDrawnFrameRef.current = target;
           drawNearestLoadedFrame(target);
         }
@@ -318,9 +296,10 @@ export function ScrollSequenceCanvas(): ReactElement {
       const next = current + delta * alpha;
       currentFrameRef.current = next;
 
-      if (Math.abs(next - lastDrawnFrameRef.current) >= REDRAW_EPSILON) {
-        lastDrawnFrameRef.current = next;
-        drawNearestLoadedFrame(next);
+      const nextFrame = Math.round(next);
+      if (nextFrame !== lastDrawnFrameRef.current) {
+        lastDrawnFrameRef.current = nextFrame;
+        drawNearestLoadedFrame(nextFrame);
       }
 
       rafIdRef.current = window.requestAnimationFrame(tick);
@@ -341,9 +320,7 @@ export function ScrollSequenceCanvas(): ReactElement {
       const scrollable = Math.max(1, rect.height - window.innerHeight);
       const progress = clamp(-rect.top / scrollable, 0, 1);
 
-      // The desktop flight moves fast: resting between two frames would show a double image
-      const position = progress * (frameCount - 1);
-      targetFrameRef.current = variant === 'desktop' ? Math.round(position) : position;
+      targetFrameRef.current = Math.round(progress * (frameCount - 1));
       scheduleTick();
 
       const nextBeat = getActiveSequenceBeat(variant, progress);

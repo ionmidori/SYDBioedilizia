@@ -18,9 +18,9 @@ describe('home-media manifest', () => {
     expect(getSequenceFrameUrl('desktop', 999)).toBe('/editorial/syd-sequence/desktop/frame-137.webp');
 
     expect(getSequenceFrameUrl('mobile', 0)).toBe('/editorial/syd-sequence/mobile/frame-001.webp');
-    expect(getSequenceFrameUrl('mobile', 71)).toBe('/editorial/syd-sequence/mobile/frame-072.webp');
+    expect(getSequenceFrameUrl('mobile', 119)).toBe('/editorial/syd-sequence/mobile/frame-120.webp');
     expect(getSequenceFrameUrl('mobile', -3)).toBe('/editorial/syd-sequence/mobile/frame-001.webp');
-    expect(getSequenceFrameUrl('mobile', 500)).toBe('/editorial/syd-sequence/mobile/frame-072.webp');
+    expect(getSequenceFrameUrl('mobile', 500)).toBe('/editorial/syd-sequence/mobile/frame-120.webp');
   });
 
   it.each([
