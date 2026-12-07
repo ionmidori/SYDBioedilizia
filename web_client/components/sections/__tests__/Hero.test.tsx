@@ -37,7 +37,7 @@ describe('Hero (minimal architectural monograph)', () => {
     expect(img?.getAttribute('alt')?.trim().length).toBeGreaterThan(10);
   });
 
-  it('renders DatumConnector, one primary CTA calling openChat, and one #portfolio anchor link', async () => {
+  it('renders DatumConnector and a single CTA calling openChat, with no link under the chat toggle', async () => {
     const user = userEvent.setup();
     const { container } = render(<Hero />);
 
@@ -51,8 +51,7 @@ describe('Hero (minimal architectural monograph)', () => {
     expect(openChat).toHaveBeenCalledTimes(1);
     expect(openChat).toHaveBeenCalledWith(expect.stringMatching(/ristrutturazione|progettare|preventivo/i));
 
-    const portfolioLink = screen.getByRole('link', { name: /vedi i nostri progetti/i });
-    expect(portfolioLink).toHaveAttribute('href', '#portfolio');
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
   });
 
   it('removes legacy glow blobs, pulsing badge, stat counters, 3D chrome, and embedded #portfolio', () => {

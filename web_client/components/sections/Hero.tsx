@@ -2,7 +2,6 @@
 
 import type { ReactElement, ReactNode } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
-import { ArrowRight } from 'lucide-react';
 import { BrandLogo } from '@/components/brand/BrandLogo';
 import { DatumConnector } from '@/components/home/DatumConnector';
 import { openChat } from '@/lib/chat-events';
@@ -18,7 +17,8 @@ export function Hero({ stories }: HeroProps = {}): ReactElement {
 
   return (
     <section className="relative min-h-[100svh] bg-canvas text-ink overflow-clip flex items-stretch">
-      {/* Full-bleed curated architectural photograph (single-fetch per viewport) */}
+      {/* Curated architectural photograph (single-fetch per viewport). Full-bleed, except on portrait
+          phones and tablets: there the whole width is shown, lifted above the subtitle and CTA. */}
       <picture className="pointer-events-none select-none absolute inset-0 h-full w-full">
         <source
           media="(min-width: 1024px)"
@@ -31,7 +31,7 @@ export function Hero({ stories }: HeroProps = {}): ReactElement {
           height={HERO_MINIMAL_MEDIA.mobileHeight}
           fetchPriority="high"
           decoding="async"
-          className="h-full w-full object-cover object-bottom lg:object-right"
+          className="h-full w-full object-cover object-bottom lg:object-right max-lg:portrait:absolute max-lg:portrait:inset-x-0 max-lg:portrait:bottom-[calc(8rem+env(safe-area-inset-bottom))] max-lg:portrait:h-auto max-lg:portrait:mask-t-from-82% max-lg:portrait:mask-t-to-100%"
         />
       </picture>
 
@@ -44,7 +44,7 @@ export function Hero({ stories }: HeroProps = {}): ReactElement {
       {/* Bottom dark scrim giving white subtitle & CTA crisp contrast along the lower edge */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-[44%] lg:h-[34%] lg:min-h-[340px] bg-gradient-to-t from-shade/85 via-shade/50 to-transparent lg:from-shade/80 lg:via-shade/60 lg:via-55% lg:to-transparent"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-[44%] lg:h-[34%] lg:min-h-[340px] bg-gradient-to-t from-shade/85 via-shade/50 to-transparent lg:from-shade/80 lg:via-shade/60 lg:via-55% lg:to-transparent max-lg:portrait:h-[calc(17rem+env(safe-area-inset-bottom))] max-lg:portrait:from-shade max-lg:portrait:from-[calc(8rem+env(safe-area-inset-bottom))] max-lg:portrait:via-none"
       />
 
       <div className="container relative z-10 mx-auto flex flex-col px-4 md:px-6 pt-24 pb-[calc(1.75rem+env(safe-area-inset-bottom))] md:pt-28 lg:pt-28 lg:pb-10">
@@ -57,7 +57,7 @@ export function Hero({ stories }: HeroProps = {}): ReactElement {
         >
           <div className="max-w-xl">
             <div className="flex items-start justify-between gap-3 lg:flex-col lg:items-start lg:justify-start lg:gap-0">
-              <h1 className="min-w-0 font-serif text-[2.1rem] sm:text-5xl lg:text-[3.5rem] font-normal tracking-[-0.025em] leading-[1.08] text-ink text-balance">
+              <h1 className="min-w-0 font-serif text-[2.1rem] max-[359px]:text-[1.8rem] sm:text-5xl lg:text-[3.5rem] font-normal tracking-[-0.025em] leading-[1.08] text-ink text-balance">
                 Ristrutturazioni
                 <br />
                 ad opera d&apos;arte
@@ -85,7 +85,7 @@ export function Hero({ stories }: HeroProps = {}): ReactElement {
               Ristrutturazioni chiavi in mano a Roma: bozza di preventivo e anteprima 3D dal tuo spazio reale.
             </p>
 
-            <div className="mt-5 lg:mt-6 flex flex-nowrap items-center gap-3.5 sm:gap-7">
+            <div className="mt-5 lg:mt-6">
               <button
                 type="button"
                 onClick={() => openChat('Vorrei iniziare a progettare la mia ristrutturazione.')}
@@ -93,17 +93,6 @@ export function Hero({ stories }: HeroProps = {}): ReactElement {
               >
                 Inizia il progetto
               </button>
-
-              <a
-                href="#portfolio"
-                className="group inline-flex min-h-12 shrink-0 items-center gap-1.5 sm:gap-2 whitespace-nowrap text-xs sm:text-sm font-medium text-on-scrim underline-offset-8 decoration-on-scrim transition-colors duration-200 [@media(hover:hover)]:hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-shade"
-              >
-                <span>Vedi i nostri progetti</span>
-                <ArrowRight
-                  className="h-4 w-4 transition-transform duration-200 [@media(hover:hover)]:group-hover:translate-x-1 motion-reduce:transition-none"
-                  aria-hidden="true"
-                />
-              </a>
             </div>
           </div>
         </motion.div>
