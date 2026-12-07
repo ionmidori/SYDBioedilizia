@@ -30,8 +30,9 @@ export const SYD_SEQUENCE_MANIFEST: {
   readonly beats: readonly [SequenceBeat, SequenceBeat];
 } = {
   // Both variants fly over Rome and through the window into the sketch (desktop: frames 1-77,
-  // mobile: 1-46), then the sketch becomes the finished room. The beats sit on that second
-  // part: rendering while the drawing turns real, quote on the finished room.
+  // mobile: 1-70, already inside from about 40), then the sketch becomes the finished room
+  // (mobile: from 71). The beats sit on that second part, except the mobile rendering beat,
+  // which opens on the sketch: rendering while the drawing turns real, quote on the finished room.
   mobile: {
     frameCount: 120,
     width: 480,

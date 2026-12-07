@@ -151,7 +151,7 @@ export function CantiereStories({
             triggerHaptic();
             setNotchOpen((prev) => !prev);
           }}
-          className="group relative flex h-12 w-12 min-h-11 min-w-11 items-center justify-center rounded-full cursor-pointer touch-manipulation select-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
+          className="group relative flex h-[53px] w-[53px] min-h-11 min-w-11 items-center justify-center rounded-full cursor-pointer touch-manipulation select-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
         >
           <svg
             aria-hidden="true"
@@ -167,8 +167,8 @@ export function CantiereStories({
               className="stroke-accent"
             />
           </svg>
-          <span className="flex h-10 w-10 items-center justify-center rounded-full bg-surface border border-line text-ink shadow-xs transition-transform duration-200 [@media(hover:hover)]:group-hover:scale-105 active:scale-95 motion-reduce:transition-none">
-            <InstagramGlyph className="h-[18px] w-[18px]" />
+          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-surface border border-line text-ink shadow-xs transition-transform duration-200 [@media(hover:hover)]:group-hover:scale-105 active:scale-95 motion-reduce:transition-none">
+            <InstagramGlyph className="h-5 w-5" />
           </span>
         </button>
 
@@ -198,7 +198,7 @@ export function CantiereStories({
                     aria-label={`Apri profilo Instagram ${instagram.handle}`}
                     className="group flex min-h-11 min-w-11 items-center focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas rounded-full"
                   >
-                    <span className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full">
+                    <span className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full">
                       <svg
                         aria-hidden="true"
                         viewBox="0 0 64 64"
@@ -213,8 +213,8 @@ export function CantiereStories({
                           className="stroke-accent"
                         />
                       </svg>
-                      <span className="flex h-9 w-9 items-center justify-center rounded-full bg-surface border border-line text-ink transition-transform duration-200 [@media(hover:hover)]:group-hover:scale-105 motion-reduce:transition-none">
-                        <InstagramGlyph className="h-4 w-4" />
+                      <span className="flex h-10 w-10 items-center justify-center rounded-full bg-surface border border-line text-ink transition-transform duration-200 [@media(hover:hover)]:group-hover:scale-105 motion-reduce:transition-none">
+                        <InstagramGlyph className="h-[18px] w-[18px]" />
                       </span>
                     </span>
                   </a>
@@ -245,7 +245,7 @@ export function CantiereStories({
                     aria-label={`Apri storia progetto ${slide.title}`}
                     className="group flex min-h-11 min-w-11 items-center cursor-pointer touch-manipulation select-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas rounded-full"
                   >
-                    <span className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full">
+                    <span className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full">
                       <svg
                         aria-hidden="true"
                         viewBox="0 0 64 64"
@@ -260,12 +260,12 @@ export function CantiereStories({
                           className="stroke-accent"
                         />
                       </svg>
-                      <span className="h-9 w-9 overflow-hidden rounded-full bg-surface-muted border border-line">
+                      <span className="h-10 w-10 overflow-hidden rounded-full bg-surface-muted border border-line">
                         <Image
                           src={slide.imageSrc}
                           alt=""
-                          width={36}
-                          height={36}
+                          width={40}
+                          height={40}
                           className="h-full w-full object-cover transition-transform duration-300 [@media(hover:hover)]:group-hover:scale-105 motion-reduce:transition-none"
                         />
                       </span>
