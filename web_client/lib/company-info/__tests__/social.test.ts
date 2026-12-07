@@ -47,6 +47,17 @@ describe('parseSocialLinks', () => {
     });
   });
 
+  it.each([
+    ['**Instagram:** @syd_bioedilizia', '@syd_bioedilizia'],
+    ['Instagram: in arrivo, TikTok: @syd.bioedilizia', undefined],
+    ['Instagram: scrivici a info@example.it', undefined],
+  ])('reads only the handle that follows the platform name: %s', (line, handle) => {
+    const sections: Section[] = [
+      { slug: 'social', title: 'Social', order: 5, blocks: [{ type: 'ul', items: [line] }] },
+    ];
+    expect(parseSocialLinks(sections).instagram?.handle).toBe(handle);
+  });
+
   it('supports definition list blocks and ignores sections with empty blocks', () => {
     const sections: Section[] = [
       {

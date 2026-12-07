@@ -1,18 +1,115 @@
 'use client';
 
-import { useState, type ReactElement } from 'react';
+import { useRef, useState, type ReactElement } from 'react';
+import {
+  motion,
+  useScroll,
+  useSpring,
+  useTransform,
+  type MotionValue,
+} from 'framer-motion';
 import { Plus } from 'lucide-react';
-import { DatumConnector } from '@/components/home/DatumConnector';
+import { useMediaQuery } from '@/hooks/use-media-query';
 import { activities } from '@/lib/activities-data';
 import { MATERIAL_BRIDGE_MEDIA } from '@/lib/editorial/home-media';
 import { cn } from '@/lib/utils';
 
+interface WordTrack {
+  readonly opacityInput: number[];
+  readonly opacityOutput: number[];
+  readonly yInput: number[];
+  readonly yOutput: number[];
+  readonly scaleInput: number[];
+  readonly scaleOutput: number[];
+}
+
 /**
- * Straight-cut full-bleed travertine & oak material photograph linked via
- * DatumConnector into an asymmetric hairline method accordion (01-06).
+ * Choreographed rising scroll tracks (per `choreograph` + `scroll-scrubbed-visual-sequence`):
+ * - Word 1 ("Materia") enters, glides slowly upward across the photograph with generous
+ *   reading dwell, and fades out at the top just as Word 2 begins (slight handoff overlap).
+ * - Word 2 ("Struttura") repeats the rising gesture with equal reading dwell.
+ * - Word 3 ("Luce") arrives as the closing statement and settles cleanly in place.
+ */
+const WORD_TRACKS: readonly WordTrack[] = [
+  {
+    opacityInput: [0.03, 0.12, 0.27, 0.36],
+    opacityOutput: [0, 1, 1, 0],
+    yInput: [0.03, 0.14, 0.27, 0.36],
+    yOutput: [48, 8, -42, -96],
+    scaleInput: [0.03, 0.14, 0.36],
+    scaleOutput: [0.97, 1, 0.98],
+  },
+  {
+    opacityInput: [0.34, 0.43, 0.58, 0.67],
+    opacityOutput: [0, 1, 1, 0],
+    yInput: [0.34, 0.45, 0.58, 0.67],
+    yOutput: [48, 8, -42, -96],
+    scaleInput: [0.34, 0.45, 0.67],
+    scaleOutput: [0.97, 1, 0.98],
+  },
+  {
+    opacityInput: [0.65, 0.75, 0.92, 1.0],
+    opacityOutput: [0, 1, 1, 1],
+    yInput: [0.65, 0.77, 0.96],
+    yOutput: [44, 0, -24],
+    scaleInput: [0.65, 0.77],
+    scaleOutput: [0.97, 1],
+  },
+];
+
+function BridgeWord({
+  word,
+  track,
+  progress,
+  reduceMotion,
+}: {
+  word: string;
+  track: WordTrack;
+  progress: MotionValue<number>;
+  reduceMotion: boolean;
+}): ReactElement {
+  const opacity = useTransform(progress, track.opacityInput, track.opacityOutput);
+  const y = useTransform(progress, track.yInput, track.yOutput);
+  const scale = useTransform(progress, track.scaleInput, track.scaleOutput);
+
+  if (reduceMotion) {
+    return (
+      <span className="block font-serif italic text-5xl sm:text-6xl lg:text-7xl font-normal tracking-[-0.025em] leading-[1.06] text-on-scrim">
+        {word}
+      </span>
+    );
+  }
+
+  return (
+    <motion.span
+      style={{ opacity, y, scale }}
+      className="absolute inset-x-0 font-serif italic text-5xl sm:text-6xl lg:text-7xl font-normal tracking-[-0.025em] leading-[1.06] text-on-scrim will-change-transform"
+    >
+      {word}
+    </motion.span>
+  );
+}
+
+/**
+ * Full-bleed travertine & oak material transition where three white editorial
+ * words rise and hand off sequentially on scroll over the photograph, leading
+ * into the asymmetric hairline method accordion (01-06).
  */
 export function WhatWeDo(): ReactElement {
   const [openId, setOpenId] = useState<string | null>(activities[0]?.id ?? null);
+  const bridgeRef = useRef<HTMLDivElement>(null);
+  // Not framer's useReducedMotion(): it is already true while hydrating, so React would keep
+  // the server's animated markup (words at opacity 0). This one hydrates as false, then updates.
+  const reduceMotion = useMediaQuery('(prefers-reduced-motion: reduce)');
+  const { scrollYProgress } = useScroll({
+    target: bridgeRef,
+    offset: ['start start', 'end end'],
+  });
+  const smoothProgress = useSpring(scrollYProgress, {
+    stiffness: 120,
+    damping: 24,
+    mass: 0.35,
+  });
 
   return (
     <section
@@ -20,32 +117,64 @@ export function WhatWeDo(): ReactElement {
       aria-labelledby="cosa-facciamo-title"
       className="bg-canvas text-ink overflow-x-clip border-t border-line"
     >
-      {/* Full-bleed straight-cut material bridge plate (single-fetch per viewport) */}
-      <div className="w-full overflow-clip bg-surface-muted">
-        <picture className="block w-full">
-          <source
-            media="(min-width: 1024px)"
-            srcSet={MATERIAL_BRIDGE_MEDIA.desktopUrl}
-          />
-          <img
-            src={MATERIAL_BRIDGE_MEDIA.mobileUrl}
-            alt={MATERIAL_BRIDGE_MEDIA.alt}
-            width={MATERIAL_BRIDGE_MEDIA.mobileWidth}
-            height={MATERIAL_BRIDGE_MEDIA.mobileHeight}
-            loading="lazy"
-            decoding="async"
-            className="block h-[46svh] md:h-[62svh] w-full object-cover"
-          />
-        </picture>
-      </div>
+      {/* Full-bleed straight-cut material bridge with rising solo-word scroll choreography */}
+      <div
+        ref={bridgeRef}
+        data-material-bridge
+        className={cn(
+          'relative w-full bg-shade',
+          reduceMotion ? 'h-[56svh] md:h-[68svh]' : 'min-h-[280svh]',
+        )}
+      >
+        <div
+          className={cn(
+            'w-full overflow-clip bg-shade',
+            reduceMotion ? 'relative h-full' : 'sticky top-0 h-[100svh]',
+          )}
+        >
+          <picture className="block h-full w-full">
+            <source
+              media="(min-width: 1024px)"
+              srcSet={MATERIAL_BRIDGE_MEDIA.desktopUrl}
+            />
+            <img
+              src={MATERIAL_BRIDGE_MEDIA.mobileUrl}
+              alt={MATERIAL_BRIDGE_MEDIA.alt}
+              width={MATERIAL_BRIDGE_MEDIA.mobileWidth}
+              height={MATERIAL_BRIDGE_MEDIA.mobileHeight}
+              loading="lazy"
+              decoding="async"
+              className="block h-full w-full object-cover"
+            />
+          </picture>
 
-      {/* Restrained datum caption descending from the photograph edge */}
-      <div className="container mx-auto px-4 md:px-6 pt-5">
-        <div className="flex flex-col items-start gap-2">
-          <DatumConnector variant="vertical" marker="cross" />
-          <p className="font-serif italic text-sm text-ink-muted">
-            {MATERIAL_BRIDGE_MEDIA.caption}
-          </p>
+          {/* Subtle dark scrim ensuring crisp white typography over travertine & alabaster */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-gradient-to-t from-shade/65 via-shade/35 to-shade/25"
+          />
+
+          <div className="pointer-events-none absolute inset-0 z-10 flex items-center">
+            <div className="container mx-auto px-5 sm:px-8 md:px-6">
+              <p
+                className={cn(
+                  reduceMotion
+                    ? 'flex flex-col gap-2 sm:gap-3 md:flex-row md:gap-x-6'
+                    : 'relative flex h-24 items-center',
+                )}
+              >
+                {MATERIAL_BRIDGE_MEDIA.words.map((word, index) => (
+                  <BridgeWord
+                    key={word}
+                    word={word}
+                    track={WORD_TRACKS[index] ?? WORD_TRACKS[WORD_TRACKS.length - 1]}
+                    progress={smoothProgress}
+                    reduceMotion={reduceMotion}
+                  />
+                ))}
+              </p>
+            </div>
+          </div>
         </div>
       </div>
 

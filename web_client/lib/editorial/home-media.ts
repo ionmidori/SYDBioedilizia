@@ -25,7 +25,7 @@ export const SYD_SEQUENCE_MANIFEST: {
   readonly beats: readonly [SequenceBeat, SequenceBeat];
 } = {
   mobile: {
-    frameCount: 48,
+    frameCount: 72,
     width: 480,
     height: 854,
     basePath: '/editorial/syd-sequence/mobile',
@@ -81,17 +81,17 @@ export const HERO_MINIMAL_MEDIA = {
   desktopUrl: '/editorial/hero-minimal-desktop.webp',
   mobileUrl: '/editorial/hero-minimal-mobile.webp',
   desktopWidth: 1600,
-  desktopHeight: 900,
-  mobileWidth: 960,
-  mobileHeight: 1200,
-  alt: 'Interno architettonico romano in travertino levigato e rovere spazzolato che sfuma in linee di progetto a grafite su carta alabastro',
+  desktopHeight: 892,
+  mobileWidth: 1080,
+  mobileHeight: 1342,
+  alt: 'Salone minimal romano con pareti in calce antica, divano in bouclé caldo, ulivo in vaso di terracotta e luce radente che sfuma in linee e quote architettoniche a matita su carta alabastro',
 } as const;
 
 export const SERVICES_DETAIL_MEDIA = {
   src: '/editorial/services-detail.webp',
   width: 960,
-  height: 1200,
-  alt: 'Dettaglio architettonico di luce radente su intonaco a calce alabastro, nicchia in travertino romano e profilo in rovere naturale',
+  height: 1287,
+  alt: 'Dettaglio architettonico di luce radente su intonaco a calce alabastro, nicchia in travertino romano con profilo in rovere naturale e anfora scultorea in terracotta',
 } as const;
 
 export const MATERIAL_BRIDGE_MEDIA = {
@@ -102,7 +102,8 @@ export const MATERIAL_BRIDGE_MEDIA = {
   mobileWidth: 960,
   mobileHeight: 1200,
   alt: 'Incontro tra lastre di travertino romano, intonaco alabastro e falegnameria in rovere naturale in luce pomeridiana',
-  caption: 'Materia, giunto, luce.',
+  words: ['Materia', 'Struttura', 'Luce'],
+  caption: 'Materia · Struttura · Luce',
 } as const;
 
 export const TESTIMONIALS_DETAIL_MEDIA = {

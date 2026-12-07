@@ -16,9 +16,9 @@ describe('home-media manifest', () => {
     expect(getSequenceFrameUrl('desktop', 999)).toBe('/editorial/syd-sequence/desktop/frame-060.webp');
 
     expect(getSequenceFrameUrl('mobile', 0)).toBe('/editorial/syd-sequence/mobile/frame-001.webp');
-    expect(getSequenceFrameUrl('mobile', 47)).toBe('/editorial/syd-sequence/mobile/frame-048.webp');
+    expect(getSequenceFrameUrl('mobile', 71)).toBe('/editorial/syd-sequence/mobile/frame-072.webp');
     expect(getSequenceFrameUrl('mobile', -3)).toBe('/editorial/syd-sequence/mobile/frame-001.webp');
-    expect(getSequenceFrameUrl('mobile', 500)).toBe('/editorial/syd-sequence/mobile/frame-048.webp');
+    expect(getSequenceFrameUrl('mobile', 500)).toBe('/editorial/syd-sequence/mobile/frame-072.webp');
   });
 
   it('activates sequence beats strictly inside the approved scroll windows', () => {
@@ -67,6 +67,7 @@ describe('home-media manifest', () => {
     expect(SYD_SEQUENCE_MANIFEST.beats).toHaveLength(2);
     expect(SYD_SEQUENCE_MANIFEST.beats[0].id).toBe('01');
     expect(SYD_SEQUENCE_MANIFEST.beats[1].id).toBe('02');
-    expect(MATERIAL_BRIDGE_MEDIA.caption).toBe('Materia, giunto, luce.');
+    expect(MATERIAL_BRIDGE_MEDIA.caption).toBe('Materia · Struttura · Luce');
+    expect(MATERIAL_BRIDGE_MEDIA.words).toEqual(['Materia', 'Struttura', 'Luce']);
   });
 });

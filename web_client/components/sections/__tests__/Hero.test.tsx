@@ -51,7 +51,7 @@ describe('Hero (minimal architectural monograph)', () => {
     expect(openChat).toHaveBeenCalledTimes(1);
     expect(openChat).toHaveBeenCalledWith(expect.stringMatching(/ristrutturazione|progettare|preventivo/i));
 
-    const portfolioLink = screen.getByRole('link', { name: /vedi i progetti/i });
+    const portfolioLink = screen.getByRole('link', { name: /vedi i nostri progetti/i });
     expect(portfolioLink).toHaveAttribute('href', '#portfolio');
   });
 

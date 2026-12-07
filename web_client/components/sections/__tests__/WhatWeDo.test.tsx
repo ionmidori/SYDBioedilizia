@@ -1,4 +1,6 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
+import { hydrateRoot, type Root } from 'react-dom/client';
+import { renderToString } from 'react-dom/server.node';
 import userEvent from '@testing-library/user-event';
 import { WhatWeDo } from '../WhatWeDo';
 import { activities } from '@/lib/activities-data';
@@ -19,8 +21,10 @@ describe('WhatWeDo (minimal material bridge + hairline accordion)', () => {
     expect(img.style.clipPath).toBe('');
     expect(picture?.getAttribute('style') ?? '').not.toContain('clip-path');
 
-    expect(container.querySelector('[data-datum-variant]')).toBeInTheDocument();
-    expect(screen.getByText('Materia, giunto, luce.')).toBeInTheDocument();
+    expect(container.querySelector('[data-datum-variant]')).toBeNull();
+    expect(screen.getByText('Materia')).toBeInTheDocument();
+    expect(screen.getByText('Struttura')).toBeInTheDocument();
+    expect(screen.getByText('Luce')).toBeInTheDocument();
     expect(container.querySelector('.ambient-glow')).toBeNull();
   });
 
@@ -51,5 +55,47 @@ describe('WhatWeDo (minimal material bridge + hairline accordion)', () => {
     expect(secondBtn).toHaveAttribute('aria-expanded', 'true');
     const secondPanelId = secondBtn.getAttribute('aria-controls')!;
     expect(document.getElementById(secondPanelId)).toHaveTextContent(activities[1].description);
+  });
+
+  it('shows the three words after hydration when the visitor asked for reduced motion', () => {
+    const originalMatchMedia = window.matchMedia;
+    const setReducedMotion = (reduce: boolean) => {
+      window.matchMedia = ((query: string) => ({
+        matches: reduce && query.includes('prefers-reduced-motion'),
+        media: query,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+        addListener: () => undefined,
+        removeListener: () => undefined,
+      })) as unknown as typeof window.matchMedia;
+    };
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    let root: Root | undefined;
+
+    try {
+      // The server cannot know the preference: its HTML is always the animated version.
+      setReducedMotion(false);
+      container.innerHTML = renderToString(<WhatWeDo />);
+      setReducedMotion(true);
+      const onRecoverableError = jest.fn();
+      act(() => {
+        root = hydrateRoot(container, <WhatWeDo />, { onRecoverableError });
+      });
+
+      expect(onRecoverableError).not.toHaveBeenCalled();
+      const bridge = container.querySelector<HTMLElement>('[data-material-bridge]');
+      expect(bridge?.style.minHeight).toBe('');
+      expect(bridge).not.toHaveClass('min-h-[280svh]');
+      for (const word of ['Materia', 'Struttura', 'Luce']) {
+        const element = screen.getByText(word);
+        expect(element.style.opacity).toBe('');
+        expect(element).not.toHaveClass('absolute');
+      }
+    } finally {
+      act(() => root?.unmount());
+      container.remove();
+      window.matchMedia = originalMatchMedia;
+    }
   });
 });

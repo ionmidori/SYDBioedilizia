@@ -18,8 +18,9 @@ export const EMPTY_COMPANY_SOCIAL: CompanySocial = {
   tiktok: null,
 };
 
-const INSTAGRAM_PATTERN = /\binstagram\b[^@]*@([a-zA-Z0-9._]+)/i;
-const TIKTOK_PATTERN = /\btiktok\b[^@]*@([a-zA-Z0-9._]+)/i;
+// Only separators/markdown before the @: never another platform's handle or an email domain.
+const INSTAGRAM_PATTERN = /\binstagram\b[\s:*_–—-]*@([a-zA-Z0-9._]+)/i;
+const TIKTOK_PATTERN = /\btiktok\b[\s:*_–—-]*@([a-zA-Z0-9._]+)/i;
 
 function extractLines(blocks: readonly Block[]): string[] {
   const lines: string[] = [];

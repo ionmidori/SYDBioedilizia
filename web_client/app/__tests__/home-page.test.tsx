@@ -30,7 +30,9 @@ jest.mock('@/components/sections/Navbar', () => ({
   Navbar: () => <div data-home-section="Navbar" />,
 }));
 jest.mock('@/components/sections/Hero', () => ({
-  Hero: () => <div data-home-section="Hero" />,
+  Hero: ({ stories }: { stories?: React.ReactNode }) => (
+    <div data-home-section="Hero">{stories}</div>
+  ),
 }));
 jest.mock('@/components/home/CantiereStories', () => ({
   CantiereStories: () => <div data-home-section="CantiereStories" />,

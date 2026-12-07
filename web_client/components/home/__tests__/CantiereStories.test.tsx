@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { SocialLink } from '@/lib/company-info/social';
 import type { PortfolioCard } from '@/lib/portfolio';
@@ -128,5 +128,45 @@ describe('CantiereStories & StoryViewerDialog', () => {
 
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('renders a single notch launcher that expands 3 vertical story notches on click', async () => {
+    const user = userEvent.setup();
+    render(
+      <CantiereStories
+        variant="notch"
+        instagram={TEST_INSTAGRAM}
+        projects={[REAL_PROJECT_1, REAL_PROJECT_2]}
+      />,
+    );
+
+    const toggle = screen.getByRole('button', { name: /apri storie instagram/i });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('list')).not.toBeInTheDocument();
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+    const menu = screen.getByRole('list', { name: /storie instagram/i });
+    const items = within(menu).getAllByRole('listitem');
+    expect(items).toHaveLength(3);
+    expect(within(menu).getByRole('link', { name: /@syd_test/i })).toHaveAttribute(
+      'href',
+      TEST_INSTAGRAM.url,
+    );
+
+    // Clicking a project notch closes the stack and opens the StoryViewerDialog
+    await user.click(within(menu).getByRole('button', { name: /Attico Parioli/i }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.queryByRole('list')).not.toBeInTheDocument();
+
+    // Keyboard focus comes back to the launcher, from the viewer and from the menu
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(toggle).toHaveFocus());
+    await user.click(toggle);
+    await user.tab();
+    expect(toggle).not.toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(toggle).toHaveFocus();
   });
 });

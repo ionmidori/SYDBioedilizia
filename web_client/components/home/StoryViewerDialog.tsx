@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, type ReactElement } from 'react';
+import { useEffect, type ReactElement, type RefObject } from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { ArrowUpRight, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import type { SocialLink } from '@/lib/company-info/social';
@@ -22,6 +22,8 @@ export interface StoryViewerDialogProps {
   instagram: SocialLink | null;
   onClose: () => void;
   onNavigate: (nextIndex: number) => void;
+  /** Focused on close: the dialog has no Radix trigger to go back to. */
+  returnFocusRef: RefObject<HTMLElement | null>;
 }
 
 /**
@@ -36,6 +38,7 @@ export function StoryViewerDialog({
   instagram,
   onClose,
   onNavigate,
+  returnFocusRef,
 }: StoryViewerDialogProps): ReactElement {
   const safeIndex = Math.max(0, Math.min(slides.length - 1, activeIndex));
   const slide = slides[safeIndex];
@@ -66,6 +69,10 @@ export function StoryViewerDialog({
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="fixed inset-0 z-[200] bg-shade/95" />
         <DialogPrimitive.Content
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            returnFocusRef.current?.focus();
+          }}
           className="surface-inverse fixed left-1/2 top-1/2 z-[210] flex h-[100dvh] w-full max-w-md -translate-x-1/2 -translate-y-1/2 flex-col overflow-clip bg-shade focus-visible:outline-hidden sm:h-[88dvh] sm:max-h-[820px] sm:border sm:border-line"
         >
           <DialogPrimitive.Description className="sr-only">

@@ -48,8 +48,15 @@ export default async function Home() {
         dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }}
       />
       <Navbar />
-      <Hero />
-      <CantiereStories instagram={social.instagram} projects={portfolio} />
+      <Hero
+        stories={
+          <CantiereStories
+            instagram={social.instagram}
+            projects={portfolio}
+            variant="notch"
+          />
+        }
+      />
       <ScrollSequenceCanvas />
       <Services items={companyInfo.home_services} />
       <WhatWeDo />

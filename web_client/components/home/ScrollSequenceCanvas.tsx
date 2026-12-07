@@ -12,19 +12,24 @@ import {
 } from '@/lib/editorial/home-media';
 import { cn } from '@/lib/utils';
 
-const LERP_ALPHA = 0.16;
-const SNAP_EPSILON = 0.05;
-const PRELOAD_BATCH_SIZE = 6;
+const MOBILE_DAMPING_LAMBDA = 8.5;
+const DESKTOP_DAMPING_LAMBDA = 11;
+const SNAP_EPSILON = 0.015;
+const REDRAW_EPSILON = 0.02;
+const PRELOAD_BATCH_SIZE = 8;
+const MOBILE_URL_BAR_RESIZE_THRESHOLD_PX = 140;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
-function drawCoverFrame(
+function drawCoverImage(
   ctx: CanvasRenderingContext2D,
   img: HTMLImageElement,
   canvasWidth: number,
   canvasHeight: number,
+  alpha: number,
+  clearFirst: boolean,
 ): void {
   const imgWidth = img.naturalWidth || img.width;
   const imgHeight = img.naturalHeight || img.height;
@@ -46,8 +51,36 @@ function drawCoverFrame(
     sy = (imgHeight - sh) * 0.5;
   }
 
-  ctx.clearRect(0, 0, canvasWidth, canvasHeight);
+  if (clearFirst) {
+    ctx.clearRect(0, 0, canvasWidth, canvasHeight);
+  }
+  ctx.globalAlpha = alpha;
   ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvasWidth, canvasHeight);
+  if (alpha !== 1) {
+    ctx.globalAlpha = 1;
+  }
+}
+
+function findNearestLoaded(
+  frames: (HTMLImageElement | null)[],
+  targetIndex: number,
+): HTMLImageElement | null {
+  const clamped = clamp(targetIndex, 0, frames.length - 1);
+  const direct = frames[clamped];
+  if (direct && direct.complete && direct.naturalWidth > 0) {
+    return direct;
+  }
+  for (let offset = 1; offset < frames.length; offset++) {
+    const lower = frames[clamped - offset];
+    if (lower && lower.complete && lower.naturalWidth > 0) {
+      return lower;
+    }
+    const upper = frames[clamped + offset];
+    if (upper && upper.complete && upper.naturalWidth > 0) {
+      return upper;
+    }
+  }
+  return null;
 }
 
 /**
@@ -71,6 +104,7 @@ export function ScrollSequenceCanvas(): ReactElement {
   const targetFrameRef = useRef(0);
   const currentFrameRef = useRef(0);
   const lastDrawnFrameRef = useRef(-1);
+  const lastTickTimeRef = useRef<number | null>(null);
   const rafIdRef = useRef<number | null>(null);
 
   // Sync reduced-motion and desktop/mobile media queries
@@ -95,34 +129,31 @@ export function ScrollSequenceCanvas(): ReactElement {
     };
   }, []);
 
-  const drawNearestLoadedFrame = useCallback((frameIndex: number) => {
+  const drawNearestLoadedFrame = useCallback((framePosition: number) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
     const frames = framesRef.current;
-    const clamped = clamp(Math.round(frameIndex), 0, frames.length - 1);
-    let img = frames[clamped];
+    if (frames.length === 0) return;
 
-    if (!img || !img.complete || img.naturalWidth === 0) {
-      // Fall back to nearest already-loaded frame so the stage never flashes blank
-      for (let offset = 1; offset < frames.length; offset++) {
-        const lower = frames[clamped - offset];
-        if (lower && lower.complete && lower.naturalWidth > 0) {
-          img = lower;
-          break;
-        }
-        const upper = frames[clamped + offset];
-        if (upper && upper.complete && upper.naturalWidth > 0) {
-          img = upper;
-          break;
-        }
+    const clampedPos = clamp(framePosition, 0, frames.length - 1);
+    const floorIdx = Math.floor(clampedPos);
+    const ceilIdx = Math.min(frames.length - 1, Math.ceil(clampedPos));
+    const frac = clampedPos - floorIdx;
+
+    const baseImg = findNearestLoaded(frames, floorIdx);
+    if (!baseImg) return;
+
+    drawCoverImage(ctx, baseImg, canvas.width, canvas.height, 1, true);
+
+    // Sub-frame crossfade eliminates discrete frame stepping on slow mobile thumb drags
+    if (frac > 0.02 && ceilIdx !== floorIdx) {
+      const nextImg = frames[ceilIdx];
+      if (nextImg && nextImg.complete && nextImg.naturalWidth > 0 && nextImg !== baseImg) {
+        drawCoverImage(ctx, nextImg, canvas.width, canvas.height, frac, false);
       }
-    }
-
-    if (img && img.complete && img.naturalWidth > 0) {
-      drawCoverFrame(ctx, img, canvas.width, canvas.height);
     }
   }, []);
 
@@ -134,6 +165,18 @@ export function ScrollSequenceCanvas(): ReactElement {
     const rect = canvas.getBoundingClientRect();
     const width = Math.max(1, Math.round(rect.width * dpr));
     const height = Math.max(1, Math.round(rect.height * dpr));
+
+    const widthChanged = canvas.width !== width;
+    const heightDelta = Math.abs(canvas.height - height);
+
+    // Ignore minor mobile URL-bar height shifts mid-scroll to avoid clearing & flashing the canvas
+    if (
+      !widthChanged &&
+      variant === 'mobile' &&
+      heightDelta < MOBILE_URL_BAR_RESIZE_THRESHOLD_PX * dpr
+    ) {
+      return;
+    }
 
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width;
@@ -190,13 +233,21 @@ export function ScrollSequenceCanvas(): ReactElement {
         const img = new window.Image();
         img.decoding = 'async';
         img.onload = () => {
-          if (!cancelled) {
-            images[index] = img;
-            if (index === 0 || Math.round(currentFrameRef.current) === index) {
-              drawNearestLoadedFrame(currentFrameRef.current);
+          const commitFrame = () => {
+            if (!cancelled) {
+              images[index] = img;
+              if (index === 0 || Math.abs(currentFrameRef.current - index) <= 1) {
+                drawNearestLoadedFrame(currentFrameRef.current);
+              }
             }
+            resolve();
+          };
+          // Pre-decode off the main thread so drawImage never causes a mobile scroll hitch
+          if (typeof img.decode === 'function') {
+            img.decode().then(commitFrame, commitFrame);
+          } else {
+            commitFrame();
           }
-          resolve();
         };
         img.onerror = () => resolve();
         img.src = getSequenceFrameUrl(variant, index);
@@ -229,29 +280,42 @@ export function ScrollSequenceCanvas(): ReactElement {
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
 
     const frameCount = SYD_SEQUENCE_MANIFEST[variant].frameCount;
+    const dampingLambda = variant === 'mobile' ? MOBILE_DAMPING_LAMBDA : DESKTOP_DAMPING_LAMBDA;
 
-    const tick = () => {
+    const tick = (now: number) => {
+      if (document.hidden) {
+        rafIdRef.current = null;
+        lastTickTimeRef.current = null;
+        return;
+      }
+
+      const prevTime = lastTickTimeRef.current ?? now;
+      lastTickTimeRef.current = now;
+      const dt = Math.min(0.05, Math.max(0.001, (now - prevTime) / 1000));
+
       const target = targetFrameRef.current;
       const current = currentFrameRef.current;
       const delta = target - current;
 
       if (Math.abs(delta) < SNAP_EPSILON) {
         currentFrameRef.current = target;
-        const snapped = Math.round(target);
-        if (snapped !== lastDrawnFrameRef.current) {
-          lastDrawnFrameRef.current = snapped;
-          drawNearestLoadedFrame(snapped);
+        if (Math.abs(target - lastDrawnFrameRef.current) >= 0.001) {
+          lastDrawnFrameRef.current = target;
+          drawNearestLoadedFrame(target);
         }
         rafIdRef.current = null;
+        lastTickTimeRef.current = null;
         return;
       }
 
-      const next = current + delta * LERP_ALPHA;
+      // Frame-rate-independent exponential damping (consistent across 60Hz & 120Hz mobile screens)
+      const alpha = 1 - Math.exp(-dampingLambda * dt);
+      const next = current + delta * alpha;
       currentFrameRef.current = next;
-      const rounded = Math.round(next);
-      if (rounded !== lastDrawnFrameRef.current) {
-        lastDrawnFrameRef.current = rounded;
-        drawNearestLoadedFrame(rounded);
+
+      if (Math.abs(next - lastDrawnFrameRef.current) >= REDRAW_EPSILON) {
+        lastDrawnFrameRef.current = next;
+        drawNearestLoadedFrame(next);
       }
 
       rafIdRef.current = window.requestAnimationFrame(tick);
@@ -259,6 +323,7 @@ export function ScrollSequenceCanvas(): ReactElement {
 
     const scheduleTick = () => {
       if (rafIdRef.current === null) {
+        lastTickTimeRef.current = null;
         rafIdRef.current = window.requestAnimationFrame(tick);
       }
     };
@@ -278,19 +343,28 @@ export function ScrollSequenceCanvas(): ReactElement {
       setActiveBeat((prev) => (prev === nextBeat ? prev : nextBeat));
     };
 
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        handleScroll();
+      }
+    };
+
     resizeCanvas();
     handleScroll();
 
     window.addEventListener('scroll', handleScroll, { passive: true });
     window.addEventListener('resize', resizeCanvas, { passive: true });
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       window.removeEventListener('scroll', handleScroll);
       window.removeEventListener('resize', resizeCanvas);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       if (rafIdRef.current !== null) {
         window.cancelAnimationFrame(rafIdRef.current);
         rafIdRef.current = null;
       }
+      lastTickTimeRef.current = null;
     };
   }, [drawNearestLoadedFrame, reducedMotion, resizeCanvas, variant]);
 
@@ -357,13 +431,24 @@ export function ScrollSequenceCanvas(): ReactElement {
       >
         <div
           data-full-bleed="true"
-          className="sticky top-0 h-[100dvh] w-full overflow-clip bg-shade"
+          className="sticky top-0 h-[100svh] lg:h-[100dvh] w-full overflow-clip bg-shade"
         >
+          {/* First frame as poster: the stage is never blank while the sequence loads */}
+          <picture>
+            <source media="(min-width: 1024px)" srcSet={getSequenceFrameUrl('desktop', 0)} />
+            <img
+              src={getSequenceFrameUrl('mobile', 0)}
+              alt=""
+              loading="lazy"
+              decoding="async"
+              className="absolute inset-0 h-full w-full object-cover"
+            />
+          </picture>
           <canvas
             ref={canvasRef}
             role="img"
             aria-label="Sequenza di trasformazione architettonica SYD: dallo schizzo progettuale alla stanza ristrutturata"
-            className="block h-full w-full"
+            className="relative block h-full w-full"
           />
 
           {/* Bottom gradient scrim appears ONLY during active beat windows */}
@@ -380,7 +465,7 @@ export function ScrollSequenceCanvas(): ReactElement {
           {/* Unboxed borderless editorial typography revealed at exact scroll thresholds */}
           <div
             data-sequence-overlay
-            className="pointer-events-none absolute inset-x-0 bottom-0 z-10 pb-[calc(2rem+env(safe-area-inset-bottom))] md:pb-14 pr-16 md:pr-24"
+            className="pointer-events-none absolute inset-x-0 bottom-0 z-10 pb-[calc(2rem+env(safe-area-inset-bottom))] md:pb-14 pr-16 md:pr-0"
           >
             <div className="container mx-auto px-4 md:px-6">
               <div className="relative max-w-xl min-h-[180px] sm:min-h-[200px]">
