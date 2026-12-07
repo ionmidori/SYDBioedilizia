@@ -43,4 +43,24 @@ describe('Portfolio (dedicated minimal section)', () => {
     await user.click(cards[0]);
     expect(cards[0]).toHaveAttribute('aria-expanded', 'true');
   });
+
+  it('prevents scroll anchoring and resets desktop scrollLeft to 0 when real projects hydrate after initial empty render', async () => {
+    const originalFetch = global.fetch;
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => [PROJECT],
+    });
+
+    try {
+      const { container } = render(<Portfolio initial={[]} />);
+      const row = container.querySelector('[data-portfolio-row]') as HTMLElement;
+      expect(row.className).toContain('[overflow-anchor:none]');
+
+      row.scrollLeft = 420;
+      await screen.findAllByAltText(/Residenza Aventino/i);
+      expect(row.scrollLeft).toBe(0);
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
 });

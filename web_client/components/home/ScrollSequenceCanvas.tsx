@@ -372,7 +372,7 @@ export function ScrollSequenceCanvas(): ReactElement {
             data-visible={hasActiveBeat ? 'true' : 'false'}
             aria-hidden="true"
             className={cn(
-              'pointer-events-none absolute inset-x-0 bottom-0 h-[55%] bg-gradient-to-t from-shade/80 via-shade/35 to-transparent transition-opacity duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+              'pointer-events-none absolute inset-x-0 bottom-0 h-[65%] bg-gradient-to-t from-shade/90 via-shade/70 to-transparent transition-opacity duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
               hasActiveBeat ? 'opacity-100' : 'opacity-0',
             )}
           />

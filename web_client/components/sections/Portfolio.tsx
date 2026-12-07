@@ -41,10 +41,14 @@ export function Portfolio({
   }, []);
 
   useEffect(() => {
+    const row = rowRef.current;
+    if (row) {
+      row.scrollLeft = 0;
+    }
     updateRowEdges();
     window.addEventListener('resize', updateRowEdges);
     return () => window.removeEventListener('resize', updateRowEdges);
-  }, [updateRowEdges, projects.length]);
+  }, [updateRowEdges, realProjects]);
 
   const scrollRow = (direction: 1 | -1) => {
     const row = rowRef.current;
@@ -117,12 +121,12 @@ export function Portfolio({
             onActiveChange={handleActiveChange}
             className="-mx-4"
           >
-            {railProjects.map((project, index) => (
+            {railProjects.map((project) => (
               <ProjectCard
                 key={project.id}
                 project={project}
                 sizes="85vw"
-                eager={index === 0}
+                eager={false}
                 className="aspect-[3/4] w-full rounded-none shadow-none"
                 isOpen={openRailId === project.id}
                 onToggle={() =>
@@ -141,14 +145,14 @@ export function Portfolio({
           role="region"
           aria-label="Progetti"
           tabIndex={0}
-          className="hidden md:grid md:grid-cols-2 gap-6 lg:flex lg:overflow-x-auto lg:snap-x lg:snap-mandatory lg:overscroll-x-contain scrollbar-hide focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
+          className="hidden md:grid md:grid-cols-2 gap-6 lg:flex lg:overflow-x-auto lg:snap-x lg:snap-mandatory lg:overscroll-x-contain [overflow-anchor:none] scrollbar-hide focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
         >
-          {projects.map((project, idx) => (
+          {projects.map((project) => (
             <ProjectCard
               key={project.id}
               project={project}
               sizes="(max-width: 1024px) 50vw, 25vw"
-              eager={idx < 4}
+              eager={false}
               className="aspect-[4/5] rounded-none shadow-none lg:w-[calc((100%-4.5rem)/4)] lg:shrink-0 lg:snap-start"
               isOpen={openGridId === project.id}
               onToggle={() =>

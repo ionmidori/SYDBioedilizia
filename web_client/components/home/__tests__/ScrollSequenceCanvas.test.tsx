@@ -71,6 +71,8 @@ describe('ScrollSequenceCanvas', () => {
     const beatOne = container.querySelector('[data-sequence-beat="01"]') as HTMLElement;
     const beatTwo = container.querySelector('[data-sequence-beat="02"]') as HTMLElement;
     const scrim = container.querySelector('[data-sequence-scrim]') as HTMLElement;
+    expect(scrim.className).toContain('from-shade/90');
+    expect(scrim.className).toContain('via-shade/70');
 
     const setScrollProgress = (progress: number) => {
       // Runway height = 3000, viewport height = 1000 -> scrollable span = 2000 -> top = -progress * 2000

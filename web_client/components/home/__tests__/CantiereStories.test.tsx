@@ -105,8 +105,12 @@ describe('CantiereStories & StoryViewerDialog', () => {
     await user.click(screen.getByRole('button', { name: /Attico Parioli/i }));
 
     const dialog = screen.getByRole('dialog');
-    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    expect(dialog).toHaveAttribute('data-state', 'open');
+    expect(dialog.className).toContain('z-[210]');
     expect(within(dialog).getByText(REAL_PROJECT_1.description)).toBeInTheDocument();
+
+    const closeBtn = within(dialog).getByRole('button', { name: /^chiudi$/i });
+    expect(closeBtn.className).toContain('hover:text-on-primary');
 
     const followLink = within(dialog).getByRole('link', { name: /segui su instagram/i });
     expect(followLink).toHaveAttribute('href', TEST_INSTAGRAM.url);
