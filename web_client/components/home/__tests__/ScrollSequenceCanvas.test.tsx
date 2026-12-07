@@ -3,17 +3,18 @@ import path from 'path';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { openChat } from '@/lib/chat-events';
+import { SYD_SEQUENCE_MANIFEST } from '@/lib/editorial/home-media';
 import { ScrollSequenceCanvas } from '../ScrollSequenceCanvas';
 
 jest.mock('@/lib/chat-events', () => ({
   openChat: jest.fn(),
 }));
 
-function mockMatchMedia(reducedMotion: boolean) {
+function mockMatchMedia(reducedMotion: boolean, desktop = true) {
   Object.defineProperty(window, 'matchMedia', {
     writable: true,
     value: jest.fn().mockImplementation((query: string) => ({
-      matches: query.includes('prefers-reduced-motion') ? reducedMotion : query.includes('min-width: 1024px'),
+      matches: query.includes('prefers-reduced-motion') ? reducedMotion : desktop && query.includes('min-width: 1024px'),
       media: query,
       onchange: null,
       addEventListener: jest.fn(),
@@ -175,6 +176,81 @@ describe('ScrollSequenceCanvas', () => {
       act(() => pending.get(0)?.());
       expect(drawImage.mock.lastCall?.[0].index).toBe(0);
     } finally {
+      window.Image = originalImage;
+      window.IntersectionObserver = originalObserver;
+    }
+  });
+
+  it.each([
+    ['desktop', true],
+    ['mobile', false],
+  ])('never overlaps two frames on %s, while moving or at rest', async (variant, desktop) => {
+    mockMatchMedia(false, desktop);
+    const pending: (() => void)[] = [];
+    class FakeImage {
+      complete = true;
+      naturalWidth = 480;
+      naturalHeight = 854;
+      onload: (() => void) | null = null;
+      index = -1;
+      set src(url: string) {
+        if (!url.includes(`/${variant}/`)) return;
+        this.index = Number(/frame-(\d+)/.exec(url)?.[1]) - 1;
+        pending.push(() => this.onload?.());
+      }
+    }
+    const originalImage = window.Image;
+    const originalObserver = window.IntersectionObserver;
+    window.Image = FakeImage as unknown as typeof Image;
+    // @ts-expect-error -- without the API the component loads the frames at once
+    delete window.IntersectionObserver;
+    const ctx = { clearRect: jest.fn(), drawImage: jest.fn(), globalAlpha: 1 };
+    const alphas: number[] = [];
+    ctx.drawImage.mockImplementation(() => alphas.push(ctx.globalAlpha));
+    getContextSpy.mockReturnValue(ctx);
+    const ticks: FrameRequestCallback[] = [];
+    const rafSpy = jest
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((callback) => ticks.push(callback));
+
+    try {
+      const { container } = render(<ScrollSequenceCanvas />);
+      const canvas = screen.getByRole('img', { name: /trasformazione architettonica/i });
+      Object.assign(canvas, { width: 480, height: 854 });
+      // The frames load in batches, each one requested when the previous is done
+      let loaded = 0;
+      while (pending.length > 0) {
+        loaded += pending.length;
+        await act(async () => pending.splice(0).forEach((load) => load()));
+      }
+
+      const runway = container.querySelector('[data-sequence-runway]') as HTMLElement;
+      // Lands between the first two frames, closer to the first
+      const { frameCount } = SYD_SEQUENCE_MANIFEST[variant as 'desktop' | 'mobile'];
+      expect(loaded).toBe(frameCount);
+      const top = -(0.4 / (frameCount - 1)) * 2000;
+      const rect = { top, height: 3000 } as DOMRect;
+      const rectSpy = jest.spyOn(runway, 'getBoundingClientRect').mockReturnValue(rect);
+      const runToRest = () => {
+        act(() => {
+          fireEvent.scroll(window);
+        });
+        for (let now = 0; ticks.length > 0 && now < 5000; now += 16) ticks.shift()?.(now);
+        expect(ticks).toHaveLength(0);
+      };
+      runToRest();
+      expect(ctx.drawImage.mock.lastCall?.[0].index).toBe(0);
+
+      // The whole way to the last frame and back
+      rectSpy.mockReturnValue({ top: -2000, height: 3000 } as DOMRect);
+      runToRest();
+      expect(ctx.drawImage.mock.lastCall?.[0].index).toBe(frameCount - 1);
+      rectSpy.mockReturnValue(rect);
+      runToRest();
+      expect(ctx.drawImage.mock.lastCall?.[0].index).toBe(0);
+      expect(new Set(alphas)).toEqual(new Set([1]));
+    } finally {
+      rafSpy.mockRestore();
       window.Image = originalImage;
       window.IntersectionObserver = originalObserver;
     }
