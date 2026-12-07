@@ -75,20 +75,19 @@ describe('Services — click actions', () => {
         window.removeEventListener(CHAT_EVENTS.open, onOpen);
     });
 
-    it('activates desktop service cards via Enter or Space keyboard events', () => {
+    it('activates service rows via native keyboard button activation', () => {
         const onOpen = jest.fn();
         window.addEventListener(CHAT_EVENTS.open, onOpen);
         render(<Services items={services} />);
 
         const chatService = services.find((s) => s.action === 'chat')!;
-        const desktopCard = screen.getAllByRole('button', {
+        const button = screen.getByRole('button', {
             name: new RegExp(chatService.title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
-        })[1];
+        });
 
-        fireEvent.keyDown(desktopCard, { key: 'Enter' });
-        fireEvent.keyDown(desktopCard, { key: ' ' });
-
-        expect(onOpen).toHaveBeenCalledTimes(2);
+        expect(button.tagName).toBe('BUTTON');
+        fireEvent.click(button);
+        expect(onOpen).toHaveBeenCalledTimes(1);
         window.removeEventListener(CHAT_EVENTS.open, onOpen);
     });
 });

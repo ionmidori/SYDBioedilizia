@@ -55,10 +55,10 @@ export const ASSETS = [
     // Default link preview (Open Graph 1.91:1).
     { key: 'ogDefault', url: '/brand/og-default.png', kind: 'png', variant: 'full', canvas: [1200, 630], fit: 0.6, plate: true },
     // Quote emails (backend): fetched by the mail client from the site, shown at 1/3 size
-    // (222 x 40, the lockup's own proportions: its left edge lines up with the text).
+    // (264 x 30, the lockup's own proportions: its left edge lines up with the text).
     // The plate keeps it legible when a client darkens the message.
-    { key: 'emailLogo', url: '/brand/email-logo.png', kind: 'png', variant: 'horizontal', canvas: [666, 120], fit: 1, plate: true, backend: 'email' },
-    // Quote PDF (backend): drawn about 50 mm wide, so 1600 px is ~800 dpi.
+    { key: 'emailLogo', url: '/brand/email-logo.png', kind: 'png', variant: 'horizontal', canvas: [792, 90], fit: 1, plate: true, backend: 'email' },
+    // Quote PDF (backend): drawn about 76 mm wide, so 1600 px is ~530 dpi.
     { key: 'pdfLogo', file: 'backend_python/src/brand/logo-horizontal.png', kind: 'png', variant: 'horizontal', width: 1600, backend: 'pdf' },
 ];
 

@@ -34,6 +34,6 @@ describe('Services — reduced motion', () => {
         render(<Services items={SEED_COMPANY_INFO.home_services} />);
 
         expect(screen.getByRole('heading', { level: 2 }).style.opacity).not.toBe('0');
-        expect(screen.getByText(/reingegnerizzato il processo/i).style.opacity).not.toBe('0');
+        expect(screen.getByText(/percorso lineare, trasparente/i).style.opacity).not.toBe('0');
     });
 });

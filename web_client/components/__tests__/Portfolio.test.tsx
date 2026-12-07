@@ -62,7 +62,7 @@ describe('Portfolio', () => {
 
         render(<Portfolio />);
 
-        const cta = await screen.findByRole('link', { name: 'Visualizza tutti i progetti' });
+        const cta = await screen.findByRole('link', { name: /tutti i progetti/i });
         expect(cta).toHaveAttribute('href', '/progetti');
     });
 
@@ -82,8 +82,8 @@ describe('Portfolio', () => {
         render(<Portfolio />);
 
         await screen.findAllByText('Descrizione del progetto');
-        // No title, category, place or stats rendered as visible text on the cards.
-        expect(screen.queryByRole('heading')).not.toBeInTheDocument();
+        // No card-level title, category, place or stats rendered as visible text on the cards.
+        expect(screen.queryByRole('heading', { level: 3 })).not.toBeInTheDocument();
         expect(screen.queryByText('Cucina')).not.toBeInTheDocument();
         expect(screen.queryByText('Roma')).not.toBeInTheDocument();
         expect(screen.queryByText('Area')).not.toBeInTheDocument();
@@ -165,6 +165,23 @@ describe('Portfolio', () => {
         container.querySelectorAll('button[aria-expanded]').forEach((card) => {
             expect(card).not.toHaveClass('cinematic-focus');
         });
+    });
+
+    it('frames cards and row controls with sharp architectural geometry and zero floating pills', async () => {
+        mockPortfolioResponse([makeProject({ id: 'a' })]);
+
+        const { container } = render(<Portfolio />);
+        await screen.findAllByText('Descrizione del progetto');
+
+        const cards = container.querySelectorAll('button[aria-expanded]');
+        expect(cards.length).toBeGreaterThan(0);
+        cards.forEach((card) => {
+            expect(card).toHaveClass('rounded-none');
+            expect(card.querySelectorAll('.rounded-full')).toHaveLength(0);
+        });
+
+        expect(screen.getByRole('button', { name: 'Progetti precedenti' })).toHaveClass('rounded-none');
+        expect(screen.getByRole('button', { name: 'Progetti successivi' })).toHaveClass('rounded-none');
     });
 
     it('uses the server-rendered projects without fetching again', async () => {

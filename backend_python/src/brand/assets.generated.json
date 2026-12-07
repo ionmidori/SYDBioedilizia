@@ -3,13 +3,13 @@
   "logos": {
     "email": {
       "url": "/brand/email-logo.png",
-      "width": 666,
-      "height": 120
+      "width": 792,
+      "height": 90
     },
     "pdf": {
       "file": "logo-horizontal.png",
       "width": 1600,
-      "height": 288
+      "height": 182
     }
   }
 }

@@ -70,6 +70,8 @@ export const M3EasingFM = {
     emphasized: [0.05, 0.7, 0.1, 1] as [number, number, number, number],
     decelerate: [0, 0, 0, 1] as [number, number, number, number],
     accelerate: [0.3, 0, 1, 1] as [number, number, number, number],
+    /** Long soft landing — homepage editorial reveals */
+    editorial: [0.22, 1, 0.36, 1] as [number, number, number, number],
 } as const;
 
 // ─── Composite Transitions ──────────────────────────────────────────────────

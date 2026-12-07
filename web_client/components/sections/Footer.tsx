@@ -29,10 +29,6 @@ export function Footer() {
             // Keep legal links above mobile Syd toggle and clear of desktop bottom-right toggle
             className="surface-inverse border-t border-line pt-20 pb-[calc(8.5rem+env(safe-area-inset-bottom))] md:pb-[max(2.5rem,env(safe-area-inset-bottom))] relative overflow-clip"
         >
-
-            {/* Decorative Glow */}
-            <div className="absolute bottom-0 left-0 w-full h-[500px] bg-gradient-to-t from-shade/40 to-transparent pointer-events-none" />
-
             <div className="container mx-auto px-4 md:px-6 relative z-10">
                 {/* Esplora and Contatti always side by side (2 columns under the brand
                     on phone/tablet, 3 columns on desktop), with the same row rhythm. */}

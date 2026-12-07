@@ -24,6 +24,8 @@ interface SnapRailProps {
     onActiveChange?: (index: number) => void;
     className?: string;
     dotsClassName?: string;
+    /** Visual style of the position shortcuts: rounded pills (`dots`) or architectural hairline ticks (`ticks`). */
+    indicatorVariant?: 'dots' | 'ticks';
     /** Background utility for the active dot indicator (defaults to `bg-accent`). */
     activeDotClassName?: string;
     /**
@@ -71,6 +73,7 @@ export function SnapRail({
     onActiveChange,
     className,
     dotsClassName,
+    indicatorVariant = 'dots',
     activeDotClassName = 'bg-accent',
     autoPlay = false,
     autoPlayDelayMs = 4000,
@@ -301,6 +304,7 @@ export function SnapRail({
                     className={cn('flex items-center justify-center gap-1 mt-4', dotsClassName)}
                     role="group"
                     aria-label={`Naviga: ${ariaLabel}`}
+                    data-indicator-variant={indicatorVariant}
                 >
                     {Array.from({ length: totalDots }, (_, index) => {
                         const isActive = index === activeIndex;
@@ -314,15 +318,19 @@ export function SnapRail({
                                     pauseAndScheduleResume();
                                     scrollToIndex(index);
                                 }}
-                                // 44x44 hit area (WCAG); the visible dot inside stays small.
-                                className="flex h-11 w-11 items-center justify-center"
+                                // 44x44 hit area (WCAG); the visible indicator inside stays restrained.
+                                className="flex h-11 min-w-11 items-center justify-center cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
                             >
                                 <span
                                     className={cn(
-                                        'block rounded-full transition-all duration-300',
-                                        isActive
-                                            ? cn('h-2 w-6', activeDotClassName)
-                                            : 'h-2 w-2 bg-ink-subtle',
+                                        'block transition-[width,background-color] duration-300 motion-reduce:transition-none',
+                                        indicatorVariant === 'ticks'
+                                            ? isActive
+                                                ? cn('h-0.5 w-7 rounded-none', activeDotClassName)
+                                                : 'h-px w-3 rounded-none bg-line-strong'
+                                            : isActive
+                                                ? cn('h-2 w-6 rounded-full', activeDotClassName)
+                                                : 'h-2 w-2 rounded-full bg-ink-subtle',
                                     )}
                                 />
                             </button>

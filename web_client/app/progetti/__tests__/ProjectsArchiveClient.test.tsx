@@ -62,4 +62,24 @@ describe('ProjectsArchiveClient', () => {
         expect(screen.getByRole('term')).toHaveTextContent('Area');
         expect(screen.getByRole('definition')).toHaveTextContent('6 mq');
     });
+
+    it('renders sharp architectural archive plates, numbered indices, and hairline category tabs without rounded pills', () => {
+        const { container } = render(
+            <ProjectsArchiveClient initial={[makeProject({ id: 'a', title: 'Bagno vero', category: 'Bagno' })]} />,
+        );
+
+        const heading = screen.getByRole('heading', { level: 1, name: /tutti i progetti/i });
+        expect(heading).toHaveClass('font-normal');
+
+        const filterButtons = screen.getAllByRole('button');
+        filterButtons.forEach((btn) => {
+            expect(btn).toHaveClass('rounded-none');
+            expect(btn).not.toHaveClass('rounded-full');
+        });
+
+        expect(screen.getByText('01')).toBeInTheDocument();
+        container.querySelectorAll('article').forEach((article) => {
+            expect(article).toHaveClass('rounded-none');
+        });
+    });
 });

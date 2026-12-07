@@ -38,13 +38,13 @@ def test_an_unknown_role_or_surface_fails_loudly():
 def test_email_logo_is_served_by_the_site_at_a_third_of_its_pixels():
     logo = BRAND.email_logo
     assert logo.url.startswith(f"{SITE_URL}/brand/") and logo.url.endswith(".png")
-    assert (logo.width, logo.height) == (222, 40)
+    assert (logo.width, logo.height) == (264, 30)
 
 
 def test_pdf_logo_is_a_png_inside_the_backend():
     logo = BRAND.pdf_logo
     assert logo.path.is_file() and logo.path.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
-    assert logo.aspect == pytest.approx(1600 / 288)
+    assert logo.aspect == pytest.approx(1600 / 182)
 
 
 @pytest.mark.parametrize("module", ["email_templates.py", "pdf_service.py"])
