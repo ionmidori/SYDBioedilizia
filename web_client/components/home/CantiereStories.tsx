@@ -82,9 +82,8 @@ export function CantiereStories({
                         cy="32"
                         r="30.5"
                         fill="none"
-                        stroke="currentColor"
                         strokeWidth="1.25"
-                        className="text-accent"
+                        className="stroke-accent"
                       />
                     </svg>
                     <span className="flex h-14 w-14 items-center justify-center rounded-full bg-surface border border-line text-ink transition-transform duration-200 [@media(hover:hover)]:group-hover:scale-105 motion-reduce:transition-none">
@@ -130,9 +129,8 @@ export function CantiereStories({
                         cy="32"
                         r="30.5"
                         fill="none"
-                        stroke="currentColor"
                         strokeWidth="1.25"
-                        className="text-accent"
+                        className="stroke-accent"
                       />
                     </svg>
                     <span className="h-14 w-14 overflow-hidden rounded-full bg-surface-muted border border-line">

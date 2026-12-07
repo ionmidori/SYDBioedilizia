@@ -25,16 +25,13 @@ function DatumMarker({
         viewBox="0 0 9 9"
         fill="none"
         aria-hidden="true"
-        className={cn(
-          'shrink-0',
-          tone === 'on-scrim' ? 'text-on-scrim' : 'text-line-strong',
-        )}
+        className="shrink-0"
       >
         <path
           d="M4.5 0V9M0 4.5H9"
-          stroke="currentColor"
           strokeWidth="1"
           vectorEffect="non-scaling-stroke"
+          className={tone === 'on-scrim' ? 'stroke-on-scrim' : 'stroke-line-strong'}
         />
       </svg>
     );
