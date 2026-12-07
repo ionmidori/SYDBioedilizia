@@ -55,7 +55,7 @@ export const BRAND_ASSETS = {
     "emailLogo": {
         "url": "/brand/email-logo.png",
         "type": "image/png",
-        "width": 666,
-        "height": 120
+        "width": 792,
+        "height": 90
     }
 } as const;

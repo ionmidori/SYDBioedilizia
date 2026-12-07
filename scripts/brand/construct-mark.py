@@ -109,6 +109,9 @@ WORD_BASELINE = 688.5
 WORD_CAP_HEIGHT = 65.0
 WORD_TEXT = "BIOEDILIZIA"
 WORD_SPLIT = 3  # 'BIO' | 'EDILIZIA' take different roles
+# Tighter tracking (in em) for the horizontal lockup where BIOEDILIZIA sits at
+# 1:1 cap height beside SYD instead of stretching across the stacked symbol width.
+HORIZONTAL_WORD_TRACKING_EM = 0.04
 
 STACK_OVERLAP = 1.2  # px a facet runs under the next one
 
@@ -403,9 +406,19 @@ def build_d(o: Vec) -> list[tuple[str, str]]:
 # --- the wordmark ------------------------------------------------------------
 
 
-def build_wordmark(o: Vec, left: float, right: float) -> list[tuple[str, str]]:
-    """'BIOEDILIZIA' in Red Hat Display, caps WORD_CAP_HEIGHT tall, uniformly
-    tracked so its ink spans exactly the symbol's width."""
+def build_wordmark(
+    o: Vec,
+    left: float,
+    right: float,
+    *,
+    tracking_em: float | None = None,
+) -> tuple[list[tuple[str, str]], float]:
+    """'BIOEDILIZIA' in Red Hat Display, caps WORD_CAP_HEIGHT tall.
+
+    When `tracking_em` is None, uniformly tracks the letters so the ink spans
+    exactly `[left, right]` (stacked lockup). Otherwise applies `tracking_em`
+    (in em) on top of HarfBuzz kerning and returns `(parts, ink_width)`.
+    """
     font = TTFont(FONT)
     glyphs = font.getGlyphSet()
     s = WORD_CAP_HEIGHT / font["OS/2"].sCapHeight
@@ -419,7 +432,11 @@ def build_wordmark(o: Vec, left: float, right: float) -> list[tuple[str, str]]:
 
     first = pens_x[0] + ink(names[0])[0]
     natural = pens_x[-1] + ink(names[-1])[1] - first  # font units, kerned
-    tracking = ((right - left) / s - natural) / (len(names) - 1)
+    if tracking_em is None:
+        tracking = ((right - left) / s - natural) / (len(names) - 1)
+    else:
+        tracking = tracking_em * font["head"].unitsPerEm
+    ink_width = (natural + (len(names) - 1) * tracking) * s
 
     parts: list[tuple[str, str]] = []
     for role, chunk in (
@@ -431,7 +448,7 @@ def build_wordmark(o: Vec, left: float, right: float) -> list[tuple[str, str]]:
             tx = left + (pens_x[i] + i * tracking - first) * s - o[0]
             glyphs[names[i]].draw(TransformPen(pen, (s, 0, 0, -s, tx, WORD_BASELINE - o[1])))
         parts.append((role, pen.getCommands()))
-    return parts
+    return parts, ink_width
 
 
 def shape(font: TTFont, text: str) -> tuple[list[str], list[float]]:
@@ -472,10 +489,18 @@ def main() -> int:
     top = Line.at(*TOP_DIAG)
     origin = v(LEAF_LEFT_X, intersect(top, Line(v(LEAF_RIGHT_X, 0), v(0, 1)))[1])
     d_right = D_CX + (BASE - CAP) / 2
+    wordmark_stacked, _ = build_wordmark(origin, LEAF_LEFT_X, d_right)
+    wordmark_horizontal, word_horizontal_width = build_wordmark(
+        origin,
+        LEAF_LEFT_X,
+        d_right,
+        tracking_em=HORIZONTAL_WORD_TRACKING_EM,
+    )
     groups = {
         "icon": build_leaf(origin) + build_s(origin),
         "letters": build_y(origin) + build_i(origin) + build_d(origin),
-        "wordmark": build_wordmark(origin, LEAF_LEFT_X, d_right),
+        "wordmark": wordmark_stacked,
+        "wordmark-horizontal": wordmark_horizontal,
     }
     width = d_right - origin[0]
     # The bowl of the 'S' is the rightmost point of the square icon.
@@ -501,6 +526,7 @@ def main() -> int:
         f'data-symbol-height="{fmt(BASELINE_ICON - origin[1])}" data-icon-width="{fmt(icon_width)}" '
         f'data-letters="{fmt(CAP - origin[1])} {fmt(BASE - origin[1])}" '
         f'data-word-caps="{fmt(WORD_BASELINE - WORD_CAP_HEIGHT - origin[1])} {fmt(WORD_BASELINE - origin[1])}" '
+        f'data-word-horizontal-width="{fmt(word_horizontal_width)}" '
         f'data-origin="{fmt(origin[0])} {fmt(origin[1])}">\n'
         + "\n".join(body)
         + "\n</svg>\n",

@@ -150,7 +150,7 @@ export function Navbar() {
                     {/* Left: Logo & Contacts */}
                     <div className="flex items-center gap-4 xl:gap-8 z-10 shrink-0">
                         <Link href="/" onClick={() => triggerHaptic()} className="group shrink-0">
-                            <BrandLogo variant="horizontal" className="h-8 md:h-10 group-hover:opacity-90 transition-opacity" />
+                            <BrandLogo variant="full" className="h-10 md:h-11 group-hover:opacity-90 transition-opacity" />
                         </Link>
                         {/* Desktop Contact Dropdown - M3 Expressive */}
                         <div className="hidden xl:flex items-center gap-2 relative" ref={contactMenuRefDesktop}>

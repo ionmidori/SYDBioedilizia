@@ -63,7 +63,7 @@ def _role(role: str, surface: str = "default") -> Color:
 _PAGE_W, _PAGE_H = A4
 _MARGIN = 20 * mm
 _USABLE_W = _PAGE_W - 2 * _MARGIN
-_LOGO_W = 52 * mm
+_LOGO_W = 76 * mm
 
 _SURFACE = _role("surface")
 _CANVAS = _role("canvas")

@@ -9,7 +9,7 @@ import { describe, it } from 'node:test';
 import { contrastRatio, adjustToContrast, deltaE, hexToOklch, hexToRgb, oklchToHex } from './lib/color.mjs';
 import { ramp } from './lib/ramp.mjs';
 import { decodeIco, encodeIco } from './lib/ico.mjs';
-import { MASTER_FILE, VARIANTS, composeSvg, readMaster, scalePath, variantBox, variantPaths } from './lib/logo.mjs';
+import { MASTER_FILE, VARIANTS, composeSvg, layout, readMaster, scalePath, variantBox, variantPaths } from './lib/logo.mjs';
 import { ROOT, loadTokenFiles, loadTokens, logoPalette, resolveValue, themeSurfaceTokens } from './lib/tokens.mjs';
 import { ASSETS, BACKEND_ASSETS_FILE } from './build-assets.mjs';
 import { BACKEND_TOKENS_FILE, CSS_FILE, ROLES_FILE, TS_FILE, renderAll, sameText, semanticContext } from './build-tokens.mjs';
@@ -355,8 +355,9 @@ describe('master logo', () => {
         for (const m of svg.matchAll(/class="logo-([a-z0-9-]+)"/g)) assert.ok(roles.has(m[1]), `unknown role ${m[1]}`);
     });
 
-    it('has the three parts every variant is built from', () => {
-        assert.deepEqual(Object.keys(master.groups).sort(), ['icon', 'letters', 'wordmark']);
+    it('has the four parts every variant is built from', () => {
+        assert.deepEqual(Object.keys(master.groups).sort(), ['icon', 'letters', 'wordmark', 'wordmark-horizontal']);
+        assert.ok(master.wordHorizontalWidth < master.width, 'horizontal wordmark uses tighter tracking than stacked');
     });
 
     it('lays out the horizontal lockup inside its box', () => {
@@ -366,6 +367,16 @@ describe('master logo', () => {
             .flatMap((p) => p.d.match(/-?\d+(\.\d+)?/g).map(Number));
         assert.ok(Math.max(...nums) <= w + 0.5 && Math.min(...nums) >= -0.5, 'wordmark inside the box');
         assert.ok(w > 4 * h, 'horizontal lockup is wide');
+    });
+
+    it('matches the horizontal wordmark cap height 1:1 with the Y and D letters', () => {
+        const { parts } = layout(master, 'horizontal');
+        const [k, , ty] = parts.find((p) => p.part === 'wordmark-horizontal').transform;
+        const [lTop, lBottom] = master.letters;
+        const [cTop, cBottom] = master.wordCaps;
+        assert.ok(Math.abs(k * (cBottom - cTop) - (lBottom - lTop)) < 0.05, 'cap height matches Y/D');
+        assert.ok(Math.abs(k * cTop + ty - lTop) < 0.05, 'top edge aligns with Y/D');
+        assert.ok(Math.abs(k * cBottom + ty - lBottom) < 0.05, 'baseline aligns with Y/D');
     });
 
     it('scales absolute path data', () => {

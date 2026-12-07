@@ -10,11 +10,11 @@ export const MASTER_FILE = path.join(BRAND_DIR, 'master', 'syd-logo.master.svg')
 
 /**
  * Horizontal lockup (navbar): the wordmark sits right of the symbol, its caps
- * HORIZONTAL_CAP_RATIO of the letter height and centred on the letters,
- * HORIZONTAL_GAP_RATIO of the letter height away.
+ * matching HORIZONTAL_CAP_RATIO (1 = 1:1) of the Y/D letter height and aligned
+ * to the letters, HORIZONTAL_GAP_RATIO of the letter height away.
  */
-export const HORIZONTAL_CAP_RATIO = 0.42;
-export const HORIZONTAL_GAP_RATIO = 0.3;
+export const HORIZONTAL_CAP_RATIO = 1;
+export const HORIZONTAL_GAP_RATIO = 0.45;
 
 function horizontal(m) {
     const [lTop, lBottom] = m.letters;
@@ -24,8 +24,8 @@ function horizontal(m) {
     const tx = m.width + HORIZONTAL_GAP_RATIO * lettersH;
     const ty = (lTop + lBottom) / 2 - (k * (cTop + cBottom)) / 2;
     return {
-        box: [0, 0, tx + k * m.width, m.symbolHeight],
-        parts: [{ part: 'icon' }, { part: 'letters' }, { part: 'wordmark', transform: [k, tx, ty] }],
+        box: [0, 0, tx + k * m.wordHorizontalWidth, m.symbolHeight],
+        parts: [{ part: 'icon' }, { part: 'letters' }, { part: 'wordmark-horizontal', transform: [k, tx, ty] }],
     };
 }
 
@@ -64,6 +64,7 @@ export function readMaster(file = MASTER_FILE) {
         iconWidth: num(attr('data-icon-width')),
         letters: pair(attr('data-letters')),
         wordCaps: pair(attr('data-word-caps')),
+        wordHorizontalWidth: num(attr('data-word-horizontal-width')),
         origin: pair(attr('data-origin')),
         groups,
     };

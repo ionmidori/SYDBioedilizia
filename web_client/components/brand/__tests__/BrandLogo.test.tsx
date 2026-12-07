@@ -43,8 +43,8 @@ describe('BrandLogo', () => {
 
     it('scales the wordmark beside the symbol in the horizontal lockup', () => {
         const { container } = render(<BrandLogo variant="horizontal" />);
-        const [k, tx, ty] = LOGO_ART.horizontal.layers.find((l) => l.part === 'wordmark')!.transform!;
-        expect(container.querySelector('g[data-part="wordmark"]')).toHaveAttribute('transform', `matrix(${k} 0 0 ${k} ${tx} ${ty})`);
+        const [k, tx, ty] = LOGO_ART.horizontal.layers.find((l) => l.part === 'wordmark-horizontal')!.transform!;
+        expect(container.querySelector('g[data-part="wordmark-horizontal"]')).toHaveAttribute('transform', `matrix(${k} 0 0 ${k} ${tx} ${ty})`);
         expect(container.querySelector('g[data-part="icon"]')).not.toHaveAttribute('transform');
     });
 
