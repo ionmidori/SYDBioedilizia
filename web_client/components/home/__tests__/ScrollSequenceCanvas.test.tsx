@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { motionValue, useSpring } from 'framer-motion';
 import { openChat } from '@/lib/chat-events';
@@ -322,6 +322,77 @@ describe('ScrollSequenceCanvas', () => {
     } finally {
       window.Image = originalImage;
       window.IntersectionObserver = originalObserver;
+    }
+  });
+
+  it('stays on the last frame, without texts, while the page turns back to the hero', async () => {
+    const pending = new Map<number, () => void>();
+    class FakeImage {
+      complete = true;
+      naturalWidth = 1280;
+      naturalHeight = 720;
+      onload: (() => void) | null = null;
+      index = -1;
+      set src(url: string) {
+        this.index = Number(/frame-(\d+)/.exec(url)?.[1]) - 1;
+        pending.set(this.index, () => this.onload?.());
+      }
+    }
+    const original = {
+      Image: window.Image,
+      IntersectionObserver: window.IntersectionObserver,
+      scrollTo: window.scrollTo,
+    };
+    window.Image = FakeImage as unknown as typeof Image;
+    // @ts-expect-error -- without the API the component loads the frames at once
+    delete window.IntersectionObserver;
+    const drawImage = jest.fn();
+    getContextSpy.mockReturnValue({ clearRect: jest.fn(), drawImage });
+
+    const screenHeight = window.innerHeight;
+    const runwayHeight = screenHeight * 5;
+    const last = SYD_SEQUENCE_MANIFEST.desktop.frameCount - 1;
+    const shownDuringTurn: number[] = [];
+
+    try {
+      const { container } = render(<ScrollSequenceCanvas />);
+      const runway = container.querySelector('[data-sequence-runway]') as HTMLElement;
+      const stage = container.querySelector('[data-full-bleed="true"]') as HTMLElement;
+      const canvas = screen.getByRole('img', { name: /trasformazione architettonica/i });
+      Object.assign(canvas, { width: 1280, height: 720 });
+      Object.defineProperty(stage, 'offsetHeight', { value: screenHeight });
+      act(() => {
+        pending.get(0)?.();
+        pending.get(last)?.();
+      });
+
+      // The hero is one screen tall: progress follows the position as useScroll does in a browser
+      let y = 0;
+      const shown = () => drawImage.mock.lastCall?.[0].index;
+      const moveTo = (next: number) => {
+        y = next;
+        mockProgress.set(Math.max(0, Math.min(1, (y - screenHeight) / (runwayHeight - screenHeight))));
+        window.dispatchEvent(new Event('scroll'));
+      };
+      runway.getBoundingClientRect = () =>
+        ({ top: screenHeight - y, bottom: screenHeight + runwayHeight - y, height: runwayHeight }) as DOMRect;
+      window.scrollTo = (({ top }: ScrollToOptions) => {
+        moveTo(top ?? 0);
+        shownDuringTurn.push(shown());
+        expect(container.querySelector('[data-sequence-beat][data-visible="true"]')).toBeNull();
+      }) as typeof window.scrollTo;
+
+      act(() => moveTo(runwayHeight + screenHeight));
+      expect(shown()).toBe(last);
+      act(() => moveTo(runwayHeight - screenHeight / 2));
+
+      await waitFor(() => expect(y).toBe(0), { timeout: 3000 });
+      expect(new Set(shownDuringTurn)).toEqual(new Set([last]));
+      // Ready to play from the start on the way down
+      await waitFor(() => expect(shown()).toBe(0));
+      expect(container.querySelector('[data-sequence-beat="01"]')).toHaveAttribute('data-visible', 'true');
+    } finally {
+      Object.assign(window, original);
     }
   });
 

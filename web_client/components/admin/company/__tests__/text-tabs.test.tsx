@@ -6,10 +6,8 @@ import { FaqTab } from '../tabs/FaqTab';
 import { SectionsTab } from '../tabs/SectionsTab';
 import type { TabProps } from '../types';
 import { validateCompanyInfo } from '@/lib/admin/company-info-logic';
-import { SEED_COMPANY_INFO } from '@/lib/company-info/seed';
+import { editableCompanyInfo } from '@/test-utils/company';
 import type { CompanyInfo } from '@/types/company-info';
-
-const copy = (): CompanyInfo => JSON.parse(JSON.stringify(SEED_COMPANY_INFO));
 
 /**
  * The tab inside a parent that keeps the draft, like the editor does. `prepare` shapes the starting
@@ -21,7 +19,7 @@ function mount(
     /** Applied to the draft only: what the admin has added since the last save. */
     unsaved: (info: CompanyInfo) => void = () => undefined,
 ) {
-    const start = copy();
+    const start = editableCompanyInfo();
     prepare(start);
     const saved = JSON.parse(JSON.stringify(start)) as CompanyInfo;
     unsaved(start);

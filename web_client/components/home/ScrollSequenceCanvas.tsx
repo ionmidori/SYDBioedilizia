@@ -5,6 +5,7 @@ import { useMotionValueEvent, useScroll, useSpring } from 'framer-motion';
 import { ArrowRight } from 'lucide-react';
 import { DatumConnector } from '@/components/home/DatumConnector';
 import { useMediaQuery } from '@/hooks/use-media-query';
+import { usePageTurnUp } from '@/hooks/usePageTurnUp';
 import { openChat } from '@/lib/chat-events';
 import {
   SEQUENCE_DESKTOP_MEDIA,
@@ -140,6 +141,8 @@ function StaticSequence(): ReactElement {
  * Editorial typography appears suddenly with a "Tratto di Matita" hairline only
  * inside the four scroll beat windows (company, design advice, quote, rendering),
  * leaving the window crossing, the change of beat and the exit unobstructed.
+ * Going back up from the next section turns the page to the hero instead of rewinding
+ * the frames (`usePageTurnUp`); from inside the video they rewind with the scroll.
  */
 export function ScrollSequenceCanvas(): ReactElement {
   const reducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)');
@@ -148,6 +151,7 @@ export function ScrollSequenceCanvas(): ReactElement {
 
 function ScrubbedSequence(): ReactElement {
   const runwayRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   const [variant, setVariant] = useState<SequenceVariant>('desktop');
@@ -161,6 +165,7 @@ function ScrubbedSequence(): ReactElement {
 
   const framesRef = useRef<(HTMLImageElement | null)[]>([]);
   const currentFrameRef = useRef(0);
+  const heldOnLastFrameRef = useRef(false);
 
   const { scrollYProgress } = useScroll({
     target: runwayRef,
@@ -328,7 +333,8 @@ function ScrubbedSequence(): ReactElement {
   }, [drawNearestLoadedFrame, shouldLoadFrames, variant]);
 
   // Picture and texts follow the same smoothed progress, so they stay in step
-  useMotionValueEvent(smoothProgress, 'change', (progress) => {
+  const showProgress = () => {
+    const progress = heldOnLastFrameRef.current ? 1 : smoothProgress.get();
     const frameIndex = getSequenceFrameIndex(variant, progress);
     if (frameIndex !== currentFrameRef.current) {
       currentFrameRef.current = frameIndex;
@@ -339,11 +345,22 @@ function ScrubbedSequence(): ReactElement {
     setBeats((prev) =>
       prev.mobile === mobile && prev.desktop === desktop ? prev : { mobile, desktop },
     );
+  };
+  useMotionValueEvent(smoothProgress, 'change', showProgress);
+
+  usePageTurnUp({
+    runwayRef,
+    stageRef,
+    onHoldChange: (held) => {
+      heldOnLastFrameRef.current = held;
+      showProgress();
+    },
   });
 
   useEffect(() => {
     // The two variants have different frame counts: the same progress is another index
-    currentFrameRef.current = getSequenceFrameIndex(variant, smoothProgress.get());
+    const progress = heldOnLastFrameRef.current ? 1 : smoothProgress.get();
+    currentFrameRef.current = getSequenceFrameIndex(variant, progress);
     resizeCanvas();
     window.addEventListener('resize', resizeCanvas, { passive: true });
     return () => window.removeEventListener('resize', resizeCanvas);
@@ -362,6 +379,7 @@ function ScrubbedSequence(): ReactElement {
         className="relative w-full motion-safe:min-h-[360svh] motion-safe:lg:min-h-[520svh] motion-safe:[@media(min-aspect-ratio:3/2)]:min-h-[max(520svh,2600px)]"
       >
         <div
+          ref={stageRef}
           data-full-bleed="true"
           className="sticky top-0 h-stage w-full overflow-clip bg-shade"
         >
