@@ -40,6 +40,12 @@
     scrollbar-gutter: stable;
   }
 
+  /* usePageTurnUp moves the page by script for a moment. Not an inline style: the chat sets and
+     clears its own `overflow` there, and the two locks would cancel each other. */
+  html[data-page-turn] {
+    overflow: hidden;
+  }
+
   /* Native scrolling only — no JS smooth-scroll library. The wheel stays on the
      compositor thread; anchor jumps glide unless the user asked for less motion
      (the global reduced-motion block below forces `auto` back). */

@@ -19,7 +19,7 @@ export function Hero({ stories }: HeroProps = {}): ReactElement {
   return (
     <section className="relative min-h-[100svh] bg-canvas text-ink overflow-clip flex items-stretch">
       {/* Curated architectural photograph (single-fetch per viewport). Full-bleed, except on portrait
-          phones and tablets: there the whole width is shown, lifted above the subtitle and CTA. */}
+          phones and tablets: there the whole width is shown, resting on the bottom edge. */}
       <picture className="pointer-events-none select-none absolute inset-0 h-full w-full">
         <source
           media="(min-width: 1024px)"
@@ -32,7 +32,7 @@ export function Hero({ stories }: HeroProps = {}): ReactElement {
           height={HERO_MINIMAL_MEDIA.mobileHeight}
           fetchPriority="high"
           decoding="async"
-          className="h-full w-full object-cover object-bottom lg:object-right max-lg:portrait:absolute max-lg:portrait:inset-x-0 max-lg:portrait:bottom-[calc(8rem+env(safe-area-inset-bottom))] max-lg:portrait:h-auto max-lg:portrait:mask-t-from-82% max-lg:portrait:mask-t-to-100%"
+          className="h-full w-full object-cover object-bottom lg:object-right max-lg:portrait:absolute max-lg:portrait:inset-x-0 max-lg:portrait:bottom-0 max-lg:portrait:h-auto max-lg:portrait:mask-t-from-82% max-lg:portrait:mask-t-to-100%"
         />
       </picture>
 
@@ -42,10 +42,11 @@ export function Hero({ stories }: HeroProps = {}): ReactElement {
         className="pointer-events-none absolute inset-0 bg-gradient-to-b from-canvas/75 via-canvas/20 via-32% to-transparent lg:bg-gradient-to-r lg:from-canvas/65 lg:via-canvas/15 lg:via-36% lg:to-transparent"
       />
 
-      {/* Bottom dark scrim giving white subtitle & CTA crisp contrast along the lower edge */}
+      {/* Light veil under the white subtitle & CTA: the photo stays visible down to the edge */}
       <div
+        data-hero-veil
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-[44%] lg:h-[34%] lg:min-h-[340px] bg-gradient-to-t from-shade/85 via-shade/50 to-transparent lg:from-shade/80 lg:via-shade/60 lg:via-55% lg:to-transparent max-lg:portrait:h-[calc(17rem+env(safe-area-inset-bottom))] max-lg:portrait:from-shade max-lg:portrait:from-[calc(8rem+env(safe-area-inset-bottom))] max-lg:portrait:via-none"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-[44%] lg:h-[34%] lg:min-h-[340px] bg-gradient-to-t from-shade/45 via-shade/40 via-55% to-transparent max-lg:portrait:h-[calc(17rem+env(safe-area-inset-bottom))]"
       />
 
       <div className="container relative z-10 mx-auto flex flex-col px-4 md:px-6 pt-24 pb-[calc(1.75rem+env(safe-area-inset-bottom))] md:pt-28 lg:pt-28 lg:pb-10">
@@ -82,7 +83,7 @@ export function Hero({ stories }: HeroProps = {}): ReactElement {
           </div>
 
           <div className="mt-auto pt-12 max-w-xl lg:max-w-2xl">
-            <p className="max-w-md lg:max-w-xl font-sans text-base sm:text-lg font-light leading-relaxed text-on-scrim">
+            <p className="max-w-md lg:max-w-xl font-sans text-base sm:text-lg font-normal leading-relaxed text-on-scrim">
               Bozza di preventivo e render 3D dal tuo spazio reale.
             </p>
 

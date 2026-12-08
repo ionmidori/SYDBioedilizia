@@ -54,6 +54,20 @@ describe('Hero (minimal architectural monograph)', () => {
     expect(screen.queryByRole('link')).not.toBeInTheDocument();
   });
 
+  it('keeps white texts over a light veil, never a black band', () => {
+    const { container } = render(<Hero />);
+    const veil = container.querySelector('[data-hero-veil]') as HTMLElement;
+    const opacities = [...veil.className.matchAll(/(?:from|via)-shade(?:\/(\d+))?(?=\s|$)/g)].map((match) =>
+      Number(match[1] ?? 100),
+    );
+    expect(opacities.length).toBeGreaterThan(0);
+    expect(Math.max(...opacities)).toBeLessThanOrEqual(50);
+    // On portrait phones the photo reaches the bottom edge: nothing but the veil is under the texts
+    expect(container.querySelector('picture img')).toHaveClass('max-lg:portrait:bottom-0');
+    expect(screen.getByText(/Bozza di preventivo e render 3D/)).toHaveClass('text-on-scrim');
+    expect(screen.getByRole('button', { name: /Inizia il progetto/ })).toHaveClass('text-on-scrim');
+  });
+
   it('removes legacy glow blobs, pulsing badge, stat counters, 3D chrome, and embedded #portfolio', () => {
     const { container } = render(<Hero />);
 
