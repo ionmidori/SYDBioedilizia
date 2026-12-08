@@ -35,7 +35,6 @@ const EMULATOR_ENV = {
   // so the redirect round trip runs for real (login-keeps-page.spec.ts).
   NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: `127.0.0.1:${PORT}`,
   NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET: 'demo-syd-e2e.appspot.com',
-  NEXT_PUBLIC_RECAPTCHA_SITE_KEY: 'ci-placeholder-recaptcha',
   NEXT_PUBLIC_ENABLE_APP_CHECK: 'false',
 };
 

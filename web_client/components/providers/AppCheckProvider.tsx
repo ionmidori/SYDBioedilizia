@@ -5,7 +5,8 @@ import { logger } from '@/lib/logger';
 
 /**
  * Global App Check Provider
- * Initializes Firebase App Check (ReCaptcha V3) to protect against bots.
+ * Logs whether Firebase App Check (reCAPTCHA Enterprise) is on; lib/firebase.ts
+ * initializes it.
  */
 export function AppCheckProvider({ children }: { children: React.ReactNode }) {
     useEffect(() => {

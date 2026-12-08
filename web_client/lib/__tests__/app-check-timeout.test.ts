@@ -176,15 +176,11 @@ describe('real App Check SDK', () => {
         'index.cjs.js'
     );
     const sdk = jest.requireActual(sdkPath) as {
-        ReCaptchaV3Provider: new (key: string) => object;
         ReCaptchaEnterpriseProvider: new (key: string) => object;
     };
 
-    it.each([
-        ['ReCaptchaV3Provider', sdk.ReCaptchaV3Provider],
-        ['ReCaptchaEnterpriseProvider', sdk.ReCaptchaEnterpriseProvider],
-    ])('%s still has the internal getToken the timeout wraps', (_name, Provider) => {
-        const provider = new Provider('site-key') as { getToken?: unknown };
+    it('ReCaptchaEnterpriseProvider still has the internal getToken the timeout wraps', () => {
+        const provider = new sdk.ReCaptchaEnterpriseProvider('site-key') as { getToken?: unknown };
         const original = provider.getToken;
         expect(typeof original).toBe('function');
 
