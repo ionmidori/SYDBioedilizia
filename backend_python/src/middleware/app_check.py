@@ -32,10 +32,11 @@ ENABLE_APP_CHECK = settings.ENABLE_APP_CHECK
 
 # ── Trust tiers ──────────────────────────────────────────────────────────────
 # Device attestation (App Check) is a layer ON TOP of identity, not a
-# replacement for it (Firebase App Check docs). reCAPTCHA v3 scores Safari on
-# iPhone low (firebase-js-sdk #9135; iOS 26 freezes the User-Agent): the token
-# exchange answers 403, the SDK stops asking for a day, and every call of that
-# device went out without a token — the chat answered "Missing App Check token".
+# replacement for it (Firebase App Check docs). Some devices cannot attest:
+# reCAPTCHA v3 scored Safari on iPhone low (firebase-js-sdk #9135; iOS 26 freezes
+# the User-Agent), and with reCAPTCHA Enterprise, the only provider now, iPhone
+# calls without a token were still seen (2 Dec 2026). Every call of such a device
+# goes out without a token and the chat answered "Missing App Check token".
 # A request without a token is therefore placed by the identity it carries:
 #
 #   attested  valid App Check token: everything, full rates.
