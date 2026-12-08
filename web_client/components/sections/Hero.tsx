@@ -22,7 +22,7 @@ export function Hero({ stories }: HeroProps = {}): ReactElement {
           phones and tablets: there the whole width is shown, resting on the bottom edge. */}
       <picture className="pointer-events-none select-none absolute inset-0 h-full w-full">
         <source
-          media="(min-width: 1024px)"
+          media="(min-width: 1024px), (orientation: landscape)"
           srcSet={HERO_MINIMAL_MEDIA.desktopUrl}
         />
         <img
@@ -42,11 +42,12 @@ export function Hero({ stories }: HeroProps = {}): ReactElement {
         className="pointer-events-none absolute inset-0 bg-gradient-to-b from-canvas/75 via-canvas/20 via-32% to-transparent lg:bg-gradient-to-r lg:from-canvas/65 lg:via-canvas/15 lg:via-36% lg:to-transparent"
       />
 
-      {/* Light veil under the white subtitle & CTA: the photo stays visible down to the edge */}
+      {/* Light veil under the white subtitle & CTA. Not on portrait phones and tablets: the floor of
+          the tall photo is already in shadow there. */}
       <div
         data-hero-veil
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-[44%] lg:h-[34%] lg:min-h-[340px] bg-gradient-to-t from-shade/45 via-shade/40 via-55% to-transparent max-lg:portrait:h-[calc(17rem+env(safe-area-inset-bottom))]"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-[44%] lg:h-[34%] lg:min-h-[340px] bg-gradient-to-t from-shade/45 via-shade/40 via-55% to-transparent max-lg:portrait:hidden"
       />
 
       <div className="container relative z-10 mx-auto flex flex-col px-4 md:px-6 pt-24 pb-[calc(1.75rem+env(safe-area-inset-bottom))] md:pt-28 lg:pt-28 lg:pb-10">
