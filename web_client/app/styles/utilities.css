@@ -8,6 +8,19 @@
   padding-bottom: env(safe-area-inset-bottom);
 }
 
+/* Full-screen pictures that stay pinned while the page scrolls. A phone browser hides its bars
+   during the scroll and the visible area grows: at 100svh the picture would end above the bottom
+   edge and leave an empty strip. 100lvh is the area without bars; the inset is the gesture bar
+   that Chrome on Android draws over the page. Any excess stays below the screen. Texts and
+   buttons over the picture must stay inside 100svh, the part that is always visible. */
+@utility h-stage {
+  height: calc(100lvh + env(safe-area-max-inset-bottom, 0px));
+}
+
+@utility min-h-stage {
+  min-height: calc(100lvh + env(safe-area-max-inset-bottom, 0px));
+}
+
 /* 1. CINEMATIC FOCUS: Spotlight Effect */
 @utility cinematic-focus {
   transition: all 0.4s cubic-bezier(0.25, 0.8, 0.25, 1);

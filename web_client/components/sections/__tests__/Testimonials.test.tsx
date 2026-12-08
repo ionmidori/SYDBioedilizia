@@ -21,7 +21,14 @@ describe('Testimonials (minimal counter-shot + hairline pull-quotes)', () => {
 
     const img = container.querySelector('img');
     expect(img).toHaveAttribute('src', '/editorial/testimonials-detail.webp');
-    expect(container.querySelector('[data-datum-variant]')).toBeInTheDocument();
+
+    // Reading order: horizontal line, title, photograph
+    const line = container.querySelector('[data-datum-variant="horizontal"]');
+    const title = screen.getByRole('heading', { level: 2, name: 'Dicono di noi' });
+    expect(line).toBeInTheDocument();
+    expect(line!.compareDocumentPosition(title)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(title.compareDocumentPosition(img!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+
     expect(container.querySelector('.ambient-glow')).toBeNull();
 
     // Zero gradient avatar circles

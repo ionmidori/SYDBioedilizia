@@ -188,27 +188,11 @@ export function Testimonials({ initial }: { initial?: PublicTestimonial[] } = {}
       aria-labelledby="testimonials-title"
       className="relative bg-canvas text-ink pb-24 md:pb-32 border-t border-line overflow-x-clip"
     >
-      {/* Calm architectural counter-shot plate */}
       <div className="container mx-auto px-4 md:px-6 pt-16 md:pt-24">
-        <div className="overflow-hidden bg-surface-muted">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={TESTIMONIALS_DETAIL_MEDIA.src}
-            alt={TESTIMONIALS_DETAIL_MEDIA.alt}
-            width={TESTIMONIALS_DETAIL_MEDIA.width}
-            height={TESTIMONIALS_DETAIL_MEDIA.height}
-            loading="lazy"
-            decoding="async"
-            className="aspect-[16/9] max-h-[54svh] w-full object-cover"
-          />
-        </div>
-
-        <div className="mt-5">
-          <DatumConnector variant="vertical" />
-        </div>
+        <DatumConnector variant="horizontal" />
 
         {/* Header row */}
-        <div className="mt-4 mb-12 md:mb-16 flex flex-col md:flex-row md:items-end justify-between gap-6">
+        <div className="mt-5 mb-8 md:mt-6 md:mb-12 flex flex-col md:flex-row md:items-end justify-between gap-6">
           <h2
             id="testimonials-title"
             className="font-serif text-3xl sm:text-4xl lg:text-5xl font-normal tracking-[-0.02em] leading-[1.1] text-ink"
@@ -372,6 +356,20 @@ export function Testimonials({ initial }: { initial?: PublicTestimonial[] } = {}
               </DialogContent>
             </Dialog>
           )}
+        </div>
+
+        {/* Calm architectural counter-shot plate */}
+        <div className="mb-12 md:mb-16 overflow-hidden bg-surface-muted">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={TESTIMONIALS_DETAIL_MEDIA.src}
+            alt={TESTIMONIALS_DETAIL_MEDIA.alt}
+            width={TESTIMONIALS_DETAIL_MEDIA.width}
+            height={TESTIMONIALS_DETAIL_MEDIA.height}
+            loading="lazy"
+            decoding="async"
+            className="aspect-[16/9] max-h-[54svh] w-full object-cover"
+          />
         </div>
 
         {/* ── Mobile: editorial snap rail ── */}

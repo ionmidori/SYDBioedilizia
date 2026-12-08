@@ -104,6 +104,12 @@ export const SYD_SEQUENCE_MANIFEST: {
   ],
 };
 
+/**
+ * Screens that get the landscape (`desktop`) frames: large ones and phones held sideways.
+ * Not `orientation: landscape`: an open on-screen keyboard makes a portrait phone match it.
+ */
+export const SEQUENCE_DESKTOP_MEDIA = '(min-width: 1024px), (min-aspect-ratio: 3/2)';
+
 export function getSequenceFrameUrl(variant: SequenceVariant, index: number): string {
   const spec = SYD_SEQUENCE_MANIFEST[variant];
   const clamped = Math.max(0, Math.min(spec.frameCount - 1, Math.round(index)));

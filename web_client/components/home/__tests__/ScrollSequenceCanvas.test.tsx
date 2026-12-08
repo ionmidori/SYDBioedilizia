@@ -4,7 +4,7 @@ import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { motionValue, useSpring } from 'framer-motion';
 import { openChat } from '@/lib/chat-events';
-import { SYD_SEQUENCE_MANIFEST } from '@/lib/editorial/home-media';
+import { SEQUENCE_DESKTOP_MEDIA, SYD_SEQUENCE_MANIFEST } from '@/lib/editorial/home-media';
 import { SCROLL_SPRING } from '@/lib/m3-motion';
 import { ScrollSequenceCanvas } from '../ScrollSequenceCanvas';
 
@@ -84,6 +84,11 @@ describe('ScrollSequenceCanvas', () => {
     const beatOverlay = container.querySelector('[data-sequence-overlay]') as HTMLElement;
     expect(beatOverlay).toHaveClass('pr-16');
 
+    // The picture covers the screen without browser bars, the texts stay in the part always visible
+    expect(stage).toHaveClass('sticky', 'h-stage');
+    expect(stage.className).not.toMatch(/[sd]vh/);
+    expect(beatOverlay).toHaveClass('top-0', 'h-[100svh]', 'justify-end');
+
     const beats = ['01', '02', '03', '04'].map(
       (id) => container.querySelector(`[data-sequence-beat="${id}"]`) as HTMLElement,
     );
@@ -141,6 +146,61 @@ describe('ScrollSequenceCanvas', () => {
     // Back to the top, the first one is there again
     scrollTo(0);
     expectOnlyBeat(0);
+  });
+
+  it('picks poster and frames with the same query, which includes phones held sideways', () => {
+    const { container } = render(<ScrollSequenceCanvas />);
+    expect(container.querySelector('picture source')).toHaveAttribute('media', SEQUENCE_DESKTOP_MEDIA);
+    expect(window.matchMedia).toHaveBeenCalledWith(SEQUENCE_DESKTOP_MEDIA);
+    expect(SEQUENCE_DESKTOP_MEDIA).toContain('(min-aspect-ratio: 3/2)');
+  });
+
+  it('gives the tall runway only to visitors who accept motion', () => {
+    const { container } = render(<ScrollSequenceCanvas />);
+    const heights = [...container.querySelector('[data-sequence-runway]')!.classList].filter((name) =>
+      name.includes('min-h-'),
+    );
+    expect(heights.length).toBeGreaterThan(0);
+    heights.forEach((name) => expect(name).toMatch(/^motion-safe:/));
+  });
+
+  it('loads every other landscape frame on a phone held sideways', async () => {
+    const fallback = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      ...fallback(query),
+      matches: query === SEQUENCE_DESKTOP_MEDIA,
+    })) as typeof window.matchMedia;
+    const requested: string[] = [];
+    const pending: (() => void)[] = [];
+    class FakeImage {
+      onload: (() => void) | null = null;
+      set src(url: string) {
+        requested.push(url);
+        pending.push(() => this.onload?.());
+      }
+    }
+    const originalImage = window.Image;
+    const originalObserver = window.IntersectionObserver;
+    window.Image = FakeImage as unknown as typeof window.Image;
+    // @ts-expect-error -- without the observer the frames load at once
+    delete window.IntersectionObserver;
+
+    try {
+      render(<ScrollSequenceCanvas />);
+      while (pending.length > 0) {
+        await act(async () => pending.splice(0).forEach((load) => load()));
+      }
+      const indexes = requested
+        .filter((url) => url.includes('/desktop/'))
+        .map((url) => Number(/frame-(\d+)/.exec(url)?.[1]) - 1)
+        .sort((a, b) => a - b);
+      const last = SYD_SEQUENCE_MANIFEST.desktop.frameCount - 1;
+      const even = Array.from({ length: last + 1 }, (_, i) => i).filter((i) => i % 2 === 0 || i === last);
+      expect(indexes.filter((i, n) => indexes.indexOf(i) === n)).toEqual(even);
+    } finally {
+      window.Image = originalImage;
+      window.IntersectionObserver = originalObserver;
+    }
   });
 
   it('shows the beat of the new variant when it changes with the scroll at rest', () => {
@@ -273,7 +333,7 @@ describe('ScrollSequenceCanvas', () => {
 
     expect(container.querySelector('[data-sequence-runway]')).toBeNull();
     expect(container.querySelector('canvas')).toBeNull();
-    expect(container.innerHTML).not.toContain('svh] lg:min-h-[520svh]');
+    expect(container.innerHTML).not.toContain('min-h-[520svh]');
 
     const img = container.querySelector('img');
     expect(img).toHaveAttribute('src', '/editorial/syd-sequence/desktop-finished.webp');
