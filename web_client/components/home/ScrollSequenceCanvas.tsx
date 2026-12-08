@@ -150,7 +150,12 @@ function ScrubbedSequence(): ReactElement {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   const [variant, setVariant] = useState<SequenceVariant>('desktop');
-  const [activeBeat, setActiveBeat] = useState<number | null>(0);
+  // One beat per variant: the variant is known only after mount, when the scroll may be at rest
+  const [beats, setBeats] = useState<Record<SequenceVariant, number | null>>({
+    mobile: 0,
+    desktop: 0,
+  });
+  const activeBeat = beats[variant];
   const [shouldLoadFrames, setShouldLoadFrames] = useState(false);
 
   const framesRef = useRef<(HTMLImageElement | null)[]>([]);
@@ -322,7 +327,11 @@ function ScrubbedSequence(): ReactElement {
       currentFrameRef.current = frameIndex;
       drawNearestLoadedFrame(frameIndex);
     }
-    setActiveBeat(getActiveSequenceBeat(variant, progress));
+    const mobile = getActiveSequenceBeat('mobile', progress);
+    const desktop = getActiveSequenceBeat('desktop', progress);
+    setBeats((prev) =>
+      prev.mobile === mobile && prev.desktop === desktop ? prev : { mobile, desktop },
+    );
   });
 
   useEffect(() => {

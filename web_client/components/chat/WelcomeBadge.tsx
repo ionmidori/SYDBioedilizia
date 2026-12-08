@@ -2,6 +2,9 @@ import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Sparkles, X } from 'lucide-react';
 
+/** The greeting belongs to the top of the page: further down it would cover the content. */
+const isPastTop = () => window.scrollY > window.innerHeight * 0.4;
+
 interface WelcomeBadgeProps {
     isOpen: boolean;
     onOpenChat: () => void;
@@ -24,14 +27,14 @@ export function WelcomeBadge({ isOpen, onOpenChat }: WelcomeBadgeProps) {
             typeof window.matchMedia === 'function' &&
             window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         const delayMs = reducedMotion ? 0 : 2500;
-        const t = setTimeout(() => !isOpen && !isDismissed && setShowWelcomeBadge(true), delayMs);
+        const t = setTimeout(() => !isOpen && !isDismissed && !isPastTop() && setShowWelcomeBadge(true), delayMs);
         return () => clearTimeout(t);
     }, [isOpen, isDismissed]);
 
-    // The greeting belongs to the top of the page: further down it would cover the content
+    // Dismiss on the way down
     useEffect(() => {
         const dismissPastTop = () => {
-            if (window.scrollY > window.innerHeight * 0.4) {
+            if (isPastTop()) {
                 setIsDismissed(true);
                 setShowWelcomeBadge(false);
             }

@@ -143,6 +143,31 @@ describe('ScrollSequenceCanvas', () => {
     expectOnlyBeat(0);
   });
 
+  it('shows the beat of the new variant when it changes with the scroll at rest', () => {
+    let matches = true;
+    const listeners = new Set<() => void>();
+    const desktopQuery = {
+      get matches() {
+        return matches;
+      },
+      addEventListener: (_: string, listener: () => void) => listeners.add(listener),
+      removeEventListener: (_: string, listener: () => void) => listeners.delete(listener),
+    };
+    const fallback = window.matchMedia;
+    window.matchMedia = ((query: string) =>
+      query.includes('min-width: 1024px') ? desktopQuery : fallback(query)) as typeof window.matchMedia;
+
+    const { container } = render(<ScrollSequenceCanvas />);
+    const quote = container.querySelector('[data-sequence-beat="03"]');
+    // Desktop is still crossing the window here, mobile is already in the room
+    act(() => mockProgress.set(0.4));
+    expect(quote).toHaveAttribute('data-visible', 'false');
+
+    matches = false;
+    act(() => listeners.forEach((listener) => listener()));
+    expect(quote).toHaveAttribute('data-visible', 'true');
+  });
+
   it('redraws at rest when a closer frame finishes loading', () => {
     const pending = new Map<number, () => void>();
     class FakeImage {
