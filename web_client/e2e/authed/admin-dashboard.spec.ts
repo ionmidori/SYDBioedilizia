@@ -209,7 +209,8 @@ test.describe('SYD Control — dashboard, command palette & mobile shell', () =>
     // Switch range 30g -> 7g
     await page.getByRole('button', { name: '7g' }).click();
     await expect(page).toHaveURL(/range=7d/);
-    expect(fake.requestedRanges).toContain('7d');
+    // The URL changes before the refetch goes out: poll instead of reading once.
+    await expect.poll(() => fake.requestedRanges).toContain('7d');
 
     // Open Quick-Peek Drawer from priority queue
     await page.getByRole('button', { name: /Anteprima PRV-2026-0042/i }).click();
