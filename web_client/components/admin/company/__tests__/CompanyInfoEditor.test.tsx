@@ -6,14 +6,13 @@ import { useCompanyInfo, useCompanyInfoHistory, useSaveCompanyInfo } from '@/hoo
 import { AdminApiError } from '@/lib/admin/admin-api';
 import { confirmLeave, LEAVE_MESSAGE } from '@/lib/admin/unsaved-guard';
 import { SEED_COMPANY_INFO } from '@/lib/company-info/seed';
-import type { CompanyInfo, CompanyInfoResponse } from '@/types/company-info';
+import { editableCompanyInfo } from '@/test-utils/company';
+import type { CompanyInfoResponse } from '@/types/company-info';
 
 jest.mock('@/hooks/admin/use-admin');
 const mockInfo = useCompanyInfo as jest.MockedFunction<typeof useCompanyInfo>;
 const mockSave = useSaveCompanyInfo as jest.MockedFunction<typeof useSaveCompanyInfo>;
 const mockHistory = useCompanyInfoHistory as jest.MockedFunction<typeof useCompanyInfoHistory>;
-
-const copy = (): CompanyInfo => JSON.parse(JSON.stringify(SEED_COMPANY_INFO));
 
 function infoQuery(overrides: Partial<CompanyInfoResponse> = {}, extra: Record<string, unknown> = {}) {
     mockInfo.mockReturnValue({
@@ -21,7 +20,7 @@ function infoQuery(overrides: Partial<CompanyInfoResponse> = {}, extra: Record<s
         isError: false,
         isFetching: false,
         refetch: jest.fn(),
-        data: { etag: '"v2"', version: 2, source: 'firestore', info: copy(), ...overrides },
+        data: { etag: '"v2"', version: 2, source: 'firestore', info: editableCompanyInfo(), ...overrides },
         ...extra,
     } as unknown as ReturnType<typeof useCompanyInfo>);
 }
@@ -146,7 +145,7 @@ describe('CompanyInfoEditor', () => {
         expect(screen.queryByTestId('stale-banner')).not.toBeInTheDocument();
         expect(phone()).toHaveValue('06 123456');
         // the refetch arrives with the saved version
-        const saved = copy();
+        const saved = editableCompanyInfo();
         saved.identity.phone = '06 123456';
         infoQuery({ etag: '"v3"', version: 3, info: saved });
         rerender(<CompanyInfoEditor />);
