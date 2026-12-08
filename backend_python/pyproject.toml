@@ -24,7 +24,7 @@ dependencies = [
     "reportlab>=5.1.3",
     "google-cloud-modelarmor>=0.7.5",
     "fido2>=2.2.1",
-    "cryptography>=50.0.2",
+    "cryptography>=51.0.1",
     # Imported directly by ~35 modules (models, schemas, routes). Was only a
     # transitive of fastapi/pydantic-settings, so a change in their tree could
     # drop or move it without notice.
