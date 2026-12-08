@@ -28,6 +28,22 @@ describe('WhatWeDo (minimal material bridge + hairline accordion)', () => {
     expect(container.querySelector('.ambient-glow')).toBeNull();
   });
 
+  it('puts the same photograph, upside down and decorative, behind the method list', () => {
+    const { container } = render(<WhatWeDo />);
+
+    const bridgeImg = container.querySelector('[data-material-bridge] img');
+    const method = container.querySelector('[data-method]');
+    const methodImg = method?.querySelector('img');
+    expect(methodImg).toHaveAttribute('src', bridgeImg?.getAttribute('src'));
+    expect(methodImg).toHaveAttribute('alt', '');
+    expect(methodImg).toHaveClass('-scale-y-100');
+    expect(bridgeImg).not.toHaveClass('-scale-y-100');
+    // Both pictures have the same height, or they would not join at the edge
+    expect(bridgeImg?.closest('.sticky')).toHaveClass('h-stage');
+    expect(methodImg?.closest('.sticky')).toHaveClass('h-stage');
+    expect(method).toContainElement(screen.getByRole('heading', { level: 2, name: 'Come lavoriamo' }));
+  });
+
   it('renders 6 accessible accordion rows (01-06) toggling aria-expanded and never mentions bioedilizia', async () => {
     const user = userEvent.setup();
     const { container } = render(<WhatWeDo />);

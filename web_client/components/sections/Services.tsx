@@ -51,9 +51,9 @@ export function Services({ items: services }: { items: HomeService[] }): ReactEl
     >
       <div className="lg:container lg:mx-auto lg:px-6">
         <div className="lg:grid lg:grid-cols-12 lg:gap-14 lg:items-start">
-          {/* Mobile: full-bleed sticky 100svh backdrop spanning the entire tall section; Desktop: sticky left editorial plate */}
+          {/* Mobile: full-bleed sticky backdrop spanning the entire tall section; Desktop: sticky left editorial plate */}
           <div className="pointer-events-none absolute inset-0 lg:pointer-events-auto lg:static lg:inset-auto lg:col-span-5 lg:sticky lg:top-28">
-            <div className="sticky top-0 h-[100svh] w-full overflow-hidden bg-shade lg:static lg:h-auto lg:bg-surface-muted">
+            <div className="sticky top-0 h-stage w-full overflow-hidden bg-shade lg:static lg:h-auto lg:bg-surface-muted">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={SERVICES_DETAIL_MEDIA.src}
@@ -73,7 +73,7 @@ export function Services({ items: services }: { items: HomeService[] }): ReactEl
           </div>
 
           {/* Foreground column: sequential scroll reveal on mobile over photo; crisp hairline index on desktop */}
-          <div className="relative z-10 px-5 pt-[26svh] pb-[20svh] sm:px-8 lg:col-span-7 lg:px-0 lg:py-0">
+          <div className="relative z-10 px-5 pt-[26svh] pb-[20svh] sm:px-[max(2rem,env(safe-area-inset-left),env(safe-area-inset-right))] lg:col-span-7 lg:px-0 lg:py-0">
             <motion.div
               initial={reduceMotion ? false : { opacity: 0, y: 24 }}
               whileInView={{ opacity: 1, y: 0 }}

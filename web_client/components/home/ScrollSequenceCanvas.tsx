@@ -7,6 +7,7 @@ import { DatumConnector } from '@/components/home/DatumConnector';
 import { useMediaQuery } from '@/hooks/use-media-query';
 import { openChat } from '@/lib/chat-events';
 import {
+  SEQUENCE_DESKTOP_MEDIA,
   SYD_SEQUENCE_MANIFEST,
   getActiveSequenceBeat,
   getSequenceFrameIndex,
@@ -171,7 +172,7 @@ function ScrubbedSequence(): ReactElement {
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return;
 
-    const desktopQuery = window.matchMedia('(min-width: 1024px)');
+    const desktopQuery = window.matchMedia(SEQUENCE_DESKTOP_MEDIA);
 
     const updateVariant = () => setVariant(desktopQuery.matches ? 'desktop' : 'mobile');
 
@@ -262,6 +263,10 @@ function ScrubbedSequence(): ReactElement {
     const images: (HTMLImageElement | null)[] = Array.from({ length: total }, () => null);
     framesRef.current = images;
 
+    // A phone held sideways gets every other landscape frame: about the weight of the portrait set
+    const isLargeScreen = window.matchMedia?.('(min-width: 1024px)').matches ?? true;
+    const frameStep = variant === 'desktop' && !isLargeScreen ? 2 : 1;
+
     let cancelled = false;
 
     const loadIndex = (index: number): Promise<void> =>
@@ -301,7 +306,9 @@ function ScrubbedSequence(): ReactElement {
     const loadAll = async () => {
       await Promise.all([loadIndex(0), loadIndex(total - 1)]);
       // Coarse pass first, so a fast scroll finds a close frame while the rest still loads
-      const inner = Array.from({ length: total - 2 }, (_, i) => i + 1);
+      const inner = Array.from({ length: total - 2 }, (_, i) => i + 1).filter(
+        (i) => i % frameStep === 0,
+      );
       const remaining = [
         ...inner.filter((i) => i % PRELOAD_COARSE_STEP === 0),
         ...inner.filter((i) => i % PRELOAD_COARSE_STEP !== 0),
@@ -352,15 +359,15 @@ function ScrubbedSequence(): ReactElement {
       <div
         ref={runwayRef}
         data-sequence-runway
-        className="relative w-full min-h-[360svh] lg:min-h-[520svh] motion-reduce:min-h-0"
+        className="relative w-full motion-safe:min-h-[360svh] motion-safe:lg:min-h-[520svh] motion-safe:[@media(min-aspect-ratio:3/2)]:min-h-[max(520svh,2600px)]"
       >
         <div
           data-full-bleed="true"
-          className="sticky top-0 h-[100svh] lg:h-[100dvh] w-full overflow-clip bg-shade"
+          className="sticky top-0 h-stage w-full overflow-clip bg-shade"
         >
           {/* First frame as poster: the stage is never blank while the sequence loads */}
           <picture>
-            <source media="(min-width: 1024px)" srcSet={getSequenceFrameUrl('desktop', 0)} />
+            <source media={SEQUENCE_DESKTOP_MEDIA} srcSet={getSequenceFrameUrl('desktop', 0)} />
             <img
               src={getSequenceFrameUrl('mobile', 0)}
               alt=""
@@ -382,18 +389,19 @@ function ScrubbedSequence(): ReactElement {
             data-visible={hasActiveBeat ? 'true' : 'false'}
             aria-hidden="true"
             className={cn(
-              'pointer-events-none absolute inset-x-0 bottom-0 h-[65%] bg-gradient-to-t from-shade/90 via-shade/70 to-transparent transition-opacity duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+              'pointer-events-none absolute inset-x-0 bottom-0 h-[max(65%,40rem)] lg:h-[65%] bg-gradient-to-t from-shade/90 via-shade/70 to-transparent transition-opacity duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
               hasActiveBeat ? 'opacity-100' : 'opacity-0',
             )}
           />
 
-          {/* Unboxed borderless editorial typography revealed at exact scroll thresholds */}
+          {/* Unboxed borderless editorial typography revealed at exact scroll thresholds.
+              Inside 100svh, not the taller stage: the browser bars never cover the button. */}
           <div
             data-sequence-overlay
-            className="pointer-events-none absolute inset-x-0 bottom-0 z-10 pb-[calc(2rem+env(safe-area-inset-bottom))] md:pb-14 pr-16 md:pr-0"
+            className="pointer-events-none absolute inset-x-0 top-0 z-10 flex h-[100svh] flex-col justify-end pb-[calc(2rem+env(safe-area-inset-bottom))] md:pb-14 [@media(max-height:500px)]:pb-[calc(1rem+env(safe-area-inset-bottom))] pr-16 md:pr-0"
           >
             <div className="container mx-auto px-4 md:px-6">
-              <div className="relative max-w-xl min-h-[180px] sm:min-h-[200px]">
+              <div className="relative max-w-xl">
                 {SYD_SEQUENCE_MANIFEST.beats.map((beat, index) => {
                   const isActive = activeBeat === index;
                   return (
@@ -409,7 +417,7 @@ function ScrubbedSequence(): ReactElement {
                           : 'pointer-events-none opacity-0 translate-y-3',
                       )}
                     >
-                      <div className="mb-3 flex items-center gap-3">
+                      <div className="mb-3 [@media(max-height:500px)]:mb-1.5 flex items-center gap-3">
                         <DatumConnector
                           variant="pencil"
                           tone="on-scrim"
@@ -420,11 +428,11 @@ function ScrubbedSequence(): ReactElement {
                         </span>
                       </div>
 
-                      <h2 className="font-serif text-3xl sm:text-4xl lg:text-5xl font-normal tracking-[-0.02em] leading-[1.1] text-on-scrim text-balance">
+                      <h2 className="font-serif text-3xl sm:text-4xl lg:text-5xl [@media(max-height:500px)]:text-2xl font-normal tracking-[-0.02em] leading-[1.1] text-on-scrim text-balance">
                         {beat.title}
                       </h2>
 
-                      <p className="mt-3 max-w-md font-sans text-sm sm:text-base font-light leading-relaxed text-on-scrim">
+                      <p className="mt-3 [@media(max-height:500px)]:mt-1.5 max-w-md font-sans text-sm sm:text-base [@media(max-height:500px)]:text-sm font-light leading-relaxed text-on-scrim">
                         {beat.subtitle}
                       </p>
 
@@ -433,7 +441,7 @@ function ScrubbedSequence(): ReactElement {
                         tabIndex={isActive ? 0 : -1}
                         disabled={!isActive}
                         onClick={() => openChat(beat.chatPrompt)}
-                        className="group mt-5 inline-flex min-h-11 items-center gap-2 text-sm font-medium text-on-scrim underline-offset-8 decoration-on-scrim transition-opacity [@media(hover:hover)]:hover:underline cursor-pointer touch-manipulation select-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                        className="group mt-5 [@media(max-height:500px)]:mt-1 inline-flex min-h-11 items-center gap-2 text-sm font-medium text-on-scrim underline-offset-8 decoration-on-scrim transition-opacity [@media(hover:hover)]:hover:underline cursor-pointer touch-manipulation select-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         <span>{beat.ctaLabel}</span>
                         <ArrowRight

@@ -95,10 +95,36 @@ function BridgeWord({
   );
 }
 
+function BridgePicture({
+  alt,
+  className,
+}: {
+  alt: string;
+  className?: string;
+}): ReactElement {
+  return (
+    <picture className="block h-full w-full">
+      <source
+        media="(min-width: 1024px)"
+        srcSet={MATERIAL_BRIDGE_MEDIA.desktopUrl}
+      />
+      <img
+        src={MATERIAL_BRIDGE_MEDIA.mobileUrl}
+        alt={alt}
+        width={MATERIAL_BRIDGE_MEDIA.mobileWidth}
+        height={MATERIAL_BRIDGE_MEDIA.mobileHeight}
+        loading="lazy"
+        decoding="async"
+        className={cn("block h-full w-full object-cover", className)}
+      />
+    </picture>
+  );
+}
+
 /**
  * Full-bleed travertine & oak material transition where three white editorial
  * words rise and hand off sequentially on scroll over the photograph, leading
- * into the asymmetric hairline method accordion (01-06).
+ * into the method accordion (01-06) over the same photograph turned upside down.
  */
 export function WhatWeDo(): ReactElement {
   const [openId, setOpenId] = useState<string | null>(
@@ -127,31 +153,17 @@ export function WhatWeDo(): ReactElement {
         className={cn(
           "relative w-full bg-shade",
           reduceMotion
-            ? "h-[56svh] md:h-[68svh]"
+            ? "h-stage"
             : "min-h-[280svh] motion-reduce:min-h-0",
         )}
       >
         <div
           className={cn(
             "w-full overflow-clip bg-shade",
-            reduceMotion ? "relative h-full" : "sticky top-0 h-[100svh]",
+            reduceMotion ? "relative h-full" : "sticky top-0 h-stage",
           )}
         >
-          <picture className="block h-full w-full">
-            <source
-              media="(min-width: 1024px)"
-              srcSet={MATERIAL_BRIDGE_MEDIA.desktopUrl}
-            />
-            <img
-              src={MATERIAL_BRIDGE_MEDIA.mobileUrl}
-              alt={MATERIAL_BRIDGE_MEDIA.alt}
-              width={MATERIAL_BRIDGE_MEDIA.mobileWidth}
-              height={MATERIAL_BRIDGE_MEDIA.mobileHeight}
-              loading="lazy"
-              decoding="async"
-              className="block h-full w-full object-cover"
-            />
-          </picture>
+          <BridgePicture alt={MATERIAL_BRIDGE_MEDIA.alt} />
 
           {/* Subtle dark scrim ensuring crisp white typography over travertine & alabaster */}
           <div
@@ -185,87 +197,104 @@ export function WhatWeDo(): ReactElement {
         </div>
       </div>
 
-      {/* Asymmetric 12-column hairline accordion (01-06) */}
-      <div className="container mx-auto px-4 md:px-6 py-16 md:py-24">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-start">
-          <div className="lg:col-span-4 lg:sticky lg:top-28">
-            <h2
-              id="cosa-facciamo-title"
-              className="font-serif text-3xl sm:text-4xl lg:text-5xl font-normal tracking-[-0.02em] leading-[1.12] text-ink"
-            >
-              Come lavoriamo
-            </h2>
-            <p className="mt-4 font-sans text-base font-light leading-relaxed text-ink-muted">
-              Dalla singola lavorazione alla ristrutturazione integrale: squadre
-              specializzate, materiali certificati e impianti a norma, con un
-              unico referente dal sopralluogo alla consegna.
-            </p>
+      {/* Method accordion (01-06). Its backdrop is the bridge photograph upside down, at the same
+          size and with the same scrim at the edge, so the two pictures join without a visible cut.
+          It stays still behind the list, whatever height the open row gives to the section. */}
+      <div
+        data-method
+        className="relative min-h-stage bg-shade text-on-scrim"
+      >
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
+        >
+          <div className="sticky top-0 h-stage w-full overflow-clip">
+            <BridgePicture alt="" className="-scale-y-100" />
+            <div className="absolute inset-0 bg-gradient-to-b from-shade/65 via-shade/75 to-shade/75" />
           </div>
+        </div>
 
-          <div className="lg:col-span-8">
-            <ol className="border-y border-line divide-y divide-line">
-              {activities.map((activity, index) => {
-                const ordinal = String(index + 1).padStart(2, "0");
-                const isOpen = openId === activity.id;
-                const panelId = `what-we-do-panel-${activity.id}`;
+        <div className="relative z-10 container mx-auto px-5 sm:px-8 md:px-6 py-24 md:py-32">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-start">
+            <div className="lg:col-span-4 lg:sticky lg:top-28">
+              <h2
+                id="cosa-facciamo-title"
+                className="font-serif text-3xl sm:text-4xl lg:text-5xl font-normal tracking-[-0.02em] leading-[1.12] text-on-scrim"
+              >
+                Come lavoriamo
+              </h2>
+              <p className="mt-4 font-sans text-base leading-relaxed text-on-scrim">
+                Dalla singola lavorazione alla ristrutturazione integrale:
+                squadre specializzate, materiali certificati e impianti a norma,
+                con un unico referente dal sopralluogo alla consegna.
+              </p>
+            </div>
 
-                return (
-                  <li key={activity.id}>
-                    <h3>
-                      <button
-                        type="button"
-                        aria-expanded={isOpen}
-                        aria-controls={panelId}
-                        onClick={() =>
-                          setOpenId((prev) =>
-                            prev === activity.id ? null : activity.id,
-                          )
-                        }
-                        className="group flex w-full items-center justify-between gap-4 py-5 md:py-6 min-h-14 text-left cursor-pointer touch-manipulation select-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
-                      >
-                        <span className="flex items-center gap-3.5 min-w-0">
-                          <span className="font-sans text-xs font-medium tabular-nums tracking-[0.08em] text-ink-muted shrink-0">
-                            {ordinal}
+            <div className="lg:col-span-8">
+              <ol className="border-y border-on-scrim/30 divide-y divide-on-scrim/30">
+                {activities.map((activity, index) => {
+                  const ordinal = String(index + 1).padStart(2, "0");
+                  const isOpen = openId === activity.id;
+                  const panelId = `what-we-do-panel-${activity.id}`;
+
+                  return (
+                    <li key={activity.id}>
+                      <h3>
+                        <button
+                          type="button"
+                          aria-expanded={isOpen}
+                          aria-controls={panelId}
+                          onClick={() =>
+                            setOpenId((prev) =>
+                              prev === activity.id ? null : activity.id,
+                            )
+                          }
+                          className="group flex w-full items-center justify-between gap-4 py-5 md:py-6 min-h-14 text-left cursor-pointer touch-manipulation select-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-on-scrim focus-visible:ring-offset-2 focus-visible:ring-offset-shade"
+                        >
+                          <span className="flex items-center gap-3.5 min-w-0">
+                            <span className="font-sans text-xs font-medium tabular-nums tracking-[0.08em] text-on-scrim shrink-0">
+                              {ordinal}
+                            </span>
+                            <span
+                              aria-hidden="true"
+                              className="hidden md:block h-px w-8 origin-left scale-x-0 bg-accent transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] [@media(hover:hover)]:group-hover:scale-x-100 motion-reduce:transition-none"
+                            />
+                            <span className="font-serif text-xl sm:text-2xl font-normal tracking-[-0.015em] text-on-scrim">
+                              {activity.title}
+                            </span>
                           </span>
-                          <span
+
+                          <Plus
                             aria-hidden="true"
-                            className="hidden md:block h-px w-8 origin-left scale-x-0 bg-accent transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] [@media(hover:hover)]:group-hover:scale-x-100 motion-reduce:transition-none"
+                            strokeWidth={1.5}
+                            className={cn(
+                              "h-5 w-5 shrink-0 text-on-scrim transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+                              isOpen && "rotate-45",
+                            )}
                           />
-                          <span className="font-serif text-xl sm:text-2xl font-normal tracking-[-0.015em] text-ink transition-colors duration-200 [@media(hover:hover)]:group-hover:text-primary-ink">
-                            {activity.title}
-                          </span>
-                        </span>
+                        </button>
+                      </h3>
 
-                        <Plus
-                          aria-hidden="true"
-                          strokeWidth={1.5}
-                          className={cn(
-                            "h-5 w-5 shrink-0 text-ink-subtle transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
-                            isOpen && "rotate-45 text-ink",
-                          )}
-                        />
-                      </button>
-                    </h3>
-
-                    <div
-                      id={panelId}
-                      className={cn(
-                        "grid transition-[grid-template-rows,visibility] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
-                        isOpen
-                          ? "visible grid-rows-[1fr]"
-                          : "invisible grid-rows-[0fr]",
-                      )}
-                    >
-                      <div className="overflow-hidden">
-                        <p className="pb-6 pl-0 md:pl-8 max-w-2xl font-sans text-sm sm:text-base font-light leading-relaxed text-ink-muted">
-                          {activity.description}
-                        </p>
+                      <div
+                        id={panelId}
+                        className={cn(
+                          "grid transition-[grid-template-rows,visibility] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+                          isOpen
+                            ? "visible grid-rows-[1fr]"
+                            : "invisible grid-rows-[0fr]",
+                        )}
+                      >
+                        <div className="overflow-hidden">
+                          <p className="pb-6 pl-0 md:pl-8 max-w-2xl font-sans text-sm sm:text-base leading-relaxed text-on-scrim">
+                            {activity.description}
+                          </p>
+                        </div>
                       </div>
-                    </div>
-                  </li>
-                );
-              })}
-            </ol>
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
           </div>
         </div>
       </div>
