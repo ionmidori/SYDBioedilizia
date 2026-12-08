@@ -68,7 +68,7 @@ MUST maintain 1:1 parity between Pydantic (Python) and TypeScript interfaces.
 
 ## Security
 - JWT via `src/auth/jwt_handler.py`
-- Firebase App Check on all routes except `/health` and the public paths. A MISSING token (iPhone: reCAPTCHA v3 low scores / timeouts) is placed in a trust tier by the ID token (`middleware/app_check.py`, constants in `core/trust_tiers.py`): strong account (verified email + linked Google/Apple identity, even when signed in by passkey) → every route, chat at 1/3 rate (`charge_unattested`); admin powers (`auth/admin.py`) only with a sign-in ≤ `APP_CHECK_FALLBACK_ADMIN_MAX_AUTH_AGE_SECONDS` (`recent_login_required`); other accounts → own dashboard reads; anonymous → claim ticket only. An INVALID token is never rescued. Each fallback logs `event=app_check_auth_fallback` with tier, `client_error` (`X-AppCheck-Error`) and User-Agent
+- Firebase App Check on all routes except `/health` and the public paths. A MISSING token (iPhone: reCAPTCHA low scores / timeouts) is placed in a trust tier by the ID token (`middleware/app_check.py`, constants in `core/trust_tiers.py`): strong account (verified email + linked Google/Apple identity, even when signed in by passkey) → every route, chat at 1/3 rate (`charge_unattested`); admin powers (`auth/admin.py`) only with a sign-in ≤ `APP_CHECK_FALLBACK_ADMIN_MAX_AUTH_AGE_SECONDS` (`recent_login_required`); other accounts → own dashboard reads; anonymous → claim ticket only. An INVALID token is never rescued. Each fallback logs `event=app_check_auth_fallback` with tier, `client_error` (`X-AppCheck-Error`) and User-Agent
 - CORS whitelist for Vercel deployments — update `main.py` for new domains
 
 ## ADK Settings (.env)

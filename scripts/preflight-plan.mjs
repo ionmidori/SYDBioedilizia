@@ -66,7 +66,6 @@ const FRONTEND_BUILD_ENV = {
     NEXT_PUBLIC_FIREBASE_API_KEY: 'ci-placeholder-api-key',
     NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: 'ci-placeholder.firebaseapp.com',
     NEXT_PUBLIC_FIREBASE_PROJECT_ID: 'ci-placeholder',
-    NEXT_PUBLIC_RECAPTCHA_SITE_KEY: 'ci-placeholder-recaptcha',
     NEXT_PUBLIC_ENABLE_APP_CHECK: 'false',
     // Its own dist dir: never clobbers a running `next dev`.
     NEXT_DIST_DIR: '.next-preflight',

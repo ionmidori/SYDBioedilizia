@@ -1,7 +1,7 @@
 """Trust tiers of a request, decided by the App Check middleware.
 
 Device attestation (App Check) is a layer on top of identity. When the browser
-cannot attest (iPhone: reCAPTCHA v3 low scores or timeouts), the middleware
+cannot attest (iPhone: reCAPTCHA low scores or timeouts), the middleware
 places the request in a tier by the identity it carries and leaves the tier on
 `request.state.app_check_tier`; `verify_token` copies it into the UserSession
 so authorisation checks (src/auth/admin.py) and rate limits can use it.

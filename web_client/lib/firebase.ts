@@ -1,6 +1,6 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getAuth, Auth, setPersistence, browserLocalPersistence, connectAuthEmulator } from 'firebase/auth';
-import { initializeAppCheck, ReCaptchaEnterpriseProvider, ReCaptchaV3Provider, type AppCheck } from 'firebase/app-check';
+import { initializeAppCheck, ReCaptchaEnterpriseProvider, type AppCheck } from 'firebase/app-check';
 import { logger } from '@/lib/logger';
 import { withTokenTimeout } from '@/lib/app-check-timeout';
 
@@ -118,13 +118,12 @@ let appCheck: AppCheck | undefined;
 
 if (typeof window !== 'undefined') {
     if (process.env.NEXT_PUBLIC_ENABLE_APP_CHECK === 'true') {
-        const siteKey = process.env.NEXT_PUBLIC_RECAPTCHA_SITE_KEY;
-        // reCAPTCHA Enterprise when its key is configured (register the
-        // provider in Firebase Console > App Check first): v3 kept failing on
-        // Safari iOS and every client-area call went out without a token.
+        // reCAPTCHA Enterprise only: the key must be registered in Firebase
+        // Console > App Check and list the site's domain. Vercel Preview leaves
+        // the flag unset, because its domains are not on the key.
         const enterpriseKey = process.env.NEXT_PUBLIC_RECAPTCHA_ENTERPRISE_SITE_KEY;
-        if (!siteKey && !enterpriseKey) {
-            console.error('[Firebase] ❌ App Check initialization FAILED: NEXT_PUBLIC_RECAPTCHA_SITE_KEY is missing!');
+        if (!enterpriseKey) {
+            console.error('[Firebase] ❌ App Check initialization FAILED: NEXT_PUBLIC_RECAPTCHA_ENTERPRISE_SITE_KEY is missing!');
         } else {
             try {
                 // @ts-expect-error - Check if already initialized via global flag
@@ -138,9 +137,7 @@ if (typeof window !== 'undefined') {
                     // Bounded: a reCAPTCHA that never answers would hold the
                     // Google login (and every backend call) forever.
                     appCheck = initializeAppCheck(app, {
-                        provider: withTokenTimeout(enterpriseKey
-                            ? new ReCaptchaEnterpriseProvider(enterpriseKey)
-                            : new ReCaptchaV3Provider(siteKey as string)),
+                        provider: withTokenTimeout(new ReCaptchaEnterpriseProvider(enterpriseKey)),
                         isTokenAutoRefreshEnabled: true
                     });
                     // @ts-expect-error - Mark as initialized
