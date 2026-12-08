@@ -12,6 +12,9 @@ import type { Transition, Variants } from 'framer-motion';
 
 // ─── Spring Presets ──────────────────────────────────────────────────────────
 
+/** Overdamped follow for scroll-linked scenes (home video and material words): no overshoot. */
+export const SCROLL_SPRING = { stiffness: 120, damping: 24, mass: 0.35 } as const;
+
 /** Spring configurations for framer-motion `transition` */
 export const M3Spring = {
     /** High energy — swipe completions, page transitions */

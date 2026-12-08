@@ -12,6 +12,7 @@ import { Plus } from "lucide-react";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { activities } from "@/lib/activities-data";
 import { MATERIAL_BRIDGE_MEDIA } from "@/lib/editorial/home-media";
+import { SCROLL_SPRING } from "@/lib/m3-motion";
 import { cn } from "@/lib/utils";
 
 interface WordTrack {
@@ -111,11 +112,7 @@ export function WhatWeDo(): ReactElement {
     target: bridgeRef,
     offset: ["start start", "end end"],
   });
-  const smoothProgress = useSpring(scrollYProgress, {
-    stiffness: 120,
-    damping: 24,
-    mass: 0.35,
-  });
+  const smoothProgress = useSpring(scrollYProgress, SCROLL_SPRING);
 
   return (
     <section

@@ -2,6 +2,7 @@
 
 import type { ReactElement, ReactNode } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
+import { ArrowRight } from 'lucide-react';
 import { BrandLogo } from '@/components/brand/BrandLogo';
 import { DatumConnector } from '@/components/home/DatumConnector';
 import { openChat } from '@/lib/chat-events';
@@ -82,16 +83,20 @@ export function Hero({ stories }: HeroProps = {}): ReactElement {
 
           <div className="mt-auto pt-12 max-w-xl lg:max-w-2xl">
             <p className="max-w-md lg:max-w-xl font-sans text-base sm:text-lg font-light leading-relaxed text-on-scrim">
-              Ristrutturazioni chiavi in mano a Roma: bozza di preventivo e anteprima 3D dal tuo spazio reale.
+              Bozza di preventivo e render 3D dal tuo spazio reale.
             </p>
 
-            <div className="mt-5 lg:mt-6">
+            <div className="mt-3 lg:mt-4">
               <button
                 type="button"
                 onClick={() => openChat('Vorrei iniziare a progettare la mia ristrutturazione.')}
-                className="inline-flex min-h-12 shrink-0 items-center justify-center whitespace-nowrap rounded-none bg-primary px-4 sm:px-7 text-xs sm:text-sm font-medium uppercase tracking-[0.06em] text-on-primary transition-[background-color,transform] duration-200 [@media(hover:hover)]:hover:bg-primary-hover active:scale-[0.98] touch-manipulation select-none cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-shade"
+                className="group inline-flex min-h-12 items-center gap-2.5 whitespace-nowrap text-base sm:text-lg font-medium text-on-scrim underline-offset-8 decoration-on-scrim [@media(hover:hover)]:hover:underline touch-manipulation select-none cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-shade"
               >
-                Inizia il progetto
+                <span>Inizia il progetto</span>
+                <ArrowRight
+                  className="h-5 w-5 transition-transform duration-200 [@media(hover:hover)]:group-hover:translate-x-1 group-active:translate-x-1 motion-reduce:transition-none"
+                  aria-hidden="true"
+                />
               </button>
             </div>
           </div>

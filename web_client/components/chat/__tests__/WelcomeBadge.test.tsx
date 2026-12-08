@@ -102,4 +102,32 @@ describe('WelcomeBadge', () => {
             expect(screen.queryByText(/^C/)).not.toBeInTheDocument();
         });
     });
+
+    describe('away from the top of the page', () => {
+        const setScrollY = (value: number) => Object.defineProperty(window, 'scrollY', { configurable: true, value });
+
+        afterEach(() => setScrollY(0));
+
+        it('closes on the way down and does not come back', () => {
+            render(<WelcomeBadge {...defaultProps} />);
+            act(() => { jest.advanceTimersByTime(2600); });
+            expect(screen.getByText('Architetto SYD')).toBeInTheDocument();
+
+            setScrollY(window.innerHeight);
+            fireEvent.scroll(window);
+            expect(screen.queryByText('Architetto SYD')).not.toBeInTheDocument();
+
+            setScrollY(0);
+            fireEvent.scroll(window);
+            act(() => { jest.advanceTimersByTime(10000); });
+            expect(screen.queryByText('Architetto SYD')).not.toBeInTheDocument();
+        });
+
+        it('does not open when the page loads already scrolled down', () => {
+            setScrollY(window.innerHeight);
+            render(<WelcomeBadge {...defaultProps} />);
+            act(() => { jest.advanceTimersByTime(10000); });
+            expect(screen.queryByText('Architetto SYD')).not.toBeInTheDocument();
+        });
+    });
 });

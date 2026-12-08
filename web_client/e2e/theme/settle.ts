@@ -20,8 +20,12 @@ export async function settle(page: Page) {
     window.scrollTo({ top: 0, behavior: 'instant' });
     await frame();
   });
-  // Only wait for the WelcomeBadge typewriter text when the toggle actually mounts the badge (`data-welcome-badge="on"`).
-  if ((await page.locator('[data-welcome-badge="on"]').count()) > 0) {
+  // Only wait for the WelcomeBadge typewriter text when the toggle actually mounts the badge (`data-welcome-badge="on"`)
+  // and the walk above has not dismissed it (the badge closes past 40% of a viewport).
+  const badgeSurvives = await page.evaluate(
+    () => document.documentElement.scrollHeight - window.innerHeight <= window.innerHeight * 0.4,
+  );
+  if (badgeSurvives && (await page.locator('[data-welcome-badge="on"]').count()) > 0) {
     for (const { text, timeoutMs } of SETTLE_TEXTS) {
       await page.getByText(text, { exact: true }).waitFor({ timeout: timeoutMs }).catch(() => undefined);
     }
