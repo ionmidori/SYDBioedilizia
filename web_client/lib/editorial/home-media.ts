@@ -138,11 +138,11 @@ export function getActiveSequenceBeat(variant: SequenceVariant, progress: number
 
 export const HERO_MINIMAL_MEDIA = {
   desktopUrl: '/editorial/hero-minimal-desktop.webp',
-  mobileUrl: '/editorial/hero-minimal-mobile.webp',
+  mobileUrl: '/editorial/hero-minimal-mobile-tall.webp',
   desktopWidth: 1600,
   desktopHeight: 892,
   mobileWidth: 1080,
-  mobileHeight: 1342,
+  mobileHeight: 1935,
   alt: 'Salone minimal romano con pareti in calce antica, divano in bouclé caldo, ulivo in vaso di terracotta e luce radente che sfuma in linee e quote architettoniche a matita su carta alabastro',
 } as const;
 

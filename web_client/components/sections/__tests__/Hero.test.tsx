@@ -28,11 +28,11 @@ describe('Hero (minimal architectural monograph)', () => {
     expect(picture).toBeInTheDocument();
 
     const source = picture?.querySelector('source');
-    expect(source).toHaveAttribute('media', '(min-width: 1024px)');
+    expect(source).toHaveAttribute('media', '(min-width: 1024px), (orientation: landscape)');
     expect(source).toHaveAttribute('srcset', '/editorial/hero-minimal-desktop.webp');
 
     const img = picture?.querySelector('img');
-    expect(img).toHaveAttribute('src', '/editorial/hero-minimal-mobile.webp');
+    expect(img).toHaveAttribute('src', '/editorial/hero-minimal-mobile-tall.webp');
     expect(img).toHaveAttribute('fetchpriority', 'high');
     expect(img?.getAttribute('alt')?.trim().length).toBeGreaterThan(10);
   });
@@ -62,7 +62,8 @@ describe('Hero (minimal architectural monograph)', () => {
     );
     expect(opacities.length).toBeGreaterThan(0);
     expect(Math.max(...opacities)).toBeLessThanOrEqual(50);
-    // On portrait phones the photo reaches the bottom edge: nothing but the veil is under the texts
+    // On portrait phones the photo reaches the bottom edge and its own shadow is enough
+    expect(veil).toHaveClass('max-lg:portrait:hidden');
     expect(container.querySelector('picture img')).toHaveClass('max-lg:portrait:bottom-0');
     expect(screen.getByText(/Bozza di preventivo e render 3D/)).toHaveClass('text-on-scrim');
     expect(screen.getByRole('button', { name: /Inizia il progetto/ })).toHaveClass('text-on-scrim');
