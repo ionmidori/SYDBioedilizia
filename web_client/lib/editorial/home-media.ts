@@ -7,15 +7,17 @@ export interface SequenceBeatWindow {
 
 export interface SequenceVariantSpec {
   readonly frameCount: number;
+  /** Last frame of the drone flight and the scroll progress that reaches it. */
+  readonly flightEnd: { readonly frame: number; readonly progress: number };
   readonly width: number;
   readonly height: number;
   readonly basePath: string;
-  /** Scroll progress windows in which beat 1 and beat 2 are readable. */
-  readonly beatWindows: readonly [SequenceBeatWindow, SequenceBeatWindow];
+  /** Scroll progress windows in which each beat is readable, in the order of `beats`. */
+  readonly beatWindows: readonly SequenceBeatWindow[];
 }
 
 export interface SequenceBeat {
-  readonly id: '01' | '02';
+  readonly id: '01' | '02' | '03' | '04';
   readonly eyebrow: string;
   readonly title: string;
   readonly subtitle: string;
@@ -27,51 +29,77 @@ export const SYD_SEQUENCE_MANIFEST: {
   readonly mobile: SequenceVariantSpec;
   readonly desktop: SequenceVariantSpec;
   readonly desktopFallbackUrl: string;
-  readonly beats: readonly [SequenceBeat, SequenceBeat];
+  readonly beats: readonly SequenceBeat[];
 } = {
-  // Both variants fly over Rome and through the window into the sketch (desktop: frames 1-77,
-  // mobile: 1-70, already inside from about 40), then the sketch becomes the finished room
-  // (mobile: from 71). The beats sit on that second part, except the mobile rendering beat,
-  // which opens on the sketch: rendering while the drawing turns real, quote on the finished room.
+  // Both variants fly over Rome and through the window into the sketch (desktop: frames 1-153,
+  // mobile: 1-95, already inside from about 55), then the sketch becomes the finished room.
+  // The flight has more frames per scrolled pixel, because there the picture changes most.
+  // Beats: the company on the opening view, design advice during the approach, the quote from
+  // the first frame fully inside the sketch (desktop: 119, mobile: 54), the rendering while the
+  // sketch turns into the finished room.
   mobile: {
-    frameCount: 120,
+    frameCount: 145,
+    flightEnd: { frame: 94, progress: 0.58 },
     width: 480,
     height: 854,
     basePath: '/editorial/syd-sequence/mobile',
     beatWindows: [
-      { start: 0.42, end: 0.68 },
-      { start: 0.74, end: 0.95 },
+      { start: 0, end: 0.11 },
+      { start: 0.15, end: 0.28 },
+      { start: 0.33, end: 0.6 },
+      { start: 0.68, end: 0.95 },
     ],
   },
   desktop: {
-    frameCount: 137,
+    frameCount: 246,
+    flightEnd: { frame: 152, progress: 0.56 },
     width: 1280,
     height: 720,
     basePath: '/editorial/syd-sequence/desktop',
     beatWindows: [
-      { start: 0.56, end: 0.76 },
-      { start: 0.8, end: 0.97 },
+      { start: 0, end: 0.12 },
+      { start: 0.17, end: 0.34 },
+      { start: 0.435, end: 0.66 },
+      { start: 0.72, end: 0.97 },
     ],
   },
   desktopFallbackUrl: '/editorial/syd-sequence/desktop-finished.webp',
   beats: [
     {
       id: '01',
-      eyebrow: '01 · Rendering 3D',
-      title: 'Vedi la tua casa prima del cantiere',
+      eyebrow: '01 · Assistente SYD',
+      title: 'Conosci SYD, chiedi in chat',
       subtitle:
-        'Esplora luci, volumi e materiali sul tuo ambiente reale prima di confermare le lavorazioni.',
-      ctaLabel: 'Crea rendering',
-      chatPrompt: 'Vorrei creare un rendering 3D fotorealistico del mio appartamento.',
+        'Lavori svolti, zone servite, garanzie: l’assistente SYD ti dà le informazioni che cerchi sulla società.',
+      ctaLabel: 'Chiedi a SYD',
+      chatPrompt: 'Vorrei informazioni sulla società SYD Bioedilizia.',
     },
     {
       id: '02',
-      eyebrow: '02 · Preventivo',
+      eyebrow: '02 · Consigli di design',
+      title: 'Idee su misura per la tua casa',
+      subtitle:
+        'Stili, colori, materiali e spazi: racconta a SYD cosa ti piace e ricevi consigli per i tuoi ambienti.',
+      ctaLabel: 'Chiedi un consiglio',
+      chatPrompt: 'Vorrei qualche consiglio di design per la mia casa.',
+    },
+    {
+      id: '03',
+      eyebrow: '03 · Preventivo',
       title: 'Dalla foto al computo trasparente',
       subtitle:
         'Carica gli scatti del tuo appartamento e ottieni una bozza strutturata voce per voce, pronta per la verifica tecnica.',
       ctaLabel: 'Avvia bozza',
       chatPrompt: 'Vorrei avviare una bozza di preventivo a partire dalle foto di casa.',
+    },
+    {
+      id: '04',
+      eyebrow: '04 · Rendering 3D',
+      title: 'Vedi la tua casa prima del cantiere',
+      subtitle:
+        'Esplora luci, volumi e materiali sul tuo ambiente reale prima di confermare le lavorazioni.',
+      ctaLabel: 'Crea rendering',
+      chatPrompt: 'Vorrei creare un rendering 3D fotorealistico del mio appartamento.',
     },
   ],
 };
@@ -83,11 +111,23 @@ export function getSequenceFrameUrl(variant: SequenceVariant, index: number): st
   return `${spec.basePath}/frame-${padded}.webp`;
 }
 
-export function getActiveSequenceBeat(variant: SequenceVariant, progress: number): 0 | 1 | null {
-  const [beatOne, beatTwo] = SYD_SEQUENCE_MANIFEST[variant].beatWindows;
-  if (progress >= beatOne.start && progress <= beatOne.end) return 0;
-  if (progress >= beatTwo.start && progress <= beatTwo.end) return 1;
-  return null;
+/** Whole frame to show at a scroll progress: linear in the flight, then linear in the room. */
+export function getSequenceFrameIndex(variant: SequenceVariant, progress: number): number {
+  const { frameCount, flightEnd } = SYD_SEQUENCE_MANIFEST[variant];
+  const clamped = Math.max(0, Math.min(1, progress));
+  if (clamped <= flightEnd.progress) {
+    return Math.round((clamped / flightEnd.progress) * flightEnd.frame);
+  }
+  const roomProgress = (clamped - flightEnd.progress) / (1 - flightEnd.progress);
+  return Math.round(flightEnd.frame + roomProgress * (frameCount - 1 - flightEnd.frame));
+}
+
+/** Index of the beat to show at a scroll progress, or null while the picture is alone. */
+export function getActiveSequenceBeat(variant: SequenceVariant, progress: number): number | null {
+  const index = SYD_SEQUENCE_MANIFEST[variant].beatWindows.findIndex(
+    ({ start, end }) => progress >= start && progress <= end,
+  );
+  return index === -1 ? null : index;
 }
 
 export const HERO_MINIMAL_MEDIA = {

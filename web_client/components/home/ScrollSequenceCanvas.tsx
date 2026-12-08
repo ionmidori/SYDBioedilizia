@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
+import { useMotionValueEvent, useScroll, useSpring } from 'framer-motion';
 import { ArrowRight } from 'lucide-react';
 import { DatumConnector } from '@/components/home/DatumConnector';
 import { useMediaQuery } from '@/hooks/use-media-query';
@@ -8,14 +9,20 @@ import { openChat } from '@/lib/chat-events';
 import {
   SYD_SEQUENCE_MANIFEST,
   getActiveSequenceBeat,
+  getSequenceFrameIndex,
   getSequenceFrameUrl,
   type SequenceVariant,
 } from '@/lib/editorial/home-media';
+import { SCROLL_SPRING } from '@/lib/m3-motion';
 import { cn } from '@/lib/utils';
 
-const MOBILE_DAMPING_LAMBDA = 8.5;
-const DESKTOP_DAMPING_LAMBDA = 11;
-const SNAP_EPSILON = 0.015;
+// Motion's default rest threshold is worth about one frame here: the stop would show a small jump
+const SEQUENCE_SPRING = {
+  ...SCROLL_SPRING,
+  restDelta: 0.0005,
+  restSpeed: 0.001,
+  skipInitialAnimation: true,
+} as const;
 const PRELOAD_BATCH_SIZE = 8;
 const PRELOAD_COARSE_STEP = 6;
 const MOBILE_URL_BAR_RESIZE_THRESHOLD_PX = 140;
@@ -76,29 +83,84 @@ function findNearestLoaded(
   return null;
 }
 
+function StaticSequence(): ReactElement {
+  return (
+    <section
+      aria-label="Dal rilievo al progetto finito"
+      className="bg-canvas text-ink border-b border-line"
+    >
+      <div className="w-full overflow-clip bg-shade">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={SYD_SEQUENCE_MANIFEST.desktopFallbackUrl}
+          alt="Trasformazione architettonica SYD dallo schizzo allo spazio completato"
+          width={SYD_SEQUENCE_MANIFEST.desktop.width}
+          height={SYD_SEQUENCE_MANIFEST.desktop.height}
+          loading="lazy"
+          decoding="async"
+          className="h-[52svh] w-full object-cover md:h-[68svh]"
+        />
+      </div>
+
+      <div className="container mx-auto px-4 md:px-6 py-14 md:py-20">
+        <div className="grid grid-cols-1 gap-10 md:grid-cols-2 md:gap-12 xl:grid-cols-4">
+          {SYD_SEQUENCE_MANIFEST.beats.map((beat) => (
+            <div key={beat.id} className="border-t border-line pt-6">
+              <DatumConnector variant="horizontal" className="mb-4" />
+              <p className="text-xs font-medium uppercase tracking-[0.14em] text-ink-muted">
+                {beat.eyebrow}
+              </p>
+              <h2 className="mt-2 font-serif text-2xl sm:text-3xl font-normal tracking-[-0.02em] text-ink">
+                {beat.title}
+              </h2>
+              <p className="mt-3 max-w-md text-base font-light leading-relaxed text-ink-muted">
+                {beat.subtitle}
+              </p>
+              <button
+                type="button"
+                onClick={() => openChat(beat.chatPrompt)}
+                className="mt-5 inline-flex min-h-11 items-center gap-2 text-sm font-medium text-primary-ink underline-offset-8 [@media(hover:hover)]:hover:underline cursor-pointer touch-manipulation select-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
+              >
+                <span>{beat.ctaLabel}</span>
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 /**
  * Pure full-bleed scroll-scrubbed architectural transformation sequence.
- * Driven by native `position: sticky`, a passive scroll listener, and an
- * idle-stopping `requestAnimationFrame` smoothing loop (zero GSAP, zero Three.js).
+ * Driven by native `position: sticky` and the same Motion scroll spring as the
+ * material words in `WhatWeDo` (zero GSAP, zero Three.js).
  * Editorial typography appears suddenly with a "Tratto di Matita" hairline only
- * inside the two approved scroll beat windows, leaving entry, mid-transition,
- * and exit 100% unobstructed.
+ * inside the four scroll beat windows (company, design advice, quote, rendering),
+ * leaving the window crossing, the change of beat and the exit unobstructed.
  */
 export function ScrollSequenceCanvas(): ReactElement {
+  const reducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)');
+  return reducedMotion ? <StaticSequence /> : <ScrubbedSequence />;
+}
+
+function ScrubbedSequence(): ReactElement {
   const runwayRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
-  const reducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)');
   const [variant, setVariant] = useState<SequenceVariant>('desktop');
-  const [activeBeat, setActiveBeat] = useState<0 | 1 | null>(null);
+  const [activeBeat, setActiveBeat] = useState<number | null>(0);
   const [shouldLoadFrames, setShouldLoadFrames] = useState(false);
 
   const framesRef = useRef<(HTMLImageElement | null)[]>([]);
-  const targetFrameRef = useRef(0);
   const currentFrameRef = useRef(0);
-  const lastDrawnFrameRef = useRef(-1);
-  const lastTickTimeRef = useRef<number | null>(null);
-  const rafIdRef = useRef<number | null>(null);
+
+  const { scrollYProgress } = useScroll({
+    target: runwayRef,
+    offset: ['start start', 'end end'],
+  });
+  const smoothProgress = useSpring(scrollYProgress, SEQUENCE_SPRING);
 
   // Sync desktop/mobile media query
   useEffect(() => {
@@ -117,7 +179,7 @@ export function ScrollSequenceCanvas(): ReactElement {
     };
   }, []);
 
-  const drawNearestLoadedFrame = useCallback((framePosition: number) => {
+  const drawNearestLoadedFrame = useCallback((frameIndex: number) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -128,7 +190,7 @@ export function ScrollSequenceCanvas(): ReactElement {
 
     // Always one whole frame: the camera moves between frames, so blending two of them
     // shows a double image. Smoothness comes from the number of frames.
-    const img = findNearestLoaded(frames, Math.round(framePosition));
+    const img = findNearestLoaded(frames, frameIndex);
     if (img) drawCoverImage(ctx, img, canvas.width, canvas.height);
   }, []);
 
@@ -163,8 +225,7 @@ export function ScrollSequenceCanvas(): ReactElement {
   // Frames load once the runway really enters the viewport: it starts right under the 100svh
   // hero, so any positive margin would download the sequence for visitors who never scroll
   useEffect(() => {
-    if (reducedMotion) return;
-    if (typeof window === 'undefined') return;
+    // The first client render still has reducedMotion false: do not start the download
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
 
     const el = runwayRef.current;
@@ -185,18 +246,16 @@ export function ScrollSequenceCanvas(): ReactElement {
 
     observer.observe(el);
     return () => observer.disconnect();
-  }, [reducedMotion]);
+  }, []);
 
   // Preload WebP sequence frames: frame 0 + last first, then batched remainder
   useEffect(() => {
-    if (reducedMotion || !shouldLoadFrames) return;
-    if (typeof window === 'undefined') return;
+    if (!shouldLoadFrames) return;
 
     const spec = SYD_SEQUENCE_MANIFEST[variant];
     const total = spec.frameCount;
     const images: (HTMLImageElement | null)[] = Array.from({ length: total }, () => null);
     framesRef.current = images;
-    lastDrawnFrameRef.current = -1;
 
     let cancelled = false;
 
@@ -254,152 +313,25 @@ export function ScrollSequenceCanvas(): ReactElement {
     return () => {
       cancelled = true;
     };
-  }, [drawNearestLoadedFrame, reducedMotion, shouldLoadFrames, variant]);
+  }, [drawNearestLoadedFrame, shouldLoadFrames, variant]);
 
-  // Passive scroll listener + idle-stopping rAF exponential smoothing loop
+  // Picture and texts follow the same smoothed progress, so they stay in step
+  useMotionValueEvent(smoothProgress, 'change', (progress) => {
+    const frameIndex = getSequenceFrameIndex(variant, progress);
+    if (frameIndex !== currentFrameRef.current) {
+      currentFrameRef.current = frameIndex;
+      drawNearestLoadedFrame(frameIndex);
+    }
+    setActiveBeat(getActiveSequenceBeat(variant, progress));
+  });
+
   useEffect(() => {
-    if (reducedMotion) return;
-    if (typeof window === 'undefined') return;
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-
-    const frameCount = SYD_SEQUENCE_MANIFEST[variant].frameCount;
-    const dampingLambda = variant === 'mobile' ? MOBILE_DAMPING_LAMBDA : DESKTOP_DAMPING_LAMBDA;
-
-    const tick = (now: number) => {
-      if (document.hidden) {
-        rafIdRef.current = null;
-        lastTickTimeRef.current = null;
-        return;
-      }
-
-      const prevTime = lastTickTimeRef.current ?? now;
-      lastTickTimeRef.current = now;
-      const dt = Math.min(0.05, Math.max(0.001, (now - prevTime) / 1000));
-
-      const target = targetFrameRef.current;
-      const current = currentFrameRef.current;
-      const delta = target - current;
-
-      if (Math.abs(delta) < SNAP_EPSILON) {
-        currentFrameRef.current = target;
-        if (target !== lastDrawnFrameRef.current) {
-          lastDrawnFrameRef.current = target;
-          drawNearestLoadedFrame(target);
-        }
-        rafIdRef.current = null;
-        lastTickTimeRef.current = null;
-        return;
-      }
-
-      // Frame-rate-independent exponential damping (consistent across 60Hz & 120Hz mobile screens)
-      const alpha = 1 - Math.exp(-dampingLambda * dt);
-      const next = current + delta * alpha;
-      currentFrameRef.current = next;
-
-      const nextFrame = Math.round(next);
-      if (nextFrame !== lastDrawnFrameRef.current) {
-        lastDrawnFrameRef.current = nextFrame;
-        drawNearestLoadedFrame(nextFrame);
-      }
-
-      rafIdRef.current = window.requestAnimationFrame(tick);
-    };
-
-    const scheduleTick = () => {
-      if (rafIdRef.current === null) {
-        lastTickTimeRef.current = null;
-        rafIdRef.current = window.requestAnimationFrame(tick);
-      }
-    };
-
-    const handleScroll = () => {
-      const runway = runwayRef.current;
-      if (!runway) return;
-
-      const rect = runway.getBoundingClientRect();
-      const scrollable = Math.max(1, rect.height - window.innerHeight);
-      const progress = clamp(-rect.top / scrollable, 0, 1);
-
-      targetFrameRef.current = Math.round(progress * (frameCount - 1));
-      scheduleTick();
-
-      const nextBeat = getActiveSequenceBeat(variant, progress);
-      setActiveBeat((prev) => (prev === nextBeat ? prev : nextBeat));
-    };
-
-    const handleVisibilityChange = () => {
-      if (!document.hidden) {
-        handleScroll();
-      }
-    };
-
+    // The two variants have different frame counts: the same progress is another index
+    currentFrameRef.current = getSequenceFrameIndex(variant, smoothProgress.get());
     resizeCanvas();
-    handleScroll();
-
-    window.addEventListener('scroll', handleScroll, { passive: true });
     window.addEventListener('resize', resizeCanvas, { passive: true });
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-
-    return () => {
-      window.removeEventListener('scroll', handleScroll);
-      window.removeEventListener('resize', resizeCanvas);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      if (rafIdRef.current !== null) {
-        window.cancelAnimationFrame(rafIdRef.current);
-        rafIdRef.current = null;
-      }
-      lastTickTimeRef.current = null;
-    };
-  }, [drawNearestLoadedFrame, reducedMotion, resizeCanvas, variant]);
-
-  if (reducedMotion) {
-    return (
-      <section
-        aria-label="Dal rilievo al progetto finito"
-        className="bg-canvas text-ink border-b border-line"
-      >
-        <div className="w-full overflow-clip bg-shade">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={SYD_SEQUENCE_MANIFEST.desktopFallbackUrl}
-            alt="Trasformazione architettonica SYD dallo schizzo allo spazio completato"
-            width={SYD_SEQUENCE_MANIFEST.desktop.width}
-            height={SYD_SEQUENCE_MANIFEST.desktop.height}
-            loading="lazy"
-            decoding="async"
-            className="h-[52svh] w-full object-cover md:h-[68svh]"
-          />
-        </div>
-
-        <div className="container mx-auto px-4 md:px-6 py-14 md:py-20">
-          <div className="grid grid-cols-1 gap-10 md:grid-cols-2 md:gap-12">
-            {SYD_SEQUENCE_MANIFEST.beats.map((beat) => (
-              <div key={beat.id} className="border-t border-line pt-6">
-                <DatumConnector variant="horizontal" className="mb-4" />
-                <p className="text-xs font-medium uppercase tracking-[0.14em] text-ink-muted">
-                  {beat.eyebrow}
-                </p>
-                <h2 className="mt-2 font-serif text-2xl sm:text-3xl font-normal tracking-[-0.02em] text-ink">
-                  {beat.title}
-                </h2>
-                <p className="mt-3 max-w-md text-base font-light leading-relaxed text-ink-muted">
-                  {beat.subtitle}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => openChat(beat.chatPrompt)}
-                  className="mt-5 inline-flex min-h-11 items-center gap-2 text-sm font-medium text-primary-ink underline-offset-8 [@media(hover:hover)]:hover:underline cursor-pointer touch-manipulation select-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
-                >
-                  <span>{beat.ctaLabel}</span>
-                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-    );
-  }
+    return () => window.removeEventListener('resize', resizeCanvas);
+  }, [resizeCanvas, smoothProgress, variant]);
 
   const hasActiveBeat = activeBeat !== null;
 
@@ -411,7 +343,7 @@ export function ScrollSequenceCanvas(): ReactElement {
       <div
         ref={runwayRef}
         data-sequence-runway
-        className="relative w-full min-h-[260svh] md:min-h-[300svh] lg:min-h-[520svh] motion-reduce:min-h-0"
+        className="relative w-full min-h-[360svh] lg:min-h-[520svh] motion-reduce:min-h-0"
       >
         <div
           data-full-bleed="true"

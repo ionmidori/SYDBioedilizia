@@ -28,6 +28,18 @@ export function WelcomeBadge({ isOpen, onOpenChat }: WelcomeBadgeProps) {
         return () => clearTimeout(t);
     }, [isOpen, isDismissed]);
 
+    // The greeting belongs to the top of the page: further down it would cover the content
+    useEffect(() => {
+        const dismissPastTop = () => {
+            if (window.scrollY > window.innerHeight * 0.4) {
+                setIsDismissed(true);
+                setShowWelcomeBadge(false);
+            }
+        };
+        window.addEventListener('scroll', dismissPastTop, { passive: true });
+        return () => window.removeEventListener('scroll', dismissPastTop);
+    }, []);
+
     // Hide when chat opens
     useEffect(() => {
         // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional: dismiss the badge as soon as the chat opens
