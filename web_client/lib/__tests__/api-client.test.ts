@@ -1,5 +1,6 @@
 import { getToken } from 'firebase/app-check';
 import { z } from 'zod';
+import { lateTokenOutcome } from '@/lib/app-check-timeout';
 import { describeApiError, fetchValidated, fetchWithAuth } from '../api-client';
 
 jest.mock('@/lib/firebase', () => ({
@@ -10,6 +11,10 @@ jest.mock('@/lib/firebase', () => ({
 
 jest.mock('firebase/app-check', () => ({
     getToken: jest.fn(),
+}));
+
+jest.mock('@/lib/app-check-timeout', () => ({
+    lateTokenOutcome: jest.fn(() => ''),
 }));
 
 const firebase = jest.requireMock('@/lib/firebase') as {
@@ -168,6 +173,20 @@ describe('fetchWithAuth', () => {
             jest.spyOn(console, 'error').mockImplementation(() => {});
             await fetchWithAuth('/api/py/projects');
             expect(sentHeaders()).toHaveProperty('X-AppCheck-Error', 'appCheck/throttled');
+        });
+
+        it('adds what became of the request left running after a timeout', async () => {
+            firebase.appCheck = {};
+            mockGetToken.mockRejectedValue(
+                Object.assign(new Error('timed out'), { code: 'client-timeout' })
+            );
+            (lateTokenOutcome as jest.Mock).mockReturnValueOnce('late-appCheck/fetch-status-error@8.0s');
+            jest.spyOn(console, 'error').mockImplementation(() => {});
+            await fetchWithAuth('/api/py/projects');
+            expect(sentHeaders()).toHaveProperty(
+                'X-AppCheck-Error',
+                'client-timeout;late-appCheck/fetch-status-error@8.0s'
+            );
         });
 
         it('reports a missing App Check instance to the backend', async () => {

@@ -1,5 +1,9 @@
 import path from 'path';
-import { APP_CHECK_PENDING_MAX_AGE_MS, APP_CHECK_TOKEN_TIMEOUT_MS, withTokenTimeout } from '../app-check-timeout';
+import {
+    APP_CHECK_PENDING_MAX_AGE_MS,
+    APP_CHECK_TOKEN_TIMEOUT_MS,
+    withTokenTimeout,
+} from '../app-check-timeout';
 
 type Token = { token: string };
 
@@ -164,6 +168,115 @@ describe('withTokenTimeout', () => {
     it('leaves a provider without getToken untouched', () => {
         const provider = { initialize: jest.fn() };
         expect(withTokenTimeout(provider)).toEqual({ initialize: provider.initialize });
+    });
+});
+
+describe('lateTokenOutcome (what the backend log learns after a timeout)', () => {
+    // The outcome is module state: every test loads a fresh copy of the module.
+    let mod: typeof import('../app-check-timeout');
+
+    beforeEach(() => {
+        jest.useFakeTimers();
+        jest.isolateModules(() => {
+            mod = jest.requireActual('../app-check-timeout');
+        });
+    });
+
+    afterEach(() => {
+        jest.useRealTimers();
+    });
+
+    function deferredProvider() {
+        const answers: Array<(token: Token) => void> = [];
+        const failures: Array<(error: unknown) => void> = [];
+        const provider = mod.withTokenTimeout(
+            fakeProvider(() => new Promise<Token>((resolve, reject) => {
+                answers.push(resolve);
+                failures.push(reject);
+            }))
+        );
+        return {
+            provider,
+            answer: (t: Token, i = 0) => answers[i](t),
+            fail: (e: unknown, i = 0) => failures[i](e),
+        };
+    }
+
+    async function timeOut(provider: { getToken: () => Promise<unknown> }) {
+        const call = provider.getToken();
+        jest.advanceTimersByTime(mod.APP_CHECK_TOKEN_TIMEOUT_MS);
+        await expect(call).rejects.toThrow('timed out');
+    }
+
+    async function flush() {
+        await Promise.resolve();
+        await Promise.resolve();
+    }
+
+    it('is empty before any timeout', () => {
+        expect(mod.lateTokenOutcome()).toBe('');
+    });
+
+    it('names the timeout, instead of a bare "Error"', async () => {
+        const { provider } = deferredProvider();
+        const call = provider.getToken();
+        jest.advanceTimersByTime(mod.APP_CHECK_TOKEN_TIMEOUT_MS);
+        await expect(call).rejects.toMatchObject({ code: 'client-timeout', name: 'AppCheckTimeoutError' });
+    });
+
+    it('says reCAPTCHA is still running', async () => {
+        const { provider } = deferredProvider();
+        await timeOut(provider);
+        jest.advanceTimersByTime(2_000);
+
+        expect(mod.lateTokenOutcome()).toBe('pending@7.0s');
+    });
+
+    it('says how a request that failed after the limit ended (a refused score)', async () => {
+        const { provider, fail } = deferredProvider();
+        await timeOut(provider);
+        jest.advanceTimersByTime(3_000);
+
+        fail(Object.assign(new Error('403'), { code: 'appCheck/fetch-status-error' }));
+        await flush();
+
+        expect(mod.lateTokenOutcome()).toBe('late-appCheck/fetch-status-error@8.0s');
+    });
+
+    it('reports a late token, then forgets it once the token is handed out', async () => {
+        const { provider, answer } = deferredProvider();
+        await timeOut(provider);
+        jest.advanceTimersByTime(1_500);
+
+        answer({ token: 'late' });
+        await flush();
+        expect(mod.lateTokenOutcome()).toBe('late-ok@6.5s');
+
+        await expect(provider.getToken()).resolves.toEqual({ token: 'late' });
+        expect(mod.lateTokenOutcome()).toBe('');
+    });
+
+    it('drops an abandoned pending request once a new one starts', async () => {
+        const { provider, fail } = deferredProvider();
+        await timeOut(provider);
+        jest.advanceTimersByTime(mod.APP_CHECK_PENDING_MAX_AGE_MS);
+
+        const second = provider.getToken(); // starts a new request
+        fail(Object.assign(new Error('down'), { code: 'appCheck/recaptcha-error' }), 1);
+        await expect(second).rejects.toMatchObject({ code: 'appCheck/recaptcha-error' });
+
+        expect(mod.lateTokenOutcome()).toBe('');
+    });
+
+    it('drops an outcome older than the max age', async () => {
+        const { provider, fail } = deferredProvider();
+        await timeOut(provider);
+        fail(Object.assign(new Error('403'), { code: 'appCheck/fetch-status-error' }));
+        await flush();
+        expect(mod.lateTokenOutcome()).not.toBe('');
+
+        jest.advanceTimersByTime(mod.LATE_OUTCOME_MAX_AGE_MS + 1);
+        expect(mod.lateTokenOutcome()).toBe('');
     });
 });
 
