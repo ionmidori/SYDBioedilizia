@@ -33,8 +33,10 @@ def _env(monkeypatch):
     monkeypatch.setattr(quote_tools.settings, "FIREBASE_STORAGE_BUCKET", BUCKET)
     monkeypatch.setattr(quote_tools, "download_session_media", _read_photo)
     quote_tools._measure_cache.clear()
+    quote_tools._measuring.clear()
     yield
     quote_tools._measure_cache.clear()
+    quote_tools._measuring.clear()
 
 
 async def test_slow_measurement_is_cut_by_the_timeout(monkeypatch):
@@ -47,6 +49,82 @@ async def test_slow_measurement_is_cut_by_the_timeout(monkeypatch):
         started = asyncio.get_running_loop().time()
         assert await quote_tools._run_measurement_vision([URL], "s1") == quote_tools.NO_MEASUREMENT
         assert asyncio.get_running_loop().time() - started < 2
+
+
+async def test_the_quote_does_not_wait_for_a_slow_measurement(monkeypatch):
+    """9 Dec 2026: the quote waited the whole 60 s timeout (a 118 s turn, ~100 s
+    silent, "Load failed" on iPhone). It now waits briefly and goes on; the
+    measurement ends in the background and the next draft reuses it."""
+    monkeypatch.setattr(quote_tools.settings, "QUOTE_MEASURE_WAIT_SECONDS", 0.05)
+    release = asyncio.Event()
+    calls = 0
+
+    async def slow(*_args):
+        nonlocal calls
+        calls += 1
+        await release.wait()
+        return MEASURES
+
+    with patch.object(quote_tools, "measure_room_from_photo", new=slow):
+        async with asyncio.timeout(2):
+            assert await quote_tools._run_measurement_vision([URL], "s1") == quote_tools.NO_MEASUREMENT
+            # A second draft while it is still running: same task, not a second call.
+            assert await quote_tools._run_measurement_vision([URL], "s1") == quote_tools.NO_MEASUREMENT
+            release.set()
+            await asyncio.gather(*quote_tools._measuring.values())
+            later = await quote_tools._run_measurement_vision([URL], "s1")
+    assert later.measurements == MEASURES
+    assert calls == 1
+    assert not quote_tools._measuring
+
+
+async def test_a_timed_out_measurement_does_not_try_the_next_photo(monkeypatch):
+    """The next photo would be as slow: one timeout ends the search."""
+    monkeypatch.setattr(quote_tools.settings, "MEASURE_ROOM_TIMEOUT_SECONDS", 0.05)
+    calls = 0
+
+    async def never_ends(*_args):
+        nonlocal calls
+        calls += 1
+        await asyncio.sleep(10)
+
+    other = URL.replace("photo.jpg", "other.jpg")
+    reads = iter([(b"one", "image/jpeg"), (b"two", "image/jpeg")])
+    monkeypatch.setattr(quote_tools, "download_session_media", AsyncMock(side_effect=lambda *a, **k: next(reads)))
+    with patch.object(quote_tools, "measure_room_from_photo", new=never_ends):
+        assert await quote_tools._run_measurement_vision([URL, other], "s1") == quote_tools.NO_MEASUREMENT
+    assert calls == 1
+
+
+async def test_a_network_timeout_inside_the_call_tries_the_next_photo(monkeypatch, caplog):
+    """A TimeoutError from the Gemini call itself is a failure, not our limit."""
+    caplog.set_level(logging.WARNING, logger="src.tools.quote_tools")
+    other = URL.replace("photo.jpg", "other.jpg")
+    reads = iter([(b"one", "image/jpeg"), (b"two", "image/jpeg")])
+    monkeypatch.setattr(quote_tools, "download_session_media", AsyncMock(side_effect=lambda *a, **k: next(reads)))
+    measure = AsyncMock(side_effect=[TimeoutError("read timeout"), MEASURES])
+    with patch.object(quote_tools, "measure_room_from_photo", new=measure):
+        assert (await quote_tools._run_measurement_vision([URL, other], "s1")).measurements == MEASURES
+    assert any(getattr(r, "error_type", "") == "TimeoutError" for r in caplog.records)
+
+
+async def test_a_quote_cancelled_mid_wait_leaves_the_measurement_running():
+    release = asyncio.Event()
+
+    async def slow(*_args):
+        await release.wait()
+        return MEASURES
+
+    with patch.object(quote_tools, "measure_room_from_photo", new=slow):
+        quote = asyncio.create_task(quote_tools._run_measurement_vision([URL], "s1"))
+        await asyncio.sleep(0.05)
+        quote.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await quote
+        (running,) = quote_tools._measuring.values()
+        release.set()
+        assert (await running).measurements == MEASURES
+    assert quote_tools._measure_cache, "the measurement is kept for the next draft"
 
 
 async def test_the_same_photo_is_measured_once():
