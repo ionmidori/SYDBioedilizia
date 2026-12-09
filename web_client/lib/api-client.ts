@@ -1,5 +1,6 @@
 import { auth, appCheck } from '@/lib/firebase';
 import { getToken } from 'firebase/app-check';
+import { lateTokenOutcome } from '@/lib/app-check-timeout';
 
 interface FetchOptions extends RequestInit {
     /**
@@ -35,7 +36,11 @@ export async function getAppCheckHeader(): Promise<Record<string, string>> {
             lastError = typeof code === 'string' ? code : (error as Error)?.name ?? 'unknown';
         }
     }
-    return { 'X-AppCheck-Error': lastError.slice(0, 80) };
+    // After a timeout, also what became of the request left running (pending,
+    // a late token, or the error it ended with). The backend keeps 80 chars:
+    // the error gets 30, so the outcome and its timing are never cut.
+    const late = lateTokenOutcome();
+    return { 'X-AppCheck-Error': (late ? `${lastError.slice(0, 30)};${late}` : lastError).slice(0, 80) };
 }
 
 /**
