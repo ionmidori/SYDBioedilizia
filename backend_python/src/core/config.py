@@ -327,6 +327,10 @@ class Settings(BaseSettings):
     # Gemini + code execution: observed 40–143 s in production; the tool is
     # best-effort (defaults are used without it), so cap the tail latency.
     MEASURE_ROOM_TIMEOUT_SECONDS: float = Field(default=60.0, gt=0)
+    # How long the quote waits for a new measurement before going on without it
+    # (it ends in the background, cached for the next draft). Waiting the whole
+    # timeout made a quote turn 118 s long, ~100 s of it silent (9 Dec 2026).
+    QUOTE_MEASURE_WAIT_SECONDS: float = Field(default=10.0, gt=0)
     # Photos of a room measured when the client picks it (services/room_photo_vision.py)
     ROOM_VISION_ENABLED: bool = Field(default=True)
     ROOM_VISION_MAX_PHOTOS: int = Field(

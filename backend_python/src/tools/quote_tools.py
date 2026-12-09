@@ -258,6 +258,72 @@ def _remember_measurement(key: str, value: _Measurement) -> None:
         _measure_cache.popitem(last=False)
 
 
+# Photos the quote is measuring (content hash → task). The measurement takes
+# 40–143 s (Gemini + code execution): the quote waits for it only a little, and
+# it goes on here, held until it ends, so the next draft finds it in the cache.
+# Two drafts never measure the same photo at once (room_photo_vision measures
+# the room's reference photo on its own, in the background).
+_measuring: dict[str, asyncio.Task[_Measurement]] = {}
+# A measurement that failed: the next photo is tried.
+_MEASURE_FAILED = _Measurement("", None)
+
+
+class _MeasurementTimedOut(MeasurementError):
+    """The measurement ran out of `MEASURE_ROOM_TIMEOUT_SECONDS`: the next photo
+    would be as slow, so no other is tried."""
+
+
+async def _measure_photo(cache_key: str, content: bytes, mime_type: str) -> _Measurement:
+    try:
+        async with asyncio.timeout(settings.MEASURE_ROOM_TIMEOUT_SECONDS) as deadline:
+            measurements = await measure_room_from_photo(content, mime_type)
+    except TimeoutError:
+        if not deadline.expired():
+            raise  # a timeout inside the call (network), not our limit
+        raise _MeasurementTimedOut(f"timed out after {settings.MEASURE_ROOM_TIMEOUT_SECONDS:g} s") from None
+    measured = _Measurement(format_measurements_for_insight(measurements), measurements)
+    _remember_measurement(cache_key, measured)
+    return measured
+
+
+def _measurement_done(cache_key: str, task: asyncio.Task[_Measurement]) -> None:
+    """Forget the running task and log its failure, once, whoever waited for it."""
+    if _measuring.get(cache_key) is task:
+        del _measuring[cache_key]
+    if task.cancelled() or (exc := task.exception()) is None:
+        return
+    # Never log the URL: the history holds signed URLs (bearer credentials).
+    logger.warning(
+        "[MeasureRoom] Measurement failed.",
+        extra={"error_type": type(exc).__name__, "error": str(exc)[:200] if isinstance(exc, MeasurementError) else ""},
+    )
+
+
+async def _await_measurement(cache_key: str, content: bytes, mime_type: str) -> _Measurement:
+    """The photo's measurement if it ends within `QUOTE_MEASURE_WAIT_SECONDS`;
+    NO_MEASUREMENT when it is still running (it goes on in the background) or
+    timed out, _MEASURE_FAILED when it failed (the next photo is tried)."""
+    task = _measuring.get(cache_key)
+    if task is None:
+        task = asyncio.create_task(_measure_photo(cache_key, content, mime_type), name="quote_measure_room")
+        _measuring[cache_key] = task
+        task.add_done_callback(lambda t: _measurement_done(cache_key, t))
+    # `wait` never cancels the task: a quote that moves on, or is itself
+    # cancelled (the client left), leaves the measurement running.
+    await asyncio.wait({task}, timeout=settings.QUOTE_MEASURE_WAIT_SECONDS)
+    if not task.done():
+        logger.info(
+            "[MeasureRoom] Still measuring: the quote goes on without it.",
+            extra={"wait_s": settings.QUOTE_MEASURE_WAIT_SECONDS},
+        )
+        return NO_MEASUREMENT
+    if task.cancelled():
+        return _MEASURE_FAILED
+    if (exc := task.exception()) is not None:
+        return NO_MEASUREMENT if isinstance(exc, _MeasurementTimedOut) else _MEASURE_FAILED
+    return task.result()
+
+
 def _is_render_path(path: str) -> bool:
     return path.startswith("renders/")
 
@@ -273,7 +339,9 @@ async def _run_measurement_vision(
 
     Returns the measurements block for the InsightEngine context and the net
     measures for the resolver, or NO_MEASUREMENT on failure (non-fatal — the
-    InsightEngine falls back to defaults).
+    InsightEngine falls back to defaults). A new measurement is waited for at
+    most `QUOTE_MEASURE_WAIT_SECONDS`: past that the quote goes on without it
+    and the measurement ends in the background, for the next draft.
 
     Photos are read by Storage path (download_session_media): only this session's
     files, and still readable after the signed URL in the history has expired.
@@ -306,21 +374,11 @@ async def _run_measurement_vision(
                 logger.info("[MeasureRoom] Reusing the measurement of this photo.")
                 return cached
 
-            measurements = await asyncio.wait_for(
-                measure_room_from_photo(content, mime_type),
-                timeout=settings.MEASURE_ROOM_TIMEOUT_SECONDS,
-            )
-            measured = _Measurement(format_measurements_for_insight(measurements), measurements)
-            _remember_measurement(cache_key, measured)
+            measured = await _await_measurement(cache_key, content, mime_type)
+            if measured is _MEASURE_FAILED:
+                continue  # logged by `_measurement_done`; try the next photo
             return measured
 
-        except TimeoutError:
-            # Best-effort: the InsightEngine falls back to Italian averages.
-            logger.warning(
-                "[MeasureRoom] Measurement timed out.",
-                extra={"timeout_s": settings.MEASURE_ROOM_TIMEOUT_SECONDS},
-            )
-            return NO_MEASUREMENT
         except Exception as exc:  # noqa: BLE001
             # Never log the URL: the history holds signed URLs (bearer credentials).
             msg = str(exc) if isinstance(exc, (MeasurementError, MediaUnavailableError)) else ""
