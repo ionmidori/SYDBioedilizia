@@ -13,7 +13,7 @@ import { SITE_URL } from '@/lib/site';
  * text, at most 60 characters so Google does not truncate it.
  */
 export const SITE_TITLE = "Ristrutturazioni ad opera d'arte a Roma";
-const DESCRIPTION = 'Eccellenza nelle ristrutturazioni tradizionali e bioedilizia a Roma e provincia.';
+const DESCRIPTION = 'Eccellenza nelle ristrutturazioni a Roma e provincia.';
 
 export interface ShareImage {
     url: string;
