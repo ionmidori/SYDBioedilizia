@@ -4,6 +4,21 @@
     ],
     "ignoreCommand": "bash scripts/vercel-ignore-build.sh",
     "installCommand": "npm ci",
+    "routes": [
+        {
+            "src": "/api/py(/.*)?",
+            "continue": true,
+            "transforms": [
+                {
+                    "type": "response.headers",
+                    "op": "delete",
+                    "target": {
+                        "key": "set-cookie"
+                    }
+                }
+            ]
+        }
+    ],
     "git": {
         "deploymentEnabled": {
             "dependabot/**": false

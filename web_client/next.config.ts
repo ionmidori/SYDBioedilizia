@@ -144,6 +144,15 @@ const nextConfig: NextConfig = {
       beforeFiles: [
         // These rewrites are checked before headers/redirects
         // and before all files including _next/public files which
+
+        // Cloud Run answers every request with its session-affinity cookie
+        // (GAESA). Only the chat needs affinity, through the /api/chat proxy
+        // as `syd_affinity`; the sends that retry with an Idempotency-Key are
+        // deduplicated in Firestore. The `routes` entry in vercel.json deletes
+        // EVERY Set-Cookie from /api/py responses (the backend sets none): a
+        // cookie-based feature on /api needs that rule changed first. Vercel
+        // refuses `routes` together with `headers`/`rewrites`/`redirects` in
+        // vercel.json: keep those here, in next.config.ts.
         {
           source: '/api/py/:path*',
           destination: process.env.NODE_ENV === 'development'
