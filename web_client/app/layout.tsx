@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { shareMetadata } from "@/lib/site-share";
+import { SITE_TITLE, shareMetadata } from "@/lib/site-share";
 import { SITE_URL } from "@/lib/site";
 import { getCompanyInfo } from "@/lib/company-info/server";
 import { BRAND_ICONS, THEME_COLOR } from "@/lib/brand";
@@ -37,12 +37,11 @@ export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
     template: "%s | SYD BIOEDILIZIA",
-    default: "SYD BIOEDILIZIA - Ristrutturazioni Tradizionali e Bioedilizia a Roma",
+    default: SITE_TITLE,
   },
-  description: "Ristrutturazioni chiavi in mano e bioedilizia a Roma e provincia: preventivi chiari, render 3D AI e direzione lavori dedicata per appartamenti, bagni e interni.",
+  description: "Ristrutturazioni chiavi in mano a Roma e provincia: preventivi chiari, render 3D AI e direzione lavori dedicata per appartamenti, bagni e interni.",
   keywords: [
     "ristrutturazioni roma",
-    "bioedilizia roma",
     "ristrutturazioni tradizionali",
     "impresa edile roma",
     "fiumicino",

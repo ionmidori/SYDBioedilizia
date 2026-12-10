@@ -6,6 +6,8 @@ import { motion, useReducedMotion } from 'framer-motion';
 import { ArrowLeft, Cookie } from 'lucide-react';
 import { useCompanyIdentity } from '@/components/providers/CompanyIdentityProvider';
 import { legalLine } from '@/lib/company-info/format';
+import { PASSKEY_DEVICE_COOKIE } from '@/lib/auth/passkey-device';
+import { BROWSER_AFFINITY_COOKIE } from '@/app/api/chat/affinity-cookie';
 import { M3Duration, M3EasingFM } from '@/lib/m3-motion';
 
 export function CookiePolicyClient() {
@@ -83,6 +85,52 @@ export function CookiePolicyClient() {
                             </div>
                         </section>
 
+                        <section className="space-y-6" aria-labelledby="cookie-elenco">
+                            <h2 id="cookie-elenco" className="text-2xl font-serif text-accent-ink italic">Cookie tecnici utilizzati</h2>
+                            <p>
+                                Questi sono i cookie tecnici installati usando il Sito. Quelli di SYD Bioedilizia servono solo al funzionamento del Sito e non vengono usati per profilarti. <code>_GRECAPTCHA</code> invece è un cookie di terza parte, installato da Google.
+                            </p>
+                            {/* Phones: one card per cookie (a 4-column table would scroll sideways and cut the purpose). From md: the table. */}
+                            <ul className="not-prose space-y-3 md:hidden">
+                                {TECHNICAL_COOKIES.map((cookie) => (
+                                    <li key={cookie.name} className="rounded-2xl border border-line bg-surface p-4 text-sm">
+                                        <p className="font-mono text-xs text-ink break-all">{cookie.name}</p>
+                                        <dl className="mt-2 space-y-1 text-ink-muted">
+                                            <div><dt className="inline font-bold text-ink">Fornitore: </dt><dd className="inline">{cookie.provider}</dd></div>
+                                            <div><dt className="inline font-bold text-ink">Finalità: </dt><dd className="inline">{cookie.purpose}</dd></div>
+                                            <div><dt className="inline font-bold text-ink">Durata: </dt><dd className="inline">{cookie.duration}</dd></div>
+                                        </dl>
+                                    </li>
+                                ))}
+                            </ul>
+                            <div className="not-prose hidden overflow-x-auto rounded-2xl border border-line bg-surface md:block">
+                                <table className="w-full min-w-[36rem] border-collapse text-left text-sm">
+                                    <caption className="sr-only">Cookie tecnici: nome, fornitore, finalità e durata</caption>
+                                    <thead>
+                                        <tr className="border-b border-line">
+                                            <th scope="col" className="px-4 py-3 font-bold text-ink">Nome</th>
+                                            <th scope="col" className="px-4 py-3 font-bold text-ink">Fornitore</th>
+                                            <th scope="col" className="px-4 py-3 font-bold text-ink">Finalità</th>
+                                            <th scope="col" className="px-4 py-3 font-bold text-ink">Durata</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {TECHNICAL_COOKIES.map((cookie) => (
+                                            <tr key={cookie.name} className="border-b border-line last:border-b-0 align-top">
+                                                <th scope="row" className="px-4 py-3 font-mono text-xs font-normal text-ink break-all">{cookie.name}</th>
+                                                <td className="px-4 py-3 text-ink-muted">{cookie.provider}</td>
+                                                <td className="px-4 py-3 text-ink-muted">{cookie.purpose}</td>
+                                                <td className="px-4 py-3 text-ink-muted">{cookie.duration}</td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                            <p className="text-sm text-ink-muted">
+                                Oltre ai cookie, il Sito usa la memoria del browser (localStorage e sessionStorage) solo per funzioni tecniche: la sessione di accesso all&apos;area riservata (Firebase Authentication di Google), l&apos;identificativo della conversazione in chat quando scrivi senza account, la stanza su cui stavi lavorando, il completamento della guida introduttiva, il ricordo dell&apos;accesso con passkey e alcune informazioni temporanee per completare l&apos;accesso. Non servono a profilarti e puoi cancellarli in qualsiasi momento dalle impostazioni del browser.
+                            </p>
+                        </section>
+
                         <section className="space-y-6">
                             <h2 className="text-2xl font-serif text-accent-ink italic">Come gestire le tue preferenze</h2>
                             <p>
@@ -138,6 +186,22 @@ export function CookiePolicyClient() {
         </div>
     );
 }
+
+/**
+ * The technical cookies the site can set. Keep in step with the code that sets
+ * them: lib/cookie-manager.ts (consent), app/actions/auth-session.ts (auth-token),
+ * app/api/passkey (device marker), app/api/chat/affinity-cookie.ts (chat routing),
+ * the dashboard/admin sidebars, and reCAPTCHA Enterprise (Firebase App Check).
+ */
+const TECHNICAL_COOKIES: ReadonlyArray<{ name: string; provider: string; purpose: string; duration: string }> = [
+    { name: 'syd_cookie_consent', provider: 'SYD Bioedilizia', purpose: 'Memorizza le tue scelte sui cookie.', duration: '12 mesi' },
+    { name: 'auth-token', provider: 'SYD Bioedilizia', purpose: "Mantiene l'accesso all'area riservata dopo il login.", duration: '1 ora, rinnovato mentre usi il sito' },
+    { name: PASSKEY_DEVICE_COOKIE, provider: 'SYD Bioedilizia', purpose: "Ricorda che su questo dispositivo hai attivato l'accesso con passkey.", duration: '400 giorni' },
+    { name: BROWSER_AFFINITY_COOKIE, provider: 'SYD Bioedilizia', purpose: 'Indirizza i messaggi della chat sempre allo stesso server, così la conversazione resta coerente. Inviato solo alla chat.', duration: 'Quella impostata dal server (Google Cloud Run), oggi 30 giorni' },
+    { name: 'sidebar:state', provider: 'SYD Bioedilizia', purpose: "Ricorda se il menu laterale dell'area riservata è aperto o chiuso.", duration: '7 giorni' },
+    { name: 'syd_admin_sidebar', provider: 'SYD Bioedilizia', purpose: 'Ricorda se il menu laterale della console di amministrazione è aperto o chiuso (solo personale SYD).', duration: '12 mesi' },
+    { name: '_GRECAPTCHA', provider: 'Google, cookie di terza parte (reCAPTCHA Enterprise)', purpose: 'Protegge il sito da bot e abusi verificando che le richieste arrivino da un browser reale.', duration: 'Stabilita da Google' },
+];
 
 function CookieCategoryItem({ title, desc, required = false }: { title: string, desc: string, required?: boolean }) {
     return (

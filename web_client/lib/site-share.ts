@@ -8,8 +8,12 @@ import type { Metadata } from 'next';
 import { BRAND_NAME, DEFAULT_OG_IMAGE } from '@/lib/brand';
 import { SITE_URL } from '@/lib/site';
 
-const TITLE = 'SYD BIOEDILIZIA - Ristrutturazioni e Bioedilizia a Roma';
-const DESCRIPTION = 'Eccellenza nelle ristrutturazioni tradizionali e bioedilizia a Roma e provincia.';
+/**
+ * Home title, used as the page <title> (app/layout.tsx) and in link previews: one
+ * text, at most 60 characters so Google does not truncate it.
+ */
+export const SITE_TITLE = "Ristrutturazioni ad opera d'arte a Roma | SYD BIOEDILIZIA";
+const DESCRIPTION = 'Eccellenza nelle ristrutturazioni a Roma e provincia.';
 
 export interface ShareImage {
     url: string;
@@ -40,7 +44,7 @@ export function shareMetadata(
     image: ShareImage = DEFAULT_SHARE_IMAGE,
     page: SharePage = {}
 ): Pick<Metadata, 'openGraph' | 'twitter'> {
-    const title = page.title ?? TITLE;
+    const title = page.title ?? SITE_TITLE;
     const description = page.description ?? DESCRIPTION;
     return {
         openGraph: {

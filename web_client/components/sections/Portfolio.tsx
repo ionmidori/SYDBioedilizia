@@ -70,7 +70,13 @@ export function Portfolio({
     <section
       id="portfolio"
       aria-labelledby="portfolio-title"
-      className={cn('relative bg-canvas text-ink py-20 md:py-28 border-t border-line', className)}
+      // content-visibility (here, in Testimonials and in Footer): the browser skips
+      // these sections' layout until they near the viewport. Their first layout was
+      // most of the home hero image's render delay (mobile trace, 4x CPU, 10 Dec 2026:
+      // first layout 788 -> 230 ms). The size hints are the heights measured on a phone
+      // and on desktop; once rendered the browser keeps the real one (`auto`). Not on
+      // the scroll-driven sections above: they measure themselves while scrolling.
+      className={cn('relative bg-canvas text-ink py-20 md:py-28 border-t border-line [content-visibility:auto] [contain-intrinsic-size:auto_830px] md:[contain-intrinsic-size:auto_690px]', className)}
     >
       <div className="container mx-auto px-4 md:px-6">
         {/* Split editorial header: monumental title left (with mobile 01/06 plate index), subtitle + archive link right */}

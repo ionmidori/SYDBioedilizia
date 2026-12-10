@@ -57,6 +57,13 @@ describe('SEO metadata core', () => {
     expect(rootMetadata.description!.length).toBeLessThanOrEqual(165);
   });
 
+  it('uses one home title for the page and its previews, short enough not to be truncated', () => {
+    const title = (rootMetadata.title as { default: string }).default;
+    expect(title.length).toBeLessThanOrEqual(60);
+    expect(rootMetadata.openGraph?.title).toBe(title);
+    expect((rootMetadata.twitter as { title?: string })?.title).toBe(title);
+  });
+
   it('sets canonical "/" explicitly on home page', async () => {
     const meta = await homeMetadata();
     expect(meta.alternates?.canonical).toBe('/');

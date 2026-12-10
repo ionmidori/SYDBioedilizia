@@ -41,7 +41,7 @@ export function buildLlmsTxt(
   const realProjects = projects.filter((project) => !project.isExample);
 
   const lines: string[] = [
-    `# ${identity.name} - Ristrutturazioni e Bioedilizia (${service_area.summary})`,
+    `# ${identity.name} - Ristrutturazioni (${service_area.summary})`,
     '',
     '## Mission',
     services.summary,
