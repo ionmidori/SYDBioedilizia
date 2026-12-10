@@ -90,7 +90,20 @@ export function CookiePolicyClient() {
                             <p>
                                 Questi sono i cookie tecnici installati usando il Sito. Quelli di SYD Bioedilizia servono solo al funzionamento del Sito e non vengono usati per profilarti. <code>_GRECAPTCHA</code> invece è un cookie di terza parte, installato da Google.
                             </p>
-                            <div className="not-prose overflow-x-auto rounded-2xl border border-line bg-surface">
+                            {/* Phones: one card per cookie (a 4-column table would scroll sideways and cut the purpose). From md: the table. */}
+                            <ul className="not-prose space-y-3 md:hidden">
+                                {TECHNICAL_COOKIES.map((cookie) => (
+                                    <li key={cookie.name} className="rounded-2xl border border-line bg-surface p-4 text-sm">
+                                        <p className="font-mono text-xs text-ink break-all">{cookie.name}</p>
+                                        <dl className="mt-2 space-y-1 text-ink-muted">
+                                            <div><dt className="inline font-bold text-ink">Fornitore: </dt><dd className="inline">{cookie.provider}</dd></div>
+                                            <div><dt className="inline font-bold text-ink">Finalità: </dt><dd className="inline">{cookie.purpose}</dd></div>
+                                            <div><dt className="inline font-bold text-ink">Durata: </dt><dd className="inline">{cookie.duration}</dd></div>
+                                        </dl>
+                                    </li>
+                                ))}
+                            </ul>
+                            <div className="not-prose hidden overflow-x-auto rounded-2xl border border-line bg-surface md:block">
                                 <table className="w-full min-w-[36rem] border-collapse text-left text-sm">
                                     <caption className="sr-only">Cookie tecnici: nome, fornitore, finalità e durata</caption>
                                     <thead>

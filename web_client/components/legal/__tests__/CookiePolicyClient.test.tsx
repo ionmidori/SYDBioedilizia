@@ -23,5 +23,10 @@ describe('CookiePolicyClient', () => {
             expect(cells).toHaveLength(3);
             for (const cell of cells) expect(cell.textContent?.trim()).not.toBe('');
         }
+
+        // The phone layout (one card per cookie) lists the same cookies, in the same order.
+        const cards = screen.getAllByRole('listitem').filter((li) => li.querySelector('dl'));
+        const rowNames = within(table).getAllByRole('rowheader').map((th) => th.textContent);
+        expect(cards.map((li) => li.querySelector('p')?.textContent)).toEqual(rowNames);
     });
 });
