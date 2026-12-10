@@ -12,7 +12,7 @@ import { SITE_URL } from '@/lib/site';
  * Home title, used as the page <title> (app/layout.tsx) and in link previews: one
  * text, at most 60 characters so Google does not truncate it.
  */
-export const SITE_TITLE = "Ristrutturazioni ad opera d'arte a Roma";
+export const SITE_TITLE = "Ristrutturazioni ad opera d'arte a Roma | SYD BIOEDILIZIA";
 const DESCRIPTION = 'Eccellenza nelle ristrutturazioni a Roma e provincia.';
 
 export interface ShareImage {

@@ -39,10 +39,9 @@ export const metadata: Metadata = {
     template: "%s | SYD BIOEDILIZIA",
     default: SITE_TITLE,
   },
-  description: "Ristrutturazioni chiavi in mano e bioedilizia a Roma e provincia: preventivi chiari, render 3D AI e direzione lavori dedicata per appartamenti, bagni e interni.",
+  description: "Ristrutturazioni chiavi in mano a Roma e provincia: preventivi chiari, render 3D AI e direzione lavori dedicata per appartamenti, bagni e interni.",
   keywords: [
     "ristrutturazioni roma",
-    "bioedilizia roma",
     "ristrutturazioni tradizionali",
     "impresa edile roma",
     "fiumicino",
