@@ -27,7 +27,8 @@ export function Footer() {
             viewport={{ once: true, margin: '0px 0px -10% 0px' }}
             transition={{ duration: 0.6, ease: M3EasingFM.decelerate }}
             // Keep legal links above mobile Syd toggle and clear of desktop bottom-right toggle
-            className="surface-inverse border-t border-line pt-20 pb-[calc(8.5rem+env(safe-area-inset-bottom))] md:pb-[max(2.5rem,env(safe-area-inset-bottom))] relative overflow-clip"
+            // content-visibility: layout skipped until near the viewport (see Portfolio).
+            className="surface-inverse border-t border-line pt-20 pb-[calc(8.5rem+env(safe-area-inset-bottom))] md:pb-[max(2.5rem,env(safe-area-inset-bottom))] relative overflow-clip [content-visibility:auto] [contain-intrinsic-size:auto_1100px] md:[contain-intrinsic-size:auto_600px]"
         >
             <div className="container mx-auto px-4 md:px-6 relative z-10">
                 {/* Esplora and Contatti always side by side (2 columns under the brand

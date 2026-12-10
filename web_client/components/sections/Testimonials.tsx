@@ -186,7 +186,8 @@ export function Testimonials({ initial }: { initial?: PublicTestimonial[] } = {}
     <section
       id="testimonials"
       aria-labelledby="testimonials-title"
-      className="relative bg-canvas text-ink pb-24 md:pb-32 border-t border-line overflow-x-clip"
+      // content-visibility: layout skipped until near the viewport (see Portfolio).
+      className="relative bg-canvas text-ink pb-24 md:pb-32 border-t border-line overflow-x-clip [content-visibility:auto] [contain-intrinsic-size:auto_910px] md:[contain-intrinsic-size:auto_1070px]"
     >
       <div className="container mx-auto px-4 md:px-6 pt-16 md:pt-24">
         <DatumConnector variant="horizontal" />

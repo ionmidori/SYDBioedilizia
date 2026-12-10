@@ -151,7 +151,7 @@ describe('Portfolio', () => {
 
         fireEvent.click(card);
 
-        expect(card).toHaveAccessibleName('Bagno vero, Roma. Nascondi la descrizione.');
+        expect(card).toHaveAccessibleName('Bagno vero, Roma. Chiudi la descrizione.');
         const descriptionId = card.getAttribute('aria-describedby')!;
         expect(document.getElementById(descriptionId)).toHaveTextContent('Descrizione del progetto');
     });
@@ -224,6 +224,19 @@ describe('Portfolio', () => {
         // The real project carries no "Esempio" label.
         const realCard = screen.getAllByRole('button', { name: /^Bagno vero, Roma\./ })[0]!;
         expect(within(realCard).queryByText(/^Esempio/)).not.toBeInTheDocument();
+    });
+
+    it('keeps the "Esempio" badge out of the card button, so its visible text is in its name', async () => {
+        mockPortfolioResponse([]);
+
+        render(<Portfolio />);
+
+        const exampleCard = (await screen.findAllByRole('button', { name: /^Esempio: .*\. Mostra la descrizione\.$/ }))[0]!;
+        // Label in name (WCAG 2.5.3): the button's own text is only "Descrizione".
+        expect(within(exampleCard).queryByText(/^Esempio$/)).not.toBeInTheDocument();
+        const badge = within(exampleCard.parentElement!).getByText(/^Esempio$/);
+        expect(badge).toHaveAttribute('aria-hidden', 'true');
+        expect(badge).toHaveClass('pointer-events-none');
     });
 
     describe('desktop row controls', () => {
