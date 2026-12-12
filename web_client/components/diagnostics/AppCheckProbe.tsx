@@ -16,6 +16,7 @@ import { newReportId, runAppCheckProbe, type ProbeWindow } from '@/lib/diagnosti
 import { appCheck } from '@/lib/firebase';
 
 const STEP_LABELS: Record<string, string> = {
+    network: 'Collegamento alla verifica',
     script: 'Caricamento della verifica',
     ready: 'Verifica pronta',
     execute: 'Verifica del browser',
@@ -85,7 +86,7 @@ export function AppCheckProbe() {
                     })}
                     {phase === 'running' && (
                         <li className="text-sm text-ink-muted" aria-live="polite">
-                            Prova in corso, può durare fino a un minuto…
+                            Prova in corso, può durare fino a un minuto e mezzo…
                         </li>
                     )}
                 </ul>

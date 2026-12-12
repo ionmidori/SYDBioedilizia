@@ -5,7 +5,9 @@
  * On iPhone Safari (11 Dec 2026) the site's token request never settled and
  * the backend log only said `client-timeout;pending`. Each cause has a different
  * fix, so the probe tells them apart:
- * - `script` fails: Safari does not load reCAPTCHA (another provider is needed);
+ * - `network` / `script` fail: Safari does not load reCAPTCHA (another provider
+ *   is needed). Firebase's script tag has no onerror: a failed load leaves the
+ *   site's token request pending for ever, which is what the iPhone log shows;
  * - `ready` / `execute` hang: reCAPTCHA loads but does not answer (key settings);
  * - `execute` works but `site_exchange` does not: our integration is at fault.
  * CSP violations, the reCAPTCHA network entries and page visibility changes are
@@ -24,10 +26,12 @@ import {
 
 interface Enterprise {
     ready: (callback: () => void) => void;
-    execute: (siteKey: string, options: { action: string }) => Promise<string>;
+    render: (container: HTMLElement, parameters: { sitekey: string; size: 'invisible' }) => number;
+    execute: (widgetId: number, options: { action: string }) => Promise<string>;
 }
 
-export type ProbeWindow = Window & { grecaptcha?: { enterprise?: Enterprise } };
+/** `__sydCsp`: CSP violations buffered by the page's inline script from the first byte (page.tsx). */
+export type ProbeWindow = Window & { grecaptcha?: { enterprise?: Enterprise }; __sydCsp?: CspViolation[] };
 
 export interface ProbeDeps {
     win: ProbeWindow;
@@ -38,14 +42,22 @@ export interface ProbeDeps {
     getSiteToken: (() => Promise<{ token: string }>) | null;
     /** What became of the site's request after its wait ran out (`lateTokenOutcome`). */
     lateOutcome: () => string;
+    /** Network check of the script URL (`fetch` no-cors): rejects when the browser blocks it. */
+    fetchScript?: (url: string) => Promise<unknown>;
     stepTimeoutMs?: number;
+    /** How long to wait for the site's request left running after its own timeout. */
+    lateWaitMs?: number;
     /** Each step as it ends, for the page to show progress. */
     onStep?: (step: ProbeStep) => void;
 }
 
 export const PROBE_STEP_TIMEOUT_MS = 20_000;
+/** The site abandons a token request this old (APP_CHECK_PENDING_MAX_AGE_MS): no point waiting longer. */
+export const PROBE_LATE_WAIT_MS = 30_000;
 const POLL_MS = 100;
 const SCRIPT_PATH = 'recaptcha/enterprise.js';
+/** The URL Firebase App Check loads (it renders its own invisible widget). */
+export const RECAPTCHA_SCRIPT_URL = `https://www.google.com/${SCRIPT_PATH}?render=explicit`;
 
 class StepTimeout extends Error {}
 
@@ -78,10 +90,10 @@ function waitForEnterprise(win: ProbeWindow): Promise<Enterprise> {
     });
 }
 
-function loadScript(doc: Document, siteKey: string): Promise<void> {
+function loadScript(doc: Document): Promise<void> {
     return new Promise((resolve, reject) => {
         const script = doc.createElement('script');
-        script.src = `https://www.google.com/${SCRIPT_PATH}?render=${encodeURIComponent(siteKey)}`;
+        script.src = RECAPTCHA_SCRIPT_URL;
         script.async = true;
         script.onload = () => resolve();
         script.onerror = () => reject(new Error('script-onerror'));
@@ -141,6 +153,12 @@ export async function runAppCheckProbe(deps: ProbeDeps): Promise<Omit<AppCheckRe
     }
     const skip = (name: string, detail: string) => record({ name, outcome: 'skipped', ms: 0, detail });
 
+    // 0. Can the browser reach the script at all? A blocker or a network policy
+    // rejects the fetch; Firebase's own tag has no onerror, so its failure is silent.
+    const fetchScript = deps.fetchScript
+        ?? ((url: string) => win.fetch(url, { mode: 'no-cors', cache: 'no-store' }));
+    await step('network', () => fetchScript(RECAPTCHA_SCRIPT_URL), () => 'reachable');
+
     // The site's own request, started at once like a page of the site would.
     const siteStartedAt = Date.now();
     const siteRequest = deps.getSiteToken?.();
@@ -155,7 +173,7 @@ export async function runAppCheckProbe(deps: ProbeDeps): Promise<Omit<AppCheckRe
         enterprise = await step(
             'script',
             async () => {
-                if (!win.grecaptcha?.enterprise && !present) await loadScript(doc, siteKey);
+                if (!win.grecaptcha?.enterprise && !present) await loadScript(doc);
                 return waitForEnterprise(win);
             },
             () => (present ? 'loaded-by-site' : 'loaded-by-probe'),
@@ -167,9 +185,17 @@ export async function runAppCheckProbe(deps: ProbeDeps): Promise<Omit<AppCheckRe
         ? await step('ready', () => new Promise<true>((resolve) => enterprise.ready(() => resolve(true))), () => '')
         : (skip('ready', 'no-script'), undefined);
     if (enterprise && ready && siteKey) {
+        // Same as Firebase: the script is loaded with render=explicit, so the token
+        // comes from an invisible widget of our own (execute by site key is refused).
         await step(
             'execute',
-            () => enterprise.execute(siteKey, { action: 'diagnostic' }),
+            () => {
+                const container = doc.createElement('div');
+                container.style.display = 'none';
+                doc.body.appendChild(container);
+                const widgetId = enterprise.render(container, { sitekey: siteKey, size: 'invisible' });
+                return enterprise.execute(widgetId, { action: 'diagnostic' });
+            },
             (token) => `len=${typeof token === 'string' ? token.length : 0}`,
         );
     } else {
@@ -196,7 +222,12 @@ export async function runAppCheckProbe(deps: ProbeDeps): Promise<Omit<AppCheckRe
                 detail: timedOut ? undefined : errorDetail(error),
             });
         }
-        // What the site's request (left running past its own limit) became by now.
+        // What the site's request, left running past its own limit, became: wait
+        // while it is still pending, up to the age at which the site abandons it.
+        const lateWaitMs = deps.lateWaitMs ?? PROBE_LATE_WAIT_MS;
+        while (deps.lateOutcome().startsWith('pending') && Date.now() - siteStartedAt < lateWaitMs) {
+            await new Promise((resolve) => setTimeout(resolve, POLL_MS * 5));
+        }
         record({ name: 'site_late', outcome: 'ok', ms: Date.now() - siteStartedAt, detail: deps.lateOutcome() || 'none' });
     } else {
         skip('site_exchange', deps.appCheckEnabled ? 'no-instance' : 'app-check-off');
@@ -213,7 +244,7 @@ export async function runAppCheckProbe(deps: ProbeDeps): Promise<Omit<AppCheckRe
         appCheckEnabled: deps.appCheckEnabled,
         siteKeySet: Boolean(siteKey),
         steps,
-        cspViolations,
+        cspViolations: mergeViolations(win.__sydCsp ?? [], cspViolations),
         resources: recaptchaResources(win),
         recaptchaIframes: Array.from(doc.querySelectorAll('iframe'))
             .map((frame) => frame.getAttribute('src') ?? '')
@@ -223,6 +254,25 @@ export async function runAppCheckProbe(deps: ProbeDeps): Promise<Omit<AppCheckRe
         visibility,
         totalMs: Date.now() - startedAt,
     };
+}
+
+/** The page's early buffer first (it saw Firebase's own script load), then the probe's, without repeats. */
+function mergeViolations(early: CspViolation[], own: CspViolation[]): CspViolation[] {
+    const seen = new Set<string>();
+    const merged: CspViolation[] = [];
+    for (const raw of [...early, ...own]) {
+        const v = {
+            blockedURI: stripQuery(String(raw.blockedURI ?? '')),
+            violatedDirective: String(raw.violatedDirective ?? '').slice(0, 100),
+            effectiveDirective: String(raw.effectiveDirective ?? '').slice(0, 100),
+        };
+        const key = JSON.stringify(v);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        merged.push(v);
+        if (merged.length >= 10) break;
+    }
+    return merged;
 }
 
 function recaptchaResources(win: ProbeWindow): ResourceEntry[] {

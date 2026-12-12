@@ -26,10 +26,22 @@ const REPORT = {
     totalMs: 41000,
 };
 
-function post(body: string): Request {
+/** A request whose body is read as a stream of chunks (no Content-Length, like a chunked upload). */
+function post(body: string, chunkSize = 1024): Request {
+    const bytes = new TextEncoder().encode(body);
+    let offset = 0;
+    const reader = {
+        read: async () => {
+            if (offset >= bytes.length) return { done: true, value: undefined };
+            const value = bytes.slice(offset, offset + chunkSize);
+            offset += chunkSize;
+            return { done: false, value };
+        },
+        cancel: jest.fn(async () => {}),
+    };
     return {
         headers: new Headers({ 'Content-Type': 'application/json' }),
-        text: async () => body,
+        body: { getReader: () => reader },
     } as unknown as Request;
 }
 
@@ -61,7 +73,8 @@ describe('POST /api/diagnostics/app-check', () => {
     it.each([
         ['not JSON', 'not json'],
         ['a wrong shape', JSON.stringify({ ...REPORT, steps: 'many' })],
-        ['too large', JSON.stringify({ ...REPORT, userAgent: 'x'.repeat(9000) })],
+        ['too large, without a Content-Length', JSON.stringify({ ...REPORT, userAgent: 'x'.repeat(9000) })],
+        ['too large in bytes, not in characters', JSON.stringify({ ...REPORT, userAgent: 'è'.repeat(4500) })],
     ])('refuses %s with 400 and logs nothing', async (_label, body) => {
         const res = await POST(post(body));
 

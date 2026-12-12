@@ -16,12 +16,37 @@ function badRequest(): Response {
     return new Response(null, { status: 400 });
 }
 
-export async function POST(req: Request): Promise<Response> {
-    const declared = Number(req.headers.get('content-length') ?? '0');
-    if (declared > MAX_REPORT_BYTES) return badRequest();
+/** The body as text, or null once it passes `max` bytes (read no further, whatever Content-Length says). */
+async function readLimited(req: Request, max: number): Promise<string | null> {
+    if (!req.body) return null;
+    const reader = req.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > max) {
+            await reader.cancel();
+            return null;
+        }
+        chunks.push(value);
+    }
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) {
+        bytes.set(chunk, offset);
+        offset += chunk.byteLength;
+    }
+    return new TextDecoder().decode(bytes);
+}
 
-    const text = await req.text();
-    if (text.length > MAX_REPORT_BYTES) return badRequest();
+export async function POST(req: Request): Promise<Response> {
+    const declared = Number(req.headers.get('content-length'));
+    if (Number.isFinite(declared) && declared > MAX_REPORT_BYTES) return badRequest();
+
+    const text = await readLimited(req, MAX_REPORT_BYTES);
+    if (text === null) return badRequest();
 
     let body: unknown;
     try {
