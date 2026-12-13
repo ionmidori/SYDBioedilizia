@@ -58,6 +58,8 @@ export default async function HomeVariantPage({ params }: { params: Promise<{ va
                     />
                 </>
             )}
+            {/* The hero keeps the sequence below the fold, so its frames do not load: same here. */}
+            {has('sequence') && !has('hero') && <div className="h-svh" aria-hidden="true" />}
             {has('sequence') && <ScrollSequenceCanvas />}
             {has('sections') && (
                 <>

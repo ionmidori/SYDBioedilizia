@@ -12,21 +12,28 @@ import { Card } from '@/components/ui/card';
 import { lateTokenOutcome } from '@/lib/app-check-timeout';
 import { newReportId } from '@/lib/diagnostics/app-check-probe';
 import type { HomeVariantReport } from '@/lib/diagnostics/app-check-report';
-import { clearStoredToken, runVariantProbe, type VariantWindow } from '@/lib/diagnostics/home-variant-probe';
+import { clearStoredToken, reloadedReport, runVariantProbe, type VariantWindow } from '@/lib/diagnostics/home-variant-probe';
 import { HOME_VARIANTS, nextVariant, variantPath } from '@/lib/diagnostics/home-variants';
 import { appCheck } from '@/lib/firebase';
 
 const RUN_KEY = 'syd-home-test';
-/** Opened more times than this, a page is skipped: the browser keeps reloading it. */
+/** Opened more times than this, a page is not measured again: the browser keeps reloading it. */
 const MAX_ATTEMPTS = 2;
-const OUTCOME_LABELS: Record<string, string> = { ok: 'ok', error: 'errore', timeout: 'nessuna risposta' };
+const OUTCOME_LABELS: Record<HomeVariantReport['outcome'], string> = {
+    ok: 'ok',
+    error: 'errore',
+    timeout: 'nessuna risposta',
+    cached: 'non provata',
+    reloaded: 'ricaricata dal browser',
+};
 
 interface Run {
     id: string;
-    cleared: boolean;
     attempts: Record<string, number>;
     results: Record<string, string>;
     unsent: number;
+    /** Kept after the end: iOS can reload the tab, and the code must still be there. */
+    finished?: boolean;
 }
 
 function readRun(): Run | null {
@@ -42,8 +49,8 @@ function saveRun(run: Run): void {
 }
 
 async function goTo(run: Run, id: string): Promise<void> {
-    run.cleared = await clearStoredToken(window.indexedDB);
     saveRun(run);
+    await clearStoredToken(window.indexedDB);
     window.location.assign(variantPath(id));
 }
 
@@ -56,7 +63,7 @@ export function HomeTestStart() {
             onClick={() => {
                 setStarting(true);
                 void goTo(
-                    { id: newReportId(window), cleared: false, attempts: {}, results: {}, unsent: 0 },
+                    { id: newReportId(window), attempts: {}, results: {}, unsent: 0 },
                     HOME_VARIANTS[0].id,
                 );
             }}
@@ -95,42 +102,51 @@ export function HomeVariantRunner({ variant }: { variant: string }) {
             window.location.replace('/diagnostica/home'); // opened without the start page
             return;
         }
-        const attempt = (run.attempts[variant] ?? 0) + 1;
-        run.attempts[variant] = attempt;
-        saveRun(run);
-
         const measure = async () => {
-            if (attempt > MAX_ATTEMPTS) {
-                run.results[variant] ??= 'ricaricata';
-            } else {
-                const instance = appCheck;
-                const measured = await runVariantProbe({
-                    win: window as VariantWindow,
+            if (run.finished) {
+                setFinished(run);
+                return;
+            }
+            const attempt = (run.attempts[variant] ?? 0) + 1;
+            run.attempts[variant] = attempt;
+            saveRun(run);
+
+            const instance = appCheck;
+            const win = window as VariantWindow;
+            const measured = attempt > MAX_ATTEMPTS
+                ? reloadedReport(win)
+                : await runVariantProbe({
+                    win,
                     getSiteToken: () => (instance
                         ? getToken(instance, false)
                         : Promise.reject(new Error('no-app-check'))),
                     lateOutcome: lateTokenOutcome,
                     waitMs: HOME_VARIANTS[index].waitMs,
                 });
-                const sent = await send({
-                    kind: 'home_variant',
-                    runId: run.id,
-                    variant,
-                    attempt,
-                    cleared: run.cleared,
-                    userAgent: navigator.userAgent.slice(0, 300),
-                    ...measured,
-                });
-                run.results[variant] = OUTCOME_LABELS[measured.outcome];
-                if (!sent) run.unsent += 1;
+            const sent = await send({
+                kind: 'home_variant',
+                runId: run.id,
+                variant,
+                attempt: Math.min(attempt, 10),
+                userAgent: navigator.userAgent.slice(0, 300),
+                ...measured,
+            });
+            run.results[variant] = OUTCOME_LABELS[measured.outcome];
+            if (!sent) run.unsent += 1;
+
+            // A stored token answered in place of reCAPTCHA: same page once more, store emptied.
+            if (measured.outcome === 'cached' && attempt < MAX_ATTEMPTS) {
+                await goTo(run, variant);
+                return;
             }
             const next = nextVariant(variant);
             if (next) {
                 await goTo(run, next.id);
-            } else {
-                sessionStorage.removeItem(RUN_KEY);
-                setFinished({ ...run });
+                return;
             }
+            run.finished = true;
+            saveRun(run);
+            setFinished({ ...run });
         };
         void measure();
     }, [index, variant]);

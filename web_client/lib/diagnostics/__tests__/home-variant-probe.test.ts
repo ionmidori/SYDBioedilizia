@@ -1,16 +1,19 @@
 import { homeVariantReportSchema } from '../app-check-report';
-import { clearStoredToken, runVariantProbe, type VariantProbeDeps, type VariantWindow } from '../home-variant-probe';
+import { clearStoredToken, reloadedReport, runVariantProbe, type VariantProbeDeps, type VariantWindow } from '../home-variant-probe';
 
 const TOKEN = 'secret-app-check-token';
 const timeoutError = () => Object.assign(new Error('timed out'), { code: 'client-timeout' });
 
-function deps(overrides: Partial<VariantProbeDeps> = {}): VariantProbeDeps {
+const EXCHANGE = { name: 'https://content-firebaseappcheck.googleapis.com/v1/projects/p/apps/a:exchangeRecaptchaEnterpriseToken?key=k', startTime: 900, duration: 200 };
+
+function deps(overrides: Partial<VariantProbeDeps> = {}, exchange: object[] = [EXCHANGE]): VariantProbeDeps {
     const win = {
         performance: {
             now: () => Date.now() % 100_000,
             getEntriesByType: () => [
                 { name: 'https://www.google.com/recaptcha/enterprise/anchor?k=site-key', startTime: 700.4, duration: 90.2 },
                 { name: 'https://example.test/photo.webp', startTime: 1, duration: 2 },
+                ...exchange,
             ],
         },
         document: { visibilityState: 'visible' },
@@ -33,10 +36,10 @@ describe('runVariantProbe', () => {
 
         expect(report).toMatchObject({ outcome: 'ok', detail: `len=${TOKEN.length}`, longestGapMs: 121, errors: ['boom'] });
         expect(report.recaptcha).toEqual([{ url: 'https://www.google.com/recaptcha/enterprise/anchor', atMs: 700, ms: 90 }]);
-        expect(report.resourceCount).toBe(2);
+        expect(report.resourceCount).toBe(3);
         expect(JSON.stringify(report)).not.toMatch(/secret|site-key/);
         expect(homeVariantReportSchema.safeParse({
-            kind: 'home_variant', runId: 'ab12cd34', variant: 'light', attempt: 1, cleared: true, userAgent: 'x', ...report,
+            kind: 'home_variant', runId: 'ab12cd34', variant: 'light', attempt: 1, userAgent: 'x', ...report,
         }).success).toBe(true);
     });
 
@@ -51,7 +54,7 @@ describe('runVariantProbe', () => {
         state = late;
         await jest.advanceTimersByTimeAsync(1_000);
 
-        expect(await done).toMatchObject({ outcome, detail: late });
+        expect(await done).toMatchObject({ outcome, detail: `pending@5.0s > ${late}` });
     });
 
     it.each([
@@ -63,6 +66,43 @@ describe('runVariantProbe', () => {
         await jest.advanceTimersByTimeAsync(16_000);
 
         expect(await done).toMatchObject({ outcome: 'timeout', detail: 'pending@15.0s' });
+    });
+
+    it('asks again when another caller took the late token', async () => {
+        jest.useFakeTimers();
+        const getSiteToken = jest.fn()
+            .mockRejectedValueOnce(timeoutError())
+            .mockResolvedValue({ token: TOKEN });
+        const done = runVariantProbe(deps({ getSiteToken, lateOutcome: () => '' }));
+        await jest.advanceTimersByTimeAsync(2_000);
+
+        expect(await done).toMatchObject({ outcome: 'ok', detail: `len=${TOKEN.length}` });
+        expect(getSiteToken).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps the first request in the report when the SDK replaces it', async () => {
+        jest.useFakeTimers();
+        let state = 'pending@5.0s';
+        const done = runVariantProbe(deps({ waitMs: 45_000, getSiteToken: () => Promise.reject(timeoutError()), lateOutcome: () => state }));
+        await jest.advanceTimersByTimeAsync(1_000);
+        state = 'pending@34.8s';
+        await jest.advanceTimersByTimeAsync(1_000);
+        state = 'pending@5.0s';
+        await jest.advanceTimersByTimeAsync(1_000);
+        state = 'pending@10.0s';
+        await jest.advanceTimersByTimeAsync(45_000);
+
+        expect(await done).toMatchObject({ outcome: 'timeout', detail: 'pending@34.8s > pending@10.0s' });
+    });
+
+    it('does not count a stored token as an answer from reCAPTCHA', async () => {
+        expect(await runVariantProbe(deps({}, []))).toMatchObject({ outcome: 'cached' });
+    });
+
+    it('has a report the route accepts for a page the browser kept reloading', () => {
+        const report = { kind: 'home_variant', runId: 'ab12cd34', variant: 'full', attempt: 3, userAgent: 'x', ...reloadedReport(deps().win) };
+
+        expect(homeVariantReportSchema.safeParse(report).success).toBe(true);
     });
 
     it('reports any other failure with its code', async () => {

@@ -16,11 +16,14 @@ export type VariantWindow = Window & { __sydProbe?: EarlyProbe };
 
 /**
  * Runs before any bundle: the token request starts within the first second.
+ * The resource buffer is enlarged: the home can fill the default 250 entries.
  * Static text, no data (the fallback CSP of static pages allows inline scripts).
  */
-export const EARLY_PROBE_SCRIPT = `(function(){var p=window.__sydProbe={gap:0,errors:[]};var last=performance.now();setInterval(function(){var n=performance.now();if(n-last>p.gap)p.gap=n-last;last=n},50);function add(t){if(p.errors.length<5)p.errors.push(String(t).slice(0,150))}window.addEventListener('error',function(e){add(e.message||'error')});window.addEventListener('unhandledrejection',function(e){add('rejection: '+((e.reason&&(e.reason.code||e.reason.message))||e.reason))});document.addEventListener('securitypolicyviolation',function(e){add('csp: '+e.violatedDirective+' '+String(e.blockedURI||'').split('?')[0])})})();`;
+export const EARLY_PROBE_SCRIPT = `(function(){try{performance.setResourceTimingBufferSize(1000)}catch(e){}var p=window.__sydProbe={gap:0,errors:[]};var last=performance.now();setInterval(function(){var n=performance.now();if(n-last>p.gap)p.gap=n-last;last=n},50);function add(t){if(p.errors.length<5)p.errors.push(String(t).slice(0,150))}window.addEventListener('error',function(e){add(e.message||'error')});window.addEventListener('unhandledrejection',function(e){add('rejection: '+((e.reason&&(e.reason.code||e.reason.message))||e.reason))});document.addEventListener('securitypolicyviolation',function(e){add('csp: '+e.violatedDirective+' '+String(e.blockedURI||'').split('?')[0])})})();`;
 
 const POLL_MS = 250;
+/** The call that turns a reCAPTCHA answer into an App Check token. */
+const EXCHANGE_PATH = 'exchangeRecaptchaEnterpriseToken';
 const DB_NAME = 'firebase-app-check-database';
 const STORE_NAME = 'firebase-app-check-store';
 
@@ -46,46 +49,81 @@ function codeOf(error: unknown): string {
     return ((error as Error | null)?.message ?? String(error)).slice(0, 100);
 }
 
+/**
+ * Every state of the request, in order. The SDK replaces a request older than
+ * 30 s with a new one whose age starts again: without the trail the report
+ * would describe only the last one.
+ */
+function createTrail(): { note: (late: string) => void; text: () => string } {
+    const states: string[] = [];
+    const age = (state: string) => Number(/^pending@([\d.]+)s$/.exec(state)?.[1] ?? NaN);
+    return {
+        note(late) {
+            const last = states.at(-1);
+            if (!late || late === last) return;
+            // Same request, only older: keep its latest age.
+            if (last !== undefined && age(late) >= age(last)) states[states.length - 1] = late;
+            else states.push(late);
+        },
+        text: () => states.join(' > '),
+    };
+}
+
 async function waitForToken(deps: VariantProbeDeps): Promise<TokenOutcome> {
     const deadline = Date.now() + deps.waitMs;
-    const expired = pause(deps.waitMs).then((): TokenOutcome => ({ outcome: 'timeout', detail: deps.lateOutcome() }));
-    const asked = deps.getSiteToken().then(
-        (result): TokenOutcome => (result.token
-            ? { outcome: 'ok', detail: `len=${result.token.length}` }
-            : { outcome: 'error', detail: 'empty-token' }),
-        async (error: unknown): Promise<TokenOutcome> => {
-            const code = codeOf(error);
-            if (code !== 'client-timeout') return { outcome: 'error', detail: code };
+    const trail = createTrail();
+    const expired = pause(deps.waitMs).then((): TokenOutcome => {
+        trail.note(deps.lateOutcome());
+        return { outcome: 'timeout', detail: trail.text() };
+    });
+
+    const follow = async (): Promise<TokenOutcome> => {
+        while (Date.now() < deadline) {
+            try {
+                const { token } = await deps.getSiteToken();
+                return token ? { outcome: 'ok', detail: `len=${token.length}` } : { outcome: 'error', detail: 'empty-token' };
+            } catch (error) {
+                const code = codeOf(error);
+                if (code !== 'client-timeout') return { outcome: 'error', detail: [trail.text(), code].filter(Boolean).join(' > ') };
+            }
             // The site gave up after 5 s but reCAPTCHA is still running: follow it.
             while (Date.now() < deadline) {
                 const late = deps.lateOutcome();
-                if (late.startsWith('late-ok')) return { outcome: 'ok', detail: late };
-                if (late.startsWith('late-')) return { outcome: 'error', detail: late };
+                trail.note(late);
+                if (late.startsWith('late-ok')) return { outcome: 'ok', detail: trail.text() };
+                if (late.startsWith('late-')) return { outcome: 'error', detail: trail.text() };
+                // Empty: another caller took the token, or a new request replaced this one. Ask again.
+                if (!late) break;
                 await pause(POLL_MS);
             }
-            return { outcome: 'timeout', detail: deps.lateOutcome() };
-        },
-    );
-    return Promise.race([asked, expired]);
+            await pause(POLL_MS);
+        }
+        return expired;
+    };
+    return Promise.race([follow(), expired]);
 }
 
-export async function runVariantProbe(
-    deps: VariantProbeDeps,
-): Promise<Omit<HomeVariantReport, 'kind' | 'runId' | 'variant' | 'attempt' | 'cleared' | 'userAgent'>> {
+type Measured = Omit<HomeVariantReport, 'kind' | 'runId' | 'variant' | 'attempt' | 'userAgent'>;
+
+export async function runVariantProbe(deps: VariantProbeDeps): Promise<Measured> {
     const { win } = deps;
     const startedMs = Math.round(win.performance.now());
-    const { outcome, detail } = await waitForToken(deps);
+    const result = await waitForToken(deps);
+    const settledMs = Math.round(win.performance.now());
+    await pause(POLL_MS); // the exchange's own entry is listed just after the answer
     const entries = (win.performance.getEntriesByType?.('resource') ?? []) as PerformanceResourceTiming[];
+    const exchanged = entries.some((entry) => entry.name.includes(EXCHANGE_PATH));
+    const cached = result.outcome === 'ok' && !exchanged;
     return {
-        outcome,
-        detail: detail.slice(0, 120),
+        outcome: cached ? 'cached' : result.outcome,
+        detail: result.detail.slice(0, 160),
         startedMs,
-        settledMs: Math.round(win.performance.now()),
+        settledMs,
         longestGapMs: Math.round(win.__sydProbe?.gap ?? 0),
         resourceCount: entries.length,
         // When each reCAPTCHA file was asked for and how long it took.
         recaptcha: entries
-            .filter((entry) => /recaptcha/.test(entry.name))
+            .filter((entry) => /recaptcha\//.test(entry.name))
             .slice(0, 8)
             .map((entry) => ({
                 url: stripQuery(entry.name),
@@ -97,9 +135,27 @@ export async function runVariantProbe(
     };
 }
 
+/** The line for a page the browser kept reloading: there is no measure, but the log must say so. */
+export function reloadedReport(win: VariantWindow): Measured {
+    const now = Math.round(win.performance.now());
+    return {
+        outcome: 'reloaded',
+        detail: '',
+        startedMs: now,
+        settledMs: now,
+        longestGapMs: 0,
+        resourceCount: 0,
+        recaptcha: [],
+        errors: [],
+        visibility: win.document.visibilityState,
+    };
+}
+
 /**
  * Empties the App Check token store: the next page must ask reCAPTCHA, not
- * reuse a token (the SDK keeps it for an hour). False when it could not.
+ * reuse a token (the SDK keeps it for an hour). A request still running can
+ * write one back: such a page is recognised by its `cached` outcome.
+ * False when it could not.
  */
 export function clearStoredToken(idb: IDBFactory | undefined): Promise<boolean> {
     if (!idb) return Promise.resolve(false);
