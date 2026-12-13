@@ -58,6 +58,7 @@ describe('mapErrorToMessage', () => {
 
         expect(result.message).toMatch(/verifica di sicurezza/i);
         expect(result.message).toMatch(/incognito/i);
+        expect(result.message).toMatch(/blocchi dei contenuti/i);
         expect(result.message).not.toMatch(/App Check token/);
         expect(result.retryable).toBe(true);
     });
