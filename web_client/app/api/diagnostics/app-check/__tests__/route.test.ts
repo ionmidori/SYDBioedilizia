@@ -64,6 +64,19 @@ describe('POST /api/diagnostics/app-check', () => {
         expect(JSON.parse(info.mock.calls[0][0])).toEqual({ event: 'app_check_diagnostic', ...REPORT });
     });
 
+    it('logs a page of the home test, and refuses one with a wrong shape', async () => {
+        const page = {
+            kind: 'home_variant', runId: 'ab12cd34', variant: 'full', attempt: 1, userAgent: 'x',
+            outcome: 'timeout', detail: 'pending@45.0s', startedMs: 400, settledMs: 45400, longestGapMs: 90,
+            resourceCount: 80, recaptcha: [], errors: [], visibility: 'visible',
+        };
+
+        expect((await POST(post(JSON.stringify(page)))).status).toBe(204);
+        expect(JSON.parse(info.mock.calls[0][0])).toEqual({ event: 'app_check_diagnostic', ...page });
+        expect((await POST(post(JSON.stringify({ ...page, outcome: 'maybe' })))).status).toBe(400);
+        expect(info).toHaveBeenCalledTimes(1);
+    });
+
     it('drops fields the schema does not know', async () => {
         await POST(post(JSON.stringify({ ...REPORT, token: 'leaked' })));
 

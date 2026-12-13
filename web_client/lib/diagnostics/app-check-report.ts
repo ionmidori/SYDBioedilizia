@@ -51,6 +51,36 @@ export const appCheckReportSchema = z.object({
     totalMs: z.number().int().min(0).max(600_000),
 });
 
+/** One page of the automatic home test (`/diagnostica/home`, home-variants.ts). */
+export const homeVariantReportSchema = z.object({
+    kind: z.literal('home_variant'),
+    /** Same for every page of one run: the code shown on screen. */
+    runId: short(16),
+    variant: short(30),
+    /** 2 or more: the page was reloaded (by the browser, or after a `cached` token). */
+    attempt: z.number().int().min(1).max(10),
+    userAgent: short(300),
+    /**
+     * `cached`: a token came without an exchange on this page, so reCAPTCHA was
+     * not tested. `reloaded`: the browser kept reloading the page (no measure).
+     */
+    outcome: z.enum(['ok', 'error', 'timeout', 'cached', 'reloaded']),
+    detail: short(160),
+    /** ms since the page started loading. */
+    startedMs: z.number().int().min(0).max(600_000),
+    settledMs: z.number().int().min(0).max(600_000),
+    longestGapMs: z.number().int().min(0).max(600_000),
+    resourceCount: z.number().int().min(0).max(10_000),
+    recaptcha: z.array(z.object({
+        url: short(200),
+        atMs: z.number().int().min(0).max(600_000),
+        ms: z.number().int().min(0).max(600_000),
+    })).max(8),
+    errors: z.array(short(150)).max(5),
+    visibility: short(20),
+});
+
+export type HomeVariantReport = z.infer<typeof homeVariantReportSchema>;
 export type ProbeStep = z.infer<typeof probeStepSchema>;
 export type CspViolation = z.infer<typeof cspViolationSchema>;
 export type ResourceEntry = z.infer<typeof resourceEntrySchema>;
