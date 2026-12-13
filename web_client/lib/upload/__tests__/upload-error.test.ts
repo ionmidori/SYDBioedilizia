@@ -57,6 +57,7 @@ describe('parseUploadError', () => {
             const failure = parseUploadError(403, body({ error_code: 'APP_CHECK_FAILED', message: 'Invalid App Check token' }));
             expect(failure.message).toMatch(/verifica di sicurezza/i);
             expect(failure.message).not.toMatch(/permessi/i);
+            expect(failure.message).toMatch(/incognito/i);
             expect(failure.retryable).toBe(true);
         });
     });
