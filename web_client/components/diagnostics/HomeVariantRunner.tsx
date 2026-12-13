@@ -13,7 +13,7 @@ import { lateTokenOutcome } from '@/lib/app-check-timeout';
 import { newReportId } from '@/lib/diagnostics/app-check-probe';
 import type { HomeVariantReport } from '@/lib/diagnostics/app-check-report';
 import { clearStoredToken, reloadedReport, runVariantProbe, type VariantWindow } from '@/lib/diagnostics/home-variant-probe';
-import { HOME_VARIANTS, nextVariant, variantPath } from '@/lib/diagnostics/home-variants';
+import { HOME_TEST_PATH, HOME_VARIANTS, nextVariant, variantPath } from '@/lib/diagnostics/home-variants';
 import { appCheck } from '@/lib/firebase';
 
 const RUN_KEY = 'syd-home-test';
@@ -91,6 +91,7 @@ async function send(report: HomeVariantReport): Promise<boolean> {
 export function HomeVariantRunner({ variant }: { variant: string }) {
     const started = useRef(false);
     const [finished, setFinished] = useState<Run | null>(null);
+    const [noRun, setNoRun] = useState(false);
     const index = HOME_VARIANTS.findIndex((v) => v.id === variant);
 
     useEffect(() => {
@@ -98,11 +99,11 @@ export function HomeVariantRunner({ variant }: { variant: string }) {
         started.current = true;
 
         const run = readRun();
-        if (!run) {
-            window.location.replace('/diagnostica/home'); // opened without the start page
-            return;
-        }
         const measure = async () => {
+            if (!run) {
+                setNoRun(true); // opened without the start page
+                return;
+            }
             if (run.finished) {
                 setFinished(run);
                 return;
@@ -168,6 +169,11 @@ export function HomeVariantRunner({ variant }: { variant: string }) {
                             ))}
                         </ul>
                     </Alert>
+                ) : noRun ? (
+                    <p className="text-sm text-ink">
+                        Questa pagina fa parte di una prova.{' '}
+                        <a href={HOME_TEST_PATH} className="text-primary-ink underline">Vai all’inizio della prova</a>
+                    </p>
                 ) : (
                     <p className="text-sm text-ink" aria-live="polite">
                         Prova {index + 1} di {HOME_VARIANTS.length} in corso. Lascia aperta la pagina senza toccarla:

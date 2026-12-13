@@ -47,6 +47,14 @@ describe('HomeVariantRunner', () => {
         expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ outcome: 'reloaded', attempt: 3 });
     });
 
+    it('links to the start page, and measures nothing, when no test is running', async () => {
+        render(<HomeVariantRunner variant={LAST} />);
+
+        expect(await screen.findByRole('link', { name: /inizio della prova/i })).toHaveAttribute('href', '/diagnostica/home');
+        expect(runVariantProbe).not.toHaveBeenCalled();
+        expect(fetchMock).not.toHaveBeenCalled();
+    });
+
     it('asks for a screenshot when a report could not be sent', async () => {
         fetchMock.mockRejectedValue(new Error('offline'));
         run();
