@@ -51,6 +51,34 @@ export const appCheckReportSchema = z.object({
     totalMs: z.number().int().min(0).max(600_000),
 });
 
+/** One page of the automatic home test (`/diagnostica/home`, home-variants.ts). */
+export const homeVariantReportSchema = z.object({
+    kind: z.literal('home_variant'),
+    /** Same for every page of one run: the code shown on screen. */
+    runId: short(16),
+    variant: short(30),
+    /** 2 or more: the browser reloaded the page before it finished. */
+    attempt: z.number().int().min(1).max(10),
+    /** The token store was emptied before this page. */
+    cleared: z.boolean(),
+    userAgent: short(300),
+    outcome: z.enum(['ok', 'error', 'timeout']),
+    detail: short(120),
+    /** ms since the page started loading. */
+    startedMs: z.number().int().min(0).max(600_000),
+    settledMs: z.number().int().min(0).max(600_000),
+    longestGapMs: z.number().int().min(0).max(600_000),
+    resourceCount: z.number().int().min(0).max(10_000),
+    recaptcha: z.array(z.object({
+        url: short(200),
+        atMs: z.number().int().min(0).max(600_000),
+        ms: z.number().int().min(0).max(600_000),
+    })).max(8),
+    errors: z.array(short(150)).max(5),
+    visibility: short(20),
+});
+
+export type HomeVariantReport = z.infer<typeof homeVariantReportSchema>;
 export type ProbeStep = z.infer<typeof probeStepSchema>;
 export type CspViolation = z.infer<typeof cspViolationSchema>;
 export type ResourceEntry = z.infer<typeof resourceEntrySchema>;
