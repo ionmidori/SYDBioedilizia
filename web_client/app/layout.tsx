@@ -116,6 +116,12 @@ export default async function RootLayout({
   // this tells Next.js to switch it off while it jumps to the top of a new route.
   return (
     <html lang="it" data-scroll-behavior="smooth" suppressHydrationWarning>
+      <head>
+        {/* iOS Safari turns numbers, dates and addresses into links before React starts: React then
+            rebuilds the whole page, which broke the chat on iPhone (lib/app-check-hydration.ts).
+            Here and not in `metadata`, which Next can stream after the content. */}
+        <meta name="format-detection" content="telephone=no, date=no, email=no, address=no, url=no" />
+      </head>
       <body
         className={`${playfair.variable} ${lato.variable} ${redHat.variable} antialiased font-sans bg-canvas text-ink`}
         suppressHydrationWarning

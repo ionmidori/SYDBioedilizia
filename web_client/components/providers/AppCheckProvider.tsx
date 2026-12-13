@@ -1,16 +1,18 @@
 'use client';
 
 import { useEffect } from 'react';
+import { markPageHydrated } from '@/lib/app-check-hydration';
 import { logger } from '@/lib/logger';
 
 /**
  * Global App Check Provider
- * Logs whether Firebase App Check (reCAPTCHA Enterprise) is on; lib/firebase.ts
- * initializes it.
+ * lib/firebase.ts initializes Firebase App Check (reCAPTCHA Enterprise); this
+ * tells it when the page is hydrated and reCAPTCHA may start, and logs whether
+ * it is on.
  */
 export function AppCheckProvider({ children }: { children: React.ReactNode }) {
     useEffect(() => {
-        if (typeof window === 'undefined') return;
+        markPageHydrated();
 
         if (process.env.NEXT_PUBLIC_ENABLE_APP_CHECK === 'true') {
             logger.debug("[AppCheck] 🛡️ Active (Managed via lib/firebase)");
