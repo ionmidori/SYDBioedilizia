@@ -136,9 +136,10 @@ if (typeof window !== 'undefined') {
                     }
 
                     // Bounded: a reCAPTCHA that never answers would hold the
-                    // Google login (and every backend call) forever.
+                    // Google login (and every backend call) forever. The limit
+                    // starts after hydration, when reCAPTCHA may run.
                     appCheck = initializeAppCheck(app, {
-                        provider: withTokenTimeout(startAfterHydration(new ReCaptchaEnterpriseProvider(enterpriseKey))),
+                        provider: startAfterHydration(withTokenTimeout(new ReCaptchaEnterpriseProvider(enterpriseKey))),
                         isTokenAutoRefreshEnabled: true
                     });
                     // @ts-expect-error - Mark as initialized
