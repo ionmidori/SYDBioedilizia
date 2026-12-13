@@ -12,8 +12,6 @@ export const AUTH_PREFIXES: Record<string, 'user' | 'admin'> = {
 /** Sample values for dynamic segments not resolvable from the sitemap. */
 export const SAMPLE_PARAMS: Record<string, string> = {
   projectId: 'proj-e2e',
-  // Opened without a running test, it only links to the start page.
-  variant: 'light',
 };
 
 /** Pages with no page.tsx of their own (rendered by Next for any unknown URL). */
