@@ -53,6 +53,15 @@ describe('mapErrorToMessage', () => {
         });
     });
 
+    it('replaces the technical App Check refusal with Italian advice on private browsing', () => {
+        const result = mapErrorToMessage(JSON.stringify({ error_code: 'APP_CHECK_FAILED', message: 'Missing App Check token' }));
+
+        expect(result.message).toMatch(/verifica di sicurezza/i);
+        expect(result.message).toMatch(/incognito/i);
+        expect(result.message).not.toMatch(/App Check token/);
+        expect(result.retryable).toBe(true);
+    });
+
     it('shows the message of a JSON error body, never the raw JSON', () => {
         // The /api/chat proxy answers {error_code, message}; the AI SDK puts that
         // text in error.message.

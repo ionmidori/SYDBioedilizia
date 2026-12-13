@@ -202,6 +202,7 @@ describe('describeApiError', () => {
         const msg = describeApiError({ error_code: 'APP_CHECK_FAILED', message: 'Missing App Check token' });
         expect(msg).not.toMatch(/App Check/);
         expect(msg).toMatch(/verifica di sicurezza/i);
+        expect(msg).toMatch(/incognito/i);
     });
 
     it('asks for a fresh sign-in when the backend wants a recent login', () => {
