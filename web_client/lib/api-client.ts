@@ -1,6 +1,7 @@
 import { auth, appCheck } from '@/lib/firebase';
 import { getToken } from 'firebase/app-check';
 import { lateTokenOutcome } from '@/lib/app-check-timeout';
+import { APP_CHECK_FAILED_MESSAGE } from '@/lib/app-check-message';
 
 interface FetchOptions extends RequestInit {
     /**
@@ -55,7 +56,7 @@ export function describeApiError(error: unknown): string {
         return 'Per sicurezza, da questo dispositivo serve un accesso recente. Esci e accedi di nuovo.';
     }
     if (body?.error_code === 'APP_CHECK_FAILED') {
-        return 'La verifica di sicurezza del browser non è riuscita. Ricarica la pagina; se il problema continua, disattiva i blocchi dei contenuti per questo sito.';
+        return APP_CHECK_FAILED_MESSAGE;
     }
     return typeof body?.message === 'string' && body.message ? body.message : 'Errore di caricamento. Riprova.';
 }

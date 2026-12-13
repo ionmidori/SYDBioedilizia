@@ -50,7 +50,7 @@ describe('projectsApi.getProject', () => {
         mockFetchValidated.mockRejectedValue({
             status: 403, error_code: 'APP_CHECK_FAILED', message: 'Missing App Check token',
         });
-        await expect(projectsApi.getProject('s1')).rejects.toThrow(/verifica di sicurezza/);
+        await expect(projectsApi.getProject('s1')).rejects.toThrow(/verifica di sicurezza/i);
     });
 
     it('falls back to a generic message when the error carries none', async () => {

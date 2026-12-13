@@ -9,6 +9,8 @@
  *
  * Pure — no React — so the mapping is unit-testable on its own.
  */
+import { APP_CHECK_FAILED_MESSAGE } from '@/lib/app-check-message';
+
 export interface UploadFailure {
     /** User-facing, Italian. */
     message: string;
@@ -61,7 +63,7 @@ export function parseUploadError(status: number, responseText: string): UploadFa
         if (code === 'APP_CHECK_FAILED') {
             // A transient security token problem, not a permission one: a retry
             // fetches a fresh token.
-            return { message: 'Verifica di sicurezza non riuscita. Riprova.', code, retryable: true };
+            return { message: APP_CHECK_FAILED_MESSAGE, code, retryable: true };
         }
         return {
             message: shown ?? 'Non hai i permessi per caricare file in questo progetto.',

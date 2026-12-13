@@ -7,6 +7,8 @@
  * mounting ChatWidget. The caller owns the `setTimeout(…, 0)` deferral and
  * the `error` effect dependency.
  */
+import { APP_CHECK_FAILED_MESSAGE } from '@/lib/app-check-message';
+
 export interface MappedChatError {
     message: string;
     retryable: boolean;
@@ -37,6 +39,10 @@ export function mapErrorToMessage(rawMessage: string | undefined): MappedChatErr
     const body = readErrorBody(rawMessage);
     if (body?.message && body.error_code && CHAT_MOVED_CODES.has(body.error_code)) {
         return { message: body.message, retryable: false };
+    }
+    if (body?.error_code === 'APP_CHECK_FAILED') {
+        // The backend's own text is technical English ("Missing App Check token").
+        return { message: APP_CHECK_FAILED_MESSAGE, retryable: true };
     }
     const msg = body?.message || rawMessage || '';
     const lower = msg.toLowerCase();

@@ -51,7 +51,8 @@ export function ChatAlert({ variant, message, onDismiss, dismissLabel, action }:
         >
             <div className="flex items-center gap-2 min-w-0" {...live}>
                 <div className={cn('w-2 h-2 rounded-full shrink-0', s.dot)} />
-                <span className="truncate" title={message}>{message}</span>
+                {/* Wraps: the advice must be readable on touch, where there is no tooltip. */}
+                <span className="min-w-0 break-words">{message}</span>
             </div>
             <div className="flex items-center gap-1 shrink-0">
                 {action && (
