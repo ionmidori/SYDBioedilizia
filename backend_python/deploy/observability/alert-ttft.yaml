@@ -1,26 +1,41 @@
-# Alert: p95 time-to-first-text of the chat above 3 s over 10 minutes.
+# Alert: p95 time-to-first-text of the chat above 3 s over the last 6 hours,
+# with at least 20 chat turns in them.
 # SLO from the latency plan: warm p95 < 2 s, cold p95 < 6 s; 3 s on the mix
-# catches regressions (model, streaming, region) without paging on one slow turn.
+# catches regressions (model, streaming, region).
+# Why PromQL and the minimum count: with test traffic (1-3 turns per 10 min)
+# a 10-minute p95 was the single slowest turn, so every slow turn paged.
+# Under 20 turns the p95 is still the slowest one; from 20 on, a single slow
+# turn is not enough. The count is checked in the same query, which a threshold
+# condition cannot do.
+#
+# apply.sh creates this policy only when missing. To change the existing one:
+#   gcloud alpha monitoring policies list --filter='displayName="Chat TTFT p95 > 3s (syd-brain)"' --format='value(name)'
+#   gcloud alpha monitoring policies describe <name> --format='value(notificationChannels)'
+#   gcloud alpha monitoring policies update <name> --policy-from-file=alert-ttft.yaml \
+#     --set-notification-channels=<channels printed above, comma separated>
+# The update replaces the whole policy: without the last flag the alert loses its
+# channels and fires without notifying. Run `describe` again to check them.
 displayName: "Chat TTFT p95 > 3s (syd-brain)"
 combiner: OR
 conditions:
-- displayName: "chat_ttft_ms p95 > 3000 ms"
-  conditionThreshold:
-    filter: >-
-      metric.type="logging.googleapis.com/user/chat_ttft_ms"
-      AND resource.type="cloud_run_revision"
-    aggregations:
-    - alignmentPeriod: 600s
-      perSeriesAligner: ALIGN_PERCENTILE_95
-      crossSeriesReducer: REDUCE_MAX
-    comparison: COMPARISON_GT
-    thresholdValue: 3000
+- displayName: "chat_ttft_ms p95 > 3000 ms over 6 h (at least 20 turns)"
+  conditionPrometheusQueryLanguage:
+    query: >-
+      (
+        histogram_quantile(0.95, sum by (le) (increase(logging_googleapis_com:user_chat_ttft_ms_bucket{monitored_resource="cloud_run_revision"}[6h])))
+        > 3000
+      )
+      and on ()
+      (
+        sum(increase(logging_googleapis_com:user_chat_ttft_ms_count{monitored_resource="cloud_run_revision"}[6h]))
+        >= 20
+      )
     duration: 0s
-    trigger:
-      count: 1
+    evaluationInterval: 300s
 documentation:
   content: >-
-    Chat time-to-first-text p95 is above 3 s. Check the `chat_turn_timing`
-    log lines (queued_ms = cold start, llm_calls = model latency,
-    guardrail_ms = Model Armor) and recent deploys / model changes.
+    Chat time-to-first-text p95 is above 3 s over the last 6 hours (at least
+    20 turns). Check the `chat_turn_timing` log lines (queued_ms = cold start,
+    llm_calls = model latency and the order of the agents, guardrail_ms =
+    Model Armor) and recent deploys / model changes.
   mimeType: text/markdown
