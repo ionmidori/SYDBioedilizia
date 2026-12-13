@@ -44,3 +44,13 @@ test('homepage has the SYD title and a main landmark', async ({ page }) => {
   await expect(page).toHaveTitle(/SYD/i);
   await expect(page.locator('main').first()).toBeVisible();
 });
+
+// Without it iOS Safari rewrites the footer's numbers into links before hydration,
+// React rebuilds the page and reCAPTCHA dies with it: no chat on iPhone (13 Dec 2026).
+for (const route of PUBLIC_ROUTES) {
+  test(`${route} tells iOS not to turn its text into links`, async ({ request }) => {
+    const html = await (await request.get(route)).text();
+    const head = html.slice(0, html.indexOf('</head>'));
+    expect(head).toMatch(/<meta name="format-detection" content="telephone=no[^"]*"/);
+  });
+}

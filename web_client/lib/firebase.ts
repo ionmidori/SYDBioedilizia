@@ -2,6 +2,7 @@ import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getAuth, Auth, setPersistence, browserLocalPersistence, connectAuthEmulator } from 'firebase/auth';
 import { initializeAppCheck, ReCaptchaEnterpriseProvider, type AppCheck } from 'firebase/app-check';
 import { logger } from '@/lib/logger';
+import { startAfterHydration } from '@/lib/app-check-hydration';
 import { withTokenTimeout } from '@/lib/app-check-timeout';
 
 /**
@@ -137,7 +138,7 @@ if (typeof window !== 'undefined') {
                     // Bounded: a reCAPTCHA that never answers would hold the
                     // Google login (and every backend call) forever.
                     appCheck = initializeAppCheck(app, {
-                        provider: withTokenTimeout(new ReCaptchaEnterpriseProvider(enterpriseKey)),
+                        provider: withTokenTimeout(startAfterHydration(new ReCaptchaEnterpriseProvider(enterpriseKey))),
                         isTokenAutoRefreshEnabled: true
                     });
                     // @ts-expect-error - Mark as initialized
