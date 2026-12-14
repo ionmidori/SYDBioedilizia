@@ -4,10 +4,10 @@ version = "4.0.0"
 requires-python = ">=3.12"
 dependencies = [
     "email-validator>=2.4.0",
-    "fastapi>=0.165.1",
+    "fastapi>=0.167.0",
     "starlette>=1.10.0",
     "firebase-admin>=7.8.0",
-    "google-cloud-firestore>=2.34.2",
+    "google-cloud-firestore>=2.34.3",
     "google-genai>=2.34.0",
     "httpx>=0.28.1",
     "pillow>=13.0.0",
@@ -19,11 +19,11 @@ dependencies = [
     "pydantic-settings>=2.16.4",
     "python-dateutil>=4.0.0",
     "slowapi>=0.1.10",
-    "google-adk>=2.16.0",
+    "google-adk>=2.16.1",
     "aiosmtplib>=5.1.3",
     "reportlab>=5.1.3",
     "google-cloud-modelarmor>=0.7.5",
-    "fido2>=2.2.1",
+    "fido2>=2.3.0",
     "cryptography>=51.0.1",
     # Imported directly by ~35 modules (models, schemas, routes). Was only a
     # transitive of fastapi/pydantic-settings, so a change in their tree could
@@ -50,7 +50,7 @@ dev = [
     # Cloud Run image) and tests/unit/test_pdf_service_v2.py read PDFs with it.
     # The Dockerfile's `uv sync --no-dev` installs no extras, so it stays out of
     # the production image; CI installs it via `uv sync --all-extras`.
-    "pypdf>=7.2.0",
+    "pypdf>=7.3.1",
 ]
 
 [tool.ruff]
@@ -140,7 +140,7 @@ exclude_lines = [
 [dependency-groups]
 dev = [
     "pip-audit>=2.10.1",
-    "ruff>=0.17.6",
+    "ruff>=0.17.7",
     "pyright>=1.1.414",
 ]
 
