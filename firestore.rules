@@ -75,18 +75,12 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/projects/$(projectId))
         && get(/databases/$(database)/documents/projects/$(projectId)).data.userId == request.auth.uid;
 
-      // Write: user must own the project AND NOT BE ANONYMOUS.
-      // SECURITY (F-03): require existence so metadata cannot be injected into a
-      // not-yet-created project by a non-owner.
-      allow write: if request.auth != null
-        && request.auth.token.firebase.sign_in_provider != 'anonymous'
-        && exists(/databases/$(database)/documents/projects/$(projectId))
-        && get(/databases/$(database)/documents/projects/$(projectId)).data.userId == request.auth.uid;
-
-      // Delete: user must own the project AND be the uploader
-      allow delete: if request.auth != null
-        && resource.data.uploadedBy == request.auth.uid
-        && get(/databases/$(database)/documents/projects/$(projectId)).data.userId == request.auth.uid;
+      // Writes go through the backend only (Admin SDK bypasses rules): uploads,
+      // room moves and deletions all use the API, the web client never writes here.
+      // SECURITY (audit 2026-12-18, SYD-SEC-01): a client-written
+      // `metadata.storage_path` was signed by the gallery, so the owner could
+      // point it at any object in the bucket.
+      allow write: if false;
     }
 
     // ==========================================

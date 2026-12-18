@@ -7,8 +7,10 @@ import json
 from unittest.mock import MagicMock
 
 import pytest
+from src.core.config import settings
 from src.tools.gallery import show_project_gallery
 from src.tools.project_files_view import ProjectFilesView
+from src.tools.project_storage import signed_url
 
 # Mock Data
 MOCK_USER_ID = "user_123"
@@ -287,7 +289,7 @@ def test_gallery_items_carry_file_id_and_room(mock_context_user, mock_firebase, 
 def test_gallery_of_one_room_lists_only_its_photos_and_renders(mock_context_user, mock_firebase, mocker):
     mock_db, mock_bucket = mock_firebase
     _authorized(mock_db)
-    signed = mocker.patch("src.tools.gallery.signed_url", side_effect=lambda p: f"https://signed/{p}")
+    signed = mocker.patch("src.tools.gallery.signed_url", side_effect=lambda s, p: f"https://signed/{p}")
     view = ProjectFilesView(
         room_labels={"r_bagno": "Bagno"},
         room_only=True,
@@ -305,6 +307,40 @@ def test_gallery_of_one_room_lists_only_its_photos_and_renders(mock_context_user
     assert data["items"][0]["url"] == "https://signed/u/a.jpg" and data["items"][0]["room"] == "Bagno"
     mock_bucket.return_value.list_blobs.assert_not_called()
     assert signed.call_count == 2
+    assert {call.args[0] for call in signed.call_args_list} == {MOCK_SESSION_ID}
+
+
+def test_gallery_of_one_room_never_signs_a_file_outside_the_project(mock_context_user, mock_firebase, monkeypatch):
+    """SYD-SEC-01: the path comes from a `files` document. A path of another project
+    (or of another bucket folder) is never signed: the Admin SDK ignores storage.rules."""
+    monkeypatch.setattr(settings, "FIREBASE_STORAGE_BUCKET", "app-bucket")
+    mock_db, mock_bucket = mock_firebase
+    _authorized(mock_db)
+    blob = mock_bucket.return_value.blob
+    blob.return_value.generate_signed_url.return_value = "https://signed/own"
+    own = f"user-uploads/{MOCK_SESSION_ID}/a.jpg"
+    view = ProjectFilesView(
+        room_labels={"r_bagno": "Bagno"},
+        room_only=True,
+        files=[
+            {"id": "x1", "type": "image", "roomId": "r_bagno", "metadata": {"storage_path": "user-uploads/victim/a.jpg"}},
+            {"id": "x2", "type": "image", "roomId": "r_bagno",
+             "metadata": {"storage_path": f"user-uploads/{MOCK_SESSION_ID}/../victim/a.jpg"}},
+            {"id": "x3", "type": "render", "roomId": "r_bagno", "metadata": {"storage_path": "portfolio/a.jpg"}},
+            {"id": "x4", "type": "image", "roomId": "r_bagno", "metadata": {"storage_path": "gs://other-bucket/a.jpg"}},
+            {"id": "f1", "type": "image", "roomId": "r_bagno", "metadata": {"storage_path": own}},
+        ],
+    )
+    data = json.loads(show_project_gallery(MOCK_SESSION_ID, MOCK_USER_ID, view=view))
+    assert [i["id"] for i in data["items"]] == ["f1"]
+    blob.assert_called_once_with(own)
+
+
+def test_signed_url_refuses_a_path_of_another_project(mock_firebase, monkeypatch):
+    monkeypatch.setattr(settings, "FIREBASE_STORAGE_BUCKET", "app-bucket")
+    _, mock_bucket = mock_firebase
+    assert signed_url(MOCK_SESSION_ID, "renders/victim/r.png") is None
+    mock_bucket.assert_not_called()
 
 
 def test_gallery_of_an_empty_room(mock_context_user, mock_firebase):

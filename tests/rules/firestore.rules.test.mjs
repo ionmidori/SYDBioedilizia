@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
-import { doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs, query, where } from 'firebase/firestore';
+import { doc, getDoc, setDoc, updateDoc, deleteDoc, collection, collectionGroup, getDocs, query, where } from 'firebase/firestore';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const RULES = process.env.FIRESTORE_RULES ?? `${ROOT}firestore.rules`;
@@ -33,6 +33,9 @@ await env.withSecurityRulesDisabled(async (ctx) => {
   await setDoc(doc(db, 'app_config/company_info/history/1'), { version: 1 });
   await setDoc(doc(db, 'email_messages/m1'), { project_id: 'p1', delivery_id: 'd1' });
   await setDoc(doc(db, 'projects/p1/rooms/bagno'), { room_id: 'bagno', label: 'Bagno', room_type: 'bagno' });
+  await setDoc(doc(db, 'projects/p1/files/f1'), {
+    type: 'image', roomId: 'bagno', uploadedBy: 'owner', metadata: { storage_path: 'user-uploads/p1/a.jpg' },
+  });
   await setDoc(doc(db, 'guest_claim_tickets/h1'), { anonUid: 'anon-1', expiresAt: new Date(Date.now() + 600_000) });
   // Phase 139: one permanent chat per user, pointed at by users/{uid}.chat_id (backend-only).
   await setDoc(doc(db, 'sessions/chat-old'), { userId: 'owner', createdAt: new Date(Date.now() - 30 * 86_400_000) });
@@ -87,6 +90,20 @@ const cases = [
   ['owner creates a room', false, () => setDoc(doc(owner, 'projects/p1/rooms/cucina'), { label: 'Cucina' })],
   ['owner renames a room', false, () => updateDoc(doc(owner, 'projects/p1/rooms/bagno'), { label: 'X' })],
   ['owner reads a room of a missing project', false, () => getDoc(doc(owner, 'projects/p9/rooms/bagno'))],
+  // file metadata (audit 2026-12-18, SYD-SEC-01): the owner reads it, only the backend
+  // writes it — a client-written storage_path was signed by the gallery
+  ['owner reads its file metadata', true, () => getDoc(doc(owner, 'projects/p1/files/f1'))],
+  ['owner lists its files', true, () => getDocs(collection(owner, 'projects/p1/files'))],
+  ['owner lists its uploads across projects', true, () => getDocs(query(collectionGroup(owner, 'files'), where('uploadedBy', '==', 'owner')))],
+  ['other reads file metadata', false, () => getDoc(doc(other, 'projects/p1/files/f1'))],
+  ['owner creates file metadata', false, () => setDoc(doc(owner, 'projects/p1/files/f2'), {
+    type: 'image', roomId: 'bagno', uploadedBy: 'owner', metadata: { storage_path: 'user-uploads/victim/a.jpg' },
+  })],
+  ['owner repoints a file to another path', false, () => updateDoc(doc(owner, 'projects/p1/files/f1'), {
+    'metadata.storage_path': 'user-uploads/victim/a.jpg',
+  })],
+  ['owner deletes file metadata', false, () => deleteDoc(doc(owner, 'projects/p1/files/f1'))],
+  ['guest creates file metadata', false, () => setDoc(doc(anon, 'projects/p1/files/f3'), { type: 'image' })],
   // guest claim tickets (Phase 138 PR-6): backend only, not even the ticket's own guest
   ['guest reads its claim ticket', false, () => getDoc(doc(anon, 'guest_claim_tickets/h1'))],
   ['user lists claim tickets', false, () => getDocs(collection(owner, 'guest_claim_tickets'))],
