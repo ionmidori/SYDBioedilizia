@@ -1,4 +1,5 @@
 """DELETE /api/users/me — Art. 17 right to erasure, through UserErasureService."""
+import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -10,10 +11,15 @@ from src.schemas.internal import UserSession
 from src.services.erasure.models import ErasureMode, ErasureReport, ErasureStatus
 
 
+def _session(**claims) -> UserSession:
+    return UserSession(uid="u1", is_authenticated=True, claims=claims)
+
+
 @pytest.fixture()
 def _auth(monkeypatch: pytest.MonkeyPatch):
+    """A caller who signed in a minute ago (erasure needs a recent sign-in)."""
     monkeypatch.setattr("src.middleware.app_check.ENABLE_APP_CHECK", False)
-    app.dependency_overrides[verify_token] = lambda: UserSession(uid="u1", is_authenticated=True)
+    app.dependency_overrides[verify_token] = lambda: _session(auth_time=int(time.time()) - 60)
     yield
     app.dependency_overrides.clear()
 
@@ -60,3 +66,31 @@ async def test_a_second_request_while_erasing_is_409():
 
     assert resp.status_code == 409
     assert resp.json()["error_code"] == "GDPR_ERASURE_IN_PROGRESS"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "claims",
+    [
+        pytest.param({"auth_time": int(time.time()) - 86_400}, id="signed-in-a-day-ago"),
+        pytest.param({}, id="no-auth-time"),
+    ],
+)
+async def test_erasure_without_a_recent_sign_in_is_refused_and_erases_nothing(monkeypatch, claims):
+    """SYD-SEC-05: an ID token keeps working for days through refreshes, so a stolen
+    one must not be enough to delete the account for good (Firebase "recent sign-in
+    required"). Asked even with App Check: attestation does not prove the person."""
+    monkeypatch.setattr("src.middleware.app_check.ENABLE_APP_CHECK", False)
+    app.dependency_overrides[verify_token] = lambda: _session(**claims)
+    try:
+        erase = AsyncMock(return_value=_report(ErasureStatus.COMPLETED))
+        resp = await _delete(erase)
+    finally:
+        app.dependency_overrides.clear()
+
+    assert resp.status_code == 403
+    body = resp.json()
+    # The error the client already reads as "sign in again" (lib/api-client.ts).
+    assert body["error_code"] == "APP_CHECK_FAILED"
+    assert body["detail"]["reason"] == "recent_login_required"
+    erase.assert_not_awaited()

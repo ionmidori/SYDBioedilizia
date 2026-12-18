@@ -11,7 +11,8 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import Response
 from src.auth.jwt_handler import verify_token
-from src.core.exceptions import ErasureIncompleteError
+from src.core.exceptions import AppCheckError, ErasureIncompleteError
+from src.core.trust_tiers import signed_in_recently
 from src.db import users as users_db
 from src.models.user import RevokeSessionsResponse, UserPreferences, UserPreferencesUpdate
 from src.schemas.internal import UserSession
@@ -79,7 +80,15 @@ async def erase_my_account(
     - 503 GDPR_ERASURE_PENDING: started (the account is already disabled) but a
       step failed; the scheduled lifecycle job completes it.
     - 409 GDPR_ERASURE_IN_PROGRESS: a request is already being processed.
+    - 403 APP_CHECK_FAILED, reason `recent_login_required`: the sign-in is older
+      than the step-up window; the client signs in again and retries.
     """
+    # Step-up (SYD-SEC-05): an ID token lives on for days through refreshes, so
+    # a stolen one must not be enough for an irreversible erasure. Asked even
+    # with App Check, which proves the device, not the person. Same error as
+    # the admin step-up (src/auth/admin.py), read by the client as "sign in again".
+    if not signed_in_recently(user_session.claims):
+        raise AppCheckError("Recent sign-in required", detail={"reason": "recent_login_required"})
     uid = user_session.uid
     logger.info(f"[GDPR] Erasure request received for uid={uid}")
     report = await get_user_erasure_service().erase(uid, ErasureMode.ACCOUNT_DELETION, requested_by="self")
