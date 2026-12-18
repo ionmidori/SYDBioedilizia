@@ -18,16 +18,21 @@ _MAX_ITEMS = 12
 _GALLERY_FILE_TYPES = ("image", "render")
 
 
-def _room_items(view: ProjectFilesView) -> list[dict[str, Any]]:
+def _room_items(view: ProjectFilesView, session_id: str) -> list[dict[str, Any]]:
     """Photos and renders of one room (`view.files`, newest first)."""
     items = []
     for doc in view.files:
         path = (doc.get("metadata") or {}).get("storage_path")
         if doc.get("type") not in _GALLERY_FILE_TYPES or not path:
             continue
+        url = signed_url(session_id, path)
+        if url is None:
+            # No path or ids in the log: they identify a project.
+            logger.warning("[Tool] Gallery: a file outside the project's storage was skipped")
+            continue
         items.append({
             "id": doc["id"],
-            "url": signed_url(path),
+            "url": url,
             "name": doc.get("name") or path.split("/")[-1],
             "metadata": doc.get("metadata") or {},
             "type": doc.get("mimeType") or "image/jpeg",
@@ -72,7 +77,7 @@ def show_project_gallery(
             return f"Error: {e}."
 
         if view.room_only:
-            gallery_items = _room_items(view)
+            gallery_items = _room_items(view, session_id)
         else:
             # 2. LIST IMAGES from every storage prefix of the project (uploads, renders)
             gallery_items = []

@@ -10,7 +10,8 @@ from collections.abc import Iterator
 from datetime import timedelta
 
 from firebase_admin import firestore, storage
-from src.utils.download import session_storage_prefixes
+from src.services.chat_merge.refs import media_prefixes
+from src.utils.download import session_media_path, session_storage_prefixes
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +58,16 @@ def iter_project_blobs(session_id: str) -> Iterator:
                 yield blob
 
 
-def signed_url(path: str) -> str:
-    """Fresh 1-hour V4 URL of a project object (stored URLs expire)."""
-    return storage.bucket().blob(path).generate_signed_url(expiration=timedelta(hours=1), version="v4")
+def signed_url(session_id: str, path: str) -> str | None:
+    """Fresh 1-hour V4 URL of one of the project's objects (stored URLs expire).
+
+    None for any other path: the path comes from a `files` document and the
+    Admin SDK ignores storage.rules, so only the project's own media are ever
+    signed: inside its Storage (`session_media_path`) and under its media
+    prefixes (`media_prefixes`). Quote PDFs (`projects/{id}/quotes/`) are not
+    media: the client gets them only through quote_routes, once sent.
+    """
+    own = session_media_path(path, session_id)
+    if own is None or not own.startswith(media_prefixes(session_id)):
+        return None
+    return storage.bucket().blob(own).generate_signed_url(expiration=timedelta(hours=1), version="v4")
