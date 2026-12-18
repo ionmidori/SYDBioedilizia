@@ -11,6 +11,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import Response
 from src.auth.jwt_handler import verify_token
+from src.core.config import settings
 from src.core.exceptions import AppCheckError, ErasureIncompleteError
 from src.core.trust_tiers import signed_in_recently
 from src.db import users as users_db
@@ -87,7 +88,11 @@ async def erase_my_account(
     # a stolen one must not be enough for an irreversible erasure. Asked even
     # with App Check, which proves the device, not the person. Same error as
     # the admin step-up (src/auth/admin.py), read by the client as "sign in again".
-    if not signed_in_recently(user_session.claims):
+    # Not for a guest: its `auth_time` never moves and signing in again makes a
+    # new uid, so the step-up would lock its data out of erasure for good.
+    if not user_session.is_anonymous and not signed_in_recently(
+        user_session.claims, settings.ERASURE_MAX_AUTH_AGE_SECONDS
+    ):
         raise AppCheckError("Recent sign-in required", detail={"reason": "recent_login_required"})
     uid = user_session.uid
     logger.info(f"[GDPR] Erasure request received for uid={uid}")

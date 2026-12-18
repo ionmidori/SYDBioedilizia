@@ -6,6 +6,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from main import app
 from src.auth.jwt_handler import verify_token
+from src.core.config import settings
 from src.core.exceptions import ErasureInProgressError
 from src.schemas.internal import UserSession
 from src.services.erasure.models import ErasureMode, ErasureReport, ErasureStatus
@@ -93,4 +94,39 @@ async def test_erasure_without_a_recent_sign_in_is_refused_and_erases_nothing(mo
     # The error the client already reads as "sign in again" (lib/api-client.ts).
     assert body["error_code"] == "APP_CHECK_FAILED"
     assert body["detail"]["reason"] == "recent_login_required"
+    erase.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_guest_can_erase_its_data_without_a_recent_sign_in(monkeypatch):
+    """A guest's `auth_time` never moves and signing in again makes a new uid:
+    the step-up would lock its data out of erasure (Art. 17) for good."""
+    monkeypatch.setattr("src.middleware.app_check.ENABLE_APP_CHECK", False)
+    app.dependency_overrides[verify_token] = lambda: UserSession(
+        uid="u1", is_authenticated=True, is_anonymous=True, claims={"auth_time": int(time.time()) - 86_400}
+    )
+    try:
+        erase = AsyncMock(return_value=_report(ErasureStatus.COMPLETED))
+        resp = await _delete(erase)
+    finally:
+        app.dependency_overrides.clear()
+
+    assert resp.status_code == 204
+    erase.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_the_erasure_window_is_its_own_not_the_admin_one(monkeypatch):
+    """Relaxing the admin window (iPhone admins) must not weaken the erasure."""
+    monkeypatch.setattr("src.middleware.app_check.ENABLE_APP_CHECK", False)
+    monkeypatch.setattr(settings, "APP_CHECK_FALLBACK_ADMIN_MAX_AUTH_AGE_SECONDS", 86_400)
+    monkeypatch.setattr(settings, "ERASURE_MAX_AUTH_AGE_SECONDS", 900)
+    app.dependency_overrides[verify_token] = lambda: _session(auth_time=int(time.time()) - 3_600)
+    try:
+        erase = AsyncMock(return_value=_report(ErasureStatus.COMPLETED))
+        resp = await _delete(erase)
+    finally:
+        app.dependency_overrides.clear()
+
+    assert resp.status_code == 403
     erase.assert_not_awaited()
