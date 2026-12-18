@@ -49,6 +49,9 @@ export function sanitizeContinueUrl(raw: string | null): string {
     try {
         const parsed = new URL(trimmed, base);
         if (parsed.origin !== new URL(base).origin) return '/';
+        // `/.//evil.com` resolves on this origin to the path `//evil.com`, which
+        // as an href is protocol-relative and leaves the site again.
+        if (parsed.pathname.startsWith('//')) return '/';
         return `${parsed.pathname}${parsed.search}${parsed.hash}` || '/';
     } catch {
         return '/';

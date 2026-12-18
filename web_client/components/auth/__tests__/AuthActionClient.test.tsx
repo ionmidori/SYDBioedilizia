@@ -45,6 +45,14 @@ describe('sanitizeContinueUrl', () => {
         expect(sanitizeContinueUrl('/./\\evil.com')).toBe('/');
     });
 
+    it('never returns a protocol-relative path built from dot segments', () => {
+        expect(sanitizeContinueUrl('/.//evil.com')).toBe('/');
+        expect(sanitizeContinueUrl('/x/..//evil.com')).toBe('/');
+        expect(sanitizeContinueUrl('/%2e//evil.com')).toBe('/');
+        expect(sanitizeContinueUrl(`${window.location.origin}//evil.com`)).toBe('/');
+        expect(sanitizeContinueUrl(`${window.location.origin}/.//evil.com`)).toBe('/');
+    });
+
     it('keeps the query and hash of an internal path', () => {
         expect(sanitizeContinueUrl('/dashboard?tab=1#top')).toBe('/dashboard?tab=1#top');
     });
