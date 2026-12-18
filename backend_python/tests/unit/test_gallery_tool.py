@@ -343,6 +343,28 @@ def test_signed_url_refuses_a_path_of_another_project(mock_firebase, monkeypatch
     mock_bucket.assert_not_called()
 
 
+def test_signed_url_refuses_the_project_quote_pdfs(mock_firebase, monkeypatch):
+    """A quote PDF is in the project's Storage but is not media: the client gets
+    it only through quote_routes, once sent (an unsent revision must stay hidden)."""
+    monkeypatch.setattr(settings, "FIREBASE_STORAGE_BUCKET", "app-bucket")
+    _, mock_bucket = mock_firebase
+    assert signed_url(MOCK_SESSION_ID, f"projects/{MOCK_SESSION_ID}/quotes/PRV-2026-0042_r2.pdf") is None
+    assert signed_url(MOCK_SESSION_ID, f"projects/{MOCK_SESSION_ID}/other.png") is None
+    mock_bucket.assert_not_called()
+
+
+def test_signed_url_signs_every_media_prefix_of_the_project(mock_firebase, monkeypatch):
+    monkeypatch.setattr(settings, "FIREBASE_STORAGE_BUCKET", "app-bucket")
+    _, mock_bucket = mock_firebase
+    mock_bucket.return_value.blob.return_value.generate_signed_url.return_value = "https://signed/own"
+    for path in (
+        f"user-uploads/{MOCK_SESSION_ID}/a.jpg",
+        f"renders/{MOCK_SESSION_ID}/r.png",
+        f"projects/{MOCK_SESSION_ID}/uploads/p.jpg",
+    ):
+        assert signed_url(MOCK_SESSION_ID, path) == "https://signed/own"
+
+
 def test_gallery_of_an_empty_room(mock_context_user, mock_firebase):
     mock_db, _ = mock_firebase
     _authorized(mock_db)
