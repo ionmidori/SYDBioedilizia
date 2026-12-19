@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { logger } from '@/lib/logger';
 import { PASSKEY_DEVICE_COOKIE } from '@/lib/auth/passkey-device';
+import { EDGE_SECRET_HEADER, edgeProxySecret } from '@/lib/security/headers';
 
 export const maxDuration = 60; // Standard duration for auth requests
 export const dynamic = 'force-dynamic';
@@ -69,6 +70,11 @@ async function handler(req: NextRequest, { params }: { params: Promise<{ path: s
         const clientIp = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
         if (clientIp) {
             headers.set('X-Forwarded-For', clientIp);
+        }
+        // SYD-SEC-06: without it the backend trusts only the last hop, this function's IP.
+        const edgeSecret = edgeProxySecret();
+        if (edgeSecret) {
+            headers.set(EDGE_SECRET_HEADER, edgeSecret);
         }
 
         headers.set('Content-Type', 'application/json');

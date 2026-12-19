@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import AliasChoices, Field, model_validator
+from pydantic import AliasChoices, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -396,6 +396,19 @@ class Settings(BaseSettings):
                     "prompt/response (fail-closed) instead of passing it through "
                     "(fail-open). Note: this only affects requests where Model Armor "
                     "is active — it has no effect if MODEL_ARMOR_TEMPLATE_ID is unset.",
+    )
+
+    EDGE_PROXY_SECRET: SecretStr | None = Field(
+        default=None,
+        description="SYD-SEC-06: secret Vercel sends in X-SYD-Edge-Secret. With it the first "
+                    "X-Forwarded-For value (set by Vercel) is the client IP; without it the "
+                    "last one (appended by Google's front end) is. Unset: first value, as "
+                    "before (src/core/client_ip.py). Set it on Vercel first, then here.",
+    )
+    EDGE_PROXY_SECRET_PREVIOUS: SecretStr | None = Field(
+        default=None,
+        description="SYD-SEC-06 rotation: the old edge secret, still accepted while Vercel "
+                    "moves to the new EDGE_PROXY_SECRET. Remove it once Vercel has the new one.",
     )
 
     # Native email (SMTP provider for the transactional outbox, src/services/email/)
