@@ -53,14 +53,15 @@ _CHALLENGES = "passkey_challenges"
 _CHALLENGE_TTL = timedelta(seconds=60)
 _CHALLENGE_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
 
-# Allowed RP_IDs - only these domains are valid for passkey operations
-_ALLOWED_RP_IDS = {
-    "sydbioedilizia.vercel.app",
-    "website-renovation.vercel.app",
-    "website-renovation-git-main-ionmidori.vercel.app",
-    "sydbioedilizia-git-main-ionmidori.vercel.app",
-    "localhost",
-}
+# Allowed RP_IDs - only these domains are valid for passkey operations.
+# SECURITY (SYD-SEC-11): exact hosts only, no pattern. The legacy
+# "website-renovation.vercel.app" now belongs to a third party, and the old
+# "*-ionmidori.vercel.app" preview pattern matched none of our previews (they
+# end in "-ionmidoris-projects.vercel.app") but any stranger's project whose
+# name ends that way. A *.vercel.app name is free for anyone to take, so no
+# pattern on it is safe: passkeys work on production (and localhost in dev).
+_PRODUCTION_RP_ID = "sydbioedilizia.vercel.app"
+_DEV_RP_ID = "localhost"
 
 
 def _resolve_rp_id(request: Request) -> str:
@@ -97,28 +98,24 @@ def _resolve_rp_id(request: Request) -> str:
     if candidate:
         candidate = candidate.lower()
 
-    if candidate and candidate in _ALLOWED_RP_IDS:
-        return candidate
-
-    # SECURITY (F-04): only accept Vercel preview subdomains under OUR team scope
-    # ("-ionmidori"). A bare ".*\.vercel\.app" would also match attacker-owned
-    # projects such as "sydbioedilizia-evil-<attacker>.vercel.app", enabling
-    # RP_ID spoofing. Anchoring the team-scope suffix blocks foreign projects
-    # while still allowing our own branch/preview deployments.
-    if candidate and re.fullmatch(
-        r"(sydbioedilizia|website-renovation)[a-z0-9-]*-ionmidori\.vercel\.app",
-        candidate,
-    ):
-        logger.info(f"[Passkey] Allowed dynamic RP_ID (team-scoped preview): {candidate}")
+    if candidate == _PRODUCTION_RP_ID:
         return candidate
 
     if settings.ENV == "development":
-        return "localhost"
+        return _DEV_RP_ID
 
-    logger.warning(f"[Passkey] Rejected RP_ID candidate: '{candidate}' (Origin: {origin}, Host: {host}, X-Fwd: {x_forwarded_host})")
+    # Header values are client input: repr() and a cap keep CR/LF and floods out
+    # of the log, and the response never echoes them back.
+    logger.warning(
+        "[Passkey] Rejected RP_ID candidate: %r (Origin: %r, Host: %r, X-Fwd: %r)",
+        (candidate or "")[:200],
+        (origin or "")[:200],
+        (host or "")[:200],
+        (x_forwarded_host or "")[:200],
+    )
     raise HTTPException(
         status_code=400,
-        detail=f"Domain not authorized for Biometrics ({candidate})"
+        detail="Domain not authorized for Biometrics",
     )
 
 

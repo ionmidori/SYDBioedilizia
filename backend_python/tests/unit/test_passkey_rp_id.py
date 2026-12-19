@@ -40,26 +40,42 @@ def test_malformed_origin_falls_back_to_host():
     The old bare `except: pass` hid this; the resolver must still reach the
     Host header instead of propagating or silently rejecting.
     """
-    with patch.object(settings, "RP_ID", ""):
+    with patch.object(settings, "RP_ID", ""), patch.object(settings, "ENV", "development"):
         req = _request(origin="http://[::1", host="localhost:3000")
         assert _resolve_rp_id(req) == "localhost"
 
 
 def test_malformed_origin_is_logged(caplog):
-    with patch.object(settings, "RP_ID", ""), caplog.at_level("WARNING"):
+    with (
+        patch.object(settings, "RP_ID", ""),
+        patch.object(settings, "ENV", "development"),
+        caplog.at_level("WARNING"),
+    ):
         _resolve_rp_id(_request(origin="http://[::1", host="localhost:3000"))
     assert any("Unparsable Origin" in r.message for r in caplog.records)
 
 
-def test_team_scoped_preview_allowed():
-    with patch.object(settings, "RP_ID", ""):
-        origin = "https://sydbioedilizia-git-feat-x-ionmidori.vercel.app"
-        assert _resolve_rp_id(_request(origin=origin)) == origin.removeprefix("https://")
-
-
-def test_foreign_vercel_project_rejected():
-    """A non-team-scoped *.vercel.app must not become the RP_ID (F-04)."""
+@pytest.mark.parametrize(
+    "origin",
+    [
+        # SYD-SEC-11: legacy host, now a third party's site.
+        "https://website-renovation.vercel.app",
+        # The old "-ionmidori" preview pattern: none of ours, free for anyone.
+        "https://sydbioedilizia-git-main-ionmidori.vercel.app",
+        "https://sydbioedilizia-evil-ionmidori.vercel.app",
+        # Our real previews: no pattern on *.vercel.app is safe, so no passkeys there.
+        "https://sydbioedilizia-abc123-ionmidoris-projects.vercel.app",
+        "https://sydbioedilizia-evil-attacker.vercel.app",
+    ],
+)
+def test_non_production_vercel_host_rejected(origin):
     with patch.object(settings, "RP_ID", ""), patch.object(settings, "ENV", "production"):
         with pytest.raises(HTTPException) as exc:
-            _resolve_rp_id(_request(origin="https://sydbioedilizia-evil-attacker.vercel.app"))
+            _resolve_rp_id(_request(origin=origin))
         assert exc.value.status_code == 400
+
+
+def test_localhost_rejected_in_production():
+    with patch.object(settings, "RP_ID", ""), patch.object(settings, "ENV", "production"):
+        with pytest.raises(HTTPException):
+            _resolve_rp_id(_request(host="localhost:3000"))

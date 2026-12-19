@@ -190,3 +190,21 @@ def test_preflight_is_answered_by_cors_with_request_id_and_security_headers(
     assert response.headers["access-control-allow-origin"] == ALLOWED_ORIGIN
     assert response.headers["x-request-id"]
     assert response.headers["x-content-type-options"] == "nosniff"
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        # SYD-SEC-11: legacy name, now a third party's site.
+        "https://website-renovation.vercel.app",
+        "https://website-renovation-git-main-ionmidori.vercel.app",
+        "https://sydbioedilizia-git-main-ionmidori.vercel.app",
+    ],
+)
+def test_legacy_origin_preflight_is_refused(client: TestClient, origin: str) -> None:
+    response = client.options(
+        "/chat/stream",
+        headers={"Origin": origin, "Access-Control-Request-Method": "POST"},
+    )
+
+    assert "access-control-allow-origin" not in response.headers

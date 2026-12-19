@@ -21,7 +21,7 @@ Our architecture follows a strict **3-tier boundary** that minimizes the attack 
 ### 2. Authorization Boundaries
 - **Role-Based Access Control (RBAC)**: Enforced via custom claims (`role=admin`) in verified Firebase ID tokens on every `/api/admin/*` route, sanitized at the API layer to prevent internal logic leakage.
 - **Firestore Security Rules**: resource-level access control (`resource.data.userId == request.auth.uid`) enforced at the database and storage layers. Ownership checks require the parent document to **exist** (no permissive "missing-parent" fallback), and the `users/{uid}` document forbids self-assigned privilege fields (`role`, `admin`, `claims`, …) and backend-managed chat pointers (`chat_id`, `chat_assigned_at`).
-- **Passkey Identity Verification**: `RP_ID` is validated against an explicit domain whitelist and restricted to authorized team-scoped preview deployments to prevent spoofing via foreign projects. WebAuthn signature counters are enforced (a non-increasing counter is rejected) to detect cloned authenticators.
+- **Passkey Identity Verification**: `RP_ID` comes from the `RP_ID` setting, or else must be exactly the production host (`localhost` only in development); no pattern on `*.vercel.app` is accepted, since anyone can claim a name there, so passkeys do not work on preview deployments. WebAuthn signature counters are enforced (a non-increasing counter is rejected) to detect cloned authenticators.
 - **Secure Token Proxy**: The Next.js API layer forwards `Authorization`, `X-Firebase-AppCheck`, and `X-Forwarded-For` (plus `Origin` and `X-Forwarded-Host` on the allowlisted passkey proxy) to the Python backend to preserve identity and per-client rate limiting.
 
 ---
@@ -50,7 +50,7 @@ The frontend sets industry-standard security headers in `web_client/next.config.
 The backend adds its own set on **every** response, errors included (`src/middleware/security_headers.py`): HSTS, `X-Frame-Options: DENY`, `nosniff`, a `default-src 'none'` CSP and `Cache-Control: no-store`.
 
 ### 2. Middleware order and CORS
-The backend middleware is a raw ASGI stack with a fixed order, pinned by `tests/unit/test_middleware_order.py`: request ID, security headers, CORS, error catcher, App Check, idempotency, metrics. The request ID and security headers therefore reach every response, including App Check rejections and unexpected 500 errors, and CORS answers preflights before App Check. CORS allows only the production Vercel origins (plus `localhost` in development); a disallowed origin gets no `Access-Control-Allow-Origin` header.
+The backend middleware is a raw ASGI stack with a fixed order, pinned by `tests/unit/test_middleware_order.py`: request ID, security headers, CORS, error catcher, App Check, idempotency, metrics. The request ID and security headers therefore reach every response, including App Check rejections and unexpected 500 errors, and CORS answers preflights before App Check. CORS allows only the production origin `https://sydbioedilizia.vercel.app` (plus `localhost` in development; previews reach the backend through the same-origin `/api/py` rewrite); a disallowed origin gets no `Access-Control-Allow-Origin` header.
 
 ### 3. Content Security Policy (CSP)
 An **enforcing** CSP (not Report-Only) is built per request in

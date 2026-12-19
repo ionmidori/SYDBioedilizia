@@ -1,6 +1,7 @@
 import firebase_admin
 from firebase_admin import credentials, storage
 
+
 def configure_cors():
     # Initialize Firebase Admin
     cred = credentials.Certificate("firebase-service-account.json")
@@ -14,7 +15,6 @@ def configure_cors():
         {
             "origin": [
                 "http://localhost:3000",
-                "https://website-renovation.vercel.app",
                 "https://sydbioedilizia.vercel.app",
                 "https://syd-brain-972229558318.europe-west1.run.app"
             ],
