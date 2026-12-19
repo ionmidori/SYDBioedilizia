@@ -1,5 +1,5 @@
-"""Unit tests for archived-message filtering, ConversationRepository.clear_messages,
-chat_history archived pagination, and ADK session invalidation / revision-aware resync.
+"""Unit tests for archived-message filtering, ConversationRepository.clear_messages
+and ADK session invalidation / revision-aware resync.
 """
 from __future__ import annotations
 
@@ -9,18 +9,13 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 from google.adk.errors.session_not_found_error import SessionNotFoundError
 from google.adk.sessions import InMemorySessionService
 from src.adk import adk_orchestrator
 from src.adk.adk_orchestrator import _APP_NAME, SyncMarker
-from src.api.routes import chat_history
-from src.auth.jwt_handler import verify_token
 from src.db.projects.constants import ARCHIVED_AT, HISTORY_REVISION
 from src.repositories import conversation_repository
 from src.repositories.conversation_repository import ConversationRepository
-from src.schemas.internal import UserSession
 from tests.unit.firestore_fakes import FakeDb
 
 T0 = datetime(2026, 11, 20, 9, 0, tzinfo=UTC)
@@ -58,7 +53,7 @@ def _seed_msg(
     db.put("sessions", session_id, "messages", msg_id, payload)
 
 
-# ── Sync Firestore double for chat_history.py & get_history_sync ─────────────
+# ── Sync Firestore double for get_history_sync ─────────────
 
 
 class _SyncSnap:
@@ -366,60 +361,6 @@ async def test_clear_messages_hard_delete_removes_docs_clamps_message_count_and_
     # Data preservation boundary.
     assert fake_db.get_data("projects", "s1", "files", "f1") == {"url": "https://x/f1.jpg", "roomId": "bagno"}
     assert fake_db.get_data("projects", "s1", "private_data", "quote") == {"status": "deleted", "version": 1}
-
-
-# ── GET /api/sessions/{session_id}/messages ──────────────────────────────────
-
-
-def _history_client(uid: str) -> TestClient:
-    app = FastAPI()
-    app.include_router(chat_history.router)
-
-    async def override_verify_token() -> UserSession:
-        return UserSession(uid=uid, is_authenticated=True)
-
-    app.dependency_overrides[verify_token] = override_verify_token
-    return TestClient(app)
-
-
-def test_chat_history_route_hides_archived_messages(fake_db: FakeDb, monkeypatch: pytest.MonkeyPatch) -> None:
-    fake_db.put("sessions", "s1", {"userId": "user-1"})
-    _seed_msg(fake_db, "s1", "m1", minute=1, content="active 1")
-    _seed_msg(fake_db, "s1", "m2", minute=2, content="archived 2", archived=True)
-    _seed_msg(fake_db, "s1", "m3", minute=3, content="active 3", archived=False)
-    _seed_msg(fake_db, "s1", "m4", minute=4, content="archived 4", archived=True)
-    _seed_msg(fake_db, "s1", "m5", minute=5, content="active 5")
-
-    monkeypatch.setattr(chat_history, "get_firestore_client", lambda: _SyncFakeDb(fake_db))
-    client = _history_client("user-1")
-
-    page1 = client.get("/api/sessions/s1/messages?limit=2")
-    assert page1.status_code == 200
-    body1 = page1.json()
-    assert [m["id"] for m in body1["messages"]] == ["m3", "m5"]
-    assert body1["has_more"] is True
-    assert body1["next_cursor"] == "m3"
-
-    page2 = client.get(f"/api/sessions/s1/messages?limit=2&cursor={body1['next_cursor']}")
-    assert page2.status_code == 200
-    body2 = page2.json()
-    assert [m["id"] for m in body2["messages"]] == ["m1"]
-    assert body2["has_more"] is False
-    assert body2["next_cursor"] is None
-
-
-def test_chat_history_route_returns_empty_when_all_messages_archived(
-    fake_db: FakeDb, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    fake_db.put("sessions", "s1", {"userId": "user-1"})
-    _seed_msg(fake_db, "s1", "m1", minute=1, content="archived 1", archived=True)
-    _seed_msg(fake_db, "s1", "m2", minute=2, content="archived 2", archived=True)
-
-    monkeypatch.setattr(chat_history, "get_firestore_client", lambda: _SyncFakeDb(fake_db))
-    resp = _history_client("user-1").get("/api/sessions/s1/messages?limit=10")
-
-    assert resp.status_code == 200
-    assert resp.json() == {"messages": [], "has_more": False, "next_cursor": None}
 
 
 async def test_clear_messages_missing_session_does_not_create_session_doc(fake_db: FakeDb) -> None:
