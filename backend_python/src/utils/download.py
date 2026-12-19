@@ -15,7 +15,6 @@ logger = logging.getLogger(__name__)
 _ALLOWED_DOWNLOAD_HOSTS = frozenset({
     "firebasestorage.googleapis.com",
     "storage.googleapis.com",
-    "replicate.delivery",
     "generativelanguage.googleapis.com",
 })
 
