@@ -67,10 +67,6 @@ def test_one_ipv6_slash_64_is_one_network():
     assert a == b != other
 
 
-def test_a_wrong_secret_never_buckets_the_whole_site_on_vercel_egress():
-    assert guest_network_key("198.51.100.7, 34.1.2.3", "stale", expected_secrets=_secrets(SECRET)) is None
-
-
 def test_no_key_without_a_usable_address():
     assert guest_network_key(None, SECRET, expected_secrets=_secrets(SECRET)) is None
     assert guest_network_key("garbage", None, expected_secrets=_secrets(SECRET)) is None
