@@ -160,11 +160,13 @@ app.add_exception_handler(RateLimitExceeded, cast(Any, _rate_limit_exceeded_hand
 # 🔒 CORS Middleware (Hardened)
 from fastapi.middleware.cors import CORSMiddleware
 
+# SECURITY (SYD-SEC-11): exact production origin only. The legacy
+# "website-renovation.vercel.app" now belongs to a third party and the
+# "*-git-main-ionmidori" hosts are not ours (our previews end in
+# "-ionmidoris-projects.vercel.app" and call the backend through the
+# same-origin /api/py rewrite, so they need no CORS entry).
 _production_origins = [
-    "https://website-renovation.vercel.app",
-    "https://website-renovation-git-main-ionmidori.vercel.app",
     "https://sydbioedilizia.vercel.app",
-    "https://sydbioedilizia-git-main-ionmidori.vercel.app",
 ]
 _allowed_origins = (
     _production_origins + ["http://localhost:3000", "http://127.0.0.1:3000"]
