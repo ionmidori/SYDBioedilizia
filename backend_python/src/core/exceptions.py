@@ -40,6 +40,17 @@ class AppCheckError(AppException):
     status_code = 403
     error_code = "APP_CHECK_FAILED"
 
+class RecentLoginRequiredError(AppException):
+    """Step-up: the sign-in (`auth_time`) is older than the route allows (admin
+    powers without App Check, account erasure). The client signs in again and
+    retries. `detail.reason` stays for clients that read the old
+    APP_CHECK_FAILED form."""
+    status_code = 403
+    error_code = "RECENT_LOGIN_REQUIRED"
+
+    def __init__(self) -> None:
+        super().__init__(message="Recent sign-in required", detail={"reason": "recent_login_required"})
+
 class ServiceError(AppException):
     """Exceptions related to external services (AI, DB, etc.)"""
     status_code = 502

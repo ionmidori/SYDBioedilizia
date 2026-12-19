@@ -259,6 +259,12 @@ class Settings(BaseSettings):
         description="Admin routes without an App Check token (iPhone: reCAPTCHA failing) need a "
                     "sign-in at most this old (step-up, Firebase 'recent sign-in required').",
     )
+    ERASURE_MAX_AUTH_AGE_SECONDS: int = Field(
+        default=900, ge=60, le=3600,
+        description="DELETE /api/users/me (irreversible) needs a sign-in at most this old, with or "
+                    "without App Check (step-up, SYD-SEC-05). Separate from the admin window: "
+                    "relaxing that one for iPhone admins must not weaken the erasure.",
+    )
     APP_CHECK_FALLBACK_CHAT_EXTRA_COST: int = Field(
         default=2, ge=0, le=29,
         description="Extra hits per chat turn of a signed-in user without App Check: with the "

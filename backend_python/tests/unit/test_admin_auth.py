@@ -4,7 +4,7 @@ import time
 import pytest
 from src.auth.admin import ensure_admin, has_admin_role, has_second_factor, require_admin
 from src.core.config import settings
-from src.core.exceptions import AdminRequiredError, AppCheckError, AuthError
+from src.core.exceptions import AdminRequiredError, AuthError, RecentLoginRequiredError
 from src.core.trust_tiers import TIER_ACCOUNT, TIER_ATTESTED
 from src.schemas.internal import UserSession
 
@@ -93,8 +93,10 @@ def test_unattested_admin_with_a_recent_sign_in_passes():
 @pytest.mark.parametrize("seconds", [None, settings.APP_CHECK_FALLBACK_ADMIN_MAX_AUTH_AGE_SECONDS + 60])
 def test_unattested_admin_with_an_old_sign_in_must_sign_in_again(seconds):
     session = _unattested(seconds)
-    with pytest.raises(AppCheckError) as exc:
+    with pytest.raises(RecentLoginRequiredError) as exc:
         ensure_admin(session)
+    assert exc.value.status_code == 403
+    assert exc.value.error_code == "RECENT_LOGIN_REQUIRED"
     assert exc.value.detail == {"reason": "recent_login_required"}
     assert not has_admin_role(session)  # "owner or admin" branches too
 

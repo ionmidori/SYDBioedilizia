@@ -45,15 +45,26 @@ export async function getAppCheckHeader(): Promise<Record<string, string>> {
 }
 
 /**
+ * The backend wants a fresh sign-in (step-up: admin powers without App Check,
+ * account erasure). `RECENT_LOGIN_REQUIRED` is its code; an older backend sent
+ * it as APP_CHECK_FAILED with `detail.reason`, still read while the two deploy
+ * apart (Cloud Run and Vercel).
+ */
+export function isRecentLoginRequired(errorCode: unknown, detail: unknown): boolean {
+    if (errorCode === 'RECENT_LOGIN_REQUIRED') return true;
+    const reason = (detail as { reason?: unknown } | null | undefined)?.reason;
+    return errorCode === 'APP_CHECK_FAILED' && reason === 'recent_login_required';
+}
+
+/**
  * User-facing text for a backend error body (APIErrorResponse) or any thrown value.
  * App Check rejections are a device/browser problem, not something the user can
  * read in technical terms.
  */
 export function describeApiError(error: unknown): string {
     const body = error as { error_code?: unknown; message?: unknown; detail?: unknown } | null | undefined;
-    const reason = (body?.detail as { reason?: unknown } | null | undefined)?.reason;
-    if (body?.error_code === 'APP_CHECK_FAILED' && reason === 'recent_login_required') {
-        return 'Per sicurezza, da questo dispositivo serve un accesso recente. Esci e accedi di nuovo.';
+    if (isRecentLoginRequired(body?.error_code, body?.detail)) {
+        return 'Per sicurezza serve un accesso recente. Esci e accedi di nuovo.';
     }
     if (body?.error_code === 'APP_CHECK_FAILED') {
         return APP_CHECK_FAILED_MESSAGE;

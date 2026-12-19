@@ -9,7 +9,7 @@
  */
 import { z } from 'zod';
 
-import { fetchWithAuth } from '@/lib/api-client';
+import { fetchWithAuth, isRecentLoginRequired } from '@/lib/api-client';
 import {
   type AdminChat,
   type AdminMe,
@@ -98,7 +98,7 @@ export class AdminApiError extends Error {
    * backend allows for admin routes: signing in again lets the admin through.
    */
   get needsRecentLogin(): boolean {
-    return this.errorCode === 'APP_CHECK_FAILED' && this.detail.reason === 'recent_login_required';
+    return isRecentLoginRequired(this.errorCode, this.detail);
   }
 }
 

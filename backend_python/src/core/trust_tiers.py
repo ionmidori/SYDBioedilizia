@@ -28,9 +28,12 @@ def is_attested(tier: str | None) -> bool:
     return tier is None or tier == TIER_ATTESTED
 
 
-def signed_in_recently(claims: dict[str, Any]) -> bool:
-    """The ID token's sign-in (`auth_time`) is within the admin step-up window."""
+def signed_in_recently(claims: dict[str, Any], max_age_seconds: int | None = None) -> bool:
+    """The ID token's sign-in (`auth_time`) is at most `max_age_seconds` old
+    (default: the admin step-up window)."""
     auth_time = claims.get("auth_time")
     if not isinstance(auth_time, int | float):
         return False
-    return time.time() - auth_time <= settings.APP_CHECK_FALLBACK_ADMIN_MAX_AUTH_AGE_SECONDS
+    if max_age_seconds is None:
+        max_age_seconds = settings.APP_CHECK_FALLBACK_ADMIN_MAX_AUTH_AGE_SECONDS
+    return time.time() - auth_time <= max_age_seconds
