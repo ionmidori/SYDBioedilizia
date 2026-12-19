@@ -270,15 +270,6 @@ class Settings(BaseSettings):
         description="Extra hits per chat turn of a signed-in user without App Check: with the "
                     "30/minute limit, 2 gives 10 turns a minute (a third of the attested rate).",
     )
-    # Orchestration backend (ADK-only since Phase 4 — LangGraph decommissioned)
-    ORCHESTRATOR_MODE: str = Field(
-        default="vertex_adk",
-        description="Orchestration backend: 'vertex_adk'",
-    )
-    ADK_CANARY_PERCENT: int = Field(
-        default=0,
-        description="Percentage of new sessions (0-100) routed to ADK when ORCHESTRATOR_MODE=canary."
-    )
     # P1 Requirement: EU Region constraint for ADK
     ADK_LOCATION: str = Field(
         default="europe-west1",
@@ -288,11 +279,6 @@ class Settings(BaseSettings):
     ADK_CMEK_KEY_NAME: str | None = Field(
         default=None,
         description="Cloud KMS Key Name for CMEK encryption of ADK Sessions"
-    )
-    USE_CHECKPOINTER: bool = Field(
-        default=False,
-        description="Enable FirestoreSaver checkpointing on the main conversation graph. "
-                    "Quote graph always uses checkpointing regardless of this flag.",
     )
 
     # Auth & Infrastructure

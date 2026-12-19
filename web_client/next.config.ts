@@ -34,7 +34,6 @@ const nextConfig: NextConfig = {
     optimizePackageImports: [
       'lucide-react',
       'framer-motion',
-      'date-fns',
       '@radix-ui/react-dialog',
       '@radix-ui/react-slot',
       '@tanstack/react-query',

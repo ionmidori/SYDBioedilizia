@@ -55,9 +55,8 @@ interface SnapRailProps {
  * - `touchAction: pan-x pan-y` keeps vertical page scrolling alive while swiping.
  * - `translateZ(0)` promotes the rail to its own layer, which is what keeps the
  *   swipe at 60fps on mid-tier Android.
- * - `data-no-swipe` + `stopPropagation` on touchstart stops `useSwipeNavigation`
- *   (dashboard 3-pane layout) from stealing the horizontal gesture. Harmless on
- *   pages where that hook is not mounted.
+ * - `data-no-swipe` + `stopPropagation` on touchstart stops ancestor swipe
+ *   handlers from stealing the horizontal gesture.
  *
  * Active-item tracking uses IntersectionObserver rooted on the rail, never a scroll
  * listener.

@@ -5,7 +5,6 @@ Tests for modules at 0% coverage:
   - src/core/context.py
   - src/core/logger.py
   - src/core/telemetry.py
-  - src/core/container.py
   - src/core/schemas.py
   - src/core/exceptions.py (supplement existing tests)
   - src/services/orchestrator_factory.py
@@ -385,25 +384,7 @@ class TestTraceSpanSync:
 
 
 # ---------------------------------------------------------------------------
-# 4. src/core/container.py
-# ---------------------------------------------------------------------------
-
-class TestContainer:
-    def test_get_instance_returns_container(self):
-        from src.core.container import Container
-        assert isinstance(Container.get_instance(), Container)
-
-    def test_get_instance_is_singleton(self):
-        from src.core.container import Container
-        assert Container.get_instance() is Container.get_instance()
-
-    def test_module_level_container_is_same_instance(self):
-        from src.core.container import Container, container
-        assert container is Container.get_instance()
-
-
-# ---------------------------------------------------------------------------
-# 5. src/core/schemas.py
+# 4. src/core/schemas.py
 # ---------------------------------------------------------------------------
 
 class TestAPIErrorResponse:

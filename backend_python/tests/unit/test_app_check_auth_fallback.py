@@ -92,7 +92,7 @@ async def test_an_attested_request_is_marked_attested():
     assert req.state.app_check_tier == app_check.TIER_ATTESTED
 
 
-@pytest.mark.parametrize("path", ["/api/admin/quotes", "/api/v1/admin/storage/signed-url"])
+@pytest.mark.parametrize("path", ["/api/admin/quotes", "/api/admin/portfolio"])
 async def test_admin_paths_pass_the_middleware_and_are_left_to_ensure_admin(path):
     """The step-up is enforced by ensure_admin on every admin power, not by URL here."""
     req = _request("GET", path)

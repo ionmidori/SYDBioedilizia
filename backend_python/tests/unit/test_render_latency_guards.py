@@ -1,7 +1,6 @@
 """Regression tests for render timeout root causes:
-1. generate_render (I2I) must not block on analyze_image_triage before Architect.
+1. generate_render (I2I) goes straight to Architect without legacy triage.
 2. generate_architectural_prompt must bound thinking_config, JSON output, and timeout.
-3. analyze_image_triage must not enable code_execution or close the shared genai client.
 """
 from __future__ import annotations
 
@@ -10,38 +9,6 @@ import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
-
-@pytest.mark.asyncio
-async def test_triage_does_not_enable_code_execution_or_close_shared_client(sample_image_bytes):
-    from src.vision.triage import analyze_image_triage
-
-    mock_response = MagicMock()
-    mock_response.text = json.dumps({
-        "roomType": "living room",
-        "currentStyle": "modern",
-        "keyFeatures": ["window"],
-        "condition": "good",
-        "renovationNotes": "ok",
-    })
-    mock_client = MagicMock()
-    mock_client.aio.models.generate_content = AsyncMock(return_value=mock_response)
-
-    with patch("src.vision.triage.get_genai_client", return_value=mock_client):
-        result = await analyze_image_triage(sample_image_bytes)
-
-    assert result["success"] is True
-    # Must never close the @lru_cache singleton client
-    mock_client.close.assert_not_called()
-    # Must not invoke remote Python code_execution sandbox during simple room triage
-    _, kwargs = mock_client.aio.models.generate_content.call_args
-    cfg = kwargs["config"]
-    assert not cfg.tools
-    from src.core.models import ModelRole, build_thinking_config
-
-    assert cfg.thinking_config == build_thinking_config(ModelRole.VISION)
-    assert cfg.response_mime_type == "application/json"
-    assert cfg.max_output_tokens is None
 
 
 @pytest.mark.asyncio
@@ -183,11 +150,8 @@ async def test_generate_render_i2i_skips_redundant_triage_call(sample_image_byte
         furnishing_strategy="Sofa",
         technical_notes="24mm",
     )
-    triage_mock = AsyncMock()
-
     with (
         patch("src.tools.generate_render.download_image_smart", AsyncMock(return_value=(sample_image_bytes, "image/jpeg"))),
-        patch("src.vision.triage.analyze_image_triage", triage_mock),
         patch("src.tools.generate_render.generate_architectural_prompt", AsyncMock(return_value=arch)),
         patch(
             "src.tools.generate_render.generate_image_i2i",
@@ -210,4 +174,3 @@ async def test_generate_render_i2i_skips_redundant_triage_call(sample_image_byte
         )
 
     assert out["status"] == "success"
-    triage_mock.assert_not_awaited()

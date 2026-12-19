@@ -2,7 +2,6 @@
 Unit Tests - Services & Utils (Coverage Boost)
 ================================================
 Tests for low-coverage modules:
-  - src/services/intent_classifier.py (0%)
   - src/utils/stream_protocol.py (56%)
 """
 
@@ -11,102 +10,7 @@ from __future__ import annotations
 import json
 
 # ---------------------------------------------------------------------------
-# 1. src/services/intent_classifier.py
-# ---------------------------------------------------------------------------
-
-class TestIntentClassifier:
-    async def test_empty_messages_returns_reasoning(self):
-        from src.services.intent_classifier import IntentClassifier
-        assert await IntentClassifier.classify_intent([]) == "reasoning"
-
-    async def test_non_user_role_returns_reasoning(self):
-        from src.services.intent_classifier import IntentClassifier
-        result = await IntentClassifier.classify_intent([{"role": "assistant", "content": "hello"}])
-        assert result == "reasoning"
-
-    async def test_greeting_ciao_returns_execution(self):
-        from src.services.intent_classifier import IntentClassifier
-        result = await IntentClassifier.classify_intent([{"role": "user", "content": "ciao"}])
-        assert result == "execution"
-
-    async def test_greeting_hello_returns_execution(self):
-        from src.services.intent_classifier import IntentClassifier
-        result = await IntentClassifier.classify_intent([{"role": "user", "content": "hello"}])
-        assert result == "execution"
-
-    async def test_greeting_buongiorno_returns_execution(self):
-        from src.services.intent_classifier import IntentClassifier
-        result = await IntentClassifier.classify_intent([{"role": "user", "content": "buongiorno"}])
-        assert result == "execution"
-
-    async def test_greeting_buonasera_returns_execution(self):
-        from src.services.intent_classifier import IntentClassifier
-        result = await IntentClassifier.classify_intent([{"role": "user", "content": "buonasera"}])
-        assert result == "execution"
-
-    async def test_greeting_hi_returns_execution(self):
-        from src.services.intent_classifier import IntentClassifier
-        result = await IntentClassifier.classify_intent([{"role": "user", "content": "hi"}])
-        assert result == "execution"
-
-    async def test_greeting_case_insensitive(self):
-        from src.services.intent_classifier import IntentClassifier
-        result = await IntentClassifier.classify_intent([{"role": "user", "content": "CIAO!"}])
-        assert result == "execution"
-
-    async def test_long_message_returns_reasoning(self):
-        from src.services.intent_classifier import IntentClassifier
-        result = await IntentClassifier.classify_intent([
-            {"role": "user", "content": "I want to renovate my bathroom and kitchen please"}
-        ])
-        assert result == "reasoning"
-
-    async def test_multimodal_list_content_returns_reasoning(self):
-        from src.services.intent_classifier import IntentClassifier
-        result = await IntentClassifier.classify_intent([
-            {"role": "user", "content": [{"type": "text", "text": "hello"}]}
-        ])
-        assert result == "reasoning"
-
-    async def test_object_style_message(self):
-        from src.services.intent_classifier import IntentClassifier
-
-        class Msg:
-            role = "user"
-            content = "ciao"
-
-        result = await IntentClassifier.classify_intent([Msg()])
-        assert result == "execution"
-
-    async def test_only_inspects_last_message(self):
-        from src.services.intent_classifier import IntentClassifier
-        result = await IntentClassifier.classify_intent([
-            {"role": "user", "content": "I want a full renovation of my apartment"},
-            {"role": "user", "content": "ciao"},
-        ])
-        assert result == "execution"
-
-    async def test_non_greeting_short_message_returns_reasoning(self):
-        from src.services.intent_classifier import IntentClassifier
-        result = await IntentClassifier.classify_intent([{"role": "user", "content": "prezzo?"}])
-        assert result == "reasoning"
-
-    async def test_empty_string_content_returns_reasoning(self):
-        from src.services.intent_classifier import IntentClassifier
-        result = await IntentClassifier.classify_intent([{"role": "user", "content": ""}])
-        assert result == "reasoning"
-
-    async def test_multimodal_list_with_string_parts(self):
-        from src.services.intent_classifier import IntentClassifier
-        result = await IntentClassifier.classify_intent([
-            {"role": "user", "content": ["hello", "there"]}
-        ])
-        # list content → reasoning (complexity check)
-        assert result == "reasoning"
-
-
-# ---------------------------------------------------------------------------
-# 2. src/utils/stream_protocol.py
+# 1. src/utils/stream_protocol.py
 # ---------------------------------------------------------------------------
 
 # NOTE: as of the AI SDK v6 migration, the stream_protocol helpers yield
