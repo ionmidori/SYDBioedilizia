@@ -67,6 +67,20 @@ def test_one_ipv6_slash_64_is_one_network():
     assert a == b != other
 
 
+def test_a_made_up_secret_does_not_switch_the_network_off():
+    """A direct caller controls the header: sending a wrong secret must count
+    against the same network as sending none."""
+    none_sent = guest_network_key("10.0.0.1, 203.0.113.9", None, expected_secrets=_secrets(SECRET))
+    made_up = guest_network_key("10.0.0.1, 203.0.113.9", "made-up", expected_secrets=_secrets(SECRET))
+
+    assert made_up == none_sent is not None
+
+
+def test_ten_times_one_guest_allowance():
+    for tool, limit in QUOTA_LIMITS_GUEST_NETWORK.items():
+        assert limit == 10 * quota.QUOTA_LIMITS_ANONYMOUS[tool]
+
+
 def test_no_key_without_a_usable_address():
     assert guest_network_key(None, SECRET, expected_secrets=_secrets(SECRET)) is None
     assert guest_network_key("garbage", None, expected_secrets=_secrets(SECRET)) is None

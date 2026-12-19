@@ -58,16 +58,18 @@ QUOTA_LIMITS_AUTHENTICATED = {
     "card_signal": 50,
 }
 
-# SYD-SEC-06: what all guests behind one network share per day, three times one
-# guest's allowance (a family or an office). A new anonymous uid gets a fresh
-# per-uid allowance, never a fresh network one. Keyed by `guest_network_key`
-# (src/core/client_ip.py); not shown to customers.
+# SYD-SEC-06: what all guests behind one network share per day, ten times one
+# guest's allowance (owner, 19 Dec 2026): mobile carriers (CGNAT) and iCloud
+# Private Relay put unrelated people behind one IPv4, and the audience is
+# mostly on iPhone. A new anonymous uid gets a fresh per-uid allowance, never a
+# fresh network one. Keyed by `guest_network_key` (src/core/client_ip.py); not
+# shown to customers.
 QUOTA_LIMITS_GUEST_NETWORK = {
-    "chat_turn": 120,
-    "card_signal": 30,
-    "upload_image": 15,
-    "upload_document": 6,
-    "upload_video": 3,
+    "chat_turn": 400,
+    "card_signal": 100,
+    "upload_image": 50,
+    "upload_document": 20,
+    "upload_video": 10,
 }
 
 # Weekly limits (7 days rolling window)
