@@ -8,10 +8,14 @@ initialize_app are imported eagerly since init_firebase() is called early.
 """
 import logging
 import os
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import firebase_admin
+import google.auth
+import google.auth.transport.requests
 from firebase_admin import credentials, initialize_app
+from google.auth import compute_engine, iam
+from google.auth import credentials as google_credentials
 from src.core.config import settings
 
 if TYPE_CHECKING:
@@ -25,6 +29,86 @@ logger = logging.getLogger(__name__)
 # Global credential cache
 _cached_cred = None
 _async_db_client: "google_firestore.AsyncClient | None" = None
+
+
+_CLOUD_PLATFORM_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
+
+
+class _IamSigningCredentials(compute_engine.Credentials, google_credentials.Signing):
+    """Metadata-server credentials that can also sign, through IAM signBlob.
+
+    Tokens for Firestore, Storage and Auth come from the metadata server as
+    usual: only a signature (signed Storage URLs) calls IAM, so a signing
+    failure never takes data access down with it. Keeps the parent's
+    constructor, which `_make_copy` (`with_scopes`, ...) calls.
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._iam_signer: iam.Signer | None = None
+
+    @property
+    def signer(self) -> iam.Signer:
+        if self._iam_signer is None:
+            self._iam_signer = iam.Signer(
+                google.auth.transport.requests.Request(), self, self.service_account_email
+            )
+        return self._iam_signer
+
+    @property
+    def signer_email(self) -> str:
+        return self.service_account_email
+
+    def sign_bytes(self, message: bytes) -> bytes:
+        return self.signer.sign(message)
+
+
+class _KeylessCredential(credentials.Base):
+    """The runtime service account as a Firebase Admin credential, without a key.
+
+    SECURITY (SYD-SEC-10): a long-lived service account key in the environment
+    was the only way to Firestore, Storage and Auth. Cloud Run's own service
+    account (metadata server) needs none. Signatures (signed Storage URLs, the
+    passkey custom tokens) go through IAM signBlob, which needs
+    roles/iam.serviceAccountTokenCreator on the account itself. Firebase Auth
+    signs custom tokens with google.auth's IAM signer when the account email is
+    the `serviceAccountId` app option (set in `init_firebase`).
+    """
+
+    def __init__(self, google_cred: _IamSigningCredentials, project_id: str | None):
+        self._google_cred = google_cred
+        self._project_id = project_id
+
+    def get_credential(self) -> _IamSigningCredentials:
+        return self._google_cred
+
+    @property
+    def project_id(self) -> str | None:
+        return self._project_id
+
+    @property
+    def service_account_email(self) -> str:
+        return self._google_cred.service_account_email
+
+
+def _keyless_credential() -> _KeylessCredential:
+    """Credential of the runtime service account, able to sign through IAM."""
+    source, adc_project = google.auth.default(scopes=[_CLOUD_PLATFORM_SCOPE])
+    if not isinstance(source, compute_engine.Credentials):
+        raise RuntimeError(
+            "No Firebase key configured and not running as a Google Cloud service account: "
+            "set FIREBASE_CREDENTIALS or FIREBASE_PRIVATE_KEY for local development."
+        )
+    # "default" until the metadata server is asked: refresh gives the real email
+    # (and fails here, at startup, if the metadata server cannot give a token).
+    source.refresh(google.auth.transport.requests.Request())
+    signing = _IamSigningCredentials(
+        service_account_email=source.service_account_email,
+        scopes=[_CLOUD_PLATFORM_SCOPE],
+        universe_domain=source.universe_domain,
+    )
+    logger.info("Using the runtime service account (no key)")
+    return _KeylessCredential(signing, settings.FIREBASE_PROJECT_ID or adc_project)
 
 
 def init_firebase():
@@ -56,31 +140,30 @@ def init_firebase():
         if cert_path and os.path.exists(cert_path):
             cred = credentials.Certificate(cert_path)
             logger.info(f"Using service account: {cert_path}")
-        else:
-            # Priority 4: Environment Variables via Settings
+        elif settings.FIREBASE_PRIVATE_KEY:
+            # Priority 4: a key in environment variables (local development)
             logger.info("Using environment variables for Firebase Creds")
-            # Handle newline escaping in private key
-            private_key = settings.FIREBASE_PRIVATE_KEY
-            if private_key:
-                private_key = private_key.replace('\\n', '\n')
-
             cred = credentials.Certificate({
                 'type': 'service_account',
                 'project_id': settings.FIREBASE_PROJECT_ID,
                 'private_key_id': settings.FIREBASE_PRIVATE_KEY_ID,
-                'private_key': private_key,
+                # Handle newline escaping in private key
+                'private_key': settings.FIREBASE_PRIVATE_KEY.replace('\\n', '\n'),
                 'client_email': settings.FIREBASE_CLIENT_EMAIL,
                 'client_id': settings.FIREBASE_CLIENT_ID,
                 'auth_uri': 'https://accounts.google.com/o/oauth2/auth',
                 'token_uri': 'https://oauth2.googleapis.com/token',
             })
-
-        if settings.FIREBASE_STORAGE_BUCKET:
-            initialize_app(cred, {
-                'storageBucket': settings.FIREBASE_STORAGE_BUCKET
-            })
         else:
-            initialize_app(cred)
+            # Priority 5 (Cloud Run): no key at all, the runtime service account.
+            cred = _keyless_credential()
+
+        options: dict[str, str] = {}
+        if settings.FIREBASE_STORAGE_BUCKET:
+            options['storageBucket'] = settings.FIREBASE_STORAGE_BUCKET
+        if isinstance(cred, _KeylessCredential):
+            options['serviceAccountId'] = cred.service_account_email
+        initialize_app(cred, options or None)
 
         _cached_cred = cred  # Cache for generic Google Cloud clients
         logger.info("Firebase Admin SDK initialized")
@@ -142,40 +225,3 @@ def get_async_firestore_client():
 
     _async_db_client = client
     return client
-
-
-def validate_firebase_config():
-    """Validate all required Firebase environment variables are present.
-
-    Raises:
-        RuntimeError: If any required environment variable is missing.
-    """
-    required_vars = [
-        'FIREBASE_PROJECT_ID',
-        'FIREBASE_PRIVATE_KEY',
-        'FIREBASE_CLIENT_EMAIL',
-        'FIREBASE_STORAGE_BUCKET'
-    ]
-
-    missing = [var for var in required_vars if not os.getenv(var)]
-
-    # Cloud Run: If the secret file is mounted, we don't need all env vars
-    if os.path.exists('/secrets/service-account.json'):
-        if not os.getenv('FIREBASE_STORAGE_BUCKET'):
-            logger.warning("FIREBASE_STORAGE_BUCKET not set. Storage operations might fail if not inferred.")
-        logger.info("Firebase configuration validated (using mounted secret: /secrets/service-account.json)")
-        return
-
-    if missing:
-        required_vars = [
-            settings.FIREBASE_PROJECT_ID,
-            settings.FIREBASE_PRIVATE_KEY,
-            settings.FIREBASE_CLIENT_EMAIL,
-            settings.FIREBASE_STORAGE_BUCKET
-        ]
-        if not all(required_vars) and not (settings.FIREBASE_CREDENTIALS or os.path.exists('/secrets/service-account.json') or os.path.exists('firebase-service-account.json')):
-            raise RuntimeError(
-                "Missing Firebase configuration: Environment variables or JSON file required."
-            )
-
-    logger.info("Firebase configuration validated")
