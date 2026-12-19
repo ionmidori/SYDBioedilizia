@@ -66,7 +66,7 @@ class TestQuotaCheckDevelopment:
         THEN should return unlimited quota without checking database
         """
         # Act: No need to mock Firestore since dev mode returns early
-        decision = await check_quota("test-user", "generate_render")
+        decision = await check_quota("test-user", "generate_render", is_anonymous=False)
 
         # Assert: Development mode returns unlimited
         assert decision.allowed is True
@@ -89,7 +89,7 @@ class TestQuotaCheckProduction:
         mock_async_firestore.collection.return_value.document.return_value.get.return_value = mock_snapshot
 
         with patch('src.tools.quota.get_async_firestore_client', return_value=mock_async_firestore):
-            decision = await check_quota("authenticatedUser123", "generate_render")
+            decision = await check_quota("authenticatedUser123", "generate_render", is_anonymous=False)
 
         # Assert
         assert decision.allowed is True
@@ -113,7 +113,7 @@ class TestQuotaCheckProduction:
         mock_async_firestore.collection.return_value.document.return_value.get.return_value = mock_snapshot
 
         with patch('src.tools.quota.get_async_firestore_client', return_value=mock_async_firestore):
-            decision = await check_quota("authenticatedUser123", "generate_render")
+            decision = await check_quota("authenticatedUser123", "generate_render", is_anonymous=False)
 
         # Assert
         assert decision.allowed is True
@@ -135,7 +135,7 @@ class TestQuotaCheckProduction:
         mock_async_firestore.collection.return_value.document.return_value.get.return_value = mock_snapshot
 
         with patch('src.tools.quota.get_async_firestore_client', return_value=mock_async_firestore):
-            decision = await check_quota("authenticatedUser123", "generate_render")
+            decision = await check_quota("authenticatedUser123", "generate_render", is_anonymous=False)
 
         # Assert
         assert decision.allowed is False
@@ -165,7 +165,7 @@ class TestQuotaCheckProduction:
         )
 
         with patch('src.tools.quota.get_async_firestore_client', return_value=mock_async_firestore):
-            decision = await check_quota("authenticatedUser123", "generate_render")
+            decision = await check_quota("authenticatedUser123", "generate_render", is_anonymous=False)
 
         # Weekly check skipped (malformed) -> falls through to daily (absent) -> allowed.
         assert decision.allowed is True
@@ -186,7 +186,7 @@ class TestQuotaCheckProduction:
         mock_async_firestore.collection.return_value.document.return_value.get.return_value = mock_snapshot
 
         with patch('src.tools.quota.get_async_firestore_client', return_value=mock_async_firestore):
-            decision = await check_quota("authenticatedUser123", "generate_render")
+            decision = await check_quota("authenticatedUser123", "generate_render", is_anonymous=False)
 
         # Assert: Window expired, quota reset
         assert decision.allowed is True

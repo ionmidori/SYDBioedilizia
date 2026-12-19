@@ -146,7 +146,7 @@ class TestCheckQuotaReasons:
         snap.to_dict.return_value = {"count": 2, "window_start": utc_now() - timedelta(hours=1)}
 
         with patch.object(quota, "get_async_firestore_client", return_value=self._db_returning(snap)):
-            decision = await check_quota("authenticatedUser123", "generate_render")
+            decision = await check_quota("authenticatedUser123", "generate_render", is_anonymous=False)
 
         assert (decision.allowed, decision.reason, decision.period) == (False, QuotaReason.LIMIT_REACHED, "daily")
 
@@ -154,7 +154,7 @@ class TestCheckQuotaReasons:
         snap = MagicMock(exists=False)
 
         with patch.object(quota, "get_async_firestore_client", return_value=self._db_returning(snap)):
-            decision = await check_quota("authenticatedUser123", "generate_render")
+            decision = await check_quota("authenticatedUser123", "generate_render", is_anonymous=False)
 
         assert (decision.allowed, decision.reason, decision.period) == (True, QuotaReason.OK, None)
 
@@ -164,7 +164,7 @@ class TestCheckQuotaReasons:
 
         with caplog.at_level("INFO", logger=quota.__name__), \
              patch.object(quota, "get_async_firestore_client", return_value=self._db_returning(snap)):
-            await check_quota("authenticatedUser123", "generate_render")
+            await check_quota("authenticatedUser123", "generate_render", is_anonymous=False)
 
         checks = [r.getMessage() for r in caplog.records if r.getMessage().startswith("[Quota] Checking")]
         assert checks == ["[Quota] Checking generate_render (auth). Limit: 2/day, 7/week"]
@@ -185,7 +185,7 @@ class TestCheckQuotaReasons:
 
         with caplog.at_level("INFO", logger=quota.__name__), \
              patch.object(quota, "get_async_firestore_client", return_value=self._db_returning(snap)):
-            await check_quota("authenticatedUser123", "generate_render")
+            await check_quota("authenticatedUser123", "generate_render", is_anonymous=False)
 
         assert caplog.records
         assert all("authenticatedUser123" not in r.getMessage() for r in caplog.records)
@@ -196,7 +196,7 @@ class TestCheckQuotaReasons:
 
         with caplog.at_level("INFO", logger=quota.__name__), \
              patch.object(quota, "get_async_firestore_client", return_value=self._db_returning(snap)):
-            decision = await check_quota("authenticatedUser123", "generate_render")
+            decision = await check_quota("authenticatedUser123", "generate_render", is_anonymous=False)
 
         assert decision.period == "weekly"
         assert all("authenticatedUser123" not in r.getMessage() for r in caplog.records)
@@ -214,7 +214,7 @@ class TestCheckQuotaReasons:
     async def test_client_initialisation_failure_is_unavailable_too(self):
         # Credentials / network problems surface when the client is created.
         with patch.object(quota, "get_async_firestore_client", side_effect=ValueError("bad credentials")):
-            decision = await check_quota("authenticatedUser123", "upload_video")
+            decision = await check_quota("authenticatedUser123", "upload_video", is_anonymous=False)
 
         assert (decision.allowed, decision.reason) == (False, QuotaReason.UNAVAILABLE)
 
@@ -224,7 +224,7 @@ class TestCheckQuotaReasons:
 
         before = utc_now()
         with patch.object(quota, "get_async_firestore_client", return_value=db):
-            decision = await check_quota("authenticatedUser123", "upload_video")
+            decision = await check_quota("authenticatedUser123", "upload_video", is_anonymous=False)
 
         assert decision.allowed is False
         assert decision.reason is QuotaReason.UNAVAILABLE
@@ -248,7 +248,7 @@ class TestFeatureNotAvailable:
 
         with patch.object(quota, "get_async_firestore_client", return_value=db):
             # "guest_abc" is not a Firebase UID: anonymous tier, generate_render limit 0
-            decision = await check_quota("guest_abc", "generate_render")
+            decision = await check_quota("guest_abc", "generate_render", is_anonymous=False)
 
         assert (decision.allowed, decision.reason, decision.period) == (False, QuotaReason.NOT_AVAILABLE, None)
 
@@ -316,3 +316,110 @@ class TestUploadQuota:
 
         assert (guest.allowed, guest.reason) == (False, QuotaReason.NOT_AVAILABLE)
         assert registered.allowed is True
+
+
+def _txn_db(data: dict | None) -> tuple[MagicMock, MagicMock]:
+    """A Firestore client whose quota document holds `data` (None: no document),
+    with a transaction mock that google's async_transactional can drive."""
+    snap = MagicMock(exists=data is not None)
+    snap.to_dict.return_value = data
+    db = MagicMock()
+    db.collection.return_value.document.return_value.get = AsyncMock(return_value=snap)
+    txn = MagicMock()
+    txn._max_attempts = 1
+    txn._read_only = False
+    txn._id = b"mock-txn-id"
+    txn._clean_up = MagicMock()
+    txn._begin = AsyncMock()
+    txn._commit = AsyncMock()
+    txn._rollback = AsyncMock()
+    txn.set = MagicMock()
+    txn.update = MagicMock()
+    db.transaction.return_value = txn
+    return db, txn
+
+
+class TestReserveQuota:
+    """SYD-SEC-02: the use is counted in the same transaction that checks the
+    limit, so uploads sent together cannot all pass on the same count."""
+
+    @pytest.fixture(autouse=True)
+    def _production(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(quota.settings, "ENV", "production")
+
+    _UID = "aB3dE5gH7jK9mN1pQ3sT5vX7z9"
+
+    async def _reserve(self, data: dict | None, *, tool: str = "upload_image", is_anonymous: bool = False):
+        db, txn = _txn_db(data)
+        with patch.object(quota, "get_async_firestore_client", return_value=db):
+            decision = await quota.reserve_quota(self._UID, tool, is_anonymous=is_anonymous)
+        return decision, db, txn
+
+    async def test_first_use_creates_the_window_with_one_use(self):
+        decision, db, txn = await self._reserve(None)
+
+        assert (decision.allowed, decision.remaining) == (True, 14)
+        written = txn.set.call_args.args[1]
+        assert written["count"] == 1 and written["tool_name"] == "upload_image"
+        db.transaction.assert_called_once_with(max_attempts=10)
+
+    async def test_a_use_in_the_window_is_counted_in_the_transaction(self):
+        decision, _, txn = await self._reserve({"count": 3, "window_start": utc_now() - timedelta(hours=1)})
+
+        assert (decision.allowed, decision.remaining) == (True, 11)
+        assert txn.update.call_args.args[1]["count"] == 4
+
+    async def test_the_limit_refuses_and_counts_nothing(self):
+        db, txn = _txn_db({"count": 5, "window_start": utc_now() - timedelta(hours=1)})
+        with patch.object(quota, "get_async_firestore_client", return_value=db), \
+             pytest.raises(QuotaExceededError):
+            await quota.reserve_quota(self._UID, "upload_image", is_anonymous=True)  # guest: 5/day
+
+        txn.update.assert_not_called()
+        txn.set.assert_not_called()
+
+    async def test_an_expired_window_starts_again_from_one(self):
+        decision, _, txn = await self._reserve({"count": 15, "window_start": utc_now() - timedelta(hours=25)})
+
+        assert (decision.allowed, decision.remaining) == (True, 14)
+        assert txn.update.call_args.args[1]["count"] == 1
+
+    async def test_an_admin_bypass_counts_nothing(self):
+        decision, _, txn = await self._reserve({"bypass_quota": True, "count": 99})
+
+        assert decision.allowed is True
+        txn.update.assert_not_called()
+
+    async def test_an_override_of_zero_is_not_available(self):
+        db, _ = _txn_db({"override_limit": 0})
+        with patch.object(quota, "get_async_firestore_client", return_value=db), \
+             pytest.raises(QuotaNotAvailableError):
+            await quota.reserve_quota(self._UID, "upload_image", is_anonymous=False)
+
+    async def test_a_store_failure_refuses_the_upload(self):
+        db = MagicMock()
+        db.collection.return_value.document.return_value.get = AsyncMock(side_effect=RuntimeError("down"))
+        db.transaction.return_value = _txn_db(None)[1]
+        with patch.object(quota, "get_async_firestore_client", return_value=db), \
+             pytest.raises(QuotaUnavailableError):
+            await quota.reserve_quota(self._UID, "upload_image", is_anonymous=False)
+
+    async def test_a_tool_with_a_weekly_limit_is_not_reserved(self):
+        with pytest.raises(ValueError):
+            await quota.reserve_quota(self._UID, "generate_render", is_anonymous=False)
+
+    async def test_release_gives_one_use_back(self):
+        db, txn = _txn_db({"count": 3, "window_start": utc_now()})
+        with patch.object(quota, "get_async_firestore_client", return_value=db):
+            await quota.release_quota(self._UID, "upload_image")
+
+        assert txn.update.call_args.args[1] == {"count": 2}
+
+    async def test_release_never_goes_below_zero_and_never_raises(self):
+        db, txn = _txn_db({"count": 0})
+        with patch.object(quota, "get_async_firestore_client", return_value=db):
+            await quota.release_quota(self._UID, "upload_image")
+        txn.update.assert_not_called()
+
+        with patch.object(quota, "get_async_firestore_client", side_effect=RuntimeError("down")):
+            await quota.release_quota(self._UID, "upload_image")  # logged, not raised

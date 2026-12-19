@@ -150,8 +150,8 @@ def _own_repo() -> ConversationRepository:
 async def _upload(kind: str, data: dict, repo: ConversationRepository):
     file = ("a.png", _PNG, "image/png") if kind == "image" else ("clip.mp4", _MP4, "video/mp4")
     with patch("src.api.routes.upload.get_conversation_repository", return_value=repo), \
-         patch("src.api.routes.upload.enforce_quota", new=AsyncMock(return_value=QuotaDecision(True, 5, utc_now()))), \
-         patch("src.api.routes.upload.increment_quota", new=AsyncMock()), \
+         patch("src.api.routes.upload.reserve_quota", new=AsyncMock(return_value=QuotaDecision(True, 5, utc_now()))), \
+         patch("src.api.routes.upload.release_quota", new=AsyncMock()), \
          patch("src.api.routes.upload._firebase_upload", return_value=("https://signed", "https://signed")), \
          patch("src.api.routes.upload._firebase_upload_stream", return_value=("gs://b/p.mp4", "https://signed")):
         return await _call("POST", f"/api/upload/{kind}", data={"session_id": PID, **data}, files={"file": file})

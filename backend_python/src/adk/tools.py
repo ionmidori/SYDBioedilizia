@@ -216,7 +216,9 @@ async def generate_render(
         _logger.warning("[ADK Tool] generate_render blocked: anonymous user")
         return {"status": "error", "error": _RENDER_LOGIN_REQUIRED}
 
-    decision = await check_quota(user_id, "generate_render")
+    # Guests were refused just above (`_is_guest` asks Firebase Auth): the
+    # caller is registered.
+    decision = await check_quota(user_id, "generate_render", is_anonymous=False)
     if not decision.allowed:
         _logger.warning(f"[ADK Tool] generate_render blocked: quota {decision.reason}")
         return {"status": "error", "error": quota_denial("generate_render", decision).message}

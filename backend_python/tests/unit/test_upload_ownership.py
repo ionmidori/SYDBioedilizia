@@ -43,8 +43,8 @@ def _auth(monkeypatch: pytest.MonkeyPatch):
 async def _upload(repo: ConversationRepository, quota_check: AsyncMock | None = None):
     quota_check = quota_check or AsyncMock(return_value=QuotaDecision(True, 5, utc_now()))
     with patch("src.api.routes.upload.get_conversation_repository", return_value=repo), \
-         patch("src.api.routes.upload.enforce_quota", new=quota_check), \
-         patch("src.api.routes.upload.increment_quota", new=AsyncMock()), \
+         patch("src.api.routes.upload.reserve_quota", new=quota_check), \
+         patch("src.api.routes.upload.release_quota", new=AsyncMock()), \
          patch("src.api.routes.upload._firebase_upload", return_value=("https://signed", None)) as up:
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             resp = await client.post(

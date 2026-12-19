@@ -9,7 +9,7 @@ from main import app
 from src.auth.jwt_handler import verify_token
 from src.repositories.conversation_repository import ConversationRepository
 from src.schemas.internal import UserSession
-from src.tools.quota import QuotaDecision, QuotaReason
+from src.tools.quota import QuotaDecision, QuotaReason, quota_denial
 from src.utils.datetime_utils import utc_now
 
 _PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
@@ -41,12 +41,27 @@ def _auth(monkeypatch: pytest.MonkeyPatch):
     app.dependency_overrides.clear()
 
 
-async def _post(kind: str, decision: QuotaDecision, *, storage_error: Exception | None = None):
+def _reserve_deciding(decision: QuotaDecision):
+    """reserve_quota with the store's answer fixed: the real denial mapping."""
+    async def reserve(user_id: str, tool_name: str, *, is_anonymous: bool) -> QuotaDecision:
+        if not decision.allowed:
+            raise quota_denial(tool_name, decision)
+        return decision
+    return reserve
+
+
+async def _post(
+    kind: str,
+    decision: QuotaDecision,
+    *,
+    storage_error: Exception | None = None,
+    release: AsyncMock | None = None,
+):
     storage = AsyncMock(side_effect=storage_error) if storage_error else AsyncMock()
     with patch("src.api.routes.upload.get_conversation_repository", return_value=_own_session_repo()), \
-         patch("src.tools.quota.check_quota", new=AsyncMock(return_value=decision)), \
+         patch("src.api.routes.upload.reserve_quota", new=_reserve_deciding(decision)), \
          patch("src.api.routes.upload.run_in_threadpool", new=storage), \
-         patch("src.api.routes.upload.increment_quota", new=AsyncMock()):
+         patch("src.api.routes.upload.release_quota", new=release or AsyncMock()):
         # raise_app_exceptions=False: assert on the response the client would get.
         transport = ASGITransport(app=app, raise_app_exceptions=False)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
@@ -147,3 +162,25 @@ async def test_a_bad_content_length_is_a_client_error_not_a_500(kind, header, st
             )
 
     assert resp.status_code == status
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_auth")
+@pytest.mark.parametrize("kind", ["image", "video"])
+async def test_a_failed_upload_gives_the_counted_use_back(kind):
+    release = AsyncMock()
+    resp = await _post(kind, _allowed(), storage_error=RuntimeError("storage exploded"), release=release)
+
+    assert resp.status_code == 500
+    release.assert_awaited_once_with("owner-uid", _TOOL[kind])
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_auth")
+@pytest.mark.parametrize("kind", ["image", "video"])
+async def test_a_refused_upload_has_nothing_to_give_back(kind):
+    release = AsyncMock()
+    resp = await _post(kind, _denied(QuotaReason.LIMIT_REACHED, hours=3), release=release)
+
+    assert resp.status_code == 429
+    release.assert_not_awaited()

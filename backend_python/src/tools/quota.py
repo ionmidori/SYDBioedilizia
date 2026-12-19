@@ -210,12 +210,34 @@ def _build_quota_doc_id(user_id: str, tool_name: str, project_id: str | None = N
     return f"{scope_id}_{tool_name}"
 
 
+def _daily_limit(
+    data: dict, user_id: str, tool_name: str, *, is_anonymous: bool
+) -> tuple[int, int | None] | None:
+    """The daily limit for this caller and tool, from the quota document's
+    admin fields and the tier: `(limit, custom_limit)`, or None when an admin
+    turned the quota off for this document (`bypass_quota`)."""
+    if data.get("bypass_quota") is True:
+        logger.info(f"[Quota] 🛑 BYPASS ACTIVE on {tool_name}")
+        return None
+    custom_limit = None
+    override_limit = data.get("override_limit")
+    if override_limit is not None:
+        custom_limit = int(override_limit)
+        logger.info(f"[Quota] 🔧 CUSTOM LIMIT ACTIVE on {tool_name}: {custom_limit}")
+    is_authenticated = not is_anonymous and _is_authenticated_user(user_id)
+    limits = QUOTA_LIMITS_AUTHENTICATED if is_authenticated else QUOTA_LIMITS_ANONYMOUS
+    # "Unlimited" is a large int sentinel (not float('inf')) so the remaining
+    # count stays int end-to-end and JSON-serializable (Infinity is invalid JSON).
+    daily = custom_limit if custom_limit is not None else limits.get(tool_name, _UNLIMITED_QUOTA)
+    return daily, custom_limit
+
+
 async def check_quota(
     user_id: str,
     tool_name: str,
     project_id: str | None = None,
     *,
-    is_anonymous: bool = False,
+    is_anonymous: bool,
 ) -> QuotaDecision:
     """
     Check if the user has remaining quota for the specified tool.
@@ -251,25 +273,12 @@ async def check_quota(
         quota_ref = db.collection("usage_quotas").document(doc_id)
         doc = await quota_ref.get()
 
-        # Override Logic
-        custom_limit = None
-        if doc.exists:
-            data = doc.to_dict() or {}
-            if data.get("bypass_quota") is True:
-                logger.info(f"[Quota] 🛑 BYPASS ACTIVE on {tool_name}")
-                return QuotaDecision(True, 9999, now + timedelta(days=365))
-
-            override_limit = data.get("override_limit")
-            if override_limit is not None:
-                custom_limit = int(override_limit)
-                logger.info(f"[Quota] 🔧 CUSTOM LIMIT ACTIVE on {tool_name}: {custom_limit}")
-
-        # Determine limits
+        data = (doc.to_dict() or {}) if doc.exists else {}
+        tier_limit = _daily_limit(data, user_id, tool_name, is_anonymous=is_anonymous)
+        if tier_limit is None:
+            return QuotaDecision(True, 9999, now + timedelta(days=365))
+        daily_limit, custom_limit = tier_limit
         is_authenticated = not is_anonymous and _is_authenticated_user(user_id)
-        limits = QUOTA_LIMITS_AUTHENTICATED if is_authenticated else QUOTA_LIMITS_ANONYMOUS
-        # "Unlimited" is a large int sentinel (not float('inf')) so the remaining
-        # count stays int end-to-end and JSON-serializable (Infinity is invalid JSON).
-        daily_limit = custom_limit if custom_limit is not None else limits.get(tool_name, _UNLIMITED_QUOTA)
         weekly_limit = QUOTA_LIMITS_WEEKLY.get(tool_name)
 
         if daily_limit <= 0:
@@ -375,6 +384,105 @@ async def enforce_quota(
     if not decision.allowed:
         raise quota_denial(tool_name, decision)
     return decision
+
+
+def _as_utc(value: object) -> datetime | None:
+    if value is not None and hasattr(value, "timestamp"):
+        return datetime.fromtimestamp(value.timestamp(), tz=UTC)  # type: ignore[attr-defined]
+    return None
+
+
+# Several uploads of one caller arrive together (the client sends every selected
+# file at once): the transaction may have to wait for the others.
+_RESERVE_MAX_ATTEMPTS = 10
+
+
+async def reserve_quota(user_id: str, tool_name: str, *, is_anonymous: bool) -> QuotaDecision:
+    """Check the daily limit and count the use in one Firestore transaction, so
+    uploads sent together cannot all pass on the same count (SYD-SEC-02): a
+    check now and an increment after the work let a burst of N requests through
+    with a limit below N. Call `release_quota` if the work then fails.
+
+    Raises like `enforce_quota`: QuotaExceededError (429), QuotaNotAvailableError
+    (403), QuotaUnavailableError (503, fail-closed). Daily window only: a tool
+    with a weekly limit uses check_quota + increment_quota.
+    """
+    if tool_name in QUOTA_LIMITS_WEEKLY:
+        raise ValueError(f"reserve_quota does not handle the weekly limit of {tool_name}")
+    now = utc_now()
+    if settings.ENV == "development":
+        return QuotaDecision(True, 9999, now + timedelta(days=365))
+
+    try:
+        db = get_async_firestore_client()
+        doc_ref = db.collection("usage_quotas").document(_build_quota_doc_id(user_id, tool_name))
+
+        @async_transactional
+        async def _reserve(transaction) -> QuotaDecision:
+            snap = await doc_ref.get(transaction=transaction)
+            data = (snap.to_dict() or {}) if snap.exists else {}
+            tier_limit = _daily_limit(data, user_id, tool_name, is_anonymous=is_anonymous)
+            if tier_limit is None:
+                return QuotaDecision(True, 9999, now + timedelta(days=365))
+            daily_limit, _ = tier_limit
+            if daily_limit <= 0:
+                return QuotaDecision(
+                    False, 0, now + timedelta(hours=QUOTA_WINDOW_HOURS), QuotaReason.NOT_AVAILABLE
+                )
+
+            window_start = _as_utc(data.get("window_start"))
+            if window_start is not None and now < window_start + timedelta(hours=QUOTA_WINDOW_HOURS):
+                count = int(data.get("count", 0))
+                reset_at = window_start + timedelta(hours=QUOTA_WINDOW_HOURS)
+                if count >= daily_limit:
+                    logger.warning(f"[Quota] Daily limit reached on {tool_name} ({count}/{daily_limit})")
+                    return QuotaDecision(False, 0, reset_at, QuotaReason.LIMIT_REACHED, "daily")
+                transaction.update(doc_ref, {"count": count + 1, "last_used": now})
+                return QuotaDecision(True, daily_limit - count - 1, reset_at)
+
+            # No document, or its window is over: this use opens a new window.
+            fresh = {
+                "count": 1,
+                "window_start": now,
+                "last_used": now,
+                "project_id": None,
+                "expireAt": now + timedelta(days=30),
+            }
+            if snap.exists:
+                transaction.update(doc_ref, fresh)
+            else:
+                transaction.set(doc_ref, {**fresh, "user_id": user_id, "tool_name": tool_name})
+            return QuotaDecision(True, daily_limit - 1, now + timedelta(hours=QUOTA_WINDOW_HOURS))
+
+        decision = await _reserve(db.transaction(max_attempts=_RESERVE_MAX_ATTEMPTS))
+    except Exception as e:  # fail-closed, like check_quota
+        logger.critical(f"[Quota] Firestore error in reserve_quota (FAIL-CLOSED): {e}", exc_info=True)
+        decision = QuotaDecision(False, 0, now + timedelta(minutes=5), QuotaReason.UNAVAILABLE)
+
+    if not decision.allowed:
+        raise quota_denial(tool_name, decision)
+    return decision
+
+
+async def release_quota(user_id: str, tool_name: str) -> None:
+    """Give back a use counted by `reserve_quota` when the work failed. Best
+    effort: an error is logged, never raised (the caller is already failing)."""
+    if settings.ENV == "development":
+        return
+    try:
+        db = get_async_firestore_client()
+        doc_ref = db.collection("usage_quotas").document(_build_quota_doc_id(user_id, tool_name))
+
+        @async_transactional
+        async def _release(transaction) -> None:
+            snap = await doc_ref.get(transaction=transaction)
+            count = int((snap.to_dict() or {}).get("count", 0)) if snap.exists else 0
+            if count > 0:
+                transaction.update(doc_ref, {"count": count - 1})
+
+        await _release(db.transaction(max_attempts=_RESERVE_MAX_ATTEMPTS))
+    except Exception as e:  # best effort: the upload error is what the caller reports
+        logger.error(f"[Quota] Error releasing {tool_name}: {e}", exc_info=True)
 
 
 async def increment_quota(
