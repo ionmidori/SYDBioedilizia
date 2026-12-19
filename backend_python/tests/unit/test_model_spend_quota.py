@@ -32,9 +32,18 @@ from src.tools.quota import (
 from tests.unit.firestore_fakes import FakeDb
 
 _RESET = datetime(2026, 12, 20, 8, 10, tzinfo=UTC)  # 09:10 in Rome
+# The day before the reset, so the refusal says "domani": without a fixed clock
+# the wording depended on the date the tests ran (they failed from 20 Dec on).
+_NOW = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
 REGISTERED = UserSession(uid="owner-uid", is_authenticated=True)
 GUEST = UserSession(uid="anon-uid", is_authenticated=True, is_anonymous=True)
 _RESERVED = QuotaReservation(QuotaDecision(True, 4, _RESET), _RESET)
+
+
+@pytest.fixture(autouse=True)
+def _fixed_clock():
+    with patch("src.tools.quota.utc_now", return_value=_NOW):
+        yield
 
 
 def _refused(tool: str, reason: QuotaReason = QuotaReason.LIMIT_REACHED) -> Exception:
