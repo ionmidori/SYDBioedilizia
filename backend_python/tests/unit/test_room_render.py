@@ -25,10 +25,9 @@ def tool_context() -> MagicMock:
 
 @pytest.fixture(autouse=True)
 def _registered_user_with_quota():
-    decision = MagicMock(allowed=True)
     with patch.object(tools, "_is_guest", AsyncMock(return_value=False)), \
-         patch.object(tools, "check_quota", AsyncMock(return_value=decision)), \
-         patch.object(tools, "increment_quota", AsyncMock()):
+         patch.object(tools, "reserve_quota", AsyncMock()), \
+         patch.object(tools, "release_quota", AsyncMock()):
         yield
 
 

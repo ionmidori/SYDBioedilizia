@@ -13,7 +13,7 @@ from google.adk.tools import FunctionTool
 from google.api_core.exceptions import GoogleAPIError
 from src.adk import tools
 from src.db.projects import media
-from src.tools.quota import QuotaDecision
+from src.tools.quota import QuotaDecision, QuotaReservation
 from src.utils.datetime_utils import utc_now
 
 SESSION = "sess-1"
@@ -36,8 +36,8 @@ def wrapper():
     w = AsyncMock(return_value=OK)
     with patch("src.tools.generate_render.generate_render_wrapper", new=w), \
          patch.object(tools, "is_anonymous_user", new=AsyncMock(return_value=False)), \
-         patch.object(tools, "check_quota", new=AsyncMock(return_value=QuotaDecision(True, 1, utc_now()))), \
-         patch.object(tools, "increment_quota", new=AsyncMock()):
+         patch.object(tools, "reserve_quota", new=AsyncMock(return_value=QuotaReservation(QuotaDecision(True, 1, utc_now()), None))), \
+         patch.object(tools, "release_quota", new=AsyncMock()):
         yield w
 
 

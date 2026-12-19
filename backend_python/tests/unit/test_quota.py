@@ -7,7 +7,7 @@ from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from src.tools.quota import check_quota, increment_quota
+from src.tools.quota import check_quota, reserve_quota
 from src.utils.datetime_utils import utc_now
 
 
@@ -196,12 +196,12 @@ class TestQuotaCheckProduction:
 
 @pytest.mark.asyncio
 class TestQuotaIncrement:
-    """Test quota increment operations."""
+    """Test quota counting (reserve_quota)."""
 
     async def test_increment_first_use(self, mock_env_production, mock_async_firestore):
         """GIVEN no prior usage
-        WHEN increment_quota is called
-        THEN should create new counters via a Firestore transaction
+        WHEN reserve_quota counts a render
+        THEN should create the daily and weekly counters in one Firestore transaction
         """
         # Arrange: snapshot does not exist (first use)
         mock_snapshot = MagicMock()
@@ -211,10 +211,10 @@ class TestQuotaIncrement:
         )
 
         with patch('src.tools.quota.get_async_firestore_client', return_value=mock_async_firestore):
-            await increment_quota("authenticatedUser123", "generate_render")
+            await reserve_quota("authenticatedUser123", "generate_render", is_anonymous=False)
 
-        # Assert: transaction.set() called twice (once for daily, once for weekly)
-        # The new implementation uses a Firestore transaction for the window-reset
-        # path, so writes go through transaction.set() rather than doc_ref.set().
+        # Assert: transaction.set() called twice (once for daily, once for weekly),
+        # both in the single transaction that checked the limits.
         mock_txn = mock_async_firestore.transaction.return_value
         assert mock_txn.set.call_count == 2
+        mock_async_firestore.transaction.assert_called_once()

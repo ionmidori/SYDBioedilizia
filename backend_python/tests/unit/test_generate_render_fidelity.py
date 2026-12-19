@@ -18,7 +18,7 @@ from src.api import gemini_imagen
 from src.prompts.components.modes import MODE_A_DESIGNER, MODE_B_SURVEYOR
 from src.services import render_preservation
 from src.tools.generate_render import generate_render_wrapper
-from src.tools.quota import QuotaDecision
+from src.tools.quota import QuotaDecision, QuotaReservation
 from src.utils.datetime_utils import utc_now
 from src.vision.architect import ArchitectOutput
 
@@ -155,8 +155,8 @@ def render_wrapper() -> Iterator[AsyncMock]:
     with (
         patch("src.tools.generate_render.generate_render_wrapper", new=wrapper),
         patch.object(tools, "is_anonymous_user", new=AsyncMock(return_value=False)),
-        patch.object(tools, "check_quota", new=AsyncMock(return_value=QuotaDecision(True, 1, utc_now()))),
-        patch.object(tools, "increment_quota", new=AsyncMock()),
+        patch.object(tools, "reserve_quota", new=AsyncMock(return_value=QuotaReservation(QuotaDecision(True, 1, utc_now()), None))),
+        patch.object(tools, "release_quota", new=AsyncMock()),
         patch.object(tools, "_render_source_photo", new=AsyncMock(return_value=(PHOTO_URL, "room_photo"))),
     ):
         yield wrapper
