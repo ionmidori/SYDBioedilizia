@@ -1,9 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { Footer } from '@/components/sections/Footer';
-import { VCARD_PATH } from '@/lib/company-info/vcard';
 import { renderWithCompany, TEST_HOURS, TEST_IDENTITY } from '@/test-utils/company';
-
-jest.mock('next/navigation', () => ({ usePathname: () => '/' }));
 
 describe('Footer', () => {
     it('is the night-blue inverse surface', () => {
@@ -39,11 +36,10 @@ describe('Footer', () => {
         expect(screen.getByRole('contentinfo')).toBeInTheDocument();
     });
 
-    it('offers the contact file of the company info for download', () => {
+    it('does not include Servizi or the vCard contact download link', () => {
         renderWithCompany(<Footer />);
-        const save = screen.getByRole('link', { name: 'Salva il contatto di SYD' });
-        expect(save).toHaveAttribute('href', VCARD_PATH);
-        expect(save).toHaveAttribute('download');
+        expect(screen.queryByRole('link', { name: 'Servizi' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('link', { name: 'Salva il contatto di SYD' })).not.toBeInTheDocument();
     });
 
     it('hides the opening hours row when hours are empty, even if a note is set', () => {
