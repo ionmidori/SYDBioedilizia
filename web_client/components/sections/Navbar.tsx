@@ -83,7 +83,6 @@ export function Navbar() {
     const pathname = usePathname();
 
     const navLinks = [
-        { name: 'Servizi', href: pathname === '/' ? '#services' : '/#services' },
         { name: 'Progetti', href: '/progetti' },
         { name: 'Blog', href: '/blog' },
         { name: 'Chi Siamo', href: '/chi-siamo' },

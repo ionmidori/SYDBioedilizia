@@ -77,6 +77,16 @@ describe('Navbar', () => {
         expect(scrolledPy).toBe(initialPy);
     });
 
+    it('does not include a "Servizi" link in the navigation menu', () => {
+        mockPathname = '/';
+        render(<Navbar />);
+        expect(screen.queryByRole('link', { name: 'Servizi' })).not.toBeInTheDocument();
+        expect(screen.getAllByRole('link', { name: 'Progetti' }).length).toBeGreaterThan(0);
+        expect(screen.getAllByRole('link', { name: 'Blog' }).length).toBeGreaterThan(0);
+        expect(screen.getAllByRole('link', { name: 'Chi Siamo' }).length).toBeGreaterThan(0);
+        expect(screen.getAllByRole('link', { name: 'FAQ' }).length).toBeGreaterThan(0);
+    });
+
     it('keeps desktop nav labels aligned with the DESIGN.md 12px ramp (text-xs)', () => {
         const { container } = render(<Navbar />);
         expect(container.innerHTML).not.toContain('text-[11px]');

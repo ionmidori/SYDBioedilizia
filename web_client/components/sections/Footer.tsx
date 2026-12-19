@@ -2,17 +2,14 @@
 
 import { motion, useReducedMotion } from 'framer-motion';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
-import { Clock, Download, Mail, MapPin, Phone } from 'lucide-react';
+import { Clock, Mail, MapPin, Phone } from 'lucide-react';
 import { BrandLogo } from '@/components/brand/BrandLogo';
 import { M3EasingFM } from '@/lib/m3-motion';
 import { useCompanyHours, useCompanyIdentity } from '@/components/providers/CompanyIdentityProvider';
 import { formatHoursRow, mailtoHref, telHref } from '@/lib/company-info/format';
-import { VCARD_PATH } from '@/lib/company-info/vcard';
 
 export function Footer() {
     const currentYear = new Date().getFullYear();
-    const pathname = usePathname();
     const identity = useCompanyIdentity();
     const hoursInfo = useCompanyHours();
     const hoursNote = hoursInfo?.hoursNote.trim() ?? '';
@@ -51,7 +48,6 @@ export function Footer() {
                         <ul className="space-y-1 md:space-y-1.5 text-sm leading-relaxed tracking-[0.01em]">
                             {[
                                 { label: 'Home', href: '/' },
-                                { label: 'Servizi', href: pathname === '/' ? '#services' : '/#services' },
                                 { label: 'Progetti', href: '/progetti' },
                                 { label: 'Chi Siamo', href: '/chi-siamo' },
                                 { label: 'Blog', href: '/blog' },
@@ -123,12 +119,6 @@ export function Footer() {
                                     </div>
                                 </li>
                             )}
-                            <li className="flex items-start gap-2 md:gap-3">
-                                <Download className="w-4 h-4 mt-3.5 md:mt-1.5 text-primary-ink shrink-0" aria-hidden="true" />
-                                <a href={VCARD_PATH} download className="inline-flex items-center min-h-11 md:min-h-7 py-1 min-w-0 hover:text-accent-ink transition-colors">
-                                    Salva il contatto di SYD
-                                </a>
-                            </li>
                         </ul>
                     </div>
                     )}
