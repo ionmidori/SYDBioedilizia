@@ -30,3 +30,19 @@ async def test_generate_render_failure_returns_error_dict():
     # / result["imageUrl"] would crash on.
     assert isinstance(result, dict), f"expected dict, got {type(result)}: {result!r}"
     assert result.get("status") == "error"
+    assert not result.get(gr.IMAGE_GENERATED_KEY)  # nothing generated: the quota use goes back
+
+
+@pytest.mark.asyncio
+async def test_an_upload_failure_after_generation_says_the_image_was_generated():
+    """SYD-SEC-07: the image model already ran (and was paid for), so the error
+    tells the tool to keep the render's quota use."""
+    generated = {"success": True, "mime_type": "image/png", "image_base64": "aGk="}
+    with patch.object(gr, "generate_image_t2i", new=AsyncMock(return_value=generated)), \
+         patch.object(gr, "_upload_base64_image_sync", side_effect=RuntimeError("storage down")):
+        result = await gr.generate_render_wrapper(
+            prompt="a cozy room", room_type="kitchen", style="modern", session_id="s1", mode="creation",
+        )
+
+    assert result["status"] == "error"
+    assert result[gr.IMAGE_GENERATED_KEY] is True

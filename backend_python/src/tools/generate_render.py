@@ -13,6 +13,11 @@ from src.vision.architect import generate_architectural_prompt
 
 logger = logging.getLogger(__name__)
 
+# Set (True) on an error result when the image model had already produced the
+# image: the render was paid for, so its quota use is kept (SYD-SEC-07).
+IMAGE_GENERATED_KEY = "image_generated"
+
+
 async def generate_render_wrapper(
     prompt: str,
     room_type: str,
@@ -29,7 +34,11 @@ async def generate_render_wrapper(
 
     The render is filed in `room_id` (the room it shows); without one, in the
     room of its source photo.
+
+    An error result after the image was generated (upload failed) carries
+    `IMAGE_GENERATED_KEY`: True.
     """
+    generated = False
     try:
         negative_prompt = "low quality, blurry, distorted, cartoon"
 
@@ -105,6 +114,7 @@ async def generate_render_wrapper(
 
         if not result["success"]:
             return {"status": "error", "message": "Failed to generate image. Please try again."}
+        generated = True
 
         # Upload to Firebase Storage (sync SDK — offload to thread to avoid blocking event loop)
         image_url = await asyncio.to_thread(
@@ -169,7 +179,8 @@ async def generate_render_wrapper(
         # The exception text reaches the user through the tool result: keep it in the logs only.
         return {
             "error": "Non sono riuscito a generare il render. Riprova tra poco.",
-            "status": "error"
+            "status": "error",
+            IMAGE_GENERATED_KEY: generated,
         }
 
 generate_render = generate_render_wrapper

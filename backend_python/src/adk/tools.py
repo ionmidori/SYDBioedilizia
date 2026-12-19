@@ -48,7 +48,15 @@ from src.tools.company_tools import (
     service_area,
 )
 from src.tools.project_files_view import ProjectFilesView
-from src.tools.quota import QuotaUsage, check_quota, increment_quota, quota_denial, read_quota_usage
+from src.tools.quota import (
+    QuotaExceededError,
+    QuotaNotAvailableError,
+    QuotaUnavailableError,
+    QuotaUsage,
+    read_quota_usage,
+    release_quota,
+    reserve_quota,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -256,13 +264,6 @@ async def generate_render(
         _logger.warning("[ADK Tool] generate_render blocked: anonymous user")
         return {"status": "error", "error": _RENDER_LOGIN_REQUIRED}
 
-    # Guests were refused just above (`_is_guest` asks Firebase Auth): the
-    # caller is registered.
-    decision = await check_quota(user_id, "generate_render", is_anonymous=False)
-    if not decision.allowed:
-        _logger.warning(f"[ADK Tool] generate_render blocked: quota {decision.reason}")
-        return {"status": "error", "error": quota_denial("generate_render", decision).message}
-
     # One render per turn: a repeated call (same invocation) returns the first
     # image instead of generating — and showing in chat — a second one.
     previous = tool_context.state.get(_RENDER_DONE_KEY)
@@ -308,7 +309,21 @@ async def generate_render(
                "reason": reason, "requested_mode": mode},
     )
 
-    from src.tools.generate_render import generate_render_wrapper
+    # The render's use is counted before generating, in the transaction that
+    # checks the daily and weekly limits (SYD-SEC-07: a check here and an
+    # increment after the render let renders asked together all pass). It is
+    # given back only when no image came out: an image generated but not saved
+    # was paid for, and a cancelled turn (client gone, turn limit) keeps it, since
+    # the image may already be in the gallery. Guests were refused above
+    # (`_is_guest` asks Firebase Auth): the caller is registered.
+    try:
+        reservation = await reserve_quota(user_id, "generate_render", is_anonymous=False)
+    except (QuotaExceededError, QuotaNotAvailableError, QuotaUnavailableError) as denial:
+        _logger.warning(f"[ADK Tool] generate_render blocked: quota {denial.error_code}")
+        return {"status": "error", "error": denial.message}
+
+    from src.tools.generate_render import IMAGE_GENERATED_KEY, generate_render_wrapper
+    image_made = False
     try:
         result = await generate_render_wrapper(
             prompt=prompt,
@@ -321,8 +336,10 @@ async def generate_render(
             room_id=target_room,
         )
         _logger.info(f"[ADK Tool] generate_render completed. Status: {result.get('status')}")
+        image_made = bool(result.pop(IMAGE_GENERATED_KEY, False)) or result.get("status") == "success"
+        if not image_made:
+            await release_quota(user_id, "generate_render", reservation)
         if result.get("status") == "success":
-            await increment_quota(user_id, "generate_render")
             result["keep_elements"] = kept
 
         # ADK 1.27 Artifact Service: register the render as an artifact so
@@ -355,6 +372,8 @@ async def generate_render(
         return result
     except Exception as e:
         _logger.error(f"[ADK Tool] generate_render FAILED: {e}", exc_info=True)
+        if not image_made:
+            await release_quota(user_id, "generate_render", reservation)
         return {"status": "error", "error": "La generazione del render non è riuscita. Riprova."}
 
 

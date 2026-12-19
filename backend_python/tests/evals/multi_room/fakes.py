@@ -60,7 +60,7 @@ from src.services.quote_proposal import ProposalDraft
 from src.services.quote_state import ai_draft_action
 from src.services.quote_step import SEND_BUTTON, STEP_REFUSED_PREFIX
 from src.services.room_aggregation import load_rules
-from src.tools.quota import QuotaDecision
+from src.tools.quota import QuotaDecision, QuotaReservation
 from src.utils.datetime_utils import utc_now
 
 KITCHEN_ROOM_ID = "r_cucina"
@@ -1069,8 +1069,8 @@ def multi_room_backend(set_name: str = "") -> Iterator[MultiRoomRun]:
         stack.enter_context(patch("src.adk.tools.latest_uploaded_photo_url", new=AsyncMock(return_value=newest_project_photo)))
         # The gate itself (not only the account lookup): the dev auth bypass of a local .env would open it.
         stack.enter_context(patch("src.adk.tools._is_guest", new=AsyncMock(return_value=guest)))
-        stack.enter_context(patch("src.adk.tools.check_quota", new=AsyncMock(return_value=allowed)))
-        stack.enter_context(patch("src.adk.tools.increment_quota", new=AsyncMock()))
+        stack.enter_context(patch("src.adk.tools.reserve_quota", new=AsyncMock(return_value=QuotaReservation(allowed, None))))
+        stack.enter_context(patch("src.adk.tools.release_quota", new=AsyncMock()))
         stack.enter_context(patch("src.tools.generate_render.generate_render_wrapper", new=run.renders.render))
         # Quote: history and store in memory, seed price book (no Firestore read either).
         stack.enter_context(patch("src.tools.quote_tools.ConversationRepository", return_value=conversations))

@@ -201,14 +201,15 @@ class TestCheckQuotaReasons:
         assert decision.period == "weekly"
         assert all("authenticatedUser123" not in r.getMessage() for r in caplog.records)
 
-    async def test_increment_failure_log_does_not_name_the_user(self, caplog: pytest.LogCaptureFixture):
-        db = MagicMock()  # its calls cannot be awaited: every Firestore write fails
+    async def test_release_failure_log_does_not_name_the_user(self, caplog: pytest.LogCaptureFixture):
+        db = MagicMock()  # its calls cannot be awaited: every Firestore call fails
+        reservation = quota.QuotaReservation(QuotaDecision(True, 1, utc_now()), utc_now(), utc_now())
 
         with caplog.at_level("INFO", logger=quota.__name__), \
              patch.object(quota, "get_async_firestore_client", return_value=db):
-            await quota.increment_quota("authenticatedUser123", "generate_render")
+            await quota.release_quota("authenticatedUser123", "generate_render", reservation)
 
-        assert any("Error incrementing generate_render" in r.getMessage() for r in caplog.records)
+        assert any("Error releasing generate_render" in r.getMessage() for r in caplog.records)
         assert all("authenticatedUser123" not in r.getMessage() for r in caplog.records)
 
     async def test_client_initialisation_failure_is_unavailable_too(self):
@@ -410,9 +411,157 @@ class TestReserveQuota:
              pytest.raises(QuotaUnavailableError):
             await quota.reserve_quota(self._UID, "upload_image", is_anonymous=False)
 
-    async def test_a_tool_with_a_weekly_limit_is_not_reserved(self):
-        with pytest.raises(ValueError):
+
+def _two_doc_db(daily: dict | None, weekly: dict | None) -> tuple[MagicMock, MagicMock, dict[str, MagicMock]]:
+    """Like `_txn_db`, with the daily and the weekly render documents apart:
+    returns the client, the transaction and the document refs by kind."""
+    db, txn = _txn_db(None)
+    refs: dict[str, MagicMock] = {}
+    for kind, data in (("daily", daily), ("weekly", weekly)):
+        snap = MagicMock(exists=data is not None)
+        snap.to_dict.return_value = data
+        ref = MagicMock(name=kind)
+        ref.get = AsyncMock(return_value=snap)
+        refs[kind] = ref
+    db.collection.return_value.document.side_effect = (
+        lambda doc_id: refs["weekly"] if doc_id.endswith("_weekly") else refs["daily"]
+    )
+    return db, txn, refs
+
+
+def _writes(txn: MagicMock, ref: MagicMock) -> list[dict]:
+    return [c.args[1] for c in (*txn.set.call_args_list, *txn.update.call_args_list) if c.args[0] is ref]
+
+
+class TestReserveRender:
+    """SYD-SEC-07: a render's use is counted in the transaction that checks the
+    daily (2) and the weekly (7) limit, both documents together, so renders
+    asked together cannot all pass on the same count."""
+
+    @pytest.fixture(autouse=True)
+    def _production(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(quota.settings, "ENV", "production")
+
+    _UID = TestReserveQuota._UID
+
+    async def _reserve(self, daily: dict | None, weekly: dict | None):
+        db, txn, refs = _two_doc_db(daily, weekly)
+        with patch.object(quota, "get_async_firestore_client", return_value=db):
+            reservation = await quota.reserve_quota(self._UID, "generate_render", is_anonymous=False)
+        return reservation, db, txn, refs
+
+    async def test_first_render_opens_both_windows_in_one_transaction(self):
+        res, db, txn, refs = await self._reserve(None, None)
+
+        assert (res.decision.allowed, res.decision.remaining) == (True, 1)
+        assert _writes(txn, refs["daily"])[0]["count"] == 1
+        assert _writes(txn, refs["weekly"])[0]["count"] == 1
+        assert res.window_start is not None and res.weekly_window_start == res.window_start
+        db.transaction.assert_called_once_with(max_attempts=quota._RESERVE_MAX_ATTEMPTS)
+        # Both documents were read inside the transaction.
+        for ref in refs.values():
+            assert ref.get.await_args.kwargs["transaction"] is txn
+
+    async def test_a_render_in_open_windows_is_counted_in_both(self):
+        day, week = utc_now() - timedelta(hours=1), utc_now() - timedelta(days=2)
+        res, _, txn, refs = await self._reserve({"count": 1, "window_start": day}, {"count": 4, "window_start": week})
+
+        assert _writes(txn, refs["daily"])[0]["count"] == 2
+        assert _writes(txn, refs["weekly"])[0]["count"] == 5
+        assert (res.window_start, res.weekly_window_start) == (day, week)
+        assert res.decision.remaining == 0
+
+    async def test_the_weekly_limit_refuses_and_counts_nothing(self):
+        week = utc_now() - timedelta(days=2)
+        db, txn, _ = _two_doc_db(None, {"count": 7, "window_start": week})
+        with patch.object(quota, "get_async_firestore_client", return_value=db), \
+             pytest.raises(QuotaExceededError) as refused:
             await quota.reserve_quota(self._UID, "generate_render", is_anonymous=False)
+
+        assert refused.value.period == "weekly"
+        assert refused.value.reset_at == week + timedelta(days=7)
+        txn.set.assert_not_called()
+        txn.update.assert_not_called()
+
+    async def test_the_daily_limit_refuses_and_counts_nothing(self):
+        db, txn, _ = _two_doc_db({"count": 2, "window_start": utc_now() - timedelta(hours=1)}, None)
+        with patch.object(quota, "get_async_firestore_client", return_value=db), \
+             pytest.raises(QuotaExceededError) as refused:
+            await quota.reserve_quota(self._UID, "generate_render", is_anonymous=False)
+
+        assert refused.value.period == "daily"
+        txn.set.assert_not_called()
+        txn.update.assert_not_called()
+
+    async def test_the_weekly_limit_binds_what_is_left(self):
+        week = utc_now() - timedelta(days=2)
+        res, *_ = await self._reserve(None, {"count": 5, "window_start": week})
+        # Daily 2 → 1 left after this one, weekly 7 → 1 left: the lower one.
+        assert res.decision.remaining == 1
+
+        res, *_ = await self._reserve(None, {"count": 6, "window_start": week})
+        assert res.decision.remaining == 0
+
+    async def test_an_override_skips_the_weekly_limit_but_still_counts_the_use(self):
+        week = utc_now() - timedelta(days=2)
+        res, _, txn, refs = await self._reserve({"override_limit": 5}, {"count": 7, "window_start": week})
+
+        assert (res.decision.allowed, res.decision.remaining) == (True, 4)
+        assert _writes(txn, refs["weekly"])[0]["count"] == 8
+
+    async def test_an_expired_weekly_window_starts_again(self):
+        res, _, txn, refs = await self._reserve(None, {"count": 7, "window_start": utc_now() - timedelta(days=8)})
+
+        assert res.decision.allowed is True
+        assert _writes(txn, refs["weekly"])[0]["count"] == 1
+
+    async def test_an_upload_has_no_weekly_document(self):
+        db, txn, refs = _two_doc_db(None, None)
+        with patch.object(quota, "get_async_firestore_client", return_value=db):
+            res = await quota.reserve_quota(self._UID, "upload_image", is_anonymous=False)
+
+        assert res.weekly_window_start is None
+        refs["weekly"].get.assert_not_awaited()
+        assert _writes(txn, refs["weekly"]) == []
+
+
+class TestReleaseRender:
+    """A failed render gives its use back to both windows it was counted in."""
+
+    _UID = TestReserveQuota._UID
+    _DAY = utc_now() - timedelta(hours=1)
+    _WEEK = utc_now() - timedelta(days=2)
+
+    async def _release(self, daily: dict, weekly: dict, *, weekly_start: datetime | None):
+        db, txn, refs = _two_doc_db(daily, weekly)
+        reservation = quota.QuotaReservation(QuotaDecision(True, 0, utc_now()), self._DAY, weekly_start)
+        with patch.object(quota, "get_async_firestore_client", return_value=db):
+            await quota.release_quota(self._UID, "generate_render", reservation)
+        return txn, refs
+
+    async def test_both_windows_get_the_use_back(self):
+        txn, refs = await self._release(
+            {"count": 2, "window_start": self._DAY}, {"count": 5, "window_start": self._WEEK},
+            weekly_start=self._WEEK,
+        )
+        assert _writes(txn, refs["daily"]) == [{"count": 1}]
+        assert _writes(txn, refs["weekly"]) == [{"count": 4}]
+
+    async def test_a_new_weekly_window_gets_no_extra_use(self):
+        txn, refs = await self._release(
+            {"count": 2, "window_start": self._DAY}, {"count": 1, "window_start": utc_now()},
+            weekly_start=self._WEEK,
+        )
+        assert _writes(txn, refs["daily"]) == [{"count": 1}]
+        assert _writes(txn, refs["weekly"]) == []
+
+    async def test_no_weekly_window_counted_none_given_back(self):
+        txn, refs = await self._release(
+            {"count": 2, "window_start": self._DAY}, {"count": 5, "window_start": self._WEEK},
+            weekly_start=None,
+        )
+        assert _writes(txn, refs["daily"]) == [{"count": 1}]
+        refs["weekly"].get.assert_not_awaited()
 
 
 class TestReleaseQuota:
