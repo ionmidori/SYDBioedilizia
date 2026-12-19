@@ -87,6 +87,12 @@ jobs:
         # findings are baselined as warnings in pyrightconfig.json (ratchet).
         run: 'uv run pyright'
 
+      - name: 'Dead-code check (vulture)'
+        # Non-blocking during initial rollout; remove continue-on-error once
+        # validated across a few PRs to promote to a hard ratchet gate.
+        continue-on-error: true
+        run: 'uv run vulture'
+
       - name: 'Dependency audit (supply chain security)'
         # PYSEC-2026-4403..4406: orjson 3.13.0 (transitive via pinecone). No fixed release yet.
         # Not reachable by site users (checked 13 Dec 2026): pinecone serializes our searches,

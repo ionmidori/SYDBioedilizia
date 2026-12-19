@@ -77,6 +77,12 @@ jobs:
       - name: 'Type-check'
         run: npm run type-check
 
+      - name: 'Dead-code check (knip)'
+        # Non-blocking during initial rollout; remove continue-on-error once
+        # validated across a few PRs to promote to a hard ratchet gate.
+        continue-on-error: true
+        run: npm run deadcode
+
       - name: 'Unit tests (Jest) + coverage gate'
         # --coverage enforces the ratchet floors in jest.config.js
         # (coverageThreshold); the build fails if coverage regresses below them.

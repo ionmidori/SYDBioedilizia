@@ -1,0 +1,52 @@
+{
+  "$schema": "https://unpkg.com/knip@5/schema-jsonc.json",
+  // Dead-code ratchet for web_client (Phase 4).
+  // Enforces 0 orphan files, 0 unused dependencies, 0 unlisted dependencies,
+  // and 0 unresolved imports. Export/type/duplicate checks are disabled for
+  // now because Golden Sync schemas (types/*.ts) and UI primitives
+  // (components/ui/**) intentionally export symbols for external/future
+  // consumers — same incremental ratchet convention as pyrightconfig.json.
+  "entry": [
+    "e2e/authed/auth.setup.ts"
+  ],
+  // Disabled so CRLF vs LF line endings in .husky/pre-commit do not differ
+  // between Windows local runs and Linux CI runners.
+  "husky": false,
+  "ignoreDependencies": [
+    // Hoisted to monorepo root node_modules (npm workspaces): Knip cannot map
+    // their package.json `bin` fields when invoked inside web_client/.
+    "cross-env",
+    "husky",
+    "jest",
+    "lint-staged",
+    "prettier",
+    "svgo",
+    // Transitive test-only imports (from jest-environment-jsdom and firebase).
+    "jsdom",
+    "@firebase/app-check"
+  ],
+  "ignoreBinaries": [
+    // Hoisted workspace CLI binaries (resolved from root node_modules/.bin).
+    "next",
+    "eslint",
+    "jest",
+    "cross-env",
+    "husky",
+    "tsc",
+    "prettier",
+    // Python toolchain binary invoked by lint-staged for backend_python/*.py.
+    "uv"
+  ],
+  "rules": {
+    "files": "error",
+    "dependencies": "error",
+    "devDependencies": "error",
+    "unlisted": "error",
+    "unresolved": "error",
+    "binaries": "error",
+    "exports": "off",
+    "types": "off",
+    "enumMembers": "off",
+    "duplicates": "off"
+  }
+}
