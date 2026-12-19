@@ -142,7 +142,8 @@ def guest_network_key(
 ) -> str | None:
     """An opaque key for the caller's network, for the guest allowance shared
     by a network (SYD-SEC-06), or None when the IP cannot be trusted: no secret
-    configured (``legacy``: any caller could pick it) or no usable address.
+    configured (``legacy``: any caller could pick it), a wrong secret sent, or
+    no usable address.
 
     The key is an HMAC of the address (IPv6: its /64) under the current edge
     secret, so the quota documents never hold an IP and the IPv4 space cannot
@@ -153,6 +154,12 @@ def guest_network_key(
         return None
     client = resolve_client_ip(forwarded_for, edge_secret, expected_secrets=lambda: secrets)
     if client.ip is None or client.source not in (IpSource.EDGE, IpSource.PEER):
+        return None
+    if client.source is IpSource.PEER and edge_secret:
+        # A secret was sent but did not match: Vercel and Cloud Run out of step
+        # (rotation, one environment without the value), and the last hop is
+        # Vercel's egress, shared by every visitor. Counting it would lock all
+        # the site's guests out for a day; the per-uid allowance still holds.
         return None
     address = ipaddress.ip_address(client.ip)
     network = (
