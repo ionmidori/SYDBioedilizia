@@ -305,6 +305,8 @@ export function AppSidebar({ className, ...props }: React.ComponentProps<'aside'
                                         alt={user.displayName || 'Account'}
                                         width={32}
                                         height={32}
+                                        // Avatar: no optimizer (old Google photo URLs match no remotePattern).
+                                        unoptimized
                                         className="h-8 w-8 rounded-full border border-line shrink-0 object-cover"
                                     />
                                 ) : (

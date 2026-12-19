@@ -133,7 +133,7 @@ export function planSteps(scope, { fast = false, docker = false } = {}) {
                 group: 'backend',
                 kind: 'audit',
                 cwd: api,
-                cmd: 'uv run pip-audit --strict --desc --ignore-vuln CVE-2026-28277 --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4404 --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406',
+                cmd: 'uv run pip-audit --strict --desc --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4404 --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406',
             });
         }
     }

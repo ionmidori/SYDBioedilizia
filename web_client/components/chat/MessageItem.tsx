@@ -137,7 +137,6 @@ export const MessageItem = React.memo<MessageItemProps>(({ message, sessionId, o
         'firebasestorage.googleapis.com',
         'storage.googleapis.com',
         'chatbotluca-a8a73.firebasestorage.app',
-        'replicate.delivery',
     ];
 
     const formatMessageText = (rawText: string): string => {
@@ -315,6 +314,8 @@ export const MessageItem = React.memo<MessageItemProps>(({ message, sessionId, o
                             fill
                             sizes="32px"
                             priority
+                            // Avatar: no optimizer (old Google photo URLs match no remotePattern).
+                            unoptimized
                             className="object-cover"
                         />
                     ) : (

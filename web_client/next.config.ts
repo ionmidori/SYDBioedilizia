@@ -42,10 +42,14 @@ const nextConfig: NextConfig = {
   },
 
   images: {
+    // Every public host names its paths: the optimizer fetches and resizes any
+    // matching URL on our bill (SYD-SEC-13; guard: __tests__/image-remote-patterns.test.ts).
     remotePatterns: [
+      // Blog covers (lib/blog/posts): Unsplash photo ids only.
       {
         protocol: 'https',
         hostname: 'images.unsplash.com',
+        pathname: '/photo-*',
       },
       // Only this project's buckets: without a pathname the optimizer would
       // fetch and resize images from ANY Firebase bucket on our bill
@@ -84,13 +88,17 @@ const nextConfig: NextConfig = {
         hostname: '127.0.0.1',
         port: '9199',
       },
+      // Google account avatars (user.photoURL): `/a/…`, older accounts `/a-/…`.
+      // Not the rest of the domain (Drive, Photos and other Google content).
       {
         protocol: 'https',
         hostname: 'lh3.googleusercontent.com',
+        pathname: '/a/**',
       },
       {
         protocol: 'https',
-        hostname: 'replicate.delivery',
+        hostname: 'lh3.googleusercontent.com',
+        pathname: '/a-/**',
       },
     ],
   },

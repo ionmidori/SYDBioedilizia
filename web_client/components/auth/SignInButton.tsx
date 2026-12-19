@@ -86,6 +86,8 @@ export function SignInButton({ className, onLoginClick, onNavigate }: SignInButt
                                 alt={user.displayName || "Profilo utente"}
                                 fill
                                 sizes="32px"
+                                // Avatar: no optimizer (old Google photo URLs match no remotePattern).
+                                unoptimized
                                 className="object-cover"
                             />
                         </div>
