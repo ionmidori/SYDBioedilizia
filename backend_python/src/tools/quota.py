@@ -207,6 +207,7 @@ class GuestNetworkQuotaExceeded(QuotaExceededError):
             f"Da questa rete gli ospiti hanno raggiunto il limite giornaliero di {label}. "
             f"Accedi con un account gratuito per continuare, oppure riprova {format_reset_it(reset_at, now=now)}."
         )
+        self.args = (self.message,)  # str(exc) in logs says the same
 
 
 class QuotaNotAvailableError(PermissionDenied):
