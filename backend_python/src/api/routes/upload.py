@@ -26,12 +26,13 @@ from src.core.media_policy import (
     MAX_VIDEO_SIZE,
     VIDEO_MIME_EXTENSIONS,
 )
+from src.core.rate_limit import limiter
 from src.models.media import DocumentMediaAsset, ImageMediaAsset, VideoMediaAsset
 from src.repositories.conversation_repository import get_conversation_repository
 from src.repositories.room_repository import get_room_repository
 from src.schemas.internal import UserSession
 from src.schemas.room import ROOM_ID_PATTERN
-from src.tools.quota import enforce_quota, increment_quota
+from src.tools.quota import release_quota, reserve_quota
 from src.utils.security import (
     sanitize_filename,
     validate_document_magic_bytes,
@@ -42,6 +43,14 @@ from src.utils.security import (
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/api/upload", tags=["upload"])
+
+# Per caller (uid, see core/rate_limit.py): enough for a user picking many
+# photos at once, a stop for scripts (SYD-SEC-02). Counted in each Cloud Run
+# instance's memory, and only after FastAPI has read the multipart body: it
+# protects Storage and Firestore, not ingress or the temp disk. The real cap is
+# the daily quota in src/tools/quota.py (Firestore, shared by all instances).
+UPLOAD_RATE_LIMIT = "20/minute"
+VIDEO_UPLOAD_RATE_LIMIT = "5/minute"
 
 
 class ImageUploadResponse(BaseModel):
@@ -84,15 +93,25 @@ def _reject_oversized_body(request: Request, max_file_size: int) -> None:
 
 # ── Project checks ─────────────────────────────────────────────────────────
 
-async def _check_target(session_id: str, room_id: str | None, user_id: str) -> None:
-    """The session is a project of this user (403) and the room one of its rooms (404)."""
+async def _check_target(session_id: str, room_id: str | None, user_session: UserSession) -> None:
+    """The session is a project of this user (403) and the room one of its rooms (404).
+
+    A registered user's chat id always comes from the backend (GET /api/me/chat
+    creates the session), so a missing session is refused (404): uploads cannot
+    fill folders no chat owns (SYD-SEC-02). A guest's id is chosen by the
+    browser and the session is created by the first message, which may come
+    after the first photo: for a guest a missing session is allowed, bounded by
+    the guest quota and the rate limit.
+    """
     # Validate session_id format (prevent path traversal / log injection)
     if not re.match(r'^[a-zA-Z0-9_-]+$', session_id) or len(session_id) > 128:
         raise HTTPException(status_code=422, detail="Invalid session_id format")
 
     # 🛡️ Ownership (security audit M1): never attach files to another user's project.
     # PermissionDenied reaches the global handler as a 403.
-    await get_conversation_repository().assert_session_access(session_id, user_id)
+    await get_conversation_repository().assert_session_access(
+        session_id, user_session.uid, require_existing=not user_session.is_guest
+    )
 
     # RoomNotFoundError reaches the global handler as a 404.
     if room_id is not None:
@@ -189,13 +208,52 @@ def _firebase_upload_stream(
 
 # ── Endpoints ──────────────────────────────────────────────────────────────
 
+async def _validate_and_store(
+    file: UploadFile,
+    session_id: str,
+    max_size: int,
+    media_kind: Literal["image", "document"],
+    default_filename: str,
+    default_ext: str,
+    validate_magic_bytes: Callable[[UploadFile], Awaitable[str]],
+) -> tuple[str, str, bytes, str, str, str]:
+    """Magic bytes, chunked read and the Storage upload of a buffered file.
+
+    Returns ``(validated_mime, safe_filename, content, file_path, asset_id, signed_url)``.
+    """
+    # Magic Bytes Validation (before reading full body)
+    validated_mime = await validate_magic_bytes(file)
+    logger.info(f"{media_kind.capitalize()} Magic Bytes check passed: {validated_mime}")
+
+    safe_filename = await sanitize_filename(file.filename or default_filename)
+
+    # Chunked read with enforced size limit (memory safety)
+    content = await _safe_read_file(file, max_size)
+
+    # Unique storage path
+    asset_id = uuid.uuid4().hex
+    ext = (
+        default_ext
+        if media_kind == "document"
+        else (safe_filename.split(".")[-1] if "." in safe_filename else default_ext)
+    )
+    file_path = f"user-uploads/{session_id}/{asset_id}.{ext}"
+
+    # Firebase upload in threadpool (non-blocking).
+    # Both URLs are short-lived signed URLs (object stays private — H-2).
+    signed_url, _ = await run_in_threadpool(
+        _firebase_upload, file_path, content, validated_mime, safe_filename
+    )
+    return validated_mime, safe_filename, content, file_path, asset_id, signed_url
+
+
 async def _store_buffered_upload(
     *,
     request: Request,
     file: UploadFile,
     session_id: str,
     room_id: str | None,
-    user_id: str,
+    user_session: UserSession,
     max_size: int,
     tool_name: str,
     media_kind: Literal["image", "document"],
@@ -207,26 +265,28 @@ async def _store_buffered_upload(
 
     Returns ``(asset_id, signed_url, safe_filename, validated_mime, file_size, file_path)``.
     """
-    await _check_target(session_id, room_id, user_id)
+    await _check_target(session_id, room_id, user_session)
+    user_id = user_session.uid
 
     # 1. Early rejection via Content-Length header (fast fail, advisory only)
     _reject_oversized_body(request, max_size)
 
-    # 2. Quota: a denial is a 429/503 raised for the global exception handler
-    remaining = (await enforce_quota(user_id, tool_name)).remaining
-
-    # 3. Magic Bytes Validation (before reading full body)
-    validated_mime = await validate_magic_bytes(file)
-    logger.info(f"{media_kind.capitalize()} Magic Bytes check passed: {validated_mime}")
-
-    safe_filename = await sanitize_filename(file.filename or default_filename)
-
-    # 4. Chunked read with enforced size limit (memory safety)
-    content = await _safe_read_file(file, max_size)
+    # 2. Quota, counted now (atomic): uploads sent together cannot all pass on
+    #    the same count. A denial is a 429/403/503 for the global exception
+    #    handler; the use is given back if the file is not stored.
+    reservation = await reserve_quota(user_id, tool_name, is_anonymous=user_session.is_guest)
+    remaining = reservation.decision.remaining
+    try:
+        validated_mime, safe_filename, content, file_path, asset_id, signed_url = await _validate_and_store(
+            file, session_id, max_size, media_kind, default_filename, default_ext, validate_magic_bytes
+        )
+    except BaseException:
+        await release_quota(user_id, tool_name, reservation)
+        raise
     file_size = len(content)
 
     logger.info(
-        f"{media_kind}_upload_started",
+        f"{media_kind}_upload_stored",
         extra={
             "file_size_bytes": file_size,
             "mime_type": validated_mime,
@@ -235,25 +295,7 @@ async def _store_buffered_upload(
         },
     )
 
-    # 5. Generate unique storage path
-    asset_id = uuid.uuid4().hex
-    ext = (
-        default_ext
-        if media_kind == "document"
-        else (safe_filename.split(".")[-1] if "." in safe_filename else default_ext)
-    )
-    file_path = f"user-uploads/{session_id}/{asset_id}.{ext}"
-
-    # 6. Firebase upload in threadpool (non-blocking)
-    # Both URLs are short-lived signed URLs (object stays private — H-2).
-    signed_url, _ = await run_in_threadpool(
-        _firebase_upload, file_path, content, validated_mime, safe_filename
-    )
-
-    # 7. Increment quota
-    await increment_quota(user_id, tool_name)
-
-    # 8. Persist metadata to Firestore so uploaded assets appear in the gallery.
+    # 3. Persist metadata to Firestore so uploaded assets appear in the gallery.
     # The gallery regenerates fresh signed URLs from storage_path on read, so
     # storing a (transient) signed URL here is acceptable. The document id is
     # the asset id: the file has one stable identity everywhere.
@@ -288,6 +330,7 @@ async def _store_buffered_upload(
 
 
 @router.post("/image", response_model=ImageMediaAsset)
+@limiter.limit(UPLOAD_RATE_LIMIT)
 async def upload_image(
     request: Request,
     file: UploadFile = File(...),
@@ -318,7 +361,7 @@ async def upload_image(
         file=file,
         session_id=session_id,
         room_id=room_id,
-        user_id=user_session.uid,
+        user_session=user_session,
         max_size=MAX_IMAGE_SIZE,
         tool_name="upload_image",
         media_kind="image",
@@ -340,6 +383,7 @@ async def upload_image(
 
 
 @router.post("/document", response_model=DocumentMediaAsset)
+@limiter.limit(UPLOAD_RATE_LIMIT)
 async def upload_document(
     request: Request,
     file: UploadFile = File(...),
@@ -353,7 +397,7 @@ async def upload_document(
         file=file,
         session_id=session_id,
         room_id=room_id,
-        user_id=user_session.uid,
+        user_session=user_session,
         max_size=MAX_DOCUMENT_SIZE,
         tool_name="upload_document",
         media_kind="document",
@@ -375,6 +419,7 @@ async def upload_document(
 
 
 @router.post("/video", response_model=VideoMediaAsset)
+@limiter.limit(VIDEO_UPLOAD_RATE_LIMIT)
 async def upload_video(
     request: Request,
     file: UploadFile = File(...),
@@ -403,43 +448,44 @@ async def upload_video(
         QuotaUnavailableError (503, Retry-After): the quota store could not answer.
         Any other failure reaches the global handler as a logged 500.
     """
-    await _check_target(session_id, room_id, user_session.uid)
+    await _check_target(session_id, room_id, user_session)
 
     # 1. Early rejection via Content-Length header (fast fail, advisory only)
     _reject_oversized_body(request, MAX_VIDEO_SIZE)
 
     user_id = user_session.uid
 
-    # 2. Quota: a denial is a 429/503 raised for the global exception handler
-    await enforce_quota(user_id, "upload_video")
+    # 2. Quota, counted now (atomic, see _store_buffered_upload); given back
+    #    if the video is not stored.
+    reservation = await reserve_quota(user_id, "upload_video", is_anonymous=user_session.is_guest)
+    try:
+        # 3. Magic Bytes Validation
+        detected_mime = await validate_video_magic_bytes(file)
+        logger.info(f"Video Magic Bytes check passed: {detected_mime}")
 
-    # 3. Magic Bytes Validation
-    detected_mime = await validate_video_magic_bytes(file)
-    logger.info(f"Video Magic Bytes check passed: {detected_mime}")
+        safe_filename = await sanitize_filename(file.filename or "upload.mp4")
 
-    safe_filename = await sanitize_filename(file.filename or "upload.mp4")
+        # 4. Size from the spooled temp file Starlette already wrote: no copy of
+        #    the body in memory (the File API path held it twice, ~200 MB).
+        file_size = await run_in_threadpool(_spooled_size, file)
+        if file_size > MAX_VIDEO_SIZE:
+            raise HTTPException(
+                status_code=413,
+                detail=f"File too large. Maximum size is {MAX_VIDEO_SIZE / 1024 / 1024:.0f}MB.",
+            )
 
-    # 4. Size from the spooled temp file Starlette already wrote: no copy of
-    #    the body in memory (the File API path held it twice, ~200 MB).
-    file_size = await run_in_threadpool(_spooled_size, file)
-    if file_size > MAX_VIDEO_SIZE:
-        raise HTTPException(
-            status_code=413,
-            detail=f"File too large. Maximum size is {MAX_VIDEO_SIZE / 1024 / 1024:.0f}MB.",
+        # 5. Stream to Storage (resumable upload, fixed-size chunks)
+        asset_id = uuid.uuid4().hex
+        ext = VIDEO_MIME_EXTENSIONS.get(detected_mime, "mp4")
+        file_path = f"user-uploads/{session_id}/{asset_id}.{ext}"
+        gs_uri, signed_url = await run_in_threadpool(
+            _firebase_upload_stream, file_path, file, detected_mime, safe_filename
         )
+    except BaseException:
+        await release_quota(user_id, "upload_video", reservation)
+        raise
 
-    # 5. Stream to Storage (resumable upload, fixed-size chunks)
-    asset_id = uuid.uuid4().hex
-    ext = VIDEO_MIME_EXTENSIONS.get(detected_mime, "mp4")
-    file_path = f"user-uploads/{session_id}/{asset_id}.{ext}"
-    gs_uri, signed_url = await run_in_threadpool(
-        _firebase_upload_stream, file_path, file, detected_mime, safe_filename
-    )
-
-    # 6. Increment quota (only on success)
-    await increment_quota(user_id, "upload_video")
-
-    # 7. Register the video in the project files, like photos (gallery, rooms).
+    # 6. Register the video in the project files, like photos (gallery, rooms).
     await get_conversation_repository().save_file_metadata(session_id, {
         "url": signed_url,
         "type": "video",

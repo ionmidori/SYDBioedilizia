@@ -12,7 +12,7 @@ from main import app
 from src.auth.jwt_handler import verify_token
 from src.repositories.conversation_repository import ConversationRepository
 from src.schemas.internal import UserSession
-from src.tools.quota import QuotaDecision
+from src.tools.quota import QuotaDecision, QuotaReservation
 from src.utils.datetime_utils import utc_now
 
 _MP4 = b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 256
@@ -46,10 +46,11 @@ def _auth(monkeypatch: pytest.MonkeyPatch):
 
 
 async def _upload(repo: ConversationRepository, bucket: MagicMock, data: dict[str, str] | None = None):
-    increment = AsyncMock()
+    reserve = AsyncMock(return_value=QuotaReservation(QuotaDecision(True, 5, utc_now()), utc_now()))
+    release = AsyncMock()
     with patch("src.api.routes.upload.get_conversation_repository", return_value=repo), \
-         patch("src.api.routes.upload.enforce_quota", new=AsyncMock(return_value=QuotaDecision(True, 5, utc_now()))), \
-         patch("src.api.routes.upload.increment_quota", new=increment), \
+         patch("src.api.routes.upload.reserve_quota", new=reserve), \
+         patch("src.api.routes.upload.release_quota", new=release), \
          patch("src.api.routes.upload.fb_storage.bucket", return_value=bucket):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             resp = await client.post(
@@ -57,14 +58,25 @@ async def _upload(repo: ConversationRepository, bucket: MagicMock, data: dict[st
                 data={"session_id": "sess-1"} if data is None else data,
                 files={"file": ("clip.mp4", _MP4, "video/mp4")},
             )
-    return resp, increment
+    return resp, _QuotaCalls(reserve, release)
+
+
+class _QuotaCalls:
+    """The reserve/release mocks of one upload: `net` is the uses still counted."""
+
+    def __init__(self, reserve: AsyncMock, release: AsyncMock) -> None:
+        self.reserve, self.release = reserve, release
+
+    @property
+    def net(self) -> int:
+        return self.reserve.await_count - self.release.await_count
 
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("_auth")
 async def test_video_is_streamed_to_storage_and_returns_gs_uri():
     bucket = _bucket()
-    resp, increment = await _upload(_repo_with_owner("owner-uid"), bucket)
+    resp, quota = await _upload(_repo_with_owner("owner-uid"), bucket)
 
     assert resp.status_code == 200, resp.text
     body = resp.json()
@@ -81,18 +93,19 @@ async def test_video_is_streamed_to_storage_and_returns_gs_uri():
     upload = bucket.blob.return_value.upload_from_file
     upload.assert_called_once()
     assert upload.call_args.kwargs["content_type"] == "video/mp4"
-    increment.assert_awaited_once_with("owner-uid", "upload_video")
+    quota.reserve.assert_awaited_once_with("owner-uid", "upload_video", is_anonymous=False)
+    assert quota.net == 1
 
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("_auth")
 async def test_video_upload_to_foreign_session_is_rejected():
     bucket = _bucket()
-    resp, increment = await _upload(_repo_with_owner("victim-uid"), bucket)
+    resp, quota = await _upload(_repo_with_owner("victim-uid"), bucket)
 
     assert resp.status_code == 403
     bucket.blob.assert_not_called()
-    increment.assert_not_awaited()
+    assert quota.net == 0
 
 
 @pytest.mark.asyncio
@@ -100,11 +113,11 @@ async def test_video_upload_to_foreign_session_is_rejected():
 async def test_video_over_size_cap_is_rejected(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr("src.api.routes.upload.MAX_VIDEO_SIZE", 64)
     bucket = _bucket()
-    resp, increment = await _upload(_repo_with_owner("owner-uid"), bucket)
+    resp, quota = await _upload(_repo_with_owner("owner-uid"), bucket)
 
     assert resp.status_code == 413
     bucket.blob.assert_not_called()
-    increment.assert_not_awaited()
+    assert quota.net == 0
 
 
 @pytest.mark.asyncio

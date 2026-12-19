@@ -123,8 +123,8 @@ async def test_upload_document_valid_pdf_returns_200_and_saves_metadata():
     signed = "https://storage.googleapis.com/test-bucket/user-uploads/sess-1/doc.pdf"
     with patch("src.api.routes.upload.get_conversation_repository", return_value=repo), \
          patch("src.api.routes.upload.get_room_repository", return_value=_room_repo_with("r_cucina")), \
-         patch("src.api.routes.upload.enforce_quota", new=AsyncMock()), \
-         patch("src.api.routes.upload.increment_quota", new=AsyncMock()) as inc_quota, \
+         patch("src.api.routes.upload.reserve_quota", new=AsyncMock()) as reserve, \
+         patch("src.api.routes.upload.release_quota", new=AsyncMock()) as release, \
          patch("src.api.routes.upload._firebase_upload", return_value=(signed, signed)) as fb_upload:
         transport = ASGITransport(app=app, raise_app_exceptions=False)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
@@ -160,7 +160,8 @@ async def test_upload_document_valid_pdf_returns_200_and_saves_metadata():
     assert save_kwargs["room_id"] == "r_cucina"
     assert save_kwargs["file_id"] == asset.id
 
-    inc_quota.assert_awaited_once_with("owner-uid", "upload_document")
+    reserve.assert_awaited_once_with("owner-uid", "upload_document", is_anonymous=False)
+    release.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -168,7 +169,7 @@ async def test_upload_document_valid_pdf_returns_200_and_saves_metadata():
 async def test_upload_document_rejects_spoofed_magic_bytes():
     repo = _own_session_repo()
     with patch("src.api.routes.upload.get_conversation_repository", return_value=repo), \
-         patch("src.api.routes.upload.enforce_quota", new=AsyncMock()), \
+         patch("src.api.routes.upload.reserve_quota", new=AsyncMock()), \
          patch("src.api.routes.upload._firebase_upload") as fb_upload:
         transport = ASGITransport(app=app, raise_app_exceptions=False)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
@@ -188,7 +189,7 @@ async def test_upload_document_rejects_spoofed_magic_bytes():
 async def test_upload_document_rejects_mime_mismatch():
     repo = _own_session_repo()
     with patch("src.api.routes.upload.get_conversation_repository", return_value=repo), \
-         patch("src.api.routes.upload.enforce_quota", new=AsyncMock()):
+         patch("src.api.routes.upload.reserve_quota", new=AsyncMock()):
         transport = ASGITransport(app=app, raise_app_exceptions=False)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             resp = await client.post(
@@ -207,7 +208,7 @@ async def test_upload_document_rejects_oversized_pdf():
     assert max_doc_size == 25 * 1024 * 1024
     repo = _own_session_repo()
     with patch("src.api.routes.upload.get_conversation_repository", return_value=repo), \
-         patch("src.api.routes.upload.enforce_quota", new=AsyncMock()):
+         patch("src.api.routes.upload.reserve_quota", new=AsyncMock()):
         transport = ASGITransport(app=app, raise_app_exceptions=False)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             # 1. Early Content-Length guard (> 2x max_file_size)

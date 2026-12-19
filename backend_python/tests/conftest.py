@@ -28,6 +28,17 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 
 @pytest.fixture(autouse=True)
+def _reset_rate_limits():
+    """Rate-limit buckets are process-wide and keyed by caller: requests made by
+    one test must not use up the limit of the next (the upload routes allow
+    20/minute and many tests post as the same caller)."""
+    from src.core.rate_limit import limiter
+
+    limiter.reset()
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _reset_verified_token_cache():
     """A token verified (or mocked) in one test must not be served from the
     cache in another."""
