@@ -520,11 +520,6 @@ from src.api.routes.content_routes import router as content_router
 
 app.include_router(content_router)
 
-# Register admin storage router (Signed URLs for direct upload)
-from src.api.routes.admin_storage import router as admin_storage_router
-
-app.include_router(admin_storage_router)
-
 # Register admin quote review API (Phase 128 — /api/admin, role=admin claim)
 from src.api.routes.admin_quotes import router as admin_quotes_router
 

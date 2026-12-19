@@ -2,9 +2,8 @@
 Admin portfolio API — /api/admin/portfolio (Phase 128, Fase 6.1b).
 
 Manages the "I Nostri Capolavori" gallery of the landing page. Images are
-uploaded straight from the browser to Storage (`/api/v1/admin/storage/signed-url`,
-folder `portfolio`); the project only stores that image's URL, which must point
-at OUR `portfolio/` folder — it is rendered on the public site.
+uploaded through `/api/admin/portfolio/upload` into our `portfolio/` Storage
+folder; the project stores that image's URL, which is rendered on the public site.
 """
 from __future__ import annotations
 

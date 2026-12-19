@@ -19,7 +19,6 @@ const customJestConfig = {
     coverageProvider: 'v8',
     moduleNameMapper: {
         '^@/(.*)$': '<rootDir>/$1',
-        '^@ai-core$': '<rootDir>/../ai_core/src/index.ts',
     },
     testMatch: [
         '**/__tests__/**/*.[jt]s?(x)',
@@ -63,7 +62,7 @@ const customJestConfig = {
         },
     },
     transformIgnorePatterns: [
-        '/node_modules/(?!(@ai-core|lucide-react|@radix-ui|framer-motion)/)',
+        '/node_modules/(?!(lucide-react|@radix-ui|framer-motion)/)',
     ],
 };
 

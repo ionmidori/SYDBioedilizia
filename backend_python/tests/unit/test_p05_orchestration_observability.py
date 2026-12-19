@@ -17,7 +17,7 @@ from src.core import tracing
 from src.core.chat_timing import start_turn
 from src.core.config import settings
 from src.services.insight_engine import _usage_counts
-from src.vision import triage, video_triage
+from src.vision import video_triage
 
 # ── F-10 / F-18: Compaction, RunConfig, status_msg, adaptive holdback ────────
 
@@ -269,31 +269,10 @@ async def test_video_triage_reads_code_execution_output_when_response_text_empty
     assert wait_spy.called
 
 
-# ── F-19: real mime_type in triage.py & dead code removed ────────────────────
+# ── F-19: dead vision modules removed ────────────────────────────────────────
 
 
-async def test_triage_passes_real_mime_type_to_blob():
-    fake_resp = SimpleNamespace(
-        text=json.dumps({
-            "roomType": "kitchen",
-            "currentStyle": "modern",
-            "keyFeatures": ["island"],
-            "condition": "good",
-            "renovationNotes": "ok",
-        })
-    )
-    fake_client = MagicMock()
-    fake_client.aio.models.generate_content = AsyncMock(return_value=fake_resp)
-
-    with patch.object(triage, "get_genai_client", return_value=fake_client):
-        await triage.analyze_media_triage(b"\x89PNG\r\n", "image/png")
-
-    contents = fake_client.aio.models.generate_content.call_args.kwargs["contents"]
-    blob = contents[0].parts[1].inline_data
-    assert blob.mime_type == "image/png"
-
-
-@pytest.mark.parametrize("dead_module", ["src.vision.analyze", "src.vision.web_architect"])
+@pytest.mark.parametrize("dead_module", ["src.vision.analyze", "src.vision.web_architect", "src.vision.triage"])
 def test_orphan_vision_modules_are_removed(dead_module: str):
     with pytest.raises(ModuleNotFoundError):
         importlib.import_module(dead_module)
