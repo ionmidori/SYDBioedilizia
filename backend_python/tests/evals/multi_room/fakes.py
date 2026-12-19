@@ -1074,7 +1074,6 @@ def multi_room_backend(set_name: str = "") -> Iterator[MultiRoomRun]:
         # The quote's daily analyses (SYD-SEC-03): the evals run outside pytest (no conftest stub).
         stack.enter_context(patch("src.tools.quote_tools.check_quota", new=AsyncMock(return_value=allowed)))
         stack.enter_context(patch("src.tools.quote_tools.reserve_quota", new=AsyncMock(return_value=QuotaReservation(allowed, None))))
-        stack.enter_context(patch("src.tools.quote_tools.release_quota", new=AsyncMock()))
         stack.enter_context(patch("src.tools.generate_render.generate_render_wrapper", new=run.renders.render))
         # Quote: history and store in memory, seed price book (no Firestore read either).
         stack.enter_context(patch("src.tools.quote_tools.ConversationRepository", return_value=conversations))

@@ -80,7 +80,6 @@ from src.tools.quota import (
     QuotaUnavailableError,
     check_quota,
     quota_denial,
-    release_quota,
     reserve_quota,
 )
 from src.tools.quote_rounds import LastRound, gate_line, last_quote_call_index, last_round
@@ -1341,7 +1340,10 @@ ANALYSIS_FAILED_REPLY = (
 UNEXPECTED_ERROR_REPLY = "Si è verificato un errore imprevisto durante la tua richiesta. Riprova tra qualche minuto."
 
 # The daily quota of quote analyses (SYD-SEC-03): one use per request that runs
-# the quote model, whatever the number of rooms analysed.
+# the quote model, whatever the number of rooms analysed. Never given back: the
+# model calls start with the analysis (photo measurement, one call per room), so
+# a failed request has usually spent already, and a refund on failure would let
+# failures be farmed for free analyses (same rule as the render, SYD-SEC-07).
 QUOTE_QUOTA_TOOL = "save_quote"
 
 
@@ -1633,11 +1635,6 @@ async def suggest_quote_items_wrapper(
     `turn_message`: the client's message of this turn (see `with_turn_message`).
     """
     target_project_id = project_id or session_id
-    # The analysis counted (SYD-SEC-03) and whether the request produced something
-    # (a draft saved, a proposal staged): a request that fails before that gives
-    # the use back, since the client is asked to retry.
-    spent: QuotaReservation | None = None
-    delivered = False
     try:
         refused = await _analysis_refused(user_id)
         if refused is not None:
@@ -1711,10 +1708,9 @@ async def suggest_quote_items_wrapper(
                     own = named.setdefault(room_id, [])
                     own.extend(m for m in messages if all(m is not o for o in own))
                 to_quote = [*to_quote, *(r for r in routed.rooms_to_add if r.room_id not in {t.room_id for t in to_quote})]
-                reserved = await _reserve_analysis(user_id)
-                if isinstance(reserved, str):
-                    return reserved
-                spent = reserved
+                refusal = await _reserve_analysis(user_id)
+                if isinstance(refusal, str):
+                    return refusal
                 order = {m["id"]: i for i, m in enumerate(history) if m.get("id")}
                 semaphore = asyncio.Semaphore(_ROOM_ANALYSIS_CONCURRENCY)
 
@@ -1733,10 +1729,9 @@ async def suggest_quote_items_wrapper(
                     tasks = [group.create_task(analyse_room(room)) for room in to_quote]
                 results = [task.result() for task in tasks]
             else:
-                reserved = await _reserve_analysis(user_id)
-                if isinstance(reserved, str):
-                    return reserved
-                spent = reserved
+                refusal = await _reserve_analysis(user_id)
+                if isinstance(refusal, str):
+                    return refusal
                 unit = await _single_unit(history, session_id)
                 results = [
                     await _analyse(unit, session_id, target_project_id, stored_specs, persist_specs=not relay)
@@ -1749,9 +1744,6 @@ async def suggest_quote_items_wrapper(
                 extra={"errors": [f"{type(e).__name__}: {str(e)[:200]}" for e in failure.exceptions]},
             )
             # Nothing written, nothing relayed: the team hears of a change only with its proposal.
-            # No analysis came out: the use goes back (the client is asked to retry).
-            if spent is not None and user_id is not None:
-                await release_quota(user_id, QUOTE_QUOTA_TOOL, spent)
             return ANALYSIS_FAILED_REPLY
         results = await _with_late_confirmations(results, target_project_id)
         results, left_out = _without_idle_rooms(results, round_)
@@ -1833,13 +1825,10 @@ async def suggest_quote_items_wrapper(
         async def relay_proposal() -> ProposalStaged | None:
             """The draft, as a revision proposal waiting for the client's button (the quote is
             not written, the admin hears nothing until the client sends it)."""
-            nonlocal delivered
-            staged = await stage_proposal(db, target_project_id, proposal=ProposalDraft(
+            return await stage_proposal(db, target_project_id, proposal=ProposalDraft(
                 built=built, summary=summary,
                 based_on_version=current_quote.version if current_quote is not None else None,
             ))
-            delivered = delivered or staged is not None
-            return staged
 
         if relay:
             if model_slip():
@@ -1869,7 +1858,6 @@ async def suggest_quote_items_wrapper(
             manual_work=built.manual_work, ai_warnings=built.ai_warnings,
         )
         saved = await save_ai_draft(db, target_project_id, quote, request, now=now, dossier=dossier, specs=built.specs)
-        delivered = True
         reference = f" (riferimento **{saved.quote_number}**)" if saved.quote_number else ""
 
         if saved.outcome is DraftSaveOutcome.WITH_THE_TEAM:
@@ -1940,9 +1928,6 @@ async def suggest_quote_items_wrapper(
     except Exception:
         logger.error("[QuoteTool] Unexpected error during quote generation.", exc_info=True)
         # It may come after a write (draft saved, request relayed): nothing is claimed either way.
-        # Nothing produced: the analysis counted goes back, the client is asked to retry.
-        if spent is not None and not delivered and user_id is not None:
-            await release_quota(user_id, QUOTE_QUOTA_TOOL, spent)
         return UNEXPECTED_ERROR_REPLY
 
 suggest_quote_items = suggest_quote_items_wrapper

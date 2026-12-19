@@ -5,7 +5,7 @@ guests never reach the quote). Before, only the 30/minute rate limit stood
 between an account and a day of model calls.
 
 The conftest stubs both reservations for the other tests; here they are driven
-for real against a mocked reserve_quota / release_quota.
+for real against a mocked reserve_quota.
 """
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -192,19 +192,15 @@ class TestCardSignals:
 
 # ─── Quote analyses ──────────────────────────────────────────────────────────
 
-async def _quote(*, reserve: AsyncMock, analyze: AsyncMock, release: AsyncMock | None = None,
-                 user_id: str | None = "u1") -> tuple[str, AsyncMock]:
+async def _quote(*, reserve: AsyncMock, analyze: AsyncMock, user_id: str | None = "u1") -> str:
     history = [{"role": "user", "content": "preventivo per il bagno"}]
-    release = release or AsyncMock()
     with patch.object(quote_tools, "ConversationRepository") as repo, \
          patch.object(quote_tools, "get_insight_engine") as get_engine, \
          patch.object(quote_tools, "get_async_firestore_client"), \
-         patch.object(quote_tools, "reserve_quota", new=reserve), \
-         patch.object(quote_tools, "release_quota", new=release):
+         patch.object(quote_tools, "reserve_quota", new=reserve):
         repo.return_value.get_context = AsyncMock(return_value=history)
         get_engine.return_value.analyze_project_for_quote = analyze
-        out = await quote_tools.suggest_quote_items_wrapper(session_id="s1", project_id="p1", user_id=user_id)
-    return out, release
+        return await quote_tools.suggest_quote_items_wrapper(session_id="s1", project_id="p1", user_id=user_id)
 
 
 class TestQuoteAnalyses:
@@ -220,15 +216,19 @@ class TestQuoteAnalyses:
             return InsightAnalysis(suggestions=[], summary="Bagno.")
 
         reserve_mock = AsyncMock(side_effect=reserve)
-        _, release = await _quote(reserve=reserve_mock, analyze=AsyncMock(side_effect=analyze))
+        await _quote(reserve=reserve_mock, analyze=AsyncMock(side_effect=analyze))
 
         assert calls == ["reserve", "analyze"]
         reserve_mock.assert_awaited_once_with("u1", "save_quote", is_anonymous=False)
-        release.assert_not_awaited()  # an analysis came out: the use is kept
+
+    def test_the_use_is_never_given_back(self):
+        """A failed request has usually spent (photo measurement, one call per
+        room): a refund on failure would let failures be farmed (as SYD-SEC-07)."""
+        assert not hasattr(quote_tools, "release_quota")
 
     async def test_the_daily_limit_refuses_without_calling_the_model(self):
         analyze = AsyncMock()
-        out, _ = await _quote(reserve=AsyncMock(side_effect=_refused("save_quote")), analyze=analyze)
+        out = await _quote(reserve=AsyncMock(side_effect=_refused("save_quote")), analyze=analyze)
 
         assert "limite giornaliero di preparazioni del preventivo" in out
         assert "domani dopo le 09:10" in out
@@ -237,21 +237,22 @@ class TestQuoteAnalyses:
     async def test_an_unavailable_quota_store_refuses_without_calling_the_model(self):
         analyze = AsyncMock()
         failure = QuotaUnavailableError("save_quote", _RESET)
-        out, _ = await _quote(reserve=AsyncMock(side_effect=failure), analyze=analyze)
+        out = await _quote(reserve=AsyncMock(side_effect=failure), analyze=analyze)
 
         assert out == failure.message
         analyze.assert_not_awaited()
 
-    async def test_a_failed_analysis_gives_the_use_back(self):
+    async def test_a_failed_analysis_keeps_the_use(self):
+        reserve = AsyncMock(return_value=_RESERVED)
         analyze = AsyncMock(side_effect=InsightEngineError("model down"))
-        out, release = await _quote(reserve=AsyncMock(return_value=_RESERVED), analyze=analyze)
+        out = await _quote(reserve=reserve, analyze=analyze)
 
         assert out == quote_tools.ANALYSIS_FAILED_REPLY
-        release.assert_awaited_once_with("u1", "save_quote", _RESERVED)
+        reserve.assert_awaited_once()
 
     async def test_no_user_is_not_part_of_any_tier(self):
         reserve, analyze = AsyncMock(), AsyncMock()
-        out, _ = await _quote(reserve=reserve, analyze=analyze, user_id=None)
+        out = await _quote(reserve=reserve, analyze=analyze, user_id=None)
 
         assert out == "Questa funzione non è disponibile per il tuo account."
         reserve.assert_not_awaited()
@@ -266,7 +267,7 @@ class TestQuoteAnalyses:
              patch.object(quote_tools, "read_current_quote", new=AsyncMock(return_value=current)), \
              patch.object(quote_tools, "asks_quote_change", new=change), \
              patch.object(quote_tools, "_route_unassigned", new=AsyncMock()) as route:
-            out, _ = await _quote(reserve=reserve, analyze=analyze)
+            out = await _quote(reserve=reserve, analyze=analyze)
 
         assert "limite giornaliero di preparazioni del preventivo" in out
         check.assert_awaited_once_with("u1", "save_quote", is_anonymous=False)
@@ -274,29 +275,6 @@ class TestQuoteAnalyses:
         route.assert_not_awaited()
         reserve.assert_not_awaited()
         analyze.assert_not_awaited()
-
-    async def test_an_unexpected_error_before_anything_is_saved_gives_the_use_back(self):
-        """The client is told to retry: the use goes back (any error, not only the model's)."""
-        analyze = AsyncMock(return_value=InsightAnalysis(suggestions=[], summary="Bagno."))
-        with patch.object(quote_tools, "_analyse", new=AsyncMock(side_effect=KeyError("boom"))):
-            out, release = await _quote(reserve=AsyncMock(return_value=_RESERVED), analyze=analyze)
-
-        assert out == quote_tools.UNEXPECTED_ERROR_REPLY
-        release.assert_awaited_once_with("u1", "save_quote", _RESERVED)
-
-    async def test_an_error_after_the_draft_was_saved_keeps_the_use(self):
-        analyze = AsyncMock(return_value=InsightAnalysis(suggestions=[], summary="Bagno."))
-        saved = MagicMock(quote_number="PRV-1")
-        type(saved).outcome = property(lambda _self: (_ for _ in ()).throw(RuntimeError("after the save")))
-        save = AsyncMock(return_value=saved)
-        with patch.object(quote_tools, "save_ai_draft", new=save), \
-             patch.object(quote_tools, "gather_dossier_inputs", new=AsyncMock(return_value=None)), \
-             patch.object(quote_tools, "_single_unit_reply", return_value=None):
-            out, release = await _quote(reserve=AsyncMock(return_value=_RESERVED), analyze=analyze)
-
-        assert out == quote_tools.UNEXPECTED_ERROR_REPLY
-        save.assert_awaited_once()  # the error came after the draft was saved
-        release.assert_not_awaited()
 
     async def test_an_answer_without_analysis_spends_nothing(self):
         """A quote exists and the message changes nothing: answered before any
