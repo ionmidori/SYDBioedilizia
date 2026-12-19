@@ -28,27 +28,34 @@ const actionQuerySchema = z.object({
     oobCode: z.string().trim().min(1).max(2048),
 });
 
+// Control characters and backslashes never belong in a continue URL: the URL
+// parser drops tabs and newlines anywhere and reads `\` as `/`, so `/\t/evil.com`
+// passes a "starts with one slash" check and still leads to evil.com (SYD-SEC-04).
+const UNSAFE_URL_CHARS = /[\u0000-\u001f\u007f\\]/;
+// Base for resolving a relative path where there is no window (server render).
+const FALLBACK_BASE = 'https://syd.invalid';
+
 /**
- * Only allow relative internal paths or same-origin URLs for post-action navigation
+ * Only allow internal paths or same-origin URLs for post-action navigation
  * to prevent open-redirect phishing via crafted Firebase `continueUrl` params.
+ * The URL is resolved by the same parser the browser uses and kept only if it
+ * stays on this origin; the result is its path, query and hash.
  */
 export function sanitizeContinueUrl(raw: string | null): string {
     if (!raw) return '/';
     const trimmed = raw.trim();
-    if (trimmed.startsWith('/') && !trimmed.startsWith('//') && !trimmed.startsWith('/\\')) {
-        return trimmed;
+    if (UNSAFE_URL_CHARS.test(trimmed)) return '/';
+    const base = typeof window !== 'undefined' ? window.location.origin : FALLBACK_BASE;
+    try {
+        const parsed = new URL(trimmed, base);
+        if (parsed.origin !== new URL(base).origin) return '/';
+        // `/.//evil.com` resolves on this origin to the path `//evil.com`, which
+        // as an href is protocol-relative and leaves the site again.
+        if (parsed.pathname.startsWith('//')) return '/';
+        return `${parsed.pathname}${parsed.search}${parsed.hash}` || '/';
+    } catch {
+        return '/';
     }
-    if (typeof window !== 'undefined') {
-        try {
-            const parsed = new URL(trimmed);
-            if (parsed.origin === window.location.origin) {
-                return `${parsed.pathname}${parsed.search}${parsed.hash}` || '/';
-            }
-        } catch {
-            return '/';
-        }
-    }
-    return '/';
 }
 
 type ActionPhase =

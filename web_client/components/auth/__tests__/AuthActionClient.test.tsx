@@ -35,6 +35,28 @@ describe('sanitizeContinueUrl', () => {
         expect(sanitizeContinueUrl(null)).toBe('/');
     });
 
+    it('rejects paths that the URL parser turns into another host (SYD-SEC-04)', () => {
+        // The URL parser drops tabs and newlines anywhere and reads `\` as `/`:
+        // these pass a "starts with one slash" check and still lead to evil.com.
+        expect(sanitizeContinueUrl('/\t/evil.com')).toBe('/');
+        expect(sanitizeContinueUrl('/\n/evil.com')).toBe('/');
+        expect(sanitizeContinueUrl('/\r/evil.com')).toBe('/');
+        expect(sanitizeContinueUrl('/\t\\evil.com')).toBe('/');
+        expect(sanitizeContinueUrl('/./\\evil.com')).toBe('/');
+    });
+
+    it('never returns a protocol-relative path built from dot segments', () => {
+        expect(sanitizeContinueUrl('/.//evil.com')).toBe('/');
+        expect(sanitizeContinueUrl('/x/..//evil.com')).toBe('/');
+        expect(sanitizeContinueUrl('/%2e//evil.com')).toBe('/');
+        expect(sanitizeContinueUrl(`${window.location.origin}//evil.com`)).toBe('/');
+        expect(sanitizeContinueUrl(`${window.location.origin}/.//evil.com`)).toBe('/');
+    });
+
+    it('keeps the query and hash of an internal path', () => {
+        expect(sanitizeContinueUrl('/dashboard?tab=1#top')).toBe('/dashboard?tab=1#top');
+    });
+
     it('accepts same-origin URLs and strips origin to relative path', () => {
         expect(sanitizeContinueUrl(`${window.location.origin}/dashboard?ok=1`)).toBe('/dashboard?ok=1');
     });
