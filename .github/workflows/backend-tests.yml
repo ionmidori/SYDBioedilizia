@@ -47,6 +47,8 @@ jobs:
     steps:
       - name: 'Checkout code'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: 'Set up Python'
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -86,15 +88,12 @@ jobs:
         run: 'uv run pyright'
 
       - name: 'Dependency audit (supply chain security)'
-        # CVE-2026-28277: langgraph msgpack deserialization (transitive via google-adk).
-        # Post-exploitation only — requires checkpoint-store write access. No fix available yet.
-        # We do not use LangGraph checkpointing; ADK uses InMemorySessionService.
         # PYSEC-2026-4403..4406: orjson 3.13.0 (transitive via pinecone). No fixed release yet.
         # Not reachable by site users (checked 13 Dec 2026): pinecone serializes our searches,
         # where the user text is one dict value and the only list is constant, and reads the
         # answers with msgspec. Check again if we use more of the pinecone API or import orjson;
         # remove the four as soon as orjson ships a fix.
-        run: uv run pip-audit --strict --desc --ignore-vuln CVE-2026-28277 --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4404 --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406
+        run: uv run pip-audit --strict --desc --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4404 --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406
 
       - name: 'Run tests + coverage gate'
         # --cov-fail-under is a ratchet floor (current total ~59%), not the goal.
@@ -124,6 +123,8 @@ jobs:
     steps:
       - name: 'Checkout code'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: 'Build image (validates Dockerfile only -- not pushed)'
         # Plain `docker build`, no buildx actions, so this adds no new pinned
