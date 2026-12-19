@@ -26,6 +26,7 @@ from src.core.media_policy import (
     MAX_VIDEO_SIZE,
     VIDEO_MIME_EXTENSIONS,
 )
+from src.core.rate_limit import limiter
 from src.models.media import DocumentMediaAsset, ImageMediaAsset, VideoMediaAsset
 from src.repositories.conversation_repository import get_conversation_repository
 from src.repositories.room_repository import get_room_repository
@@ -42,6 +43,12 @@ from src.utils.security import (
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/api/upload", tags=["upload"])
+
+# Per caller (uid, see core/rate_limit.py): enough for a user picking many
+# photos at once, a stop for scripts (SYD-SEC-02). The daily quota is in
+# src/tools/quota.py.
+UPLOAD_RATE_LIMIT = "20/minute"
+VIDEO_UPLOAD_RATE_LIMIT = "5/minute"
 
 
 class ImageUploadResponse(BaseModel):
@@ -84,15 +91,25 @@ def _reject_oversized_body(request: Request, max_file_size: int) -> None:
 
 # ── Project checks ─────────────────────────────────────────────────────────
 
-async def _check_target(session_id: str, room_id: str | None, user_id: str) -> None:
-    """The session is a project of this user (403) and the room one of its rooms (404)."""
+async def _check_target(session_id: str, room_id: str | None, user_session: UserSession) -> None:
+    """The session is a project of this user (403) and the room one of its rooms (404).
+
+    A registered user's chat id always comes from the backend (GET /api/me/chat
+    creates the session), so a missing session is refused (404): uploads cannot
+    fill folders no chat owns (SYD-SEC-02). A guest's id is chosen by the
+    browser and the session is created by the first message, which may come
+    after the first photo: for a guest a missing session is allowed, bounded by
+    the guest quota and the rate limit.
+    """
     # Validate session_id format (prevent path traversal / log injection)
     if not re.match(r'^[a-zA-Z0-9_-]+$', session_id) or len(session_id) > 128:
         raise HTTPException(status_code=422, detail="Invalid session_id format")
 
     # 🛡️ Ownership (security audit M1): never attach files to another user's project.
     # PermissionDenied reaches the global handler as a 403.
-    await get_conversation_repository().assert_session_access(session_id, user_id)
+    await get_conversation_repository().assert_session_access(
+        session_id, user_session.uid, require_existing=not user_session.is_guest
+    )
 
     # RoomNotFoundError reaches the global handler as a 404.
     if room_id is not None:
@@ -195,7 +212,7 @@ async def _store_buffered_upload(
     file: UploadFile,
     session_id: str,
     room_id: str | None,
-    user_id: str,
+    user_session: UserSession,
     max_size: int,
     tool_name: str,
     media_kind: Literal["image", "document"],
@@ -207,13 +224,14 @@ async def _store_buffered_upload(
 
     Returns ``(asset_id, signed_url, safe_filename, validated_mime, file_size, file_path)``.
     """
-    await _check_target(session_id, room_id, user_id)
+    await _check_target(session_id, room_id, user_session)
+    user_id = user_session.uid
 
     # 1. Early rejection via Content-Length header (fast fail, advisory only)
     _reject_oversized_body(request, max_size)
 
-    # 2. Quota: a denial is a 429/503 raised for the global exception handler
-    remaining = (await enforce_quota(user_id, tool_name)).remaining
+    # 2. Quota: a denial is a 429/403/503 raised for the global exception handler
+    remaining = (await enforce_quota(user_id, tool_name, is_anonymous=user_session.is_guest)).remaining
 
     # 3. Magic Bytes Validation (before reading full body)
     validated_mime = await validate_magic_bytes(file)
@@ -288,6 +306,7 @@ async def _store_buffered_upload(
 
 
 @router.post("/image", response_model=ImageMediaAsset)
+@limiter.limit(UPLOAD_RATE_LIMIT)
 async def upload_image(
     request: Request,
     file: UploadFile = File(...),
@@ -318,7 +337,7 @@ async def upload_image(
         file=file,
         session_id=session_id,
         room_id=room_id,
-        user_id=user_session.uid,
+        user_session=user_session,
         max_size=MAX_IMAGE_SIZE,
         tool_name="upload_image",
         media_kind="image",
@@ -340,6 +359,7 @@ async def upload_image(
 
 
 @router.post("/document", response_model=DocumentMediaAsset)
+@limiter.limit(UPLOAD_RATE_LIMIT)
 async def upload_document(
     request: Request,
     file: UploadFile = File(...),
@@ -353,7 +373,7 @@ async def upload_document(
         file=file,
         session_id=session_id,
         room_id=room_id,
-        user_id=user_session.uid,
+        user_session=user_session,
         max_size=MAX_DOCUMENT_SIZE,
         tool_name="upload_document",
         media_kind="document",
@@ -375,6 +395,7 @@ async def upload_document(
 
 
 @router.post("/video", response_model=VideoMediaAsset)
+@limiter.limit(VIDEO_UPLOAD_RATE_LIMIT)
 async def upload_video(
     request: Request,
     file: UploadFile = File(...),
@@ -403,7 +424,7 @@ async def upload_video(
         QuotaUnavailableError (503, Retry-After): the quota store could not answer.
         Any other failure reaches the global handler as a logged 500.
     """
-    await _check_target(session_id, room_id, user_session.uid)
+    await _check_target(session_id, room_id, user_session)
 
     # 1. Early rejection via Content-Length header (fast fail, advisory only)
     _reject_oversized_body(request, MAX_VIDEO_SIZE)
@@ -411,7 +432,7 @@ async def upload_video(
     user_id = user_session.uid
 
     # 2. Quota: a denial is a 429/503 raised for the global exception handler
-    await enforce_quota(user_id, "upload_video")
+    await enforce_quota(user_id, "upload_video", is_anonymous=user_session.is_guest)
 
     # 3. Magic Bytes Validation
     detected_mime = await validate_video_magic_bytes(file)

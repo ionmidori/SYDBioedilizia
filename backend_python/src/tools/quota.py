@@ -28,10 +28,15 @@ from src.utils.datetime_utils import utc_now
 logger = logging.getLogger(__name__)
 
 # Quota limits - Tiered based on authentication
-# Anonymous users: Access is now BLOCKED by AuthGuard (Tier 1).
+# Guests (Firebase anonymous accounts): renders and quotes are blocked (AUTH_GATE);
+# uploads get a small allowance so a guest can show the room before signing in.
+# Every metered tool must appear in both tables: a missing key means unlimited
+# (SYD-SEC-02, 19 Dec 2026: uploads were unlimited).
 QUOTA_LIMITS_ANONYMOUS = {
     "generate_render": 0,
-    "upload_video": 0,
+    "upload_video": 1,
+    "upload_image": 5,
+    "upload_document": 2,
     "save_quote": 0,
 }
 
@@ -39,6 +44,8 @@ QUOTA_LIMITS_AUTHENTICATED = {
     "generate_render": 2,
     "save_quote": 2,
     "upload_video": 1,
+    "upload_image": 15,
+    "upload_document": 5,
 }
 
 # Weekly limits (7 days rolling window)
@@ -206,7 +213,9 @@ def _build_quota_doc_id(user_id: str, tool_name: str, project_id: str | None = N
 async def check_quota(
     user_id: str,
     tool_name: str,
-    project_id: str | None = None
+    project_id: str | None = None,
+    *,
+    is_anonymous: bool = False,
 ) -> QuotaDecision:
     """
     Check if the user has remaining quota for the specified tool.
@@ -219,6 +228,9 @@ async def check_quota(
         user_id: Firebase UID.
         tool_name: Name of the tool to check quota for.
         project_id: Optional project/session ID for per-project tracking.
+        is_anonymous: The caller is a guest (from the verified token,
+            `UserSession.is_guest`). A Firebase anonymous uid has the same shape
+            as a registered one, so the uid alone cannot pick the tier.
 
     Returns:
         A QuotaDecision. When the quota store cannot answer, the decision denies
@@ -253,7 +265,7 @@ async def check_quota(
                 logger.info(f"[Quota] 🔧 CUSTOM LIMIT ACTIVE on {tool_name}: {custom_limit}")
 
         # Determine limits
-        is_authenticated = _is_authenticated_user(user_id)
+        is_authenticated = not is_anonymous and _is_authenticated_user(user_id)
         limits = QUOTA_LIMITS_AUTHENTICATED if is_authenticated else QUOTA_LIMITS_ANONYMOUS
         # "Unlimited" is a large int sentinel (not float('inf')) so the remaining
         # count stays int end-to-end and JSON-serializable (Infinity is invalid JSON).
@@ -344,12 +356,22 @@ def quota_denial(
     return QuotaExceededError(tool_name, decision.reset_at, decision.period or "daily")
 
 
-async def enforce_quota(user_id: str, tool_name: str, project_id: str | None = None) -> QuotaDecision:
+async def enforce_quota(
+    user_id: str,
+    tool_name: str,
+    project_id: str | None = None,
+    *,
+    is_anonymous: bool,
+) -> QuotaDecision:
     """check_quota, raising for a denial so an endpoint can let it reach the
     global handler: QuotaExceededError (429) when the allowance is used up,
+    QuotaNotAvailableError (403) when the tier does not include the tool,
     QuotaUnavailableError (503) when the quota store could not answer.
+
+    `is_anonymous` is required: an endpoint has the verified token, so it
+    always says which tier the caller is in.
     """
-    decision = await check_quota(user_id, tool_name, project_id)
+    decision = await check_quota(user_id, tool_name, project_id, is_anonymous=is_anonymous)
     if not decision.allowed:
         raise quota_denial(tool_name, decision)
     return decision

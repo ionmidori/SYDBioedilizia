@@ -6,7 +6,7 @@ from google.cloud import firestore as async_firestore
 from google.cloud.firestore_v1 import FieldFilter
 from pydantic import BaseModel
 
-from src.core.exceptions import ChatMerged, PermissionDenied, SessionUnavailable
+from src.core.exceptions import ChatMerged, PermissionDenied, ResourceNotFound, SessionUnavailable
 from src.db.batching import BatchWriter
 from src.db.firebase_client import get_async_firestore_client, get_firestore_client
 from src.db.projects import sync_project_cover
@@ -359,15 +359,20 @@ class ConversationRepository:
         value = (snap.to_dict() or {}).get(HISTORY_REVISION) if snap.exists else None
         return value if isinstance(value, int) else 0
 
-    async def assert_session_access(self, session_id: str, user_id: str) -> None:
+    async def assert_session_access(
+        self, session_id: str, user_id: str, *, require_existing: bool = False
+    ) -> None:
         """Raise PermissionDenied if the session exists and belongs to another user.
 
-        Read-only: a missing session is allowed (the caller is about to create it).
+        Read-only. A missing session is allowed (the caller is about to create
+        it) unless `require_existing`: then it is a ResourceNotFound (404).
         """
         db = self._get_async_db()
         doc = await db.collection('sessions').document(session_id).get()
         if doc.exists:
             _check_session_owner(session_id, (doc.to_dict() or {}).get('userId', ''), user_id)
+        elif require_existing:
+            raise ResourceNotFound("Questa chat non esiste.")
 
     async def ensure_session(self, session_id: str, user_id: str | None = None, *, is_guest: bool) -> None:
         """
