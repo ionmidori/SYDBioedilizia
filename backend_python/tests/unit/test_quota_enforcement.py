@@ -352,22 +352,26 @@ class TestReserveQuota:
     async def _reserve(self, data: dict | None, *, tool: str = "upload_image", is_anonymous: bool = False):
         db, txn = _txn_db(data)
         with patch.object(quota, "get_async_firestore_client", return_value=db):
-            decision = await quota.reserve_quota(self._UID, tool, is_anonymous=is_anonymous)
-        return decision, db, txn
+            reservation = await quota.reserve_quota(self._UID, tool, is_anonymous=is_anonymous)
+        return reservation, db, txn
 
     async def test_first_use_creates_the_window_with_one_use(self):
-        decision, db, txn = await self._reserve(None)
+        before = utc_now()
+        res, db, txn = await self._reserve(None)
 
-        assert (decision.allowed, decision.remaining) == (True, 14)
+        assert (res.decision.allowed, res.decision.remaining) == (True, 14)
         written = txn.set.call_args.args[1]
         assert written["count"] == 1 and written["tool_name"] == "upload_image"
+        assert res.window_start == written["window_start"] and res.window_start >= before
         db.transaction.assert_called_once_with(max_attempts=10)
 
     async def test_a_use_in_the_window_is_counted_in_the_transaction(self):
-        decision, _, txn = await self._reserve({"count": 3, "window_start": utc_now() - timedelta(hours=1)})
+        start = utc_now() - timedelta(hours=1)
+        res, _, txn = await self._reserve({"count": 3, "window_start": start})
 
-        assert (decision.allowed, decision.remaining) == (True, 11)
+        assert (res.decision.allowed, res.decision.remaining) == (True, 11)
         assert txn.update.call_args.args[1]["count"] == 4
+        assert res.window_start == start
 
     async def test_the_limit_refuses_and_counts_nothing(self):
         db, txn = _txn_db({"count": 5, "window_start": utc_now() - timedelta(hours=1)})
@@ -379,15 +383,16 @@ class TestReserveQuota:
         txn.set.assert_not_called()
 
     async def test_an_expired_window_starts_again_from_one(self):
-        decision, _, txn = await self._reserve({"count": 15, "window_start": utc_now() - timedelta(hours=25)})
+        res, _, txn = await self._reserve({"count": 15, "window_start": utc_now() - timedelta(hours=25)})
 
-        assert (decision.allowed, decision.remaining) == (True, 14)
+        assert (res.decision.allowed, res.decision.remaining) == (True, 14)
         assert txn.update.call_args.args[1]["count"] == 1
 
     async def test_an_admin_bypass_counts_nothing(self):
-        decision, _, txn = await self._reserve({"bypass_quota": True, "count": 99})
+        res, _, txn = await self._reserve({"bypass_quota": True, "count": 99})
 
-        assert decision.allowed is True
+        assert res.decision.allowed is True
+        assert res.window_start is None
         txn.update.assert_not_called()
 
     async def test_an_override_of_zero_is_not_available(self):
@@ -408,18 +413,40 @@ class TestReserveQuota:
         with pytest.raises(ValueError):
             await quota.reserve_quota(self._UID, "generate_render", is_anonymous=False)
 
-    async def test_release_gives_one_use_back(self):
-        db, txn = _txn_db({"count": 3, "window_start": utc_now()})
-        with patch.object(quota, "get_async_firestore_client", return_value=db):
-            await quota.release_quota(self._UID, "upload_image")
 
+class TestReleaseQuota:
+    """A failed upload gives back its use, and only that use."""
+
+    _UID = TestReserveQuota._UID
+    _START = utc_now() - timedelta(hours=1)
+
+    @staticmethod
+    def _reservation(window_start: datetime | None) -> quota.QuotaReservation:
+        return quota.QuotaReservation(QuotaDecision(True, 1, utc_now()), window_start)
+
+    async def _release(self, data: dict | None, window_start: datetime | None) -> MagicMock:
+        db, txn = _txn_db(data)
+        with patch.object(quota, "get_async_firestore_client", return_value=db):
+            await quota.release_quota(self._UID, "upload_image", self._reservation(window_start))
+        return txn
+
+    async def test_gives_one_use_back_to_the_window_it_was_counted_in(self):
+        txn = await self._release({"count": 3, "window_start": self._START}, self._START)
         assert txn.update.call_args.args[1] == {"count": 2}
 
-    async def test_release_never_goes_below_zero_and_never_raises(self):
-        db, txn = _txn_db({"count": 0})
-        with patch.object(quota, "get_async_firestore_client", return_value=db):
-            await quota.release_quota(self._UID, "upload_image")
+    async def test_a_new_window_gets_no_extra_use(self):
+        later = self._START + timedelta(hours=24, minutes=1)
+        txn = await self._release({"count": 1, "window_start": later}, self._START)
+        txn.update.assert_not_called()
+
+    async def test_nothing_counted_nothing_given_back(self):
+        with patch.object(quota, "get_async_firestore_client") as client:
+            await quota.release_quota(self._UID, "upload_image", self._reservation(None))
+        client.assert_not_called()
+
+    async def test_never_below_zero_and_never_raises(self):
+        txn = await self._release({"count": 0, "window_start": self._START}, self._START)
         txn.update.assert_not_called()
 
         with patch.object(quota, "get_async_firestore_client", side_effect=RuntimeError("down")):
-            await quota.release_quota(self._UID, "upload_image")  # logged, not raised
+            await quota.release_quota(self._UID, "upload_image", self._reservation(self._START))

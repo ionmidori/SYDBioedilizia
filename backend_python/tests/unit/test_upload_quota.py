@@ -9,7 +9,7 @@ from main import app
 from src.auth.jwt_handler import verify_token
 from src.repositories.conversation_repository import ConversationRepository
 from src.schemas.internal import UserSession
-from src.tools.quota import QuotaDecision, QuotaReason, quota_denial
+from src.tools.quota import QuotaDecision, QuotaReason, QuotaReservation, quota_denial
 from src.utils.datetime_utils import utc_now
 
 _PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
@@ -41,12 +41,15 @@ def _auth(monkeypatch: pytest.MonkeyPatch):
     app.dependency_overrides.clear()
 
 
+RESERVATION = QuotaReservation(QuotaDecision(True, 1, utc_now()), utc_now())
+
+
 def _reserve_deciding(decision: QuotaDecision):
     """reserve_quota with the store's answer fixed: the real denial mapping."""
-    async def reserve(user_id: str, tool_name: str, *, is_anonymous: bool) -> QuotaDecision:
+    async def reserve(user_id: str, tool_name: str, *, is_anonymous: bool) -> QuotaReservation:
         if not decision.allowed:
             raise quota_denial(tool_name, decision)
-        return decision
+        return RESERVATION
     return reserve
 
 
@@ -172,7 +175,7 @@ async def test_a_failed_upload_gives_the_counted_use_back(kind):
     resp = await _post(kind, _allowed(), storage_error=RuntimeError("storage exploded"), release=release)
 
     assert resp.status_code == 500
-    release.assert_awaited_once_with("owner-uid", _TOOL[kind])
+    release.assert_awaited_once_with("owner-uid", _TOOL[kind], RESERVATION)
 
 
 @pytest.mark.asyncio

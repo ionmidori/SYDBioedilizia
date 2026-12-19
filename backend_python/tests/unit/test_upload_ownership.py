@@ -13,7 +13,7 @@ from src.core.exceptions import PermissionDenied, ResourceNotFound
 from src.core.rate_limit import limiter
 from src.repositories.conversation_repository import ConversationRepository
 from src.schemas.internal import UserSession
-from src.tools.quota import QuotaDecision
+from src.tools.quota import QuotaDecision, QuotaReservation
 from src.utils.datetime_utils import utc_now
 
 _PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
@@ -41,7 +41,7 @@ def _auth(monkeypatch: pytest.MonkeyPatch):
 
 
 async def _upload(repo: ConversationRepository, quota_check: AsyncMock | None = None):
-    quota_check = quota_check or AsyncMock(return_value=QuotaDecision(True, 5, utc_now()))
+    quota_check = quota_check or AsyncMock(return_value=QuotaReservation(QuotaDecision(True, 5, utc_now()), utc_now()))
     with patch("src.api.routes.upload.get_conversation_repository", return_value=repo), \
          patch("src.api.routes.upload.reserve_quota", new=quota_check), \
          patch("src.api.routes.upload.release_quota", new=AsyncMock()), \
@@ -111,7 +111,7 @@ async def test_a_registered_user_cannot_upload_to_a_chat_that_does_not_exist():
 @pytest.mark.usefixtures("_auth")
 async def test_a_guest_may_upload_before_the_first_message_creates_the_chat():
     _as(_GUEST)
-    quota_check = AsyncMock(return_value=QuotaDecision(True, 4, utc_now()))
+    quota_check = AsyncMock(return_value=QuotaReservation(QuotaDecision(True, 4, utc_now()), utc_now()))
     resp, up = await _upload(_repo_with_owner(None), quota_check)
 
     assert resp.status_code == 200
@@ -123,7 +123,7 @@ async def test_a_guest_may_upload_before_the_first_message_creates_the_chat():
 @pytest.mark.usefixtures("_auth")
 async def test_a_registered_upload_is_metered_in_the_registered_tier():
     _as(_REGISTERED)
-    quota_check = AsyncMock(return_value=QuotaDecision(True, 4, utc_now()))
+    quota_check = AsyncMock(return_value=QuotaReservation(QuotaDecision(True, 4, utc_now()), utc_now()))
     resp, _ = await _upload(_repo_with_owner("attacker-uid"), quota_check)
 
     assert resp.status_code == 200

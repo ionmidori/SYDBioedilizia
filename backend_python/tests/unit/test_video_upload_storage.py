@@ -12,7 +12,7 @@ from main import app
 from src.auth.jwt_handler import verify_token
 from src.repositories.conversation_repository import ConversationRepository
 from src.schemas.internal import UserSession
-from src.tools.quota import QuotaDecision
+from src.tools.quota import QuotaDecision, QuotaReservation
 from src.utils.datetime_utils import utc_now
 
 _MP4 = b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 256
@@ -46,7 +46,7 @@ def _auth(monkeypatch: pytest.MonkeyPatch):
 
 
 async def _upload(repo: ConversationRepository, bucket: MagicMock, data: dict[str, str] | None = None):
-    reserve = AsyncMock(return_value=QuotaDecision(True, 5, utc_now()))
+    reserve = AsyncMock(return_value=QuotaReservation(QuotaDecision(True, 5, utc_now()), utc_now()))
     release = AsyncMock()
     with patch("src.api.routes.upload.get_conversation_repository", return_value=repo), \
          patch("src.api.routes.upload.reserve_quota", new=reserve), \

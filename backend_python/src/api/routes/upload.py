@@ -274,13 +274,14 @@ async def _store_buffered_upload(
     # 2. Quota, counted now (atomic): uploads sent together cannot all pass on
     #    the same count. A denial is a 429/403/503 for the global exception
     #    handler; the use is given back if the file is not stored.
-    remaining = (await reserve_quota(user_id, tool_name, is_anonymous=user_session.is_guest)).remaining
+    reservation = await reserve_quota(user_id, tool_name, is_anonymous=user_session.is_guest)
+    remaining = reservation.decision.remaining
     try:
         validated_mime, safe_filename, content, file_path, asset_id, signed_url = await _validate_and_store(
             file, session_id, max_size, media_kind, default_filename, default_ext, validate_magic_bytes
         )
     except BaseException:
-        await release_quota(user_id, tool_name)
+        await release_quota(user_id, tool_name, reservation)
         raise
     file_size = len(content)
 
@@ -456,7 +457,7 @@ async def upload_video(
 
     # 2. Quota, counted now (atomic, see _store_buffered_upload); given back
     #    if the video is not stored.
-    await reserve_quota(user_id, "upload_video", is_anonymous=user_session.is_guest)
+    reservation = await reserve_quota(user_id, "upload_video", is_anonymous=user_session.is_guest)
     try:
         # 3. Magic Bytes Validation
         detected_mime = await validate_video_magic_bytes(file)
@@ -481,7 +482,7 @@ async def upload_video(
             _firebase_upload_stream, file_path, file, detected_mime, safe_filename
         )
     except BaseException:
-        await release_quota(user_id, "upload_video")
+        await release_quota(user_id, "upload_video", reservation)
         raise
 
     # 6. Register the video in the project files, like photos (gallery, rooms).

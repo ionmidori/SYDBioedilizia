@@ -392,16 +392,27 @@ def _as_utc(value: object) -> datetime | None:
     return None
 
 
+@dataclass(frozen=True)
+class QuotaReservation:
+    """A use counted by `reserve_quota`. `window_start` is the window the use
+    was counted in, None when nothing was counted (dev mode, admin bypass):
+    `release_quota` gives the use back only to that same window."""
+
+    decision: QuotaDecision
+    window_start: datetime | None
+
+
 # Several uploads of one caller arrive together (the client sends every selected
 # file at once): the transaction may have to wait for the others.
 _RESERVE_MAX_ATTEMPTS = 10
 
 
-async def reserve_quota(user_id: str, tool_name: str, *, is_anonymous: bool) -> QuotaDecision:
+async def reserve_quota(user_id: str, tool_name: str, *, is_anonymous: bool) -> QuotaReservation:
     """Check the daily limit and count the use in one Firestore transaction, so
     uploads sent together cannot all pass on the same count (SYD-SEC-02): a
     check now and an increment after the work let a burst of N requests through
-    with a limit below N. Call `release_quota` if the work then fails.
+    with a limit below N. Pass the reservation to `release_quota` if the work
+    then fails.
 
     Raises like `enforce_quota`: QuotaExceededError (429), QuotaNotAvailableError
     (403), QuotaUnavailableError (503, fail-closed). Daily window only: a tool
@@ -410,25 +421,29 @@ async def reserve_quota(user_id: str, tool_name: str, *, is_anonymous: bool) -> 
     if tool_name in QUOTA_LIMITS_WEEKLY:
         raise ValueError(f"reserve_quota does not handle the weekly limit of {tool_name}")
     now = utc_now()
+    unlimited = QuotaReservation(QuotaDecision(True, 9999, now + timedelta(days=365)), None)
     if settings.ENV == "development":
-        return QuotaDecision(True, 9999, now + timedelta(days=365))
+        return unlimited
 
     try:
         db = get_async_firestore_client()
         doc_ref = db.collection("usage_quotas").document(_build_quota_doc_id(user_id, tool_name))
 
+        def _refused(decision: QuotaDecision) -> QuotaReservation:
+            return QuotaReservation(decision, None)
+
         @async_transactional
-        async def _reserve(transaction) -> QuotaDecision:
+        async def _reserve(transaction) -> QuotaReservation:
             snap = await doc_ref.get(transaction=transaction)
             data = (snap.to_dict() or {}) if snap.exists else {}
             tier_limit = _daily_limit(data, user_id, tool_name, is_anonymous=is_anonymous)
             if tier_limit is None:
-                return QuotaDecision(True, 9999, now + timedelta(days=365))
+                return unlimited
             daily_limit, _ = tier_limit
             if daily_limit <= 0:
-                return QuotaDecision(
+                return _refused(QuotaDecision(
                     False, 0, now + timedelta(hours=QUOTA_WINDOW_HOURS), QuotaReason.NOT_AVAILABLE
-                )
+                ))
 
             window_start = _as_utc(data.get("window_start"))
             if window_start is not None and now < window_start + timedelta(hours=QUOTA_WINDOW_HOURS):
@@ -436,9 +451,9 @@ async def reserve_quota(user_id: str, tool_name: str, *, is_anonymous: bool) -> 
                 reset_at = window_start + timedelta(hours=QUOTA_WINDOW_HOURS)
                 if count >= daily_limit:
                     logger.warning(f"[Quota] Daily limit reached on {tool_name} ({count}/{daily_limit})")
-                    return QuotaDecision(False, 0, reset_at, QuotaReason.LIMIT_REACHED, "daily")
+                    return _refused(QuotaDecision(False, 0, reset_at, QuotaReason.LIMIT_REACHED, "daily"))
                 transaction.update(doc_ref, {"count": count + 1, "last_used": now})
-                return QuotaDecision(True, daily_limit - count - 1, reset_at)
+                return QuotaReservation(QuotaDecision(True, daily_limit - count - 1, reset_at), window_start)
 
             # No document, or its window is over: this use opens a new window.
             fresh = {
@@ -452,22 +467,28 @@ async def reserve_quota(user_id: str, tool_name: str, *, is_anonymous: bool) -> 
                 transaction.update(doc_ref, fresh)
             else:
                 transaction.set(doc_ref, {**fresh, "user_id": user_id, "tool_name": tool_name})
-            return QuotaDecision(True, daily_limit - 1, now + timedelta(hours=QUOTA_WINDOW_HOURS))
+            return QuotaReservation(
+                QuotaDecision(True, daily_limit - 1, now + timedelta(hours=QUOTA_WINDOW_HOURS)), now
+            )
 
-        decision = await _reserve(db.transaction(max_attempts=_RESERVE_MAX_ATTEMPTS))
+        reservation = await _reserve(db.transaction(max_attempts=_RESERVE_MAX_ATTEMPTS))
     except Exception as e:  # fail-closed, like check_quota
         logger.critical(f"[Quota] Firestore error in reserve_quota (FAIL-CLOSED): {e}", exc_info=True)
-        decision = QuotaDecision(False, 0, now + timedelta(minutes=5), QuotaReason.UNAVAILABLE)
+        reservation = QuotaReservation(
+            QuotaDecision(False, 0, now + timedelta(minutes=5), QuotaReason.UNAVAILABLE), None
+        )
 
-    if not decision.allowed:
-        raise quota_denial(tool_name, decision)
-    return decision
+    if not reservation.decision.allowed:
+        raise quota_denial(tool_name, reservation.decision)
+    return reservation
 
 
-async def release_quota(user_id: str, tool_name: str) -> None:
-    """Give back a use counted by `reserve_quota` when the work failed. Best
-    effort: an error is logged, never raised (the caller is already failing)."""
-    if settings.ENV == "development":
+async def release_quota(user_id: str, tool_name: str, reservation: QuotaReservation) -> None:
+    """Give back the use `reservation` counted, when the work failed: only if
+    something was counted and the counter is still in that window (a new window
+    must not get an extra use). Best effort: an error is logged, never raised
+    (the caller is already failing)."""
+    if reservation.window_start is None:
         return
     try:
         db = get_async_firestore_client()
@@ -476,8 +497,9 @@ async def release_quota(user_id: str, tool_name: str) -> None:
         @async_transactional
         async def _release(transaction) -> None:
             snap = await doc_ref.get(transaction=transaction)
-            count = int((snap.to_dict() or {}).get("count", 0)) if snap.exists else 0
-            if count > 0:
+            data = (snap.to_dict() or {}) if snap.exists else {}
+            count = int(data.get("count", 0))
+            if count > 0 and _as_utc(data.get("window_start")) == reservation.window_start:
                 transaction.update(doc_ref, {"count": count - 1})
 
         await _release(db.transaction(max_attempts=_RESERVE_MAX_ATTEMPTS))
