@@ -1,4 +1,5 @@
 """Company tools (Phase 141): sections of the company info and the served area, decided by code, not by the model."""
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -130,7 +131,7 @@ def test_every_agent_has_both_company_tools(agent):
 async def test_a_guest_uses_the_company_tools_without_any_account_lookup():
     lookup = AsyncMock(return_value=True)
     with patch.object(tools, "is_anonymous_user", new=lookup):
-        section = await tools.get_company_info("garanzie")
+        section = await tools.get_company_info("garanzie", SimpleNamespace(user_id="u" * 28, state={}, invocation_id="i"))
         area = await tools.check_service_area("Velletri")
     assert section.startswith(f"{SECTION_EMPTY}:") and area.startswith(f"{AREA_SERVED}:")
     lookup.assert_not_awaited()

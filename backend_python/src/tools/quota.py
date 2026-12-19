@@ -511,6 +511,60 @@ async def release_quota(user_id: str, tool_name: str, reservation: QuotaReservat
         logger.error(f"[Quota] Error releasing {tool_name}: {e}", exc_info=True)
 
 
+@dataclass(frozen=True)
+class QuotaUsage:
+    """What is left of a daily allowance, read without counting a use
+    (`read_quota_usage`). `limit` and `remaining` are None when the account has
+    no limit; `reset_at` is when the window in progress renews, None when no
+    window is open (the whole allowance is there)."""
+
+    limit: int | None
+    remaining: int | None
+    reset_at: datetime | None
+
+
+async def read_quota_usage(user_id: str, tool_name: str, *, is_anonymous: bool) -> QuotaUsage:
+    """The caller's allowance left for a tool, for the agent to tell the
+    customer (get_company_info "limiti"). Read only: nothing is counted, and
+    the limit checked at the next use is still `reserve_quota`'s or
+    `check_quota`'s. Same documents and tier as theirs; a weekly limit (render)
+    lowers what is left when it binds first. Errors from the store are raised:
+    the caller decides what to say."""
+    if settings.ENV == "development":
+        return QuotaUsage(None, None, None)
+    db = get_async_firestore_client()
+    doc_id = _build_quota_doc_id(user_id, tool_name)
+    snap = await db.collection("usage_quotas").document(doc_id).get()
+    data = (snap.to_dict() or {}) if snap.exists else {}
+    tier_limit = _daily_limit(data, user_id, tool_name, is_anonymous=is_anonymous)
+    if tier_limit is None:
+        return QuotaUsage(None, None, None)
+    limit, custom_limit = tier_limit
+    if limit <= 0:
+        return QuotaUsage(0, 0, None)
+
+    now = utc_now()
+    remaining, reset_at = limit, None
+    window_start = _as_utc(data.get("window_start"))
+    if window_start is not None and now < window_start + timedelta(hours=QUOTA_WINDOW_HOURS):
+        remaining = max(0, limit - int(data.get("count", 0)))
+        reset_at = window_start + timedelta(hours=QUOTA_WINDOW_HOURS)
+
+    weekly_limit = QUOTA_LIMITS_WEEKLY.get(tool_name)
+    if weekly_limit and custom_limit is None:  # check_quota skips the weekly limit under an override
+        weekly_snap = await db.collection("usage_quotas").document(f"{doc_id}_weekly").get()
+        weekly = (weekly_snap.to_dict() or {}) if weekly_snap.exists else {}
+        weekly_start = _as_utc(weekly.get("window_start"))
+        if weekly_start is not None and now < weekly_start + timedelta(hours=QUOTA_WINDOW_WEEKLY_HOURS):
+            weekly_left = max(0, weekly_limit - int(weekly.get("count", 0)))
+            weekly_reset = weekly_start + timedelta(hours=QUOTA_WINDOW_WEEKLY_HOURS)
+            if weekly_left < remaining:
+                remaining, reset_at = weekly_left, weekly_reset
+            elif weekly_left == 0:  # both used up: nothing comes back before the later renewal
+                reset_at = max(reset_at or weekly_reset, weekly_reset)
+    return QuotaUsage(limit, remaining, reset_at)
+
+
 async def increment_quota(
     user_id: str,
     tool_name: str,
