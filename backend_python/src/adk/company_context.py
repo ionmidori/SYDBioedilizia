@@ -109,5 +109,5 @@ def company_facts_block(info: CompanyInfo) -> str:
         lines.append(f"- {section.slug} · {_one_line(section.title)} · {_state(section_is_empty(info, section.slug))}")
     lines.append(f"- {FAQ_SLUG} · Domande frequenti · {_state(not info.faq)}")
     lines.append(f"- {ABOUT_SLUG} · Chi siamo · compilata")
-    lines.append(f"- {LIMITS_SLUG} · Limiti di caricamento e render · compilata")
+    lines.append(f"- {LIMITS_SLUG} · Limiti giornalieri: caricamenti, messaggi, render, preventivo · compilata")
     return "\n".join(lines)

@@ -35,10 +35,22 @@ export function readErrorBody(raw: string | undefined): ChatErrorBody | null {
  *  as it is gets the same refusal. */
 export const CHAT_MOVED_CODES: ReadonlySet<string> = new Set(['CHAT_MERGED', 'USER_CHAT_MISMATCH']);
 
+/** A daily allowance used up (SYD-SEC-03: chat messages a day): the backend's text
+ *  says what and when it renews ("Riprova domani dopo le 09:10"), never "a minute". */
+const DAILY_LIMIT_CODE = 'QUOTA_EXCEEDED';
+/** The quota store could not answer: a short wait helps, the text says so. */
+const QUOTA_UNAVAILABLE_CODE = 'QUOTA_UNAVAILABLE';
+
 export function mapErrorToMessage(rawMessage: string | undefined): MappedChatError {
     const body = readErrorBody(rawMessage);
     if (body?.message && body.error_code && CHAT_MOVED_CODES.has(body.error_code)) {
         return { message: body.message, retryable: false };
+    }
+    if (body?.message && body.error_code === DAILY_LIMIT_CODE) {
+        return { message: body.message, retryable: false };
+    }
+    if (body?.message && body.error_code === QUOTA_UNAVAILABLE_CODE) {
+        return { message: body.message, retryable: true };
     }
     if (body?.error_code === 'APP_CHECK_FAILED') {
         // The backend's own text is technical English ("Missing App Check token").

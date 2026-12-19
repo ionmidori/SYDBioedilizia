@@ -10,8 +10,9 @@ the SCHEDA SYD block, decided by code on the company info, never by the model.
   the company info (user rule 1). The model may name the comune a district
   belongs to (Garbatella → Roma): the list still decides.
 - `customer_limits`: the "limiti" section, the daily allowances a customer may
-  know, built from the quota tables (src/tools/quota.py) so it never drifts
-  from what the upload routes enforce, plus what this customer has left. Only
+  know (uploads, chat messages, renders, quote preparations), built from the
+  quota tables (src/tools/quota.py) so it never drifts from what the routes
+  and tools enforce, plus what this customer has left. Only
   the allowances: never the per-minute rate limits, admin overrides, what
   happens when the quota store fails, or any other control (owner, 19 Dec 2026:
   nothing an abuser can use).
@@ -42,7 +43,9 @@ AREA_SERVED = "SERVITA"
 AREA_NOT_SERVED = "NON_SERVITA"
 
 _FAQ_ALIASES = frozenset({FAQ_SLUG, "domande-frequenti"})
-_LIMITS_ALIASES = frozenset({LIMITS_SLUG, "limiti-di-caricamento", "limiti-di-caricamento-e-render"})
+_LIMITS_ALIASES = frozenset({
+    LIMITS_SLUG, "limiti-di-caricamento", "limiti-di-caricamento-e-render", "limiti-giornalieri",
+})
 
 # The allowances a customer is told, in this order, with their names.
 CUSTOMER_UPLOADS: tuple[tuple[str, str], ...] = (
@@ -50,7 +53,10 @@ CUSTOMER_UPLOADS: tuple[tuple[str, str], ...] = (
     ("upload_document", "Documenti PDF"),
     ("upload_video", "Video"),
 )
+# Both tiers have a chat allowance; render and quote are for registered users only.
+CHAT_TOOL = ("chat_turn", "Messaggi in chat")
 RENDER_TOOL = "generate_render"
+QUOTE_TOOL = ("save_quote", "Preparazioni o modifiche del preventivo")
 LIMITS_LEFT_LABEL = "RIMASTI A QUESTO UTENTE"
 LIMITS_LEFT_UNAVAILABLE = "dato non disponibile ora: non indicare un numero"
 
@@ -126,14 +132,22 @@ def _per_day(n: int) -> str:
 
 
 def _tier_lines(limits: Mapping[str, int], *, guest: bool) -> list[str]:
-    lines = [f"- {label}: {_per_day(limits[tool])}" for tool, label in CUSTOMER_UPLOADS]
+    lines = [f"- {label}: {_per_day(limits[tool])}" for tool, label in (*CUSTOMER_UPLOADS, CHAT_TOOL)]
     if guest:
         lines.append("- Render e preventivo: solo con un account gratuito")
     else:
         weekly = QUOTA_LIMITS_WEEKLY.get(RENDER_TOOL)
         week = f", al massimo {weekly} a settimana" if weekly else ""
         lines.append(f"- Render: {_per_day(limits[RENDER_TOOL])}{week}")
+        lines.append(f"- {QUOTE_TOOL[1]}: {_per_day(limits[QUOTE_TOOL[0]])}")
     return lines
+
+
+def customer_allowances(*, guest: bool) -> list[tuple[str, str]]:
+    """The allowances the section reports for a tier, as (tool name, label), in
+    the order it lists them: what is left is read for these."""
+    shared = [*CUSTOMER_UPLOADS, CHAT_TOOL]
+    return shared if guest else [*shared, (RENDER_TOOL, "Render"), QUOTE_TOOL]
 
 
 def _left(label: str, usage: QuotaUsage, published: int, now: datetime | None) -> str:
@@ -156,9 +170,9 @@ def customer_limits(
     """The "limiti" section: both tiers' daily allowances, then what this
     customer has left (`usage` by tool name; None when it could not be read).
     `guest` None: the tier is unknown, so no figures. A guest's line has no
-    render: it is not part of the tier."""
+    render and no quote: they are not part of the tier."""
     lines = [
-        "SEZIONE: Limiti di caricamento e render",
+        "SEZIONE: Limiti giornalieri (caricamenti, messaggi, render, preventivo)",
         "Ospite (senza account):",
         *_tier_lines(QUOTA_LIMITS_ANONYMOUS, guest=True),
         "Utente registrato (account gratuito):",
@@ -170,7 +184,7 @@ def customer_limits(
         lines.append(f"{LIMITS_LEFT_LABEL}: {LIMITS_LEFT_UNAVAILABLE}")
         return "\n".join(lines)
     published = QUOTA_LIMITS_ANONYMOUS if guest else QUOTA_LIMITS_AUTHENTICATED
-    labelled = [*CUSTOMER_UPLOADS] + ([] if guest else [(RENDER_TOOL, "Render")])
+    labelled = customer_allowances(guest=guest)
     left = [_left(label, usage[tool], published[tool], now) for tool, label in labelled if tool in usage]
     lines.append(f"{LIMITS_LEFT_LABEL}: " + ("; ".join(left) or LIMITS_LEFT_UNAVAILABLE))
     return "\n".join(lines)

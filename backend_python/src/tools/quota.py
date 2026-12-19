@@ -32,20 +32,30 @@ logger = logging.getLogger(__name__)
 # uploads get a small allowance so a guest can show the room before signing in.
 # Every metered tool must appear in both tables: a missing key means unlimited
 # (SYD-SEC-02, 19 Dec 2026: uploads were unlimited).
+# Model spend (SYD-SEC-03, thresholds set by the owner on 19 Dec 2026):
+# `save_quote` counts the quote analyses (the quote model, one call per room),
+# `chat_turn` the chat turns of /chat/stream, `card_signal` the hidden turns the
+# quote card sends by itself (fixed text; their own allowance, so a client at
+# the chat limit still gets the confirmation of the button just pressed; not
+# shown to customers).
 QUOTA_LIMITS_ANONYMOUS = {
     "generate_render": 0,
     "upload_video": 1,
     "upload_image": 5,
     "upload_document": 2,
     "save_quote": 0,
+    "chat_turn": 40,
+    "card_signal": 10,
 }
 
 QUOTA_LIMITS_AUTHENTICATED = {
     "generate_render": 2,
-    "save_quote": 2,
+    "save_quote": 15,
     "upload_video": 1,
     "upload_image": 15,
     "upload_document": 5,
+    "chat_turn": 300,
+    "card_signal": 50,
 }
 
 # Weekly limits (7 days rolling window)
@@ -112,6 +122,9 @@ _TOOL_LABELS = {
     "upload_image": "caricamenti foto",
     "upload_document": "caricamenti documenti",
     "generate_render": "render",
+    "save_quote": "preparazioni del preventivo",
+    "chat_turn": "messaggi in chat",
+    "card_signal": "conferme dalla scheda del preventivo",
 }
 _PERIOD_LABELS = {"daily": "giornaliero", "weekly": "settimanale"}
 
