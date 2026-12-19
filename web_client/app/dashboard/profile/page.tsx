@@ -258,6 +258,8 @@ export default function ProfilePage() {
                             alt="Avatar"
                             width={100}
                             height={100}
+                            // Avatar: no optimizer (old Google photo URLs match no remotePattern).
+                            unoptimized
                             className="rounded-full border-4 border-line shadow-xl"
                         />
                     ) : (

@@ -118,7 +118,7 @@ export function buildCspHeader({ nonce, isDev = false }: BuildCspOptions = {}): 
     default-src 'self';
     script-src ${scriptSrc};
     style-src 'self' 'unsafe-inline' ${TOOLBAR_STYLE_ORIGIN};
-    img-src 'self' blob: data: https://firebasestorage.googleapis.com https://storage.googleapis.com https://*.googleusercontent.com https://images.unsplash.com https://replicate.delivery ${TOOLBAR_IMG_ORIGINS};
+    img-src 'self' blob: data: https://firebasestorage.googleapis.com https://storage.googleapis.com https://*.googleusercontent.com https://images.unsplash.com ${TOOLBAR_IMG_ORIGINS};
     font-src 'self' data:;
     connect-src ${CONNECT_ORIGINS}${USE_EMULATORS ? ` ${EMULATOR_CONNECT_ORIGINS}` : ''};
     media-src 'self' blob: https://firebasestorage.googleapis.com https://storage.googleapis.com;

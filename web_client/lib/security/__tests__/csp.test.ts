@@ -120,6 +120,19 @@ describe('buildCspHeader — Vercel Toolbar (vercel.live)', () => {
   });
 });
 
+describe('buildCspHeader — img-src only for image hosts the site uses', () => {
+  const imgSrc = (header: string) => header.split(';').find((d) => d.trim().startsWith('img-src ')) ?? '';
+
+  it('no longer allows replicate.delivery (no code renders it; SYD-SEC-13 review)', () => {
+    expect(imgSrc(buildCspHeader())).not.toContain('replicate.delivery');
+    expect(imgSrc(buildCspHeader({ nonce: 'abc' }))).not.toContain('replicate.delivery');
+  });
+
+  it('keeps every googleusercontent host: old Google avatars come from lh3 to lh6', () => {
+    expect(imgSrc(buildCspHeader())).toContain('https://*.googleusercontent.com');
+  });
+});
+
 describe('buildCspHeader — emulator origins never leak into production', () => {
   // The E2E build widens connect-src to the loopback Firebase emulators and
   // drops upgrade-insecure-requests. That is gated on
