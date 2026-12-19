@@ -233,20 +233,21 @@ def _ctx(user_id: str = UID, *, guest: bool | None = False) -> SimpleNamespace:
 
 @pytest.mark.usefixtures("production")
 class TestGetCompanyInfoLimits:
-    async def test_a_guest_gets_the_limits_and_upload_figures_only(self):
+    async def test_a_guest_gets_the_limits_and_upload_and_chat_figures_only(self):
         read = AsyncMock(return_value=QuotaUsage(5, 3, None))
         with patch.object(tools, "read_quota_usage", new=read):
             out = await tools.get_company_info("limiti", _ctx(guest=True))
         assert out.startswith("SEZIONE: Limiti") and "Questo utente è un ospite." in out
         asked = [call.args for call in read.await_args_list]
-        assert asked == [(UID, tool) for tool, _ in CUSTOMER_UPLOADS]
+        assert asked == [(UID, tool) for tool, _ in CUSTOMER_UPLOADS] + [(UID, "chat_turn")]  # no render, no quote
         assert all(call.kwargs == {"is_anonymous": True} for call in read.await_args_list)
 
     async def test_a_registered_user_also_gets_the_render_figure(self):
         read = AsyncMock(return_value=QuotaUsage(2, 1, None))
         with patch.object(tools, "read_quota_usage", new=read):
             out = await tools.get_company_info("limiti", _ctx(guest=False))
-        assert (UID, RENDER_TOOL) in [call.args for call in read.await_args_list]
+        asked = [call.args for call in read.await_args_list]
+        assert (UID, RENDER_TOOL) in asked and (UID, "save_quote") in asked and (UID, "chat_turn") in asked
         assert "Render: 1 su 2" in out.splitlines()[-1]
 
     async def test_a_store_error_keeps_the_limits_without_figures(self):

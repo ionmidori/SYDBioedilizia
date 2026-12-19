@@ -44,6 +44,7 @@ from src.services.model_armor.model_armor_client import get_model_armor_service
 from src.services.orchestrator_factory import get_orchestrator, warm_up_orchestrator
 from src.services.pricing_service import PricingService
 from src.services.user_chat.service import require_user_chat
+from src.tools.quota import QUOTA_LIMITS_AUTHENTICATED, QuotaExceededError, reserve_quota
 from starlette.datastructures import State
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -768,6 +769,31 @@ def _extract_chat_attachments(body: ChatRequest) -> dict[str, list[str]] | None:
     return attachments
 
 
+CHAT_TURN_QUOTA_TOOL = "chat_turn"
+CARD_SIGNAL_QUOTA_TOOL = "card_signal"
+
+
+async def _charge_chat_turn(user_session: UserSession, *, signal: bool) -> None:
+    """Count this turn against the account's daily chat turns (SYD-SEC-03:
+    every turn runs the chat model, the per-minute rate limit alone let an
+    account spend all day). Counted in the transaction that checks the limit,
+    once the turn is accepted, and never given back. A hidden card signal
+    (`signal`) counts against its own allowance: a client at the chat limit
+    still gets the confirmation of the button just pressed. Raises like
+    `reserve_quota` (429 with the renewal time, 503 when the quota store cannot
+    answer); a guest at the chat limit is also told that an account writes more."""
+    tool = CARD_SIGNAL_QUOTA_TOOL if signal else CHAT_TURN_QUOTA_TOOL
+    try:
+        await reserve_quota(user_session.uid, tool, is_anonymous=user_session.is_guest)
+    except QuotaExceededError as exc:
+        if user_session.is_guest and not signal:
+            exc.message += (
+                f" Con un account gratuito puoi scrivere fino a "
+                f"{QUOTA_LIMITS_AUTHENTICATED[CHAT_TURN_QUOTA_TOOL]} messaggi al giorno."
+            )
+        raise
+
+
 @app.post("/chat/stream")
 @limiter.limit("30/minute")
 async def chat_stream(
@@ -871,6 +897,9 @@ async def chat_stream(
         logger.warning("Unknown room for this project: turn not tagged")
         body.room_id = None
     turn.mark("session_ready")
+    # 🛡️ Daily chat turns per account, after the checks above: a refused or
+    # redirected turn (403/409) spends nothing.
+    await _charge_chat_turn(user_session, signal=body.event is not None)
 
     # Resolved once the user message below is written (or failed): the room briefs,
     # scheduled when the reply is saved inside the stream, read the chat after it.

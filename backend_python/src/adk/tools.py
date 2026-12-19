@@ -40,9 +40,8 @@ from src.services.room_mentions import room_named_by
 from src.services.room_photo_vision import schedule_room_vision
 from src.tools import gallery, project_files, room_tools
 from src.tools.company_tools import (
-    CUSTOMER_UPLOADS,
-    RENDER_TOOL,
     company_section,
+    customer_allowances,
     customer_limits,
     is_limits_section,
     service_area,
@@ -127,7 +126,7 @@ async def _customer_usage(user_id: str, *, guest: bool) -> dict[str, QuotaUsage]
     figure is not available: never a guessed one)."""
     if not user_id:
         return None
-    names = [tool for tool, _ in CUSTOMER_UPLOADS] + ([] if guest else [RENDER_TOOL])
+    names = [tool for tool, _ in customer_allowances(guest=guest)]
     try:
         found = await asyncio.gather(*(read_quota_usage(user_id, n, is_anonymous=guest) for n in names))
     except Exception:  # the section still gives the limits; only the figures left are missing

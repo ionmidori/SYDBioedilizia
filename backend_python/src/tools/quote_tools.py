@@ -73,6 +73,15 @@ from src.services.spec_confirmation import (
     same_confirmations,
     unassigned_note,
 )
+from src.tools.quota import (
+    QuotaExceededError,
+    QuotaNotAvailableError,
+    QuotaReservation,
+    QuotaUnavailableError,
+    check_quota,
+    quota_denial,
+    reserve_quota,
+)
 from src.tools.quote_rounds import LastRound, gate_line, last_quote_call_index, last_round
 from src.tools.room_tools import brief_lines, room_of, select_room
 from src.utils.datetime_utils import utc_now
@@ -1330,6 +1339,42 @@ ANALYSIS_FAILED_REPLY = (
 )
 UNEXPECTED_ERROR_REPLY = "Si è verificato un errore imprevisto durante la tua richiesta. Riprova tra qualche minuto."
 
+# The daily quota of quote analyses (SYD-SEC-03): one use per request that runs
+# the quote model, whatever the number of rooms analysed. Never given back: the
+# model calls start with the analysis (photo measurement, one call per room), so
+# a failed request has usually spent already, and a refund on failure would let
+# failures be farmed for free analyses (same rule as the render, SYD-SEC-07).
+QUOTE_QUOTA_TOOL = "save_quote"
+
+
+async def _analysis_refused(user_id: str | None) -> str | None:
+    """The client's refusal text when no analysis is left today (or the quota
+    store cannot answer), read without counting: checked before anything else
+    the tool does (the quick model checks, the rooms it may create), so a client
+    at the limit gets the refusal and nothing else. `_reserve_analysis` still
+    counts the use, atomically, right before the analysis."""
+    if user_id is None:
+        return QuotaNotAvailableError(QUOTE_QUOTA_TOOL).message
+    decision = await check_quota(user_id, QUOTE_QUOTA_TOOL, is_anonymous=False)
+    if decision.allowed:
+        return None
+    logger.warning(f"[QuoteTool] Analysis refused before starting: quota {decision.reason}")
+    return quota_denial(QUOTE_QUOTA_TOOL, decision).message
+
+
+async def _reserve_analysis(user_id: str | None) -> QuotaReservation | str:
+    """Count this request's analysis before the quote model runs, in the
+    transaction that checks the daily limit; the client's refusal text when
+    the limit is reached or the quota store cannot answer (fail-closed). No
+    user id: not part of any tier (guests never reach the quote)."""
+    if user_id is None:
+        return QuotaNotAvailableError(QUOTE_QUOTA_TOOL).message
+    try:
+        return await reserve_quota(user_id, QUOTE_QUOTA_TOOL, is_anonymous=False)
+    except (QuotaExceededError, QuotaNotAvailableError, QuotaUnavailableError) as denial:
+        logger.warning(f"[QuoteTool] Analysis refused: quota {denial.error_code}")
+        return denial.message
+
 
 def _client_words(history: list[dict[str, Any]]) -> str:
     """The client's latest message (this turn's, see `with_turn_message`)."""
@@ -1591,6 +1636,9 @@ async def suggest_quote_items_wrapper(
     """
     target_project_id = project_id or session_id
     try:
+        refused = await _analysis_refused(user_id)
+        if refused is not None:
+            return refused
         db = get_async_firestore_client()
         # The team has the quote: the request is analysed like a first quote but
         # relayed as a proposal for the team, never written on the quote or the card.
@@ -1632,6 +1680,8 @@ async def suggest_quote_items_wrapper(
         # A room that cannot be analysed (model or Firestore error) stops the
         # home quote: the other rooms are cancelled, no partial quote is saved.
         failure: BaseExceptionGroup | None = None
+        # Counted right before the first analysis: the answers above and the room
+        # questions below run no quote model, so they spend nothing.
         results: list[_UnitResult] = []
         round_: LastRound | None = None
         # No Generale analysis any more (works go to rooms): its stored lines are carried over.
@@ -1658,6 +1708,9 @@ async def suggest_quote_items_wrapper(
                     own = named.setdefault(room_id, [])
                     own.extend(m for m in messages if all(m is not o for o in own))
                 to_quote = [*to_quote, *(r for r in routed.rooms_to_add if r.room_id not in {t.room_id for t in to_quote})]
+                refusal = await _reserve_analysis(user_id)
+                if isinstance(refusal, str):
+                    return refusal
                 order = {m["id"]: i for i, m in enumerate(history) if m.get("id")}
                 semaphore = asyncio.Semaphore(_ROOM_ANALYSIS_CONCURRENCY)
 
@@ -1676,6 +1729,9 @@ async def suggest_quote_items_wrapper(
                     tasks = [group.create_task(analyse_room(room)) for room in to_quote]
                 results = [task.result() for task in tasks]
             else:
+                refusal = await _reserve_analysis(user_id)
+                if isinstance(refusal, str):
+                    return refusal
                 unit = await _single_unit(history, session_id)
                 results = [
                     await _analyse(unit, session_id, target_project_id, stored_specs, persist_specs=not relay)

@@ -13,6 +13,22 @@ describe('mapErrorToMessage', () => {
         });
     });
 
+    it('shows the daily limit with its renewal time from the backend, not "tra qualche minuto"', () => {
+        const message =
+            'Hai raggiunto il limite giornaliero di messaggi in chat. Riprova domani dopo le 09:10. ' +
+            'Con un account gratuito puoi scrivere fino a 300 messaggi al giorno.';
+        const result = mapErrorToMessage(JSON.stringify({ error_code: 'QUOTA_EXCEEDED', message }));
+
+        expect(result).toEqual({ message, retryable: false });
+    });
+
+    it('shows the quota store outage as a short wait, not as a used-up limit', () => {
+        const message = 'Verifica della quota momentaneamente non disponibile. Riprova tra qualche minuto.';
+        const result = mapErrorToMessage(JSON.stringify({ error_code: 'QUOTA_UNAVAILABLE', message }));
+
+        expect(result).toEqual({ message, retryable: true });
+    });
+
     it.each([
         ['401 Unauthorized', false],
         ['Auth token expired', false],

@@ -137,6 +137,30 @@ def _orchestrator_without_rooms():
 
 
 @pytest.fixture(autouse=True)
+def _daily_model_quotas_without_firestore():
+    """Every chat turn (`main._charge_chat_turn`) and quote analysis
+    (`quote_tools._analysis_refused` / `_reserve_analysis`) reads or counts a
+    use in Firestore (SYD-SEC-03):
+    tests that drive them on a mocked client get an unlimited reservation.
+    tests/unit/test_model_spend_quota.py drives the real ones. `main` is patched
+    only when already loaded (importing the app for every test would be slow)."""
+    import src.tools.quote_tools as quote_tools
+    from src.tools.quota import QuotaDecision, QuotaReservation
+    from src.utils.datetime_utils import utc_now
+
+    unlimited = AsyncMock(return_value=QuotaReservation(QuotaDecision(True, 9999, utc_now()), None))
+    with ExitStack() as stack:
+        stack.enter_context(patch.object(quote_tools, "reserve_quota", new=unlimited))
+        stack.enter_context(patch.object(
+            quote_tools, "check_quota", new=AsyncMock(return_value=QuotaDecision(True, 9999, utc_now()))
+        ))
+        app_module = sys.modules.get("main")
+        if app_module is not None and hasattr(app_module, "reserve_quota"):
+            stack.enter_context(patch.object(app_module, "reserve_quota", new=unlimited))
+        yield
+
+
+@pytest.fixture(autouse=True)
 def _no_room_brief_refresh(monkeypatch):
     """After a saved reply the orchestrator refreshes the room brief in the
     background (Firestore + summarizer model): off in tests that drive a chat
