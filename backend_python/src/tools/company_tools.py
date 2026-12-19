@@ -9,6 +9,12 @@ the SCHEDA SYD block, decided by code on the company info, never by the model.
 - `service_area`: SERVITA / NON_SERVITA for a place, on the list of comuni of
   the company info (user rule 1). The model may name the comune a district
   belongs to (Garbatella → Roma): the list still decides.
+- `customer_limits`: the "limiti" section, the daily allowances a customer may
+  know, built from the quota tables (src/tools/quota.py) so it never drifts
+  from what the upload routes enforce, plus what this customer has left. Only
+  the allowances: never the per-minute rate limits, admin overrides, what
+  happens when the quota store fails, or any other control (owner, 19 Dec 2026:
+  nothing an abuser can use).
 
 Fixed answers are constants: the prompt (src/prompts/components/company.py)
 branches on them, and tests/unit/test_company_prompts.py keeps the two in step.
@@ -17,9 +23,18 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Mapping
+from datetime import datetime
 
-from src.adk.company_context import ABOUT_SLUG, FAQ_SLUG, blocks_to_text, section_is_empty
+from src.adk.company_context import ABOUT_SLUG, FAQ_SLUG, LIMITS_SLUG, blocks_to_text, section_is_empty
 from src.schemas.company_info import CompanyInfo, FaqItem
+from src.tools.quota import (
+    QUOTA_LIMITS_ANONYMOUS,
+    QUOTA_LIMITS_AUTHENTICATED,
+    QUOTA_LIMITS_WEEKLY,
+    QuotaUsage,
+    format_reset_it,
+)
 
 SECTION_EMPTY = "SEZIONE_VUOTA"
 SECTION_UNKNOWN = "SEZIONE_INESISTENTE"
@@ -27,6 +42,17 @@ AREA_SERVED = "SERVITA"
 AREA_NOT_SERVED = "NON_SERVITA"
 
 _FAQ_ALIASES = frozenset({FAQ_SLUG, "domande-frequenti"})
+_LIMITS_ALIASES = frozenset({LIMITS_SLUG, "limiti-di-caricamento", "limiti-di-caricamento-e-render"})
+
+# The allowances a customer is told, in this order, with their names.
+CUSTOMER_UPLOADS: tuple[tuple[str, str], ...] = (
+    ("upload_image", "Foto"),
+    ("upload_document", "Documenti PDF"),
+    ("upload_video", "Video"),
+)
+RENDER_TOOL = "generate_render"
+LIMITS_LEFT_LABEL = "RIMASTI A QUESTO UTENTE"
+LIMITS_LEFT_UNAVAILABLE = "dato non disponibile ora: non indicare un numero"
 
 
 def _plain(text: str) -> str:
@@ -75,7 +101,7 @@ def company_section(info: CompanyInfo, sezione: str) -> str:
         return _about(info)
     section = next((s for s in info.sections if asked in (s.slug, _slug(s.title))), None)
     if section is None:
-        available = [s.slug for s in info.sections] + [FAQ_SLUG, ABOUT_SLUG]
+        available = [s.slug for s in info.sections] + [FAQ_SLUG, ABOUT_SLUG, LIMITS_SLUG]
         return f"{SECTION_UNKNOWN}: «{sezione.strip()}». Sezioni disponibili: {', '.join(available)}"
     if section_is_empty(info, section.slug):
         who = info.identity
@@ -88,6 +114,66 @@ def company_section(info: CompanyInfo, sezione: str) -> str:
     if linked:
         text += f"\n\nFAQ collegate:\n{_faq_text(linked)}"
     return text
+
+
+def is_limits_section(sezione: str) -> bool:
+    """The "limiti" pseudo-section, served by `customer_limits` (it needs the caller)."""
+    return _slug(sezione) in _LIMITS_ALIASES
+
+
+def _per_day(n: int) -> str:
+    return f"{n} al giorno"
+
+
+def _tier_lines(limits: Mapping[str, int], *, guest: bool) -> list[str]:
+    lines = [f"- {label}: {_per_day(limits[tool])}" for tool, label in CUSTOMER_UPLOADS]
+    if guest:
+        lines.append("- Render e preventivo: solo con un account gratuito")
+    else:
+        weekly = QUOTA_LIMITS_WEEKLY.get(RENDER_TOOL)
+        week = f", al massimo {weekly} a settimana" if weekly else ""
+        lines.append(f"- Render: {_per_day(limits[RENDER_TOOL])}{week}")
+    return lines
+
+
+def _left(label: str, usage: QuotaUsage, published: int, now: datetime | None) -> str:
+    if usage.limit is None or usage.remaining is None or usage.limit != published:
+        # No limit (an admin's bypass, dev mode) or a limit of its own (an admin's
+        # override): said like a missing figure, so the customer never learns that
+        # an account can have other limits than the published ones.
+        return f"{label}: {LIMITS_LEFT_UNAVAILABLE}"
+    if usage.limit <= 0:
+        return f"{label}: 0"
+    text = f"{label}: {usage.remaining} su {usage.limit}"
+    if usage.reset_at is not None and usage.remaining < usage.limit:
+        text += f" (si rinnovano {format_reset_it(usage.reset_at, now=now)})"
+    return text
+
+
+def customer_limits(
+    *, guest: bool | None, usage: Mapping[str, QuotaUsage] | None, now: datetime | None = None
+) -> str:
+    """The "limiti" section: both tiers' daily allowances, then what this
+    customer has left (`usage` by tool name; None when it could not be read).
+    `guest` None: the tier is unknown, so no figures. A guest's line has no
+    render: it is not part of the tier."""
+    lines = [
+        "SEZIONE: Limiti di caricamento e render",
+        "Ospite (senza account):",
+        *_tier_lines(QUOTA_LIMITS_ANONYMOUS, guest=True),
+        "Utente registrato (account gratuito):",
+        *_tier_lines(QUOTA_LIMITS_AUTHENTICATED, guest=False),
+    ]
+    if guest is not None:
+        lines.append(f"Questo utente è {'un ospite' if guest else 'registrato'}.")
+    if guest is None or usage is None:
+        lines.append(f"{LIMITS_LEFT_LABEL}: {LIMITS_LEFT_UNAVAILABLE}")
+        return "\n".join(lines)
+    published = QUOTA_LIMITS_ANONYMOUS if guest else QUOTA_LIMITS_AUTHENTICATED
+    labelled = [*CUSTOMER_UPLOADS] + ([] if guest else [(RENDER_TOOL, "Render")])
+    left = [_left(label, usage[tool], published[tool], now) for tool, label in labelled if tool in usage]
+    lines.append(f"{LIMITS_LEFT_LABEL}: " + ("; ".join(left) or LIMITS_LEFT_UNAVAILABLE))
+    return "\n".join(lines)
 
 
 def _place_key(text: str) -> str:

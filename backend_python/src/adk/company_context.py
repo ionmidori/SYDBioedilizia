@@ -26,6 +26,8 @@ COMPANY_LABELS: tuple[str, ...] = (
 # Pseudo-sections of the index, served by get_company_info like the real ones.
 FAQ_SLUG = "faq"
 ABOUT_SLUG = "chi-siamo"
+# Built from the quota tables (src/tools/company_tools.py), not from the console.
+LIMITS_SLUG = "limiti"
 
 
 def _one_line(text: str) -> str:
@@ -107,4 +109,5 @@ def company_facts_block(info: CompanyInfo) -> str:
         lines.append(f"- {section.slug} · {_one_line(section.title)} · {_state(section_is_empty(info, section.slug))}")
     lines.append(f"- {FAQ_SLUG} · Domande frequenti · {_state(not info.faq)}")
     lines.append(f"- {ABOUT_SLUG} · Chi siamo · compilata")
+    lines.append(f"- {LIMITS_SLUG} · Limiti di caricamento e render · compilata")
     return "\n".join(lines)

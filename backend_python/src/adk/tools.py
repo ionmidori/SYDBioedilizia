@@ -22,6 +22,7 @@ from src.adk.session_context import (
     ACTIVE_ROOM_STATE_KEY,
     CARD_EVENT_STATE_KEY,
     ROOMS_STATE_KEY,
+    SESSION_CONTEXT_STATE_KEY,
     TURN_MESSAGE_STATE_KEY,
     room_index_entry,
     turn_message_entry,
@@ -38,9 +39,16 @@ from src.services.render_preservation import clean_keep_elements, kept_element_l
 from src.services.room_mentions import room_named_by
 from src.services.room_photo_vision import schedule_room_vision
 from src.tools import gallery, project_files, room_tools
-from src.tools.company_tools import company_section, service_area
+from src.tools.company_tools import (
+    CUSTOMER_UPLOADS,
+    RENDER_TOOL,
+    company_section,
+    customer_limits,
+    is_limits_section,
+    service_area,
+)
 from src.tools.project_files_view import ProjectFilesView
-from src.tools.quota import check_quota, increment_quota, quota_denial
+from src.tools.quota import QuotaUsage, check_quota, increment_quota, quota_denial, read_quota_usage
 
 logger = logging.getLogger(__name__)
 
@@ -94,11 +102,37 @@ def _trusted_session_id(tool_context: Any, claimed: str) -> str:
 # Open to everyone, guests included: no _is_guest gate (a question about the
 # company is not a premium action).
 
+def _session_is_guest(tool_context: Any) -> bool | None:
+    """The caller's tier from the verified token (`UserSession.is_guest`, put in
+    the session state by the orchestrator on every turn): the tier the upload
+    routes enforce. Not `_is_guest`: its account lookup fails closed to "guest",
+    right for a premium gate, wrong for telling a registered customer what is
+    left. None when the state lacks it."""
+    context = tool_context.state.get(SESSION_CONTEXT_STATE_KEY)
+    guest = context.get("is_guest") if isinstance(context, dict) else None
+    return guest if isinstance(guest, bool) else None
+
+
+async def _customer_usage(user_id: str, *, guest: bool) -> dict[str, QuotaUsage] | None:
+    """What the caller has left of each allowance the "limiti" section shows,
+    or None when the quota store could not answer (the section then says the
+    figure is not available: never a guessed one)."""
+    if not user_id:
+        return None
+    names = [tool for tool, _ in CUSTOMER_UPLOADS] + ([] if guest else [RENDER_TOOL])
+    try:
+        found = await asyncio.gather(*(read_quota_usage(user_id, n, is_anonymous=guest) for n in names))
+    except Exception:  # the section still gives the limits; only the figures left are missing
+        logger.warning("[ADK Tool] quota usage unavailable for the limits section", exc_info=True)
+        return None
+    return dict(zip(names, found, strict=True))
+
+
 @instrumented_tool("get_company_info")
-async def get_company_info(sezione: str) -> str:
+async def get_company_info(sezione: str, tool_context: Any) -> str:
     """Testo di una sezione della scheda ufficiale di SYD: garanzie, pagamenti,
     pratiche-permessi, bonus-fiscali, tempi-lavori, chi-lavora,
-    certificazioni-materiali, social, faq, chi-siamo, o un altro slug
+    certificazioni-materiali, social, faq, chi-siamo, limiti, o un altro slug
     dell'indice "Altre sezioni" della SCHEDA SYD.
     SEZIONE_VUOTA = l'informazione manca nella scheda.
     SEZIONE_INESISTENTE = slug sconosciuto (la risposta elenca quelli validi).
@@ -106,7 +140,13 @@ async def get_company_info(sezione: str) -> str:
     Args:
         sezione: lo slug della sezione, dall'indice "Altre sezioni".
     """
-    return company_section(CompanyInfoService.snapshot(), sezione)
+    if not is_limits_section(sezione):
+        return company_section(CompanyInfoService.snapshot(), sezione)
+    # The caller comes from the ADK session (the verified uid of /chat/stream),
+    # never from the model: there is no argument for it.
+    guest = _session_is_guest(tool_context)
+    usage = None if guest is None else await _customer_usage(tool_context.user_id, guest=guest)
+    return customer_limits(guest=guest, usage=usage)
 
 
 @instrumented_tool("check_service_area")
