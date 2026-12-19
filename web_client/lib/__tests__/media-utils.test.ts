@@ -40,9 +40,9 @@ describe('extractMediaFromMessages', () => {
         expect(assets.find((a) => a.type === 'video')?.url).toBe('https://a/1.mp4');
     });
 
-    it('picks up markdown images on a recognised host', () => {
+    it('picks up markdown images of the project\'s bucket', () => {
         const assets = extractMediaFromMessages([
-            msg({ content: '![Cucina](https://storage.googleapis.com/b/cucina.webp)' }),
+            msg({ content: '![Cucina](https://storage.googleapis.com/chatbotluca-a8a73.firebasestorage.app/cucina.webp)' }),
         ]);
         expect(assets).toHaveLength(1);
         expect(assets[0].title).toBe('Cucina');
@@ -50,13 +50,21 @@ describe('extractMediaFromMessages', () => {
 
     it('classifies a markdown image as a render when the url says so', () => {
         const assets = extractMediaFromMessages([
-            msg({ content: '![out](https://storage.googleapis.com/b/render-42.png)' }),
+            msg({ content: '![out](https://storage.googleapis.com/chatbotluca-a8a73.firebasestorage.app/render-42.png)' }),
         ]);
         expect(assets[0].type).toBe('render');
     });
 
     it('ignores markdown images from unrecognised hosts/extensions', () => {
         const assets = extractMediaFromMessages([msg({ content: '![x](https://evil.test/a.svg)' })]);
+        expect(assets).toEqual([]);
+    });
+
+    it('ignores an image of another bucket on the shared Storage host (SYD-SEC-09)', () => {
+        const assets = extractMediaFromMessages([
+            msg({ content: '![x](https://storage.googleapis.com/someone-else/x.png?d=chat)' }),
+            msg({ id: 'm2', content: '![y](https://evil.test/photo.jpg)' }),
+        ]);
         expect(assets).toEqual([]);
     });
 

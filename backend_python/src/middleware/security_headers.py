@@ -18,7 +18,10 @@ _SECURITY_HEADERS: list[tuple[bytes, bytes]] = [
     (b"strict-transport-security", b"max-age=31536000; includeSubDomains; preload"),
     (b"content-security-policy", (
         b"default-src 'none'; "
-        b"img-src 'self' data: blob: https://firebasestorage.googleapis.com https://storage.googleapis.com https://*.googleusercontent.com; "
+        # The backend serves JSON, never a page with images: no external image
+        # host (shared Storage hosts serve any bucket, an exfiltration channel;
+        # SYD-SEC-09, same reason as the frontend CSP).
+        b"img-src 'self' data:; "
         b"script-src 'self'; "
         b"style-src 'self'; "
         b"connect-src 'self' https://*.googleapis.com https://*.firebaseio.com; "

@@ -25,6 +25,7 @@ import { MemoizedMarkdown, safeUrlTransform, type UrlTransform } from '@/compone
 import { ContactActions } from '@/components/chat/ContactActions';
 import { ReplyLink } from '@/components/chat/ReplyLink';
 import { useCompanyIdentity } from '@/components/providers/CompanyIdentityProvider';
+import { isProjectMediaUrl } from '@/lib/security/media-sources';
 import { contactRules, mentionsCompanyContact, remarkCompanyLinks } from '@/lib/chat/company-links';
 
 /** Backend tool that asks a guest to sign in (backend_python/src/adk/tools.py). */
@@ -132,25 +133,13 @@ export const MessageItem = React.memo<MessageItemProps>(({ message, sessionId, o
     const toolInvocations = resolveToolInvocations(message, originalMessage);
 
     // Helper: Convert custom backend image syntax to Markdown
-    // SECURITY: Only allow URLs from known-good domains (Firebase Storage, etc.)
-    const ALLOWED_IMAGE_HOSTS = [
-        'firebasestorage.googleapis.com',
-        'storage.googleapis.com',
-        'chatbotluca-a8a73.firebasestorage.app',
-    ];
-
+    // SECURITY: only files of this project's buckets (lib/security/media-sources.ts).
     const formatMessageText = (rawText: string): string => {
         if (!rawText) return '';
         return rawText.replace(
             /\[(?:Immagine|Video) allegat[oa]:\s*(https?:\/\/[^\]]+)\]/gi,
             (_match, url: string) => {
-                try {
-                    const parsed = new URL(url);
-                    if (ALLOWED_IMAGE_HOSTS.includes(parsed.hostname)) {
-                        return `\n![Immagine allegata](${url})\n`;
-                    }
-                } catch { /* invalid URL — strip */ }
-                return '';
+                return isProjectMediaUrl(url) ? `\n![Immagine allegata](${url})\n` : '';
             }
         );
     };
@@ -173,7 +162,10 @@ export const MessageItem = React.memo<MessageItemProps>(({ message, sessionId, o
     // ✅ Memoize ReactMarkdown components to prevent re-creation on every render
     const markdownComponents = useMemo<Components>(() => ({
         a: ReplyLink,
-        img: ({ src, alt }) => src ? (
+        // SECURITY (SYD-SEC-09): an image the model writes is loaded by the browser on its own,
+        // so its URL could carry chat data to a server someone else logs (prompt injection).
+        // Only files of this project's buckets are shown; the CSP enforces the same.
+        img: ({ src, alt }) => typeof src === 'string' && isProjectMediaUrl(src) ? (
             <ImagePreview
                 src={String(src)}
                 alt={String(alt || 'Generated image')}

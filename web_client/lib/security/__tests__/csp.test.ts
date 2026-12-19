@@ -128,8 +128,23 @@ describe('buildCspHeader — img-src only for image hosts the site uses', () => 
     expect(imgSrc(buildCspHeader({ nonce: 'abc' }))).not.toContain('replicate.delivery');
   });
 
-  it('keeps every googleusercontent host: old Google avatars come from lh3 to lh6', () => {
-    expect(imgSrc(buildCspHeader())).toContain('https://*.googleusercontent.com');
+  it('keeps the avatar hosts: old Google avatars come from lh3 to lh6', () => {
+    for (const host of ['lh3', 'lh4', 'lh5', 'lh6']) {
+      expect(imgSrc(buildCspHeader())).toContain(`https://${host}.googleusercontent.com`);
+    }
+  });
+
+  // SYD-SEC-09: hosts that serve any bucket, or content a third party runs and
+  // logs, would let an injected image carry chat data out of the page.
+  it.each([['img-src'], ['media-src']])('%s allows the shared Storage hosts only under the project buckets', (name) => {
+    for (const header of [buildCspHeader(), buildCspHeader({ nonce: 'abc' })]) {
+      const sources = (header.split(';').find((d) => d.trim().startsWith(`${name} `)) ?? '').trim().split(/\s+/);
+      expect(sources).not.toContain('https://storage.googleapis.com');
+      expect(sources).not.toContain('https://firebasestorage.googleapis.com');
+      expect(sources).not.toContain('https://*.googleusercontent.com');
+      expect(sources).toContain('https://storage.googleapis.com/chatbotluca-a8a73.firebasestorage.app/');
+      expect(sources).toContain('https://firebasestorage.googleapis.com/v0/b/chatbotluca-a8a73.firebasestorage.app/o/');
+    }
   });
 });
 
