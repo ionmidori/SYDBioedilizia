@@ -55,6 +55,11 @@ class TestValidateSsrf:
         with pytest.raises(ValueError, match="not in download allowlist"):
             _validate_url_for_ssrf("https://evil.example.com/x")
 
+    def test_blocks_replicate_delivery(self):
+        """Replicate is not used: its CDN is no longer a download host (19 Dec 2026)."""
+        with pytest.raises(ValueError, match="not in download allowlist"):
+            _validate_url_for_ssrf("https://replicate.delivery/pbxt/abc/out.png")
+
     def test_allows_allowlisted_host(self):
         _validate_url_for_ssrf("https://storage.googleapis.com/bucket/o.png")  # no raise
 
@@ -88,7 +93,7 @@ class TestParseFirebaseUrl:
         assert path == "a/b.png"
 
     def test_non_firebase_returns_none(self):
-        assert _parse_firebase_url("https://replicate.delivery/x/y.png") is None
+        assert _parse_firebase_url("https://example.com/x/y.png") is None
 
     def test_redos_payload_returns_none_fast(self):
         # Former regex ran in polynomial time on this shape; urlparse is linear.
@@ -97,6 +102,11 @@ class TestParseFirebaseUrl:
         # (bucket='.', path='a...'), no catastrophic backtracking.
         result = _parse_firebase_url(payload)
         assert result is not None
+
+
+# An allowlisted host reached over HTTP: with no owner session the Admin SDK is
+# never used, so these tests exercise the redirect and size checks.
+_HTTP_ONLY_URL = "https://storage.googleapis.com/some-bucket/legit/img.png"
 
 
 def _make_stream_response(status_code, headers, body=b""):
@@ -133,7 +143,7 @@ class TestRedirectSsrf:
         mock_httpx_cls.return_value = await self._client_returning([redirect])
 
         with pytest.raises(Exception, match="Failed to download"):
-            await download_image_smart("https://replicate.delivery/legit/img.png")
+            await download_image_smart(_HTTP_ONLY_URL)
 
     @patch("src.utils.download.httpx.AsyncClient")
     async def test_valid_redirect_followed(self, mock_httpx_cls):
@@ -143,7 +153,7 @@ class TestRedirectSsrf:
         final = _make_stream_response(200, {"content-type": "image/png"}, body=b"\x89PNG")
         mock_httpx_cls.return_value = await self._client_returning([redirect, final])
 
-        content, mime = await download_image_smart("https://replicate.delivery/legit/img.png")
+        content, mime = await download_image_smart(_HTTP_ONLY_URL)
         assert content == b"\x89PNG"
         assert mime == "image/png"
 
@@ -165,4 +175,4 @@ class TestRedirectSsrf:
         mock_httpx_cls.return_value = await self._client_returning([response])
 
         with pytest.raises(Exception, match="Failed to download"):
-            await download_image_smart("https://replicate.delivery/legit/img.png")
+            await download_image_smart(_HTTP_ONLY_URL)
