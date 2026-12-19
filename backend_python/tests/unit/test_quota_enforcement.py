@@ -363,7 +363,8 @@ class TestReserveQuota:
         written = txn.set.call_args.args[1]
         assert written["count"] == 1 and written["tool_name"] == "upload_image"
         assert res.window_start == written["window_start"] and res.window_start >= before
-        db.transaction.assert_called_once_with(max_attempts=10)
+        db.transaction.assert_called_once_with(max_attempts=quota._RESERVE_MAX_ATTEMPTS)
+        assert quota._RESERVE_MAX_ATTEMPTS > 20  # above the upload rate limit
 
     async def test_a_use_in_the_window_is_counted_in_the_transaction(self):
         start = utc_now() - timedelta(hours=1)

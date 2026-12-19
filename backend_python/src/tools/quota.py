@@ -403,8 +403,12 @@ class QuotaReservation:
 
 
 # Several uploads of one caller arrive together (the client sends every selected
-# file at once): the transaction may have to wait for the others.
-_RESERVE_MAX_ATTEMPTS = 10
+# file at once) and their transactions contend for one document. An aborted
+# attempt keeps its place in line (google-cloud-firestore retries with the same
+# transaction id), so each one waits behind the others: more attempts than the
+# 20/minute upload rate limit lets in, so a full burst never ends in a false
+# "quota unavailable".
+_RESERVE_MAX_ATTEMPTS = 25
 
 
 async def reserve_quota(user_id: str, tool_name: str, *, is_anonymous: bool) -> QuotaReservation:
