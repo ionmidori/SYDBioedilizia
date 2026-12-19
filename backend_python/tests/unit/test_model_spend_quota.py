@@ -98,7 +98,7 @@ class TestChatTurns:
             resp = await _post()
 
         assert resp.status_code == 200
-        reserve.assert_awaited_once_with(REGISTERED.uid, "chat_turn", is_anonymous=False)
+        reserve.assert_awaited_once_with(REGISTERED.uid, "chat_turn", is_anonymous=False, network=None)
         chat.stream_chat.assert_called_once()
 
     async def test_a_guest_turn_is_counted_in_the_guest_tier(self, chat):
@@ -107,7 +107,7 @@ class TestChatTurns:
         with patch.object(main, "reserve_quota", new=reserve):
             await _post(session_id="guest-chat")
 
-        reserve.assert_awaited_once_with(GUEST.uid, "chat_turn", is_anonymous=True)
+        reserve.assert_awaited_once_with(GUEST.uid, "chat_turn", is_anonymous=True, network=None)
 
     async def test_the_daily_limit_refuses_the_turn_with_its_renewal_time(self, chat):
         with patch.object(main, "reserve_quota", new=AsyncMock(side_effect=_refused("chat_turn"))):
@@ -130,6 +130,17 @@ class TestChatTurns:
         assert resp.json()["message"].endswith(
             "Con un account gratuito puoi scrivere fino a 300 messaggi al giorno."
         )
+
+    async def test_a_guest_on_a_used_up_network_gets_one_account_hint(self, chat):
+        app.dependency_overrides[verify_token] = lambda: GUEST
+        refused = _refused("chat_turn", QuotaReason.NETWORK_LIMIT)
+        with patch.object(main, "reserve_quota", new=AsyncMock(side_effect=refused)):
+            resp = await _post(session_id="guest-chat")
+
+        assert resp.status_code == 429
+        message = resp.json()["message"]
+        assert message.startswith("Da questa rete gli ospiti hanno raggiunto")
+        assert message.count("account gratuito") == 1
 
     async def test_an_unavailable_quota_store_refuses_the_turn(self, chat):
         failure = QuotaUnavailableError("chat_turn", _RESET)
@@ -164,7 +175,7 @@ class TestCardSignals:
             resp = await _post(event="quote_sent")
 
         assert resp.status_code == 200
-        reserve.assert_awaited_once_with(REGISTERED.uid, "card_signal", is_anonymous=False)
+        reserve.assert_awaited_once_with(REGISTERED.uid, "card_signal", is_anonymous=False, network=None)
         chat.stream_chat.assert_called_once()
 
     async def test_a_client_at_the_chat_limit_still_gets_the_confirmation(self, chat):

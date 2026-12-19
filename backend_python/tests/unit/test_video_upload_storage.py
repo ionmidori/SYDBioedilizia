@@ -93,7 +93,7 @@ async def test_video_is_streamed_to_storage_and_returns_gs_uri():
     upload = bucket.blob.return_value.upload_from_file
     upload.assert_called_once()
     assert upload.call_args.kwargs["content_type"] == "video/mp4"
-    quota.reserve.assert_awaited_once_with("owner-uid", "upload_video", is_anonymous=False)
+    quota.reserve.assert_awaited_once_with("owner-uid", "upload_video", is_anonymous=False, network=None)
     assert quota.net == 1
 
 

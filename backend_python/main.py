@@ -25,6 +25,7 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from src.auth.jwt_handler import verify_token
 from src.core.chat_timing import start_turn
+from src.core.client_ip import request_guest_network_key
 from src.core.config import settings
 from src.core.context import bind_session, set_request_id
 from src.core.exceptions import AppException, SessionUnavailable
@@ -44,7 +45,12 @@ from src.services.model_armor.model_armor_client import get_model_armor_service
 from src.services.orchestrator_factory import get_orchestrator, warm_up_orchestrator
 from src.services.pricing_service import PricingService
 from src.services.user_chat.service import require_user_chat
-from src.tools.quota import QUOTA_LIMITS_AUTHENTICATED, QuotaExceededError, reserve_quota
+from src.tools.quota import (
+    QUOTA_LIMITS_AUTHENTICATED,
+    GuestNetworkQuotaExceeded,
+    QuotaExceededError,
+    reserve_quota,
+)
 from starlette.datastructures import State
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -763,7 +769,7 @@ CHAT_TURN_QUOTA_TOOL = "chat_turn"
 CARD_SIGNAL_QUOTA_TOOL = "card_signal"
 
 
-async def _charge_chat_turn(user_session: UserSession, *, signal: bool) -> None:
+async def _charge_chat_turn(user_session: UserSession, request: Request, *, signal: bool) -> None:
     """Count this turn against the account's daily chat turns (SYD-SEC-03:
     every turn runs the chat model, the per-minute rate limit alone let an
     account spend all day). Counted in the transaction that checks the limit,
@@ -771,10 +777,16 @@ async def _charge_chat_turn(user_session: UserSession, *, signal: bool) -> None:
     (`signal`) counts against its own allowance: a client at the chat limit
     still gets the confirmation of the button just pressed. Raises like
     `reserve_quota` (429 with the renewal time, 503 when the quota store cannot
-    answer); a guest at the chat limit is also told that an account writes more."""
+    answer); a guest at the chat limit is also told that an account writes more.
+    A guest is also counted against what the guests of the same network share
+    (SYD-SEC-06): a new anonymous uid does not bring a new day of messages."""
     tool = CARD_SIGNAL_QUOTA_TOOL if signal else CHAT_TURN_QUOTA_TOOL
     try:
-        await reserve_quota(user_session.uid, tool, is_anonymous=user_session.is_guest)
+        await reserve_quota(
+            user_session.uid, tool, is_anonymous=user_session.is_guest, network=request_guest_network_key(request)
+        )
+    except GuestNetworkQuotaExceeded:
+        raise  # its text already points to a free account
     except QuotaExceededError as exc:
         if user_session.is_guest and not signal:
             exc.message += (
@@ -889,7 +901,7 @@ async def chat_stream(
     turn.mark("session_ready")
     # 🛡️ Daily chat turns per account, after the checks above: a refused or
     # redirected turn (403/409) spends nothing.
-    await _charge_chat_turn(user_session, signal=body.event is not None)
+    await _charge_chat_turn(user_session, request, signal=body.event is not None)
 
     # Resolved once the user message below is written (or failed): the room briefs,
     # scheduled when the reply is saved inside the stream, read the chat after it.

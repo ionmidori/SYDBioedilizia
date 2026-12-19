@@ -116,7 +116,7 @@ async def test_a_guest_may_upload_before_the_first_message_creates_the_chat():
 
     assert resp.status_code == 200
     up.assert_called_once()
-    assert quota_check.await_args.kwargs == {"is_anonymous": True}
+    assert quota_check.await_args.kwargs == {"is_anonymous": True, "network": None}
 
 
 @pytest.mark.asyncio
@@ -127,7 +127,7 @@ async def test_a_registered_upload_is_metered_in_the_registered_tier():
     resp, _ = await _upload(_repo_with_owner("attacker-uid"), quota_check)
 
     assert resp.status_code == 200
-    assert quota_check.await_args.kwargs == {"is_anonymous": False}
+    assert quota_check.await_args.kwargs == {"is_anonymous": False, "network": None}
 
 
 def test_every_upload_route_has_a_rate_limit():

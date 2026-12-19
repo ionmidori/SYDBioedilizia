@@ -46,7 +46,9 @@ RESERVATION = QuotaReservation(QuotaDecision(True, 1, utc_now()), utc_now())
 
 def _reserve_deciding(decision: QuotaDecision):
     """reserve_quota with the store's answer fixed: the real denial mapping."""
-    async def reserve(user_id: str, tool_name: str, *, is_anonymous: bool) -> QuotaReservation:
+    async def reserve(
+        user_id: str, tool_name: str, *, is_anonymous: bool, network: str | None = None
+    ) -> QuotaReservation:
         if not decision.allowed:
             raise quota_denial(tool_name, decision)
         return RESERVATION

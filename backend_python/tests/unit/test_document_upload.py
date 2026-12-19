@@ -160,7 +160,7 @@ async def test_upload_document_valid_pdf_returns_200_and_saves_metadata():
     assert save_kwargs["room_id"] == "r_cucina"
     assert save_kwargs["file_id"] == asset.id
 
-    reserve.assert_awaited_once_with("owner-uid", "upload_document", is_anonymous=False)
+    reserve.assert_awaited_once_with("owner-uid", "upload_document", is_anonymous=False, network=None)
     release.assert_not_awaited()
 
 

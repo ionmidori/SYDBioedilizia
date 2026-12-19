@@ -58,6 +58,20 @@ QUOTA_LIMITS_AUTHENTICATED = {
     "card_signal": 50,
 }
 
+# SYD-SEC-06: what all guests behind one network share per day, ten times one
+# guest's allowance (owner, 19 Dec 2026): mobile carriers (CGNAT) and iCloud
+# Private Relay put unrelated people behind one IPv4, and the audience is
+# mostly on iPhone. A new anonymous uid gets a fresh per-uid allowance, never a
+# fresh network one. Keyed by `guest_network_key` (src/core/client_ip.py); not
+# shown to customers.
+QUOTA_LIMITS_GUEST_NETWORK = {
+    "chat_turn": 400,
+    "card_signal": 100,
+    "upload_image": 50,
+    "upload_document": 20,
+    "upload_video": 10,
+}
+
 # Weekly limits (7 days rolling window)
 QUOTA_LIMITS_WEEKLY = {
     "generate_render": 7
@@ -97,6 +111,7 @@ class QuotaReason(StrEnum):
     LIMIT_REACHED = "limit_reached"  # the user used up the allowance
     NOT_AVAILABLE = "not_available"  # the account's tier does not include this feature (limit 0)
     UNAVAILABLE = "unavailable"      # the quota store could not answer (fail-closed)
+    NETWORK_LIMIT = "network_limit"  # the guests of this network used up their shared allowance
 
 
 @dataclass(frozen=True)
@@ -179,6 +194,22 @@ class QuotaExceededError(_AppQuotaExceeded):
                 "period": period,
             },
         )
+
+
+class GuestNetworkQuotaExceeded(QuotaExceededError):
+    """The guests of one network used up their shared daily allowance
+    (SYD-SEC-06). Still a 429 with the renewal time; the text points to a free
+    account, whose allowance is per person. It never says what the network
+    limit is."""
+
+    def __init__(self, tool_name: str, reset_at: datetime, *, now: datetime | None = None):
+        super().__init__(tool_name, reset_at, "daily", now=now)
+        label = _TOOL_LABELS.get(tool_name, tool_name)
+        self.message = (
+            f"Da questa rete gli ospiti hanno raggiunto il limite giornaliero di {label}. "
+            f"Accedi con un account gratuito per continuare, oppure riprova {format_reset_it(reset_at, now=now)}."
+        )
+        self.args = (self.message,)  # str(exc) in logs says the same
 
 
 class QuotaNotAvailableError(PermissionDenied):
@@ -375,6 +406,8 @@ def quota_denial(
         return QuotaUnavailableError(tool_name, decision.reset_at)
     if decision.reason is QuotaReason.NOT_AVAILABLE:
         return QuotaNotAvailableError(tool_name)
+    if decision.reason is QuotaReason.NETWORK_LIMIT:
+        return GuestNetworkQuotaExceeded(tool_name, decision.reset_at)
     return QuotaExceededError(tool_name, decision.reset_at, decision.period or "daily")
 
 
@@ -415,6 +448,9 @@ class QuotaReservation:
     decision: QuotaDecision
     window_start: datetime | None
     weekly_window_start: datetime | None = None
+    # The guest network's document and window (SYD-SEC-06), when counted there.
+    network_doc_id: str | None = None
+    network_window_start: datetime | None = None
 
 
 # Several uploads of one caller arrive together (the client sends every selected
@@ -465,7 +501,9 @@ def _count_use(
     return now
 
 
-async def reserve_quota(user_id: str, tool_name: str, *, is_anonymous: bool) -> QuotaReservation:
+async def reserve_quota(
+    user_id: str, tool_name: str, *, is_anonymous: bool, network: str | None = None
+) -> QuotaReservation:
     """Check the limits and count the use in one Firestore transaction, so
     requests sent together cannot all pass on the same count: a check now and
     an increment after the work let a burst of N requests through with a limit
@@ -475,8 +513,14 @@ async def reserve_quota(user_id: str, tool_name: str, *, is_anonymous: bool) -> 
     as in check_quota, but the use is still counted there. Pass the reservation
     to `release_quota` if the work then fails.
 
-    Raises like `enforce_quota`: QuotaExceededError (429), QuotaNotAvailableError
-    (403), QuotaUnavailableError (503, fail-closed).
+    A guest with a `network` key (`guest_network_key`) is also counted, in the
+    same transaction, against what every guest of that network shares per day
+    (QUOTA_LIMITS_GUEST_NETWORK, SYD-SEC-06): a new anonymous uid does not reset
+    it. Registered accounts and tools without a network limit ignore `network`.
+
+    Raises like `enforce_quota`: QuotaExceededError (429; GuestNetworkQuotaExceeded
+    for the network allowance), QuotaNotAvailableError (403),
+    QuotaUnavailableError (503, fail-closed).
     """
     now = utc_now()
     unlimited = QuotaReservation(QuotaDecision(True, 9999, now + timedelta(days=365)), None)
@@ -489,6 +533,9 @@ async def reserve_quota(user_id: str, tool_name: str, *, is_anonymous: bool) -> 
         doc_ref = db.collection("usage_quotas").document(doc_id)
         weekly_limit = QUOTA_LIMITS_WEEKLY.get(tool_name)
         weekly_ref = db.collection("usage_quotas").document(f"{doc_id}_weekly") if weekly_limit else None
+        network_limit = QUOTA_LIMITS_GUEST_NETWORK.get(tool_name) if is_anonymous and network else None
+        network_doc_id = _build_quota_doc_id(network, tool_name) if network and network_limit else None
+        network_ref = db.collection("usage_quotas").document(network_doc_id) if network_doc_id else None
 
         def _refused(decision: QuotaDecision) -> QuotaReservation:
             return QuotaReservation(decision, None)
@@ -498,6 +545,7 @@ async def reserve_quota(user_id: str, tool_name: str, *, is_anonymous: bool) -> 
             # Every read before any write: a Firestore transaction requires it.
             snap = await doc_ref.get(transaction=transaction)
             weekly_snap = await weekly_ref.get(transaction=transaction) if weekly_ref is not None else None
+            network_snap = await network_ref.get(transaction=transaction) if network_ref is not None else None
             data = (snap.to_dict() or {}) if snap.exists else {}
             tier_limit = _daily_limit(data, user_id, tool_name, is_anonymous=is_anonymous)
             if tier_limit is None:
@@ -528,6 +576,18 @@ async def reserve_quota(user_id: str, tool_name: str, *, is_anonymous: bool) -> 
                     False, 0, daily_start + timedelta(hours=QUOTA_WINDOW_HOURS), QuotaReason.LIMIT_REACHED, "daily"
                 ))
 
+            network_window: tuple[datetime | None, int] | None = None
+            if network_snap is not None and network_limit:
+                network_data = (network_snap.to_dict() or {}) if network_snap.exists else {}
+                network_window = _open_window(network_data, now, QUOTA_WINDOW_HOURS)
+                network_start, network_count = network_window
+                if network_start is not None and network_count >= network_limit:
+                    logger.warning(f"[Quota] Guest network limit reached on {tool_name}")
+                    return _refused(QuotaDecision(
+                        False, 0, network_start + timedelta(hours=QUOTA_WINDOW_HOURS),
+                        QuotaReason.NETWORK_LIMIT, "daily",
+                    ))
+
             counted_in = _count_use(
                 transaction, doc_ref, snap.exists, daily, now=now, user_id=user_id, tool_name=tool_name
             )
@@ -539,10 +599,19 @@ async def reserve_quota(user_id: str, tool_name: str, *, is_anonymous: bool) -> 
                 )
                 if custom_limit is None:
                     remaining = min(remaining, weekly_limit - weekly[1] - 1)
+            network_counted_in = None
+            if network_window is not None and network_ref is not None and network_snap is not None:
+                # The network key stands in for the uid: the document never links a guest to a network.
+                network_counted_in = _count_use(
+                    transaction, network_ref, network_snap.exists, network_window,
+                    now=now, user_id=network or "", tool_name=tool_name,
+                )
             return QuotaReservation(
                 QuotaDecision(True, remaining, counted_in + timedelta(hours=QUOTA_WINDOW_HOURS)),
                 counted_in,
                 weekly_counted_in,
+                network_doc_id if network_counted_in else None,
+                network_counted_in,
             )
 
         reservation = await _reserve(db.transaction(max_attempts=_RESERVE_MAX_ATTEMPTS))
@@ -559,7 +628,7 @@ async def reserve_quota(user_id: str, tool_name: str, *, is_anonymous: bool) -> 
 
 async def release_quota(user_id: str, tool_name: str, reservation: QuotaReservation) -> None:
     """Give back the use `reservation` counted, when the work failed: to each
-    counter (daily, weekly) only if something was counted there and the counter
+    counter (daily, weekly, guest network) only if something was counted there and the counter
     is still in that window (a new window must not get an extra use). Best
     effort: an error is logged, never raised (the caller is already failing)."""
     if reservation.window_start is None:
@@ -571,6 +640,10 @@ async def release_quota(user_id: str, tool_name: str, reservation: QuotaReservat
         if reservation.weekly_window_start is not None:
             counted.append(
                 (db.collection("usage_quotas").document(f"{doc_id}_weekly"), reservation.weekly_window_start)
+            )
+        if reservation.network_doc_id and reservation.network_window_start is not None:
+            counted.append(
+                (db.collection("usage_quotas").document(reservation.network_doc_id), reservation.network_window_start)
             )
 
         @async_transactional

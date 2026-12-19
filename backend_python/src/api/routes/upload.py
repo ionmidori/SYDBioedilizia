@@ -19,6 +19,7 @@ from fastapi.concurrency import run_in_threadpool
 from firebase_admin import storage as fb_storage
 from pydantic import BaseModel
 from src.auth.jwt_handler import verify_token
+from src.core.client_ip import request_guest_network_key
 from src.core.logger import get_logger
 from src.core.media_policy import (
     MAX_DOCUMENT_SIZE,
@@ -274,7 +275,9 @@ async def _store_buffered_upload(
     # 2. Quota, counted now (atomic): uploads sent together cannot all pass on
     #    the same count. A denial is a 429/403/503 for the global exception
     #    handler; the use is given back if the file is not stored.
-    reservation = await reserve_quota(user_id, tool_name, is_anonymous=user_session.is_guest)
+    reservation = await reserve_quota(
+        user_id, tool_name, is_anonymous=user_session.is_guest, network=request_guest_network_key(request)
+    )
     remaining = reservation.decision.remaining
     try:
         validated_mime, safe_filename, content, file_path, asset_id, signed_url = await _validate_and_store(
@@ -457,7 +460,9 @@ async def upload_video(
 
     # 2. Quota, counted now (atomic, see _store_buffered_upload); given back
     #    if the video is not stored.
-    reservation = await reserve_quota(user_id, "upload_video", is_anonymous=user_session.is_guest)
+    reservation = await reserve_quota(
+        user_id, "upload_video", is_anonymous=user_session.is_guest, network=request_guest_network_key(request)
+    )
     try:
         # 3. Magic Bytes Validation
         detected_mime = await validate_video_magic_bytes(file)

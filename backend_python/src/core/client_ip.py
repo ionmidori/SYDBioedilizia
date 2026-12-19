@@ -22,16 +22,21 @@ Vercel's egress, and share one bucket - hence the warning in the logs.
 """
 from __future__ import annotations
 
+import hashlib
 import hmac
 import ipaddress
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import TYPE_CHECKING
 
 from pydantic import SecretStr
 
 from src.core.config import settings
+
+if TYPE_CHECKING:
+    from starlette.requests import Request
 
 logger = logging.getLogger(__name__)
 
@@ -122,6 +127,49 @@ def _warn_wrong_secret() -> None:
     if not _warned_wrong_secret:
         _warned_wrong_secret = True
         logger.warning("edge_secret_mismatch", extra={"event": "edge_secret_mismatch"})
+
+
+# One IPv6 customer usually holds a whole /64: counting single addresses would
+# give a guest billions of fresh allowances.
+_IPV6_NETWORK_PREFIX = 64
+
+
+def guest_network_key(
+    forwarded_for: str | None,
+    edge_secret: str | None,
+    *,
+    expected_secrets: Callable[[], tuple[str, ...]] = _configured_secrets,
+) -> str | None:
+    """An opaque key for the caller's network, for the guest allowance shared
+    by a network (SYD-SEC-06), or None when the IP cannot be trusted: no secret
+    configured (``legacy``: any caller could pick it) or no usable address.
+
+    The key is an HMAC of the address (IPv6: its /64) under the current edge
+    secret, so the quota documents never hold an IP and the IPv4 space cannot
+    be hashed back. Rotating the secret starts every network's day afresh.
+    """
+    secrets = expected_secrets()
+    if not secrets:
+        return None
+    client = resolve_client_ip(forwarded_for, edge_secret, expected_secrets=lambda: secrets)
+    if client.ip is None or client.source not in (IpSource.EDGE, IpSource.PEER):
+        return None
+    address = ipaddress.ip_address(client.ip)
+    network = (
+        str(ipaddress.ip_network(f"{address}/{_IPV6_NETWORK_PREFIX}", strict=False))
+        if address.version == 6
+        else str(address)
+    )
+    digest = hmac.new(secrets[0].encode("utf-8"), network.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"net_{digest[:32]}"
+
+
+def request_guest_network_key(request: Request) -> str | None:
+    """`guest_network_key` for a request: every X-Forwarded-For header joined."""
+    return guest_network_key(
+        ",".join(request.headers.getlist("x-forwarded-for")) or None,
+        request.headers.get(EDGE_SECRET_HEADER),
+    )
 
 
 _logged_sources: set[IpSource] = set()
