@@ -91,8 +91,8 @@ async def test_erasure_without_a_recent_sign_in_is_refused_and_erases_nothing(mo
 
     assert resp.status_code == 403
     body = resp.json()
-    # The error the client already reads as "sign in again" (lib/api-client.ts).
-    assert body["error_code"] == "APP_CHECK_FAILED"
+    # Its own code, not an App Check failure; `reason` stays for older clients.
+    assert body["error_code"] == "RECENT_LOGIN_REQUIRED"
     assert body["detail"]["reason"] == "recent_login_required"
     erase.assert_not_awaited()
 

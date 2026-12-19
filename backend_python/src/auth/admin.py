@@ -15,7 +15,7 @@ from typing import Any
 from fastapi import Depends
 from src.auth.jwt_handler import verify_token
 from src.core.config import settings
-from src.core.exceptions import AdminRequiredError, AppCheckError, AuthError
+from src.core.exceptions import AdminRequiredError, AuthError, RecentLoginRequiredError
 from src.core.trust_tiers import is_attested, signed_in_recently
 from src.schemas.internal import UserSession
 
@@ -67,8 +67,8 @@ def ensure_admin(user_session: UserSession) -> UserSession:
     if not _mfa_satisfied(user_session):
         raise AdminRequiredError("Multi-factor authentication is required for admin actions.")
     if not _fresh_enough(user_session):
-        # Same error the App Check middleware uses: the client asks for a new sign-in.
-        raise AppCheckError("Recent sign-in required", detail={"reason": "recent_login_required"})
+        # The client asks for a new sign-in.
+        raise RecentLoginRequiredError()
     return user_session
 
 

@@ -205,7 +205,18 @@ describe('describeApiError', () => {
         expect(msg).toMatch(/incognito/i);
     });
 
-    it('asks for a fresh sign-in when the backend wants a recent login', () => {
+    it('asks for a fresh sign-in on RECENT_LOGIN_REQUIRED, without naming a device', () => {
+        const msg = describeApiError({
+            error_code: 'RECENT_LOGIN_REQUIRED',
+            message: 'Recent sign-in required',
+            detail: { reason: 'recent_login_required' },
+        });
+        expect(msg).toMatch(/accedi di nuovo/i);
+        expect(msg).not.toMatch(/dispositivo/i);
+        expect(msg).not.toMatch(/verifica di sicurezza/i);
+    });
+
+    it('still reads the old APP_CHECK_FAILED form of a recent-login request (older backend)', () => {
         const msg = describeApiError({
             error_code: 'APP_CHECK_FAILED',
             message: 'Recent sign-in required',
