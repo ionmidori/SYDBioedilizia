@@ -27,6 +27,7 @@ import re
 import time
 from dataclasses import dataclass, field
 
+from src.core.client_ip import EDGE_SECRET_HEADER, resolve_client_ip
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 logger = logging.getLogger(__name__)
@@ -43,18 +44,24 @@ def _identity_prefix(headers: list[tuple[bytes, bytes]]) -> str:
     caller's cached response.
     """
     auth = b""
-    xff = b""
+    xff: list[bytes] = []
+    edge_secret = b""
     for name, value in headers:
         lname = name.lower()
         if lname == b"authorization":
             auth = value
         elif lname == b"x-forwarded-for":
-            xff = value
+            xff.append(value)  # every header: see resolve_client_ip
+        elif lname == EDGE_SECRET_HEADER.encode():
+            edge_secret = value
     if auth:
         return "tok:" + hashlib.sha256(auth).hexdigest()[:16]
-    if xff:
-        client_ip = xff.split(b",")[0].strip().decode("utf-8", "replace")
-        return "ip:" + hashlib.sha256(client_ip.encode("utf-8")).hexdigest()[:16]
+    client = resolve_client_ip(
+        b",".join(xff).decode("utf-8", "replace") or None,
+        edge_secret.decode("utf-8", "replace") or None,
+    )
+    if client.ip:
+        return "ip:" + hashlib.sha256(client.ip.encode("utf-8")).hexdigest()[:16]
     return "anon"
 
 _TTL_SECONDS = 60 * 60 * 24  # 24 hours

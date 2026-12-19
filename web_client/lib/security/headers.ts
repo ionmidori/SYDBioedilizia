@@ -18,8 +18,20 @@ export const COMMON_SECURITY_HEADERS: readonly SecurityHeaderEntry[] = [
 ];
 
 /**
+ * SYD-SEC-06: proves to the backend that a request comes through Vercel, so it
+ * trusts the client IP Vercel put first in X-Forwarded-For. Server-only value
+ * (never NEXT_PUBLIC_). The /api/py rewrite gets it from the vercel.json
+ * transform; Route Handlers add it here.
+ */
+export const EDGE_SECRET_HEADER = 'X-SYD-Edge-Secret';
+
+export function edgeProxySecret(): string | undefined {
+  return process.env.EDGE_PROXY_SECRET?.trim() || undefined;
+}
+
+/**
  * Forward App Check (token + diagnosis), User-Agent and client IP headers from a Next.js Route Handler
- * request onto the upstream Python backend header map.
+ * request onto the upstream Python backend header map, plus the edge secret.
  */
 export function appendBackendForwardHeaders(
   incoming: Pick<Headers, 'get'>,
@@ -42,5 +54,9 @@ export function appendBackendForwardHeaders(
   const forwardedFor = incoming.get('x-forwarded-for')?.split(',')[0]?.trim();
   if (forwardedFor) {
     target['X-Forwarded-For'] = forwardedFor;
+  }
+  const edgeSecret = edgeProxySecret();
+  if (edgeSecret) {
+    target[EDGE_SECRET_HEADER] = edgeSecret;
   }
 }

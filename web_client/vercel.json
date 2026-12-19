@@ -15,6 +15,17 @@
                     "target": {
                         "key": "set-cookie"
                     }
+                },
+                {
+                    "type": "request.headers",
+                    "op": "set",
+                    "target": {
+                        "key": "x-syd-edge-secret"
+                    },
+                    "args": "$EDGE_PROXY_SECRET",
+                    "env": [
+                        "EDGE_PROXY_SECRET"
+                    ]
                 }
             ]
         }
