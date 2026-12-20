@@ -380,22 +380,164 @@ describe('ChatInput', () => {
         expect(mockVoiceState.clearError).toHaveBeenCalledTimes(1);
     });
 
-    it.each(['recording', 'transcribing', 'requesting'] as const)(
-        'disables send and attachment controls while voice status is %s',
+    it('disables send and attachment controls while voice status is requesting', () => {
+        mockVoiceState.status = 'requesting';
+        render(<ChatInput {...defaultProps} inputValue="Testo parziale" />);
+
+        const sendButton = screen.getByRole('button', { name: 'Invia messaggio' });
+        const attachButton = screen.getByRole('button', { name: 'Apri menu allegati' });
+        expect(sendButton).toBeDisabled();
+        expect(attachButton).toBeDisabled();
+
+        const textarea = screen.getByLabelText('Messaggio chat');
+        fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: false });
+        expect(defaultProps.onSubmit).not.toHaveBeenCalled();
+    });
+
+    it.each(['recording', 'transcribing'] as const)(
+        'replaces action bar controls with full-width voice bar during %s while keeping textarea visible',
         (voiceStatus) => {
             mockVoiceState.status = voiceStatus;
             render(<ChatInput {...defaultProps} inputValue="Testo parziale" />);
 
-            const sendButton = screen.getByRole('button', { name: 'Invia messaggio' });
-            const attachButton = screen.getByRole('button', { name: 'Apri menu allegati' });
-            expect(sendButton).toBeDisabled();
-            expect(attachButton).toBeDisabled();
-
             const textarea = screen.getByLabelText('Messaggio chat');
+            expect(textarea).toBeInTheDocument();
+            expect(textarea).toBeDisabled();
+            expect(screen.queryByRole('button', { name: 'Invia messaggio' })).not.toBeInTheDocument();
+            expect(screen.queryByRole('button', { name: 'Apri menu allegati' })).not.toBeInTheDocument();
+
             fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: false });
             expect(defaultProps.onSubmit).not.toHaveBeenCalled();
         },
     );
+
+    it('ignores Enter while IME composition is active', () => {
+        render(<ChatInput {...defaultProps} inputValue="Testo in composizione" />);
+
+        const textarea = screen.getByLabelText('Messaggio chat');
+        const event = new KeyboardEvent('keydown', {
+            key: 'Enter',
+            shiftKey: false,
+            bubbles: true,
+            cancelable: true,
+        });
+        Object.defineProperty(event, 'isComposing', { value: true });
+        textarea.dispatchEvent(event);
+
+        expect(defaultProps.onSubmit).not.toHaveBeenCalled();
+    });
+
+    it('shows dismissible inline alert instead of window.alert when more than 3 files are selected', async () => {
+        const user = userEvent.setup();
+        const alertSpy = jest.spyOn(window, 'alert').mockImplementation(() => {});
+        try {
+            const { container } = render(<ChatInput {...defaultProps} />);
+            const galleryInput = container.querySelector('[data-testid="chat-file-input"]') as HTMLInputElement;
+            const files = [1, 2, 3, 4].map(
+                (i) => new File(['img'], `foto-${i}.jpg`, { type: 'image/jpeg' }),
+            );
+
+            fireEvent.change(galleryInput, { target: { files } });
+
+            expect(alertSpy).not.toHaveBeenCalled();
+            expect(defaultProps.onFileSelect).toHaveBeenCalledWith(files.slice(0, 3));
+
+            const fileAlert = screen.getByTestId('composer-file-error');
+            expect(fileAlert).toHaveAttribute('role', 'alert');
+            expect(fileAlert).toHaveTextContent(/massimo 3 file/i);
+
+            await user.click(screen.getByRole('button', { name: 'Chiudi avviso allegati' }));
+            expect(screen.queryByTestId('composer-file-error')).not.toBeInTheDocument();
+        } finally {
+            alertSpy.mockRestore();
+        }
+    });
+
+    it('accepts pasted images from clipboard and forwards them to onFileSelect', () => {
+        render(<ChatInput {...defaultProps} />);
+        const textarea = screen.getByLabelText('Messaggio chat');
+        const pastedImage = new File(['png'], 'bagno.png', { type: 'image/png' });
+
+        fireEvent.paste(textarea, {
+            clipboardData: {
+                items: [
+                    {
+                        kind: 'file',
+                        type: 'image/png',
+                        getAsFile: () => pastedImage,
+                    },
+                ],
+                files: [pastedImage],
+            },
+        });
+
+        expect(defaultProps.onFileSelect).toHaveBeenCalledWith([pastedImage]);
+    });
+
+    it('accepts dropped files on composer card and ignores drops when loading or voice active', () => {
+        const dropped = new File(['jpg'], 'cucina.jpg', { type: 'image/jpeg' });
+        const { rerender } = render(<ChatInput {...defaultProps} />);
+        const card = screen.getByTestId('chat-composer-card');
+
+        fireEvent.dragOver(card, { dataTransfer: { types: ['Files'] } });
+        fireEvent.drop(card, { dataTransfer: { files: [dropped] } });
+        expect(defaultProps.onFileSelect).toHaveBeenCalledWith([dropped]);
+
+        jest.clearAllMocks();
+        rerender(<ChatInput {...defaultProps} isLoading={true} />);
+        fireEvent.drop(screen.getByTestId('chat-composer-card'), {
+            dataTransfer: { files: [dropped] },
+        });
+        expect(defaultProps.onFileSelect).not.toHaveBeenCalled();
+    });
+
+    it('sets enterKeyHint="send" and avoids transition-all across composer controls', () => {
+        const { container } = render(<ChatInput {...defaultProps} inputValue="Ciao" />);
+        const textarea = screen.getByLabelText('Messaggio chat');
+        expect(textarea).toHaveAttribute('enterkeyhint', 'send');
+
+        const allElements = container.querySelectorAll<HTMLElement>('[class]');
+        allElements.forEach((el) => {
+            if (typeof el.className === 'string') {
+                expect(el.className).not.toContain('transition-all');
+                expect(el.className).not.toContain('outline-none');
+            }
+        });
+    });
+
+    it('triggers hidden file input synchronously when selecting an attachment menu option', () => {
+        const { container } = render(<ChatInput {...defaultProps} />);
+        const galleryInput = container.querySelector('[data-testid="chat-file-input"]') as HTMLInputElement;
+        const clickSpy = jest.spyOn(galleryInput, 'click').mockImplementation(() => {});
+
+        try {
+            fireEvent.click(screen.getByRole('button', { name: 'Apri menu allegati' }));
+            fireEvent.click(screen.getByRole('menuitem', { name: /galleria foto/i }));
+            expect(clickSpy).toHaveBeenCalledTimes(1);
+        } finally {
+            clickSpy.mockRestore();
+        }
+    });
+
+    it('cleans up visualViewport resize listener on unmount after focus', () => {
+        const vv = window.visualViewport;
+        expect(vv).toBeDefined();
+        const addSpy = jest.spyOn(vv!, 'addEventListener');
+        const removeSpy = jest.spyOn(vv!, 'removeEventListener');
+
+        try {
+            const { unmount } = render(<ChatInput {...defaultProps} />);
+            const textarea = screen.getByLabelText('Messaggio chat');
+            fireEvent.focus(textarea);
+            expect(addSpy).toHaveBeenCalledWith('resize', expect.any(Function), { once: true });
+
+            unmount();
+            expect(removeSpy).toHaveBeenCalledWith('resize', expect.any(Function));
+        } finally {
+            addSpy.mockRestore();
+            removeSpy.mockRestore();
+        }
+    });
 
     it('closes attachment menu before starting voice dictation', () => {
         render(<ChatInput {...defaultProps} />);

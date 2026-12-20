@@ -1,13 +1,15 @@
 "use client";
 
 /**
- * ChatInput Component (Refactored)
+ * ChatInput Component
  *
- * Unified input component with:
- * - File previews using `FilePreviewItem`
- * - Single file input accepting images and videos
- * - Keyboard handling for Enter to send
- * - Mobile-optimized focus handling
+ * Unified two-row M3 Expressive composer card:
+ * - Optional top strip for attachment previews (`FilePreviewItem`) + upload errors
+ * - Full-width auto-growing `<textarea>` (`useAutoResizeTextarea`) with IME guard,
+ *   clipboard image paste, and drag-and-drop file support
+ * - Ergonomic bottom action bar (Attach left · Voice + Send right) that cleanly
+ *   swaps into the full-width voice bar during recording/transcribing
+ * - Dismissible inline alerts (`ComposerAlert`) replacing blocking `window.alert()`
  *
  * @see hooks/useUpload.ts - Source of upload state
  */
@@ -15,16 +17,18 @@ import React, { RefObject, useState, useMemo, useRef, useEffect, useCallback } f
 import Link from 'next/link';
 import { AnimatePresence } from 'framer-motion';
 import { Button } from '@/components/ui/button';
-import { Send, Paperclip, Loader2, X } from 'lucide-react';
+import { Send, Paperclip, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { UploadItem } from '@/types/media';
 import { FilePreviewItem } from '@/components/chat/FilePreviewItem';
 import { UploadErrorNotice } from '@/components/chat/UploadErrorNotice';
+import { ComposerAlert } from '@/components/chat/ComposerAlert';
 import { VoiceDictationButton } from '@/components/chat/VoiceDictationButton';
 import {
     DEFAULT_MAX_RECORDING_SECONDS,
     useVoiceDictation,
 } from '@/hooks/useVoiceDictation';
+import { useAutoResizeTextarea } from '@/hooks/useAutoResizeTextarea';
 import { triggerHaptic } from '@/lib/haptics';
 import { validateVideo } from "@/lib/media-utils";
 import { AttachmentMenu } from '@/components/chat/AttachmentMenu';
@@ -56,8 +60,11 @@ interface ChatInputProps {
     authLoading?: boolean;
 }
 
+const MAX_FILES_PER_SELECTION = 3;
+
 /**
- * Chat input component with textarea, file upload, and send button.
+ * Chat input component with unified composer card, auto-growing textarea,
+ * file upload, voice dictation, and send button.
  */
 export function ChatInput({
     inputValue,
@@ -74,8 +81,16 @@ export function ChatInput({
 }: ChatInputProps) {
     const [isFocused, setIsFocused] = useState(false);
     const [isAttachMenuOpen, setIsAttachMenuOpen] = useState(false);
+    const [isDraggingOver, setIsDraggingOver] = useState(false);
+    const [fileError, setFileError] = useState<string | null>(null);
+    const [videoToTrim, setVideoToTrim] = useState<File | null>(null);
+    const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+
     const textareaRef = useRef<HTMLTextAreaElement>(null);
+    const attachButtonRef = useRef<HTMLButtonElement>(null);
     const inputValueRef = useRef(inputValue);
+    const focusCleanupRef = useRef<(() => void) | null>(null);
+
     const cameraInputRef = useRef<HTMLInputElement>(null);
     const videoInputRef = useRef<HTMLInputElement>(null);
     const galleryPhotoRef = useRef<HTMLInputElement>(null); // Photo Library: image/* only, no capture
@@ -84,9 +99,18 @@ export function ChatInput({
     const cloudInputRef = useRef<HTMLInputElement>(null);
     const containerRef = useRef<HTMLDivElement>(null);
 
+    useAutoResizeTextarea(textareaRef, inputValue);
+
     useEffect(() => {
         inputValueRef.current = inputValue;
     }, [inputValue]);
+
+    useEffect(() => {
+        return () => {
+            focusCleanupRef.current?.();
+            focusCleanupRef.current = null;
+        };
+    }, []);
 
     const handleTranscript = useCallback(
         (transcript: string) => {
@@ -119,6 +143,9 @@ export function ChatInput({
         voice.status === 'recording' ||
         voice.status === 'transcribing';
 
+    const isVoiceBarActive =
+        voice.status === 'recording' || voice.status === 'transcribing';
+
     const { start: startVoice } = voice;
 
     const handleStartVoice = useCallback(() => {
@@ -130,13 +157,15 @@ export function ChatInput({
     const uploadItems = useMemo(() => Object.values(uploads), [uploads]);
     const hasActiveUploads = useMemo(
         () => uploadItems.some((i) => i.status === 'uploading' || i.status === 'compressing'),
-        [uploadItems]
+        [uploadItems],
     );
     const hasSuccessfulUploads = useMemo(
         () => uploadItems.some((i) => i.status === 'success'),
-        [uploadItems]
+        [uploadItems],
     );
     const isGlobalUploading = hasActiveUploads;
+    const isAttachmentDisabled =
+        isLoading || isGlobalUploading || authLoading || isVoiceActive;
     const isSendDisabled =
         isLoading ||
         authLoading ||
@@ -146,44 +175,38 @@ export function ChatInput({
 
     // Handle click outside to close attachment menu
     useEffect(() => {
+        if (!isAttachMenuOpen) return;
         const handleClickOutside = (event: MouseEvent) => {
             if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
                 setIsAttachMenuOpen(false);
             }
         };
 
-        if (isAttachMenuOpen) {
-            document.addEventListener('mousedown', handleClickOutside);
-        }
-
+        document.addEventListener('mousedown', handleClickOutside);
         return () => {
             document.removeEventListener('mousedown', handleClickOutside);
         };
     }, [isAttachMenuOpen]);
 
-    const [videoToTrim, setVideoToTrim] = useState<File | null>(null);
-    const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+    const processSelectedFiles = useCallback(
+        async (selected: File[]) => {
+            if (selected.length === 0 || isAttachmentDisabled) return;
 
-    // Handle file selection from input (max 5 files per selection to prevent browser overload)
-    const MAX_FILES_PER_SELECTION = 3;
-
-    const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-        if (e.target.files && e.target.files.length > 0) {
-            const selected = Array.from(e.target.files);
+            setFileError(null);
             if (selected.length > MAX_FILES_PER_SELECTION) {
-                alert(`Puoi selezionare al massimo ${MAX_FILES_PER_SELECTION} file alla volta.`);
+                setFileError(`Puoi selezionare al massimo ${MAX_FILES_PER_SELECTION} file alla volta.`);
             }
+
             const filesToUpload: File[] = [];
             let foundVideoToTrim: File | null = null;
-            
+
             for (const file of selected.slice(0, MAX_FILES_PER_SELECTION)) {
                 if (file.type.startsWith('video/')) {
                     const videoValidation = await validateVideo(file);
                     if (!videoValidation.valid) {
-                        alert(videoValidation.error);
+                        setFileError(videoValidation.error ?? 'Video non valido.');
                         continue;
                     }
-                    // Select the first valid video for trimming
                     if (!foundVideoToTrim) {
                         foundVideoToTrim = file;
                     } else {
@@ -200,20 +223,71 @@ export function ChatInput({
             } else if (filesToUpload.length > 0) {
                 onFileSelect(filesToUpload);
             }
+        },
+        [isAttachmentDisabled, onFileSelect],
+    );
+
+    const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        if (e.target.files && e.target.files.length > 0) {
+            const selected = Array.from(e.target.files);
             e.target.value = '';
+            await processSelectedFiles(selected);
+        }
+    };
+
+    const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+        if (isAttachmentDisabled) return;
+        const clipboardFiles: File[] = [];
+        const items = e.clipboardData?.items;
+        if (items) {
+            for (const item of Array.from(items)) {
+                if (item.kind === 'file') {
+                    const file = item.getAsFile();
+                    if (file) clipboardFiles.push(file);
+                }
+            }
+        }
+        if (clipboardFiles.length === 0 && e.clipboardData?.files?.length) {
+            clipboardFiles.push(...Array.from(e.clipboardData.files));
+        }
+        if (clipboardFiles.length > 0) {
+            e.preventDefault();
+            void processSelectedFiles(clipboardFiles);
+        }
+    };
+
+    const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+        if (isAttachmentDisabled) return;
+        if (e.dataTransfer?.types && !Array.from(e.dataTransfer.types).includes('Files')) {
+            return;
+        }
+        e.preventDefault();
+        if (!isDraggingOver) setIsDraggingOver(true);
+    };
+
+    const handleDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+        if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+        setIsDraggingOver(false);
+    };
+
+    const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+        e.preventDefault();
+        setIsDraggingOver(false);
+        if (isAttachmentDisabled) return;
+        const dropped = e.dataTransfer?.files ? Array.from(e.dataTransfer.files) : [];
+        if (dropped.length > 0) {
+            void processSelectedFiles(dropped);
         }
     };
 
     const handleTrimConfirm = (file: File, start: number, end: number) => {
         logger.debug(`[ChatInput] Video trimmed from ${start.toFixed(2)}s to ${end.toFixed(2)}s`);
-        // We append the (pseudo) trimmed video to the rest of the files and upload
         onFileSelect([file, ...pendingFiles]);
         setVideoToTrim(null);
         setPendingFiles([]);
     };
 
     const handleTrimCancel = () => {
-        // If the user aborts trimming, we don't upload the video, but we upload the other files.
         if (pendingFiles.length > 0) {
             onFileSelect(pendingFiles);
         }
@@ -222,225 +296,167 @@ export function ChatInput({
     };
 
     const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+        if (e.nativeEvent.isComposing || e.keyCode === 229) {
+            return;
+        }
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
             if (!isSendDisabled) onSubmit(e);
         }
     };
 
-    const handleFocus = (e: React.FocusEvent<HTMLTextAreaElement>) => {
+    const handleFocus = () => {
         setIsFocused(true);
-        const target = e.target;
+        focusCleanupRef.current?.();
+        focusCleanupRef.current = null;
 
-        // Use visualViewport API to scroll once the keyboard is fully open,
-        // instead of an arbitrary 300ms delay that races with keyboard animation.
         const vv = window.visualViewport;
         if (vv) {
             const onViewportResize = () => {
-                target.scrollIntoView({ behavior: 'smooth', block: 'center' });
                 onScrollToBottom();
-                vv.removeEventListener('resize', onViewportResize);
+                cleanup();
             };
-            vv.addEventListener('resize', onViewportResize, { once: true });
-            // Fallback: if visualViewport doesn't fire (desktop or no keyboard)
-            setTimeout(() => {
-                vv.removeEventListener('resize', onViewportResize);
+            const timerId = window.setTimeout(() => {
                 onScrollToBottom();
+                cleanup();
             }, 500);
+            const cleanup = () => {
+                vv.removeEventListener('resize', onViewportResize);
+                window.clearTimeout(timerId);
+                if (focusCleanupRef.current === cleanup) {
+                    focusCleanupRef.current = null;
+                }
+            };
+            focusCleanupRef.current = cleanup;
+            vv.addEventListener('resize', onViewportResize, { once: true });
         } else {
-            // No visualViewport support — fallback
-            setTimeout(() => {
-                target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            const timerId = window.setTimeout(() => {
                 onScrollToBottom();
+                focusCleanupRef.current = null;
             }, 300);
+            focusCleanupRef.current = () => {
+                window.clearTimeout(timerId);
+            };
         }
     };
 
     return (
         <div
-            className="px-4 bg-surface border-t border-line flex-shrink-0 w-full"
+            className="px-3 sm:px-4 bg-surface border-t border-line shrink-0 w-full"
             style={{
                 paddingTop: '10px',
-                paddingBottom: 'calc(env(safe-area-inset-bottom) + 1.5rem)', // Explicit safe area + 24px
+                paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 0.75rem)',
             }}
         >
             {voice.error && (
-                <div
-                    role="alert"
-                    data-testid="voice-dictation-error"
-                    className="mb-2 flex items-start justify-between gap-2 rounded-xl border border-danger/30 bg-danger-subtle px-3 py-2 text-xs leading-snug text-danger-ink"
-                >
-                    <span>{voice.error}</span>
-                    <button
-                        type="button"
-                        onClick={voice.clearError}
-                        aria-label="Chiudi errore dettatura vocale"
-                        className="shrink-0 inline-flex items-center justify-center min-w-6 min-h-6 -mr-1 -my-0.5 rounded-full text-danger-ink hover:bg-surface-muted transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
-                    >
-                        <X className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                </div>
+                <ComposerAlert
+                    message={voice.error}
+                    onDismiss={voice.clearError}
+                    dismissLabel="Chiudi errore dettatura vocale"
+                    testId="voice-dictation-error"
+                />
             )}
-            <div className="flex flex-wrap gap-2 items-end max-w-full">
-                {/* Attachment Menu Trigger & Dropdown */}
-                <div className="relative" ref={containerRef}>
-                    <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className={cn(
-                            'text-ink-muted hover:text-primary-ink shrink-0 relative',
-                            'hover:bg-primary-subtle transition-all w-11 h-11 sm:w-10 sm:h-10',
-                            'focus-visible:ring-2 focus-visible:ring-ring rounded-full cursor-pointer',
-                            'mb-1' // Align with Send button
-                        )}
-                        onClick={() => setIsAttachMenuOpen(!isAttachMenuOpen)}
-                        disabled={isLoading || isGlobalUploading || authLoading || isVoiceActive}
-                        aria-label="Apri menu allegati"
-                        aria-expanded={isAttachMenuOpen}
-                        aria-haspopup="true"
-                    >
-                        {isGlobalUploading ? (
-                            <Loader2 className="w-5 h-5 animate-spin text-primary-ink" />
-                        ) : (
-                            <Paperclip className="w-5 h-5" />
-                        )}
-                    </Button>
 
-                    <AttachmentMenu
-                        isOpen={isAttachMenuOpen}
-                        onClose={() => setIsAttachMenuOpen(false)}
-                        onGalleryPhotoClick={() => {
-                            setTimeout(() => galleryPhotoRef.current?.click(), 100);
-                        }}
-                        onCameraClick={() => {
-                            setTimeout(() => cameraInputRef.current?.click(), 100);
-                        }}
-                        onVideoClick={() => {
-                            setTimeout(() => videoInputRef.current?.click(), 100);
-                        }}
-                        onDocumentClick={() => {
-                            setTimeout(() => documentInputRef.current?.click(), 100);
-                        }}
-                        onCloudClick={() => {
-                            setTimeout(() => cloudInputRef.current?.click(), 100);
-                        }}
-                    />
-                </div>
-
-                {/* Push-to-talk Voice Dictation (open to all users — Decision D2) */}
-                <VoiceDictationButton
-                    status={voice.status}
-                    isSupported={voice.isSupported}
-                    elapsedSeconds={voice.elapsedSeconds}
-                    remainingSeconds={voice.remainingSeconds}
-                    disabled={isLoading || authLoading}
-                    onStart={handleStartVoice}
-                    onStop={voice.stop}
-                    onCancel={voice.cancel}
+            {fileError && (
+                <ComposerAlert
+                    message={fileError}
+                    onDismiss={() => setFileError(null)}
+                    dismissLabel="Chiudi avviso allegati"
+                    testId="composer-file-error"
                 />
+            )}
 
-                {/*
-                 * Hidden File Inputs — uno per tipo, con accept stretto per privacy e UX mobile.
-                 *
-                 * PERCHÉ INPUT SEPARATI:
-                 * - accept="image/*,video/mp4,..." → Android/iOS apre dialog generico (Files, Drive, ...)
-                 * - accept="image/*" senza capture → iOS apre Photo Library, Android apre galleria foto
-                 * - capture="environment" → salta la galleria e apre la fotocamera direttamente
-                 *
-                 * PRIVACY:
-                 * - Nessun input ha accesso a più tipi di dati del necessario
-                 * - Il PDF input non può mai ricevere immagini/video (e viceversa)
-                 * - Tutti sono aria-hidden + tabIndex=-1 (non navigabili da tastiera/screen reader)
-                 * - e.target.value = '' in handleFileChange azzera subito il riferimento al file
-                 */}
+            {/*
+             * Hidden File Inputs — uno per tipo, con accept stretto per privacy e UX mobile.
+             *
+             * PERCHÉ INPUT SEPARATI:
+             * - accept="image/*,video/mp4,..." → Android/iOS apre dialog generico (Files, Drive, ...)
+             * - accept="image/*" senza capture → iOS apre Photo Library, Android apre galleria foto
+             * - capture="environment" → salta la galleria e apre la fotocamera direttamente
+             */}
+            <input
+                type="file"
+                ref={galleryPhotoRef}
+                className="hidden"
+                accept="image/*"
+                onChange={handleFileChange}
+                multiple
+                data-testid="chat-file-input"
+                aria-hidden="true"
+                tabIndex={-1}
+            />
+            <input
+                type="file"
+                ref={cameraInputRef}
+                className="hidden"
+                accept="image/*"
+                capture="environment"
+                onChange={handleFileChange}
+                aria-hidden="true"
+                tabIndex={-1}
+            />
+            <input
+                type="file"
+                ref={videoInputRef}
+                className="hidden"
+                accept="video/mp4,video/quicktime,video/x-msvideo"
+                capture="environment"
+                onChange={handleFileChange}
+                aria-hidden="true"
+                tabIndex={-1}
+            />
+            <input
+                type="file"
+                ref={documentInputRef}
+                className="hidden"
+                accept="application/pdf"
+                onChange={handleFileChange}
+                aria-hidden="true"
+                tabIndex={-1}
+            />
+            <input
+                type="file"
+                ref={cloudInputRef}
+                className="hidden"
+                accept="application/pdf,image/jpeg,image/png,image/webp,video/mp4,video/quicktime"
+                onChange={handleFileChange}
+                multiple
+                aria-hidden="true"
+                tabIndex={-1}
+            />
+            <input
+                type="file"
+                ref={fileInputRef as React.RefObject<HTMLInputElement>}
+                className="hidden"
+                accept="image/*"
+                onChange={handleFileChange}
+                multiple
+                aria-hidden="true"
+                tabIndex={-1}
+            />
 
-                {/* 1. Galleria Foto — image/* senza capture: iOS → Photo Library, Android → Galleria */}
-                <input
-                    type="file"
-                    ref={galleryPhotoRef}
-                    className="hidden"
-                    accept="image/*"
-                    onChange={handleFileChange}
-                    multiple
-                    // aria-hidden + tabIndex=-1 means there is no accessible selector
-                    // for this input; the E2E suite drives it via setInputFiles.
-                    data-testid="chat-file-input"
-                    aria-hidden="true"
-                    tabIndex={-1}
-                />
-
-                {/* 2. Fotocamera — capture="environment": apre direttamente la camera posteriore */}
-                <input
-                    type="file"
-                    ref={cameraInputRef}
-                    className="hidden"
-                    accept="image/*"
-                    capture="environment"
-                    onChange={handleFileChange}
-                    aria-hidden="true"
-                    tabIndex={-1}
-                />
-
-                {/* 3. Video — capture="environment" + video: apre la camera in modalità video */}
-                <input
-                    type="file"
-                    ref={videoInputRef}
-                    className="hidden"
-                    accept="video/mp4,video/quicktime,video/x-msvideo"
-                    capture="environment"
-                    onChange={handleFileChange}
-                    aria-hidden="true"
-                    tabIndex={-1}
-                />
-
-                {/* 4. Documento PDF — application/pdf: apre file manager, non la galleria */}
-                <input
-                    type="file"
-                    ref={documentInputRef}
-                    className="hidden"
-                    accept="application/pdf"
-                    onChange={handleFileChange}
-                    aria-hidden="true"
-                    tabIndex={-1}
-                />
-
-                {/*
-                 * 5. Google Drive / iCloud Drive — OTTIMIZZATO PER ACCESSO DIRETTO.
-                 *
-                 * PERCHÉ QUESTO CAMBIAMENTO:
-                 * - Usando "image/*" o "video/*", iOS apre il menu "Libreria/Camera/File".
-                 * - Usando tipi "application/*" o estensioni specifiche, iOS apre DIRETTAMENTE l'app File (Drive).
-                 * - Dall'app File l'utente può comunque selezionare foto e video salvati nel cloud.
-                 */}
-                <input
-                    type="file"
-                    ref={cloudInputRef}
-                    className="hidden"
-                    accept="application/pdf,image/jpeg,image/png,image/webp,video/mp4,video/quicktime"
-                    onChange={handleFileChange}
-                    multiple
-                    aria-hidden="true"
-                    tabIndex={-1}
-                />
-
-                {/* Fallback ref esterno (usato da ChatWidget per programmatic click se necessario) */}
-                <input
-                    type="file"
-                    ref={fileInputRef as React.RefObject<HTMLInputElement>}
-                    className="hidden"
-                    accept="image/*"
-                    onChange={handleFileChange}
-                    multiple
-                    aria-hidden="true"
-                    tabIndex={-1}
-                />
-
-                {/* Main Content Area */}
-                <div className="flex-1 flex flex-col gap-2 min-w-0">
-                    {/* File Previews */}
-                    {uploadItems.length > 0 && (
-                        <div className="flex flex-wrap gap-2 mb-1" role="list" aria-label="File allegati">
+            {/* Unified Two-Row Composer Card */}
+            <div
+                data-testid="chat-composer-card"
+                onDragOver={handleDragOver}
+                onDragLeave={handleDragLeave}
+                onDrop={handleDrop}
+                className={cn(
+                    'rounded-2xl border bg-surface-muted/50',
+                    'transition-[border-color,background-color,box-shadow] duration-150',
+                    'focus-within:bg-surface focus-within:border-primary focus-within:ring-1 focus-within:ring-ring',
+                    isFocused ? 'bg-surface border-primary ring-1 ring-ring' : 'border-line',
+                    isDraggingOver && 'border-primary bg-primary-subtle/30 ring-2 ring-ring',
+                )}
+            >
+                {/* Top Strip: Attachment Previews & Upload Errors */}
+                {uploadItems.length > 0 && (
+                    <div className="px-3 pt-2.5 pb-1 flex flex-col gap-1.5">
+                        <div
+                            className="flex gap-2 overflow-x-auto scrollbar-hide"
+                            role="list"
+                            aria-label="File allegati"
+                        >
                             <AnimatePresence mode="popLayout">
                                 {uploadItems.map((item) => (
                                     <FilePreviewItem
@@ -452,69 +468,145 @@ export function ChatInput({
                                 ))}
                             </AnimatePresence>
                         </div>
-                    )}
-                    <UploadErrorNotice items={uploadItems} />
-
-                    {/* Text Input Area */}
-                    <div
-                        className={cn(
-                            'bg-surface-muted/60 focus-within:bg-surface border border-line focus-within:border-primary rounded-2xl',
-                            'flex items-center p-1 transition-all duration-300',
-                            'focus-within:ring-1 focus-within:ring-ring',
-                            'min-h-[44px]', // Enforce min-height on wrapper
-                            isFocused && 'ring-1 ring-ring bg-surface border-primary',
-                            'mb-1' // Align with buttons
-                        )}
-                    >
-                        <textarea
-                            ref={textareaRef}
-                            value={inputValue}
-                            onChange={(e) => setInputValue(e.target.value)}
-                            onKeyDown={handleKeyDown}
-                            onFocus={handleFocus}
-                            onBlur={() => setIsFocused(false)}
-                            placeholder={
-                                authLoading ? 'Connessione in corso...' : 'Descrivi cosa vuoi ristrutturare...'
-                            }
-                            aria-label="Messaggio chat"
-                            className={cn(
-                                'w-full bg-transparent text-ink caret-primary-ink',
-                                'placeholder:text-ink-muted px-3 py-2',
-                                'text-base md:text-sm', // Mobile: 16px (no zoom), Desktop: 14px
-                                'max-h-24 min-h-[24px] focus:outline-hidden resize-none', // Reduced min-h to let wrapper control height
-                                'scrollbar-hide block opacity-100'
-                            )}
-                            rows={1}
-                            disabled={isLoading || authLoading}
-                        />
+                        <UploadErrorNotice items={uploadItems} />
                     </div>
+                )}
+
+                {/* Middle Row: Full-Width Auto-Growing Textarea */}
+                <div className="px-3.5 pt-2.5 pb-1">
+                    <textarea
+                        ref={textareaRef}
+                        value={inputValue}
+                        onChange={(e) => setInputValue(e.target.value)}
+                        onKeyDown={handleKeyDown}
+                        onPaste={handlePaste}
+                        onFocus={handleFocus}
+                        onBlur={() => setIsFocused(false)}
+                        enterKeyHint="send"
+                        autoCapitalize="sentences"
+                        autoCorrect="on"
+                        spellCheck
+                        placeholder={
+                            authLoading ? 'Connessione in corso...' : 'Descrivi cosa vuoi ristrutturare...'
+                        }
+                        aria-label="Messaggio chat"
+                        className={cn(
+                            'w-full bg-transparent text-ink caret-primary-ink',
+                            'placeholder:text-ink-muted',
+                            'text-base md:text-sm leading-5',
+                            'max-h-36 min-h-[36px] focus:outline-hidden resize-none overscroll-contain',
+                            'block opacity-100',
+                        )}
+                        rows={1}
+                        disabled={isLoading || authLoading || isVoiceActive}
+                    />
                 </div>
 
-                {/* Send Button */}
-                <Button
-                    type="button"
-                    onClick={() => {
-                        triggerHaptic();
-                        onSubmit();
-                    }}
-                    disabled={isSendDisabled}
-                    className={cn(
-                        'rounded-xl transition-all duration-300 shrink-0 mb-1',
-                        'w-11 h-11 sm:w-10 sm:h-10',
-                        'focus-visible:ring-2 focus-visible:ring-ring',
-                        !isSendDisabled
-                            ? 'bg-primary hover:bg-primary-hover text-on-primary shadow-md cursor-pointer'
-                            : 'bg-surface-muted text-ink-subtle'
+                {/* Bottom Row: Action Bar (or full-width Voice Bar when recording/transcribing) */}
+                <div className="flex items-center justify-between gap-2 px-2 pb-1.5 pt-0.5 min-h-[48px]">
+                    {isVoiceBarActive ? (
+                        <VoiceDictationButton
+                            status={voice.status}
+                            isSupported={voice.isSupported}
+                            elapsedSeconds={voice.elapsedSeconds}
+                            remainingSeconds={voice.remainingSeconds}
+                            disabled={isLoading || authLoading}
+                            onStart={handleStartVoice}
+                            onStop={voice.stop}
+                            onCancel={voice.cancel}
+                        />
+                    ) : (
+                        <>
+                            {/* Left: Attachment Menu Trigger & Popover */}
+                            <div className="relative" ref={containerRef}>
+                                <Button
+                                    ref={attachButtonRef}
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    className={cn(
+                                        'text-ink-muted hover:text-primary-ink shrink-0 relative',
+                                        'hover:bg-primary-subtle transition-colors w-11 h-11 sm:w-10 sm:h-10',
+                                        'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring rounded-full cursor-pointer',
+                                        'touch-manipulation select-none',
+                                        isAttachMenuOpen && 'bg-primary-subtle text-primary-ink',
+                                    )}
+                                    onClick={() => setIsAttachMenuOpen((prev) => !prev)}
+                                    disabled={isAttachmentDisabled}
+                                    aria-label="Apri menu allegati"
+                                    aria-expanded={isAttachMenuOpen}
+                                    aria-haspopup="menu"
+                                >
+                                    {isGlobalUploading ? (
+                                        <Loader2 className="w-5 h-5 animate-spin text-primary-ink" aria-hidden="true" />
+                                    ) : (
+                                        <Paperclip className="w-5 h-5" aria-hidden="true" />
+                                    )}
+                                </Button>
+
+                                <AttachmentMenu
+                                    isOpen={isAttachMenuOpen}
+                                    onClose={() => setIsAttachMenuOpen(false)}
+                                    triggerRef={attachButtonRef}
+                                    onGalleryPhotoClick={() => {
+                                        galleryPhotoRef.current?.click();
+                                    }}
+                                    onCameraClick={() => {
+                                        cameraInputRef.current?.click();
+                                    }}
+                                    onVideoClick={() => {
+                                        videoInputRef.current?.click();
+                                    }}
+                                    onDocumentClick={() => {
+                                        documentInputRef.current?.click();
+                                    }}
+                                    onCloudClick={() => {
+                                        cloudInputRef.current?.click();
+                                    }}
+                                />
+                            </div>
+
+                            {/* Right: Voice Dictation + Send */}
+                            <div className="flex items-center gap-1.5 shrink-0">
+                                <VoiceDictationButton
+                                    status={voice.status}
+                                    isSupported={voice.isSupported}
+                                    elapsedSeconds={voice.elapsedSeconds}
+                                    remainingSeconds={voice.remainingSeconds}
+                                    disabled={isLoading || authLoading}
+                                    onStart={handleStartVoice}
+                                    onStop={voice.stop}
+                                    onCancel={voice.cancel}
+                                />
+
+                                <Button
+                                    type="button"
+                                    onClick={() => {
+                                        triggerHaptic();
+                                        onSubmit();
+                                    }}
+                                    disabled={isSendDisabled}
+                                    className={cn(
+                                        'rounded-full transition-[background-color,color,transform] duration-150 shrink-0',
+                                        'w-11 h-11 sm:w-10 sm:h-10 touch-manipulation select-none',
+                                        'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+                                        !isSendDisabled
+                                            ? 'bg-primary hover:bg-primary-hover text-on-primary shadow-1 cursor-pointer'
+                                            : 'bg-surface-muted text-ink-subtle cursor-not-allowed',
+                                    )}
+                                    size="icon"
+                                    aria-label="Invia messaggio"
+                                >
+                                    <Send className="w-5 h-5" aria-hidden="true" />
+                                </Button>
+                            </div>
+                        </>
                     )}
-                    size="icon"
-                    aria-label="Invia messaggio"
-                >
-                    <Send className="w-5 h-5" />
-                </Button>
+                </div>
             </div>
 
             {/* Disclaimer GDPR / AI Act — trasparenza sull'uso di IA e rinvio all'informativa privacy */}
-            <p className="mt-2 text-center text-[11px] leading-snug text-ink-subtle">
+            <p className="mt-1.5 text-center text-[11px] leading-snug text-ink-subtle">
                 SYD è un&apos;intelligenza artificiale e può commettere errori. I tuoi dati sono
                 trattati secondo la nostra{' '}
                 <Link
