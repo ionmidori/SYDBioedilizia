@@ -376,6 +376,26 @@ describe('MessageItem — welcome quick actions', () => {
         );
         expect(screen.queryByRole('group', { name: 'Azioni rapide' })).not.toBeInTheDocument();
     });
+
+    it('uses compact welcome quick-action buttons with 44px mobile touch targets and no transition-all', () => {
+        renderWithCompany(
+            <MessageItem
+                message={welcomeMessage}
+                sessionId="s1"
+                onImageClick={jest.fn()}
+                onQuickPrompt={jest.fn()}
+            />,
+        );
+
+        const group = screen.getByRole('group', { name: 'Azioni rapide' });
+        expect(group.className).toContain('gap-1.5');
+        const buttons = screen.getAllByRole('button');
+        buttons.forEach((btn) => {
+            expect(btn.className).toContain('min-h-[44px]');
+            expect(btn.className).toContain('touch-manipulation');
+            expect(btn.className).not.toContain('transition-all');
+        });
+    });
 });
 
 describe('MessageItem — user PDF attachments', () => {

@@ -16,6 +16,7 @@ export function useAutoResizeTextarea(
   textareaRef: RefObject<HTMLTextAreaElement | null>,
   value: string,
   maxHeight: number = DEFAULT_TEXTAREA_MAX_HEIGHT,
+  layoutKey?: unknown,
 ): void {
   useLayoutEffect(() => {
     const el = textareaRef.current;
@@ -27,5 +28,5 @@ export function useAutoResizeTextarea(
     const nextHeight = Math.min(contentHeight, maxHeight);
     el.style.height = `${nextHeight}px`;
     el.style.overflowY = contentHeight > maxHeight ? 'auto' : 'hidden';
-  }, [textareaRef, value, maxHeight]);
+  }, [textareaRef, value, maxHeight, layoutKey]);
 }

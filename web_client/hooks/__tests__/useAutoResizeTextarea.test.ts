@@ -65,6 +65,25 @@ describe('useAutoResizeTextarea', () => {
     expect(el.style.overflowY).toBe('hidden');
   });
 
+  it('re-measures height when layoutKey changes even if value is unchanged', () => {
+    let currentScrollHeight = 40;
+    const el = makeTextarea(() => currentScrollHeight);
+    const ref = { current: el };
+
+    const { rerender } = renderHook(
+      ({ value, layoutKey }) =>
+        useAutoResizeTextarea(ref, value, DEFAULT_TEXTAREA_MAX_HEIGHT, layoutKey),
+      {
+        initialProps: { value: 'Testo lungo su una riga larga', layoutKey: 'voice:true' },
+      },
+    );
+    expect(el.style.height).toBe('40px');
+
+    currentScrollHeight = 64;
+    rerender({ value: 'Testo lungo su una riga larga', layoutKey: 'voice:false' });
+    expect(el.style.height).toBe('64px');
+  });
+
   it('does nothing when the ref is empty', () => {
     const ref = { current: null };
     expect(() => renderHook(() => useAutoResizeTextarea(ref, 'x'))).not.toThrow();
