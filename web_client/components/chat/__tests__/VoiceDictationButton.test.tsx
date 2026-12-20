@@ -242,19 +242,19 @@ describe('VoiceDictationButton', () => {
     );
   });
 
-  it('expands into a full-width top bar during recording and transcribing so mobile textarea never collapses', () => {
+  it('expands to full width inside the action bar during recording and transcribing without order-first hack', () => {
     const { container, rerender } = render(
       <VoiceDictationButton {...makeProps({ status: 'idle' })} />,
     );
     expect(container.firstElementChild?.className).not.toContain('w-full');
 
     rerender(<VoiceDictationButton {...makeProps({ status: 'recording' })} />);
-    expect(container.firstElementChild?.className).toContain('order-first');
     expect(container.firstElementChild?.className).toContain('w-full');
+    expect(container.firstElementChild?.className).not.toContain('order-first');
 
     rerender(<VoiceDictationButton {...makeProps({ status: 'transcribing' })} />);
-    expect(container.firstElementChild?.className).toContain('order-first');
     expect(container.firstElementChild?.className).toContain('w-full');
+    expect(container.firstElementChild?.className).not.toContain('order-first');
   });
 
   it('cancels on Escape key during recording, requesting, and transcribing', () => {
@@ -346,6 +346,8 @@ describe('VoiceDictationButton', () => {
     const idleBtn = screen.getByRole('button', { name: 'Avvia dettatura vocale' });
     expect(idleBtn.className).toContain('w-11');
     expect(idleBtn.className).toContain('h-11');
+    expect(idleBtn.className).toContain('touch-manipulation');
+    expect(idleBtn.className).toContain('select-none');
     expect(idleBtn.className).toContain('focus-visible:outline-hidden');
     expect(idleBtn.className).toContain('focus-visible:ring-2');
     expect(idleBtn.className).toContain('focus-visible:ring-ring');
@@ -361,6 +363,8 @@ describe('VoiceDictationButton', () => {
     });
     expect(stopBtn.className).toContain('w-11');
     expect(stopBtn.className).toContain('h-11');
+    expect(stopBtn.className).toContain('touch-manipulation');
+    expect(stopBtn.className).toContain('select-none');
     expect(stopBtn.className).toContain('focus-visible:outline-hidden');
     expect(stopBtn.className).toContain('focus-visible:ring-2');
     expect(stopBtn.className).toContain('focus-visible:ring-ring');
