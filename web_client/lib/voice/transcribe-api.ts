@@ -28,6 +28,7 @@ export class VoiceClientError extends Error {
 }
 
 interface StructuredApiError {
+  code?: unknown;
   error_code?: unknown;
   message?: unknown;
   detail?: unknown;
@@ -138,8 +139,13 @@ export function mapTranscriptionApiError(error: unknown): string {
 
   const body =
     error && typeof error === 'object' ? (error as StructuredApiError) : undefined;
+  const firebaseCode = typeof body?.code === 'string' ? body.code : undefined;
   const errorCode = typeof body?.error_code === 'string' ? body.error_code : undefined;
   const rawMessage = typeof body?.message === 'string' ? body.message.trim() : '';
+
+  if (firebaseCode === 'auth/network-request-failed') {
+    return 'Connessione assente o instabile. Verifica la rete e riprova.';
+  }
 
   if (isRecentLoginRequired(errorCode, body?.detail)) {
     return 'Per sicurezza serve un accesso recente. Esci e accedi di nuovo.';
@@ -189,10 +195,6 @@ export function mapTranscriptionApiError(error: unknown): string {
   }
   if (status === 502 || status === 503) {
     return 'Trascrizione vocale momentaneamente non disponibile. Riprova tra poco o scrivi il messaggio.';
-  }
-
-  if (rawMessage && rawMessage !== 'Network response was not ok') {
-    return rawMessage;
   }
 
   return 'Errore durante la trascrizione vocale. Riprova o scrivi il messaggio.';

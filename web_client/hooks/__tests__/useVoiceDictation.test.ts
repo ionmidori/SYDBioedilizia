@@ -60,7 +60,20 @@ class MockMediaRecorder {
 }
 
 function createMockStream() {
-  const track = { stop: jest.fn() };
+  const listeners = new Map<string, Set<() => void>>();
+  const track = {
+    stop: jest.fn(),
+    addEventListener: jest.fn((event: string, fn: () => void) => {
+      if (!listeners.has(event)) listeners.set(event, new Set());
+      listeners.get(event)!.add(fn);
+    }),
+    removeEventListener: jest.fn((event: string, fn: () => void) => {
+      listeners.get(event)?.delete(fn);
+    }),
+    dispatchEnded: () => {
+      listeners.get('ended')?.forEach((fn) => fn());
+    },
+  };
   const stream = {
     getTracks: () => [track],
   } as unknown as MediaStream;
@@ -415,5 +428,169 @@ describe('useVoiceDictation', () => {
 
     expect(mockGetUserMedia).toHaveBeenCalledTimes(1);
     expect(MockMediaRecorder.instances).toHaveLength(1);
+  });
+
+  it('handles double-tap on stop safely when MediaRecorder.onstop fires asynchronously', async () => {
+    const { stream, track } = createMockStream();
+    mockGetUserMedia.mockResolvedValueOnce(stream);
+    mockTranscribeAudioBlob.mockResolvedValueOnce({
+      text: 'Testo registrato',
+      duration_ms: 300,
+      language: 'it-IT',
+    });
+
+    const onTranscript = jest.fn();
+    const { result } = renderHook(() => useVoiceDictation({ onTranscript }));
+
+    await act(async () => {
+      await result.current.start();
+    });
+
+    const recorder = MockMediaRecorder.instances[0];
+    let fireAsyncStop!: () => void;
+    recorder.stop.mockImplementation(() => {
+      if (recorder.state === 'inactive') return;
+      recorder.state = 'inactive';
+      fireAsyncStop = () => {
+        recorder.ondataavailable?.({
+          data: new Blob([new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x01, 0x02])], {
+            type: 'audio/webm',
+          }),
+        });
+        recorder.onstop?.();
+      };
+    });
+
+    act(() => {
+      result.current.stop();
+      result.current.stop();
+    });
+
+    // Must remain in transcribing (never flash back to idle) while waiting for async onstop.
+    expect(result.current.status).toBe('transcribing');
+    expect(recorder.stop).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      fireAsyncStop();
+      await Promise.resolve();
+    });
+
+    expect(mockTranscribeAudioBlob).toHaveBeenCalledTimes(1);
+    expect(onTranscript).toHaveBeenCalledWith('Testo registrato');
+    expect(track.stop).toHaveBeenCalledTimes(1);
+    expect(result.current.status).toBe('idle');
+  });
+
+  it('recovers to error status if recorder.stop throws during auto-stop at maxSeconds', async () => {
+    const { stream, track } = createMockStream();
+    mockGetUserMedia.mockResolvedValueOnce(stream);
+
+    const { result } = renderHook(() =>
+      useVoiceDictation({ maxSeconds: 3, onTranscript: jest.fn() }),
+    );
+
+    await act(async () => {
+      await result.current.start();
+    });
+
+    const recorder = MockMediaRecorder.instances[0];
+    recorder.stop.mockImplementation(() => {
+      throw new Error('InvalidStateError');
+    });
+
+    act(() => {
+      jest.advanceTimersByTime(3000);
+    });
+
+    expect(track.stop).toHaveBeenCalledTimes(1);
+    expect(result.current.status).toBe('error');
+    expect(result.current.error).toMatch(/Errore durante la registrazione/i);
+  });
+
+  it('prefers actual chunk MIME over rejected hint when MediaRecorder falls back to default', async () => {
+    const { stream } = createMockStream();
+    mockGetUserMedia.mockResolvedValueOnce(stream);
+    mockTranscribeAudioBlob.mockResolvedValueOnce({
+      text: 'Audio MP4',
+      duration_ms: 200,
+      language: 'it-IT',
+    });
+
+    class FallbackMediaRecorder {
+      static isTypeSupported = jest.fn((mime: string) => mime === 'audio/webm;codecs=opus');
+      public state: 'inactive' | 'recording' = 'inactive';
+      public mimeType = '';
+      public ondataavailable: ((event: { data: Blob }) => void) | null = null;
+      public onstop: (() => void) | null = null;
+      public onerror: ((event: Event) => void) | null = null;
+
+      constructor(_stream: MediaStream, options?: MediaRecorderOptions) {
+        if (options?.mimeType) {
+          throw Object.assign(new Error('Unsupported'), { name: 'NotSupportedError' });
+        }
+      }
+
+      start() {
+        this.state = 'recording';
+      }
+
+      stop() {
+        this.state = 'inactive';
+        this.ondataavailable?.({
+          data: new Blob([new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70])], {
+            type: 'audio/mp4',
+          }),
+        });
+        this.onstop?.();
+      }
+    }
+
+    Object.defineProperty(globalThis, 'MediaRecorder', {
+      configurable: true,
+      writable: true,
+      value: FallbackMediaRecorder,
+    });
+
+    const onTranscript = jest.fn();
+    const { result } = renderHook(() => useVoiceDictation({ onTranscript }));
+
+    await act(async () => {
+      await result.current.start();
+    });
+
+    await act(async () => {
+      result.current.stop();
+      await Promise.resolve();
+    });
+
+    const uploadedBlob = mockTranscribeAudioBlob.mock.calls[0][0];
+    expect(uploadedBlob.type).toBe('audio/mp4');
+    expect(onTranscript).toHaveBeenCalledWith('Audio MP4');
+  });
+
+  it('stops cleanly and transcribes when OS revokes microphone track mid-recording', async () => {
+    const { stream, track } = createMockStream();
+    mockGetUserMedia.mockResolvedValueOnce(stream);
+    mockTranscribeAudioBlob.mockResolvedValueOnce({
+      text: 'Prima della chiamata',
+      duration_ms: 180,
+      language: 'it-IT',
+    });
+
+    const onTranscript = jest.fn();
+    const { result } = renderHook(() => useVoiceDictation({ onTranscript }));
+
+    await act(async () => {
+      await result.current.start();
+    });
+
+    await act(async () => {
+      track.dispatchEnded();
+      await Promise.resolve();
+    });
+
+    expect(onTranscript).toHaveBeenCalledWith('Prima della chiamata');
+    expect(result.current.status).toBe('idle');
+    expect(track.removeEventListener).toHaveBeenCalledWith('ended', expect.any(Function));
   });
 });

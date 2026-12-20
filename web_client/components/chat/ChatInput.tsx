@@ -281,7 +281,7 @@ export function ChatInput({
                     </button>
                 </div>
             )}
-            <div className="flex gap-2 items-end max-w-full">
+            <div className="flex flex-wrap gap-2 items-end max-w-full">
                 {/* Attachment Menu Trigger & Dropdown */}
                 <div className="relative" ref={containerRef}>
                     <Button

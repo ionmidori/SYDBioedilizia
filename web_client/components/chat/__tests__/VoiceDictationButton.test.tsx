@@ -196,6 +196,21 @@ describe('VoiceDictationButton', () => {
       'Ancora 15 secondi disponibili.',
     );
 
+    // 1 second later (14s remaining): must NOT revert to "Sto ascoltando…" and re-announce.
+    rerender(
+      <VoiceDictationButton
+        {...makeProps({
+          status: 'recording',
+          elapsedSeconds: 46,
+          remainingSeconds: 14,
+        })}
+      />,
+    );
+    expect(screen.getByText('-0:14')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Ancora 15 secondi disponibili.',
+    );
+
     rerender(
       <VoiceDictationButton
         {...makeProps({
@@ -210,6 +225,36 @@ describe('VoiceDictationButton', () => {
     expect(screen.getByRole('status')).toHaveTextContent(
       'Ancora 5 secondi disponibili.',
     );
+
+    // 1 second later (4s remaining): must stay sticky on the 5s warning.
+    rerender(
+      <VoiceDictationButton
+        {...makeProps({
+          status: 'recording',
+          elapsedSeconds: 56,
+          remainingSeconds: 4,
+        })}
+      />,
+    );
+    expect(screen.getByText('-0:04')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Ancora 5 secondi disponibili.',
+    );
+  });
+
+  it('expands into a full-width top bar during recording and transcribing so mobile textarea never collapses', () => {
+    const { container, rerender } = render(
+      <VoiceDictationButton {...makeProps({ status: 'idle' })} />,
+    );
+    expect(container.firstElementChild?.className).not.toContain('w-full');
+
+    rerender(<VoiceDictationButton {...makeProps({ status: 'recording' })} />);
+    expect(container.firstElementChild?.className).toContain('order-first');
+    expect(container.firstElementChild?.className).toContain('w-full');
+
+    rerender(<VoiceDictationButton {...makeProps({ status: 'transcribing' })} />);
+    expect(container.firstElementChild?.className).toContain('order-first');
+    expect(container.firstElementChild?.className).toContain('w-full');
   });
 
   it('cancels on Escape key during recording, requesting, and transcribing', () => {

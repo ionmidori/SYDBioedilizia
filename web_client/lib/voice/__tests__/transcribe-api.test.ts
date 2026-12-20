@@ -271,4 +271,33 @@ describe('error mappers', () => {
     );
     expect(mapTranscriptionApiError(new TypeError('Failed to fetch'))).toMatch(/Connessione/i);
   });
+
+  it('never leaks raw English/internal Firebase, JSON, or 500 error strings to users', () => {
+    const firebaseNetworkErr = Object.assign(
+      new Error('Firebase: Error (auth/network-request-failed).'),
+      { code: 'auth/network-request-failed' },
+    );
+    expect(mapTranscriptionApiError(firebaseNetworkErr)).toMatch(/Connessione/i);
+
+    const firebaseGenericErr = Object.assign(
+      new Error('Firebase: Error (auth/operation-not-allowed).'),
+      { code: 'auth/operation-not-allowed' },
+    );
+    expect(mapTranscriptionApiError(firebaseGenericErr)).toBe(
+      'Errore durante la trascrizione vocale. Riprova o scrivi il messaggio.',
+    );
+
+    const syntaxErr = new SyntaxError("Unexpected token '<', \"<html>\" is not valid JSON");
+    expect(mapTranscriptionApiError(syntaxErr)).toBe(
+      'Errore durante la trascrizione vocale. Riprova o scrivi il messaggio.',
+    );
+
+    expect(
+      mapTranscriptionApiError({
+        error_code: 'INTERNAL_ERROR',
+        message: 'An unexpected error occurred.',
+        status: 500,
+      }),
+    ).toBe('Errore durante la trascrizione vocale. Riprova o scrivi il messaggio.');
+  });
 });

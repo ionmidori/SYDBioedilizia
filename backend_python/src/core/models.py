@@ -229,21 +229,16 @@ async def validate_configured_models() -> list[str]:
     config = types.GetModelConfig(
         http_options=types.HttpOptions(timeout=round(settings.MODEL_VALIDATION_TIMEOUT_SECONDS * 1000))
     )
-    lookups = sorted(
-        {
-            ("transcribe" if role is ModelRole.TRANSCRIBE else "default", model)
-            for role, model in configured_models().items()
-        }
-    )
+    client_roles: dict[tuple[int, str], tuple[genai.Client, str]] = {}
+    for role, model in configured_models().items():
+        client = get_client_for_role(role)
+        client_roles[(id(client), model)] = (client, model)
+    lookups = [
+        client_roles[key]
+        for key in sorted(client_roles, key=lambda item: (item[1], item[0]))
+    ]
     results = await asyncio.gather(
-        *(
-            _model_problem(
-                get_transcribe_client() if client_kind == "transcribe" else get_genai_client(),
-                model,
-                config,
-            )
-            for client_kind, model in lookups
-        )
+        *(_model_problem(client, model, config) for client, model in lookups)
     )
     problems = [problem for problem in results if problem is not None]
     if not problems:

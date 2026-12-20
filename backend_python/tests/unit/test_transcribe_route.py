@@ -295,23 +295,26 @@ def test_transcribe_rate_limit_and_unattested_extra_charge(
     monkeypatch.setattr(main.limiter, "enabled", True)
     main.limiter.reset()
 
-    with (
-        patch("src.api.routes.transcribe.reserve_quota", new=AsyncMock(return_value=reservation)),
-        patch("src.api.routes.transcribe.release_quota", new=AsyncMock()),
-        patch(
-            "src.api.routes.transcribe.transcribe_audio",
-            new=AsyncMock(return_value=TranscriptionResult(text="Ok", duration_ms=100, language="it-IT")),
-        ),
-    ):
-        # Limit is 20/minute; TIER_ACCOUNT pays `APP_CHECK_FALLBACK_CHAT_EXTRA_COST` (2) extra hits
-        # via `charge_unattested`, capping unattested callers at 10/minute (11th request -> 429).
-        statuses = [
-            client.post(
-                "/api/transcribe",
-                files={"file": ("voice.webm", VALID_WEBM, "audio/webm")},
-            ).status_code
-            for _ in range(11)
-        ]
+    try:
+        with (
+            patch("src.api.routes.transcribe.reserve_quota", new=AsyncMock(return_value=reservation)),
+            patch("src.api.routes.transcribe.release_quota", new=AsyncMock()),
+            patch(
+                "src.api.routes.transcribe.transcribe_audio",
+                new=AsyncMock(return_value=TranscriptionResult(text="Ok", duration_ms=100, language="it-IT")),
+            ),
+        ):
+            # Limit is 20/minute; TIER_ACCOUNT pays `APP_CHECK_FALLBACK_CHAT_EXTRA_COST` (2) extra hits
+            # via `charge_unattested`, capping unattested callers at 10/minute (11th request -> 429).
+            statuses = [
+                client.post(
+                    "/api/transcribe",
+                    files={"file": ("voice.webm", VALID_WEBM, "audio/webm")},
+                ).status_code
+                for _ in range(11)
+            ]
+    finally:
+        main.limiter.reset()
 
     assert statuses[:10] == [200] * 10
     assert statuses[10] == 429

@@ -23,7 +23,7 @@ export const COUNTDOWN_WARNING_SECONDS = 15;
 const RECORDER_TIMESLICE_MS = 1000;
 const AUDIO_BITS_PER_SECOND = 64_000;
 
-const subscribeNoop = () => () => {};
+const subscribeNoop = () => () => { };
 const getServerVoiceSupport = () => false;
 
 export type VoiceDictationStatus =
@@ -65,14 +65,14 @@ function stopStreamTracks(stream: MediaStream | null): void {
 function createMediaRecorder(
   stream: MediaStream,
   mimeType: string | undefined,
-): MediaRecorder {
+): { recorder: MediaRecorder; mimeHint: string | undefined } {
   const options: MediaRecorderOptions = { audioBitsPerSecond: AUDIO_BITS_PER_SECOND };
   if (mimeType) {
     options.mimeType = mimeType;
   }
 
   try {
-    return new MediaRecorder(stream, options);
+    return { recorder: new MediaRecorder(stream, options), mimeHint: mimeType };
   } catch (err) {
     const isNotSupported =
       err instanceof Error && err.name === 'NotSupportedError';
@@ -81,12 +81,12 @@ function createMediaRecorder(
     }
     if (mimeType) {
       try {
-        return new MediaRecorder(stream, { mimeType });
+        return { recorder: new MediaRecorder(stream, { mimeType }), mimeHint: mimeType };
       } catch {
-        return new MediaRecorder(stream);
+        return { recorder: new MediaRecorder(stream), mimeHint: undefined };
       }
     }
-    return new MediaRecorder(stream);
+    return { recorder: new MediaRecorder(stream), mimeHint: undefined };
   }
 }
 
@@ -124,6 +124,7 @@ export function useVoiceDictation(
   const sessionTokenRef = useRef(0);
   const elapsedRef = useRef(0);
   const streamRef = useRef<MediaStream | null>(null);
+  const trackEndedCleanupRef = useRef<(() => void) | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -166,6 +167,9 @@ export function useVoiceDictation(
 
   const releaseMediaResources = useCallback(() => {
     clearTimer();
+    const detachTrackListeners = trackEndedCleanupRef.current;
+    trackEndedCleanupRef.current = null;
+    detachTrackListeners?.();
     const stream = streamRef.current;
     streamRef.current = null;
     stopStreamTracks(stream);
@@ -272,11 +276,21 @@ export function useVoiceDictation(
     clearTimer();
     const recorder = recorderRef.current;
     if (recorder && recorder.state !== 'inactive') {
+      // Transition synchronously before recorder.stop() so rapid double-taps
+      // cannot re-enter while waiting for the browser's async `onstop` event.
+      updateStatus('transcribing');
       try {
         recorder.stop();
       } catch {
+        recorderRef.current = null;
+        chunksRef.current = [];
         releaseMediaResources();
-        updateStatus('idle');
+        elapsedRef.current = 0;
+        if (isMountedRef.current) {
+          setElapsedSeconds(0);
+          setError('Errore durante la registrazione audio. Riprova.');
+        }
+        updateStatus('error');
       }
     } else {
       releaseMediaResources();
@@ -353,7 +367,7 @@ export function useVoiceDictation(
       chunksRef.current = [];
 
       const selectedMime = selectSupportedAudioMimeType();
-      const recorder = createMediaRecorder(stream, selectedMime);
+      const { recorder, mimeHint } = createMediaRecorder(stream, selectedMime);
       recorderRef.current = recorder;
 
       recorder.ondataavailable = (event: BlobEvent) => {
@@ -387,7 +401,7 @@ export function useVoiceDictation(
         const chunks = chunksRef.current;
         chunksRef.current = [];
         const effectiveMime =
-          recorder.mimeType || selectedMime || chunks[0]?.type || 'audio/webm';
+          recorder.mimeType || chunks[0]?.type || mimeHint || 'audio/webm';
         const blob = new Blob(chunks, { type: effectiveMime });
 
         void finalizeTranscription(blob, session);
@@ -395,6 +409,24 @@ export function useVoiceDictation(
 
       recorder.start(RECORDER_TIMESLICE_MS);
       updateStatus('recording');
+
+      // Stop cleanly if the OS revokes the microphone mid-recording (incoming call,
+      // screen lock, Bluetooth disconnect) without waiting for the 60s timeout.
+      const tracks = stream.getTracks();
+      const handleTrackEnded = () => {
+        if (sessionTokenRef.current !== session || statusRef.current !== 'recording') {
+          return;
+        }
+        stop();
+      };
+      for (const track of tracks) {
+        track.addEventListener?.('ended', handleTrackEnded);
+      }
+      trackEndedCleanupRef.current = () => {
+        for (const track of tracks) {
+          track.removeEventListener?.('ended', handleTrackEnded);
+        }
+      };
 
       timerRef.current = setInterval(() => {
         if (!isMountedRef.current || sessionTokenRef.current !== session) {
@@ -406,15 +438,7 @@ export function useVoiceDictation(
         setElapsedSeconds(nextElapsed);
 
         if (nextElapsed >= maxSecondsRef.current) {
-          clearTimer();
-          const activeRecorder = recorderRef.current;
-          if (activeRecorder && activeRecorder.state !== 'inactive') {
-            try {
-              activeRecorder.stop();
-            } catch {
-              releaseMediaResources();
-            }
-          }
+          stop();
         }
       }, 1000);
     } catch (err) {
@@ -433,7 +457,7 @@ export function useVoiceDictation(
       setError(mapMicrophoneError(err));
       updateStatus('error');
     }
-  }, [clearTimer, disabled, finalizeTranscription, releaseMediaResources, updateStatus]);
+  }, [clearTimer, disabled, finalizeTranscription, releaseMediaResources, stop, updateStatus]);
 
   // Guaranteed cleanup on unmount
   useEffect(() => {
