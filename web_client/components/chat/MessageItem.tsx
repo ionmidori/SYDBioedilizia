@@ -10,7 +10,6 @@ import { isRenderError, ToolStatus } from '@/components/chat/ToolStatus';
 import { LoginRequest } from '@/components/chat/tools/LoginRequest';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/hooks/useAuth';
-import { MessageFeedback } from '@/components/chat/MessageFeedback';
 import Link from 'next/link';
 import Image from 'next/image';
 
@@ -108,10 +107,7 @@ const WELCOME_QUICK_ACTIONS: readonly WelcomeQuickAction[] = [
 export const MessageItem = React.memo<MessageItemProps>(({ message, sessionId, onImageClick, onQuickPrompt, historyMessage, animate = false, showConfirmations = false, onCardSignal }) => {
     const { user } = useAuth();
     const identity = useCompanyIdentity();
-    // Vercel AI SDK strips custom fields like "rating" from the messages array during internal state updates.
-    // To ensure the thumbs up/down state persists across reloads, we use the raw message from Firestore history.
     const originalMessage = historyMessage;
-    const resolvedRating = originalMessage?.rating ?? message.rating ?? 0;
 
     // Helper: Extract text from both old (content) and new (parts[]) formats
     const getMessageText = (msg: Message): string => {
@@ -466,11 +462,6 @@ export const MessageItem = React.memo<MessageItemProps>(({ message, sessionId, o
 
                 {/* Quick ways to reach SYD, under a reply that writes a company contact */}
                 {showContactActions && identity && <ContactActions identity={identity} />}
-
-                {/* Feedback: thumbs up/down on assistant messages (self-correction loop) */}
-                {message.role === 'assistant' && text && sessionId && (
-                    <MessageFeedback messageId={message.id} sessionId={sessionId} initialRating={resolvedRating} />
-                )}
             </div>
         </motion.div>
     );

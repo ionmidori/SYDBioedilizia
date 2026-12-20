@@ -42,7 +42,6 @@ jest.mock('react-markdown', () => ({
 
 // Heavy / Firebase-touching children — stub them out.
 jest.mock('@/components/chat/ImagePreview', () => ({ ImagePreview: () => <div /> }));
-jest.mock('@/components/chat/MessageFeedback', () => ({ MessageFeedback: () => <div /> }));
 jest.mock('@/components/ArchitectAvatar', () => ({ __esModule: true, default: () => <div /> }));
 // The card reads and writes by itself (ConfirmationCard.test.tsx): a probe is enough here.
 jest.mock('@/components/confirmations/ConfirmationCard', () => ({
@@ -395,6 +394,14 @@ describe('MessageItem — welcome quick actions', () => {
             expect(btn.className).toContain('touch-manipulation');
             expect(btn.className).not.toContain('transition-all');
         });
+    });
+
+    it('renders no thumbs-up/thumbs-down feedback controls on assistant replies', () => {
+        renderWithCompany(
+            <MessageItem message={welcomeMessage} sessionId="s1" onImageClick={jest.fn()} />,
+        );
+        expect(screen.queryByRole('button', { name: 'Utile' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Non utile' })).not.toBeInTheDocument();
     });
 });
 

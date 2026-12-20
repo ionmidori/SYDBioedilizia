@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MotionGlobalConfig } from 'framer-motion';
 import { RoomChips } from '../RoomChips';
 import { roomsApi } from '@/lib/rooms-api';
@@ -152,9 +152,11 @@ describe('RoomChips', () => {
                 const cucina = screen.getByRole('button', { name: 'Cucina' });
                 cucina.focus();
 
-                window.dispatchEvent(
-                    new KeyboardEvent('keydown', { key: 'Escape', cancelable: true, bubbles: true }),
-                );
+                act(() => {
+                    window.dispatchEvent(
+                        new KeyboardEvent('keydown', { key: 'Escape', cancelable: true, bubbles: true }),
+                    );
+                });
 
                 await waitFor(() => {
                     expect(screen.queryByRole('toolbar', { name: 'Stanze del progetto' })).not.toBeInTheDocument();

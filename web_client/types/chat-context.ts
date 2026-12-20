@@ -47,7 +47,7 @@ export interface ChatContextType {
     messages: Message[];
 
     /**
-     * Raw history messages from Firestore (preserves custom fields like rating).
+     * Raw history messages from Firestore (preserves custom fields like toolInvocations and roomId).
      */
     historyMessages: FirestoreMessage[];
 

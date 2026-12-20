@@ -18,7 +18,6 @@ def _test_app(
     app = FastAPI()
     app.add_middleware(IdempotencyMiddleware)
     counter = {
-        "feedback": 0,
         "testimonial": 0,
         "file": 0,
         "room": 0,
@@ -26,11 +25,6 @@ def _test_app(
         "get_testimonials": 0,
         "flaky": 0,
     }
-
-    @app.post("/feedback")
-    async def post_feedback():
-        counter["feedback"] += 1
-        return {"feedback_id": f"fb-{counter['feedback']}"}
 
     @app.post("/api/content/testimonials", status_code=201)
     async def post_testimonial():
@@ -71,11 +65,11 @@ def _test_app(
 
 
 def test_is_idempotent_path_matches_active_endpoints_and_rejects_legacy() -> None:
-    assert is_idempotent_path("/feedback") is True
     assert is_idempotent_path("/api/content/testimonials") is True
     assert is_idempotent_path("/api/projects/sess_123/files") is True
     assert is_idempotent_path("/api/projects/proj-abc_9/rooms") is True
 
+    assert is_idempotent_path("/feedback") is False
     assert is_idempotent_path("/api/submit-lead") is False
     assert is_idempotent_path("/chat/stream") is False
     assert is_idempotent_path("/feedback/extra") is False
@@ -111,19 +105,14 @@ async def test_idempotency_middleware_replays_cached_response_per_identity() -> 
 
 
 @pytest.mark.asyncio
-async def test_idempotency_middleware_replays_feedback_files_and_testimonials() -> None:
+async def test_idempotency_middleware_replays_files_and_testimonials() -> None:
     app = _test_app()
     headers = {"Idempotency-Key": "dup-key", "Authorization": "Bearer user-a"}
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        fb1 = await client.post("/feedback", headers=headers)
-        fb2 = await client.post("/feedback", headers=headers)
         f1 = await client.post("/api/projects/sess_1/files", headers=headers)
         f2 = await client.post("/api/projects/sess_1/files", headers=headers)
         t1 = await client.post("/api/content/testimonials", headers=headers)
         t2 = await client.post("/api/content/testimonials", headers=headers)
-
-    assert fb1.status_code == 200 and fb2.json() == fb1.json()
-    assert fb2.headers.get("x-idempotency-replayed") == "true"
 
     assert f1.status_code == 200 and f2.json() == f1.json()
     assert f2.headers.get("x-idempotency-replayed") == "true"
@@ -136,8 +125,8 @@ async def test_idempotency_middleware_replays_feedback_files_and_testimonials() 
 async def test_idempotency_middleware_skips_missing_key_get_and_streaming() -> None:
     app = _test_app()
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        no_key_1 = await client.post("/feedback")
-        no_key_2 = await client.post("/feedback")
+        no_key_1 = await client.post("/api/content/testimonials")
+        no_key_2 = await client.post("/api/content/testimonials")
         get_1 = await client.get("/api/content/testimonials", headers={"Idempotency-Key": "k-get"})
         get_2 = await client.get("/api/content/testimonials", headers={"Idempotency-Key": "k-get"})
         stream_1 = await client.post("/chat/stream", headers={"Idempotency-Key": "k-stream"})
@@ -194,19 +183,19 @@ async def test_idempotency_middleware_strips_control_chars_and_isolates_ips() ->
     app = _test_app()
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         r1 = await client.post(
-            "/feedback",
+            "/api/content/testimonials",
             headers={"Idempotency-Key": "ctrl\x00key\x7f-1", "X-Forwarded-For": "203.0.113.10"},
         )
         r2 = await client.post(
-            "/feedback",
+            "/api/content/testimonials",
             headers={"Idempotency-Key": "ctrlkey-1", "X-Forwarded-For": "203.0.113.10"},
         )
         r3 = await client.post(
-            "/feedback",
+            "/api/content/testimonials",
             headers={"Idempotency-Key": "ctrlkey-1", "X-Forwarded-For": "203.0.113.99"},
         )
-        only_ctrl_1 = await client.post("/feedback", headers={"Idempotency-Key": "\x00\x01"})
-        only_ctrl_2 = await client.post("/feedback", headers={"Idempotency-Key": "\x00\x01"})
+        only_ctrl_1 = await client.post("/api/content/testimonials", headers={"Idempotency-Key": "\x00\x01"})
+        only_ctrl_2 = await client.post("/api/content/testimonials", headers={"Idempotency-Key": "\x00\x01"})
 
     assert r2.json() == r1.json()
     assert r2.headers.get("x-idempotency-replayed") == "true"

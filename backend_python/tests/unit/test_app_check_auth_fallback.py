@@ -66,7 +66,6 @@ CHATBOT_ROUTES = [
     ("GET", "/api/projects"),
     ("GET", "/api/reports/gallery"),
     ("PATCH", "/api/projects/abc/details"),
-    ("POST", "/api/feedback"),
     ("GET", "/api/me/chat"),
 ]
 
