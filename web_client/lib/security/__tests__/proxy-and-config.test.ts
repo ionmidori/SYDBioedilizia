@@ -85,7 +85,7 @@ describe('proxy.ts anonymous /dashboard guard & unified security headers', () =>
     expect(res.headers.get('X-Frame-Options')).toBe('DENY');
     expect(res.headers.get('Referrer-Policy')).toBe('strict-origin-when-cross-origin');
     expect(res.headers.get('Permissions-Policy')).toBe(
-      'camera=(self), microphone=(), geolocation=(), browsing-topics=()',
+      'camera=(self), microphone=(self), geolocation=(), browsing-topics=()',
     );
   });
 
@@ -122,7 +122,7 @@ describe('next.config.ts unified security headers & rewrites', () => {
     expect(headerMap.get('X-Frame-Options')).toBe('DENY');
     expect(headerMap.get('Referrer-Policy')).toBe('strict-origin-when-cross-origin');
     expect(headerMap.get('Permissions-Policy')).toBe(
-      'camera=(self), microphone=(), geolocation=(), browsing-topics=()',
+      'camera=(self), microphone=(self), geolocation=(), browsing-topics=()',
     );
   });
 
