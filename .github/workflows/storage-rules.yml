@@ -17,16 +17,13 @@ on:
       - 'firebase.json'
       - 'tests/rules/**'
       - '.github/workflows/storage-rules.yml'
+      - '.github/workflows/changed-paths.yml'
+  # No `paths:` here: the job is a required check on main, so the workflow must
+  # start on every PR. The `changes` job below applies the same paths instead.
   pull_request:
     branches:
       - 'main'
       - 'develop'
-    paths:
-      - 'storage.rules'
-      - 'firestore.rules'
-      - 'firebase.json'
-      - 'tests/rules/**'
-      - '.github/workflows/storage-rules.yml'
 
 permissions:
   contents: read
@@ -36,8 +33,27 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: 'Changes'
+    uses: ./.github/workflows/changed-paths.yml
+    permissions:
+      contents: read
+      pull-requests: read
+    with:
+      # Keep in step with `on.push.paths` above.
+      patterns: |
+        storage.rules
+        firestore.rules
+        firebase.json
+        tests/rules/*
+        .github/workflows/storage-rules.yml
+        .github/workflows/changed-paths.yml
+
   rules:
     name: 'Storage rules (Firebase emulators)'
+    needs: changes
+    # `!= 'false'` fails open: if change detection broke, the tests still run.
+    if: "${{ !cancelled() && needs.changes.outputs.relevant != 'false' }}"
     runs-on: 'ubuntu-latest'
 
     env:

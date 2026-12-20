@@ -4,22 +4,19 @@ name: 'Dependabot Auto-Merge'
 # gone green.
 #
 # Why not `gh pr merge --auto` (the snippet from GitHub's docs, which this
-# workflow used to be): native auto-merge waits for *required* checks only,
-# and `main` has no branch protection and no rulesets -- zero checks are
-# required. With nothing to wait for, `--auto` merges immediately, before
-# Pytest CI or Frontend Checks have finished. That is exactly the failure
-# mode of Phase 97 (the streamlit-authenticator 0.2 -> 0.4 bump in PR #101
-# sat merged and unverified for 4 months), made systematic.
+# workflow used to be): native auto-merge waits for *required* checks only.
+# When this was written no check was required, so `--auto` merged at once,
+# before Pytest CI or Frontend Checks had finished. That is exactly the
+# failure mode of Phase 97 (the streamlit-authenticator 0.2 -> 0.4 bump in
+# PR #101 sat merged and unverified for 4 months), made systematic.
 #
-# Making the checks required instead is not viable here: every workflow in
-# this repo filters on `paths:`, so an npm PR never runs Pytest CI and a pip
-# PR never runs Frontend Checks. Marking them required would leave those PRs
-# stuck forever on "Expected -- waiting for status to be reported". So the
-# wait lives here instead: checks that do not run simply do not exist, and
-# nothing waits on them.
+# The main ruleset now requires the CI checks (each workflow starts on every
+# PR and skips its jobs when changed-paths.yml finds nothing relevant), but
+# the wait stays here: it also covers checks that are not required, such as
+# Vercel, and skipped checks are ignored below, so the two agree.
 #
 # Consequence: this does NOT depend on the repo-level auto-merge setting
-# (`allow_auto_merge`, currently false) and does not need branch protection.
+# (`allow_auto_merge`, currently false).
 
 on:
   pull_request:

@@ -15,20 +15,12 @@ on:
       - '.npmrc'
       # Any workflow: __tests__/node-engines.test.ts guards every setup-node step.
       - '.github/workflows/**'
+  # No `paths:` here: the job is a required check on main, so the workflow must
+  # start on every PR. The `changes` job below applies the same paths instead.
   pull_request:
     branches:
       - 'main'
       - 'develop'
-    paths:
-      - 'web_client/**'
-      # Golden vectors shared with the backend (lib/__tests__/money.golden.test.ts).
-      - 'contracts/**'
-      # Workspace root: lockfile + npm config that resolve web_client deps.
-      - 'package.json'
-      - 'package-lock.json'
-      - '.npmrc'
-      # Any workflow: __tests__/node-engines.test.ts guards every setup-node step.
-      - '.github/workflows/**'
 
 # Least privilege: read-only checkout, no write scopes needed.
 permissions:
@@ -39,8 +31,27 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: 'Changes'
+    uses: ./.github/workflows/changed-paths.yml
+    permissions:
+      contents: read
+      pull-requests: read
+    with:
+      # Keep in step with `on.push.paths` above.
+      patterns: |
+        web_client/*
+        contracts/*
+        package.json
+        package-lock.json
+        .npmrc
+        .github/workflows/*
+
   check:
     name: 'Audit + Type-check + Build'
+    needs: changes
+    # `!= 'false'` fails open: if change detection broke, the checks still run.
+    if: "${{ !cancelled() && needs.changes.outputs.relevant != 'false' }}"
     runs-on: 'ubuntu-latest'
 
     defaults:

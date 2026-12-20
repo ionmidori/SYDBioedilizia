@@ -1,0 +1,91 @@
+name: 'Changed paths'
+
+# Reusable: tells the calling workflow whether a pull request touches any of
+# its paths, so its heavy jobs can skip instead of the whole workflow never
+# starting.
+#
+# Why: the ruleset on main requires these workflows' checks. With a `paths:`
+# filter on the `pull_request` trigger the workflow does not start at all on an
+# unrelated PR, and GitHub leaves the required check on "Expected -- waiting
+# for status to be reported" forever. So the PR trigger has no filter, this job
+# reads the diff, and the callers gate their jobs on `relevant`. A skipped job
+# counts as passed for a required check.
+#
+# Fails open: callers run their jobs when `relevant` is anything but 'false',
+# so if this job errors, the full checks run instead of being skipped.
+#
+# `push` keeps its `paths:` filter in each caller (nothing requires checks on
+# pushes to main), and schedule/manual runs always mean "run everything".
+
+on:
+  workflow_call:
+    inputs:
+      patterns:
+        description: 'Bash glob patterns, one per line, matched against each changed path. `*` also matches `/`.'
+        required: true
+        type: string
+    outputs:
+      relevant:
+        description: "'true' when the PR touches a matching path, or when the event is not a pull request."
+        value: '${{ jobs.detect.outputs.relevant }}'
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  detect:
+    name: 'Detect'
+    runs-on: 'ubuntu-latest'
+    timeout-minutes: 5
+    outputs:
+      relevant: '${{ steps.match.outputs.relevant }}'
+    steps:
+      - name: 'Match changed files against the patterns'
+        id: match
+        env:
+          GH_TOKEN: '${{ github.token }}'
+          REPO: '${{ github.repository }}'
+          EVENT: '${{ github.event_name }}'
+          PR_NUMBER: '${{ github.event.pull_request.number }}'
+          PATTERNS: '${{ inputs.patterns }}'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ "$EVENT" != 'pull_request' ]; then
+            echo "Event '$EVENT': running everything."
+            echo 'relevant=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # The renamed-from path counts too: moving a file out of an area
+          # changes that area.
+          files="$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files?per_page=100" \
+            --jq '.[] | .filename, (.previous_filename // empty)')"
+
+          # The API lists at most 3000 files. Past that the list is incomplete,
+          # so do not trust it to say "nothing relevant".
+          if [ "$(printf '%s\n' "$files" | wc -l)" -ge 3000 ]; then
+            echo 'File list may be truncated: running everything.'
+            echo 'relevant=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          relevant=false
+          while IFS= read -r file; do
+            [ -n "$file" ] || continue
+            while IFS= read -r pattern; do
+              [ -n "$pattern" ] || continue
+              # Unquoted on the right: glob match, not string equality.
+              # shellcheck disable=SC2053
+              if [[ "$file" == $pattern ]]; then
+                echo "Relevant: $file (matches $pattern)"
+                relevant=true
+                break 2
+              fi
+            done <<< "$PATTERNS"
+          done <<< "$files"
+
+          [ "$relevant" = 'true' ] || echo 'No changed file matches: the checks will be skipped.'
+          echo "relevant=$relevant" >> "$GITHUB_OUTPUT"
