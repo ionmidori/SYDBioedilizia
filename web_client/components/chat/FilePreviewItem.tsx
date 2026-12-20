@@ -14,7 +14,8 @@
  */
 import React from 'react';
 import Image from 'next/image';
-import { motion } from 'framer-motion';
+import { motion, useReducedMotion } from 'framer-motion';
+import { M3Duration } from '@/lib/m3-motion';
 import { cn } from '@/lib/utils';
 import { X, Loader2, FileVideo, FileText, AlertCircle, RefreshCw, Image as ImageIcon } from 'lucide-react';
 import type { UploadItem, UploadStatus } from '@/types/media';
@@ -41,7 +42,7 @@ const sizeClasses = {
 /**
  * Returns status-specific UI elements.
  */
-function getStatusInfo(status: UploadStatus): {
+function getStatusInfo(status: UploadStatus, reduceMotion: boolean): {
     showOverlay: boolean;
     showProgress: boolean;
     overlayColor: string;
@@ -53,14 +54,14 @@ function getStatusInfo(status: UploadStatus): {
                 showOverlay: true,
                 showProgress: false,
                 overlayColor: 'bg-shade/60',
-                icon: <Loader2 className="w-4 h-4 animate-spin text-primary-ink" />,
+                icon: <Loader2 className={cn('w-4 h-4 text-primary-ink', !reduceMotion && 'animate-spin')} />,
             };
         case 'uploading':
             return {
                 showOverlay: true,
                 showProgress: true,
                 overlayColor: 'bg-shade/60',
-                icon: <Loader2 className="w-4 h-4 animate-spin text-on-scrim" />,
+                icon: <Loader2 className={cn('w-4 h-4 text-on-scrim', !reduceMotion && 'animate-spin')} />,
             };
         case 'error':
             return {
@@ -90,7 +91,8 @@ export function FilePreviewItem({
     const isImage = item.file.type.startsWith('image/');
     const isVideo = item.file.type.startsWith('video/');
     const isPdf = item.file.type === 'application/pdf';
-    const statusInfo = getStatusInfo(item.status);
+    const reduceMotion = useReducedMotion() ?? false;
+    const statusInfo = getStatusInfo(item.status, reduceMotion);
 
     const handleRemove = (e: React.MouseEvent) => {
         e.stopPropagation();
@@ -104,16 +106,16 @@ export function FilePreviewItem({
 
     return (
         <motion.div
-            initial={{ opacity: 0, scale: 0.8 }}
+            initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.9 }}
             animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.8 }}
-            transition={{ duration: 0.2 }}
+            exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.9 }}
+            transition={{ duration: reduceMotion ? 0 : M3Duration.medium1 }}
             // Upload state is otherwise conveyed only by a spinner/overlay colour;
             // exposing it lets E2E await a state instead of racing an animation.
             data-testid="file-preview"
             data-upload-status={item.status}
             className={cn(
-                'relative group rounded-lg overflow-hidden border shadow-lg',
+                'relative group shrink-0 rounded-lg overflow-hidden border shadow-lg',
                 sizeClasses[size],
                 item.status === 'error'
                     ? 'border-danger/50'
@@ -207,8 +209,13 @@ export function FilePreviewItem({
                             </span>
                             {onRetry && item.retryable !== false && (
                                 <button
+                                    type="button"
                                     onClick={handleRetry}
-                                    className="mt-1 p-1 rounded-full bg-on-scrim/20 hover:bg-on-scrim/40 transition-colors"
+                                    className={cn(
+                                        'mt-1 w-6 h-6 inline-flex items-center justify-center rounded-full',
+                                        'bg-on-scrim/20 hover:bg-on-scrim/40 transition-colors touch-manipulation select-none',
+                                        'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring'
+                                    )}
                                     aria-label="Riprova il caricamento"
                                 >
                                     <RefreshCw className="w-3 h-3 text-on-scrim" />
@@ -222,10 +229,12 @@ export function FilePreviewItem({
             {/* Remove/Cancel Button */}
             {!hideRemove && (
                 <button
+                    type="button"
                     className={cn(
-                        'absolute top-0.5 right-0.5 w-5 h-5 rounded-full flex items-center justify-center text-on-scrim transition-all z-10',
-                        'bg-shade/50 hover:bg-shade/80',
-                        'opacity-70 group-hover:opacity-100'
+                        'absolute top-0.5 right-0.5 w-6 h-6 rounded-full flex items-center justify-center text-on-scrim z-10',
+                        'bg-shade/50 hover:bg-shade/80 transition-[opacity,background-color] touch-manipulation select-none',
+                        'opacity-80 group-hover:opacity-100 focus-visible:opacity-100',
+                        'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring'
                     )}
                     onClick={handleRemove}
                     aria-label={

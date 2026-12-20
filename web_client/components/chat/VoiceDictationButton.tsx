@@ -59,7 +59,8 @@ function getLiveAnnouncement(
 const FOCUS_RING_CLASSES =
   'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring';
 
-const TOUCH_TARGET_CLASSES = 'w-11 h-11 sm:w-10 sm:h-10';
+const TOUCH_TARGET_CLASSES =
+  'w-11 h-11 sm:w-10 sm:h-10 touch-manipulation select-none';
 
 /**
  * Push-to-talk microphone control for the chat composer.
@@ -119,8 +120,8 @@ export function VoiceDictationButton({
   return (
     <div
       className={cn(
-        'relative flex items-end shrink-0 mb-1',
-        isActiveBar && 'order-first w-full mb-0',
+        'relative flex items-center shrink-0',
+        isActiveBar && 'w-full',
       )}
     >
       <span
