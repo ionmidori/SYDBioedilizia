@@ -284,7 +284,7 @@ function MobileSheet({
                                 }}
                                 onDragEnd={onDragEnd}
                                 className={cn(
-                                    'fixed inset-x-0 bottom-0 z-[100] flex flex-col rounded-t-3xl border border-line bg-canvas shadow-3 outline-hidden',
+                                    'fixed inset-x-0 bottom-0 z-[110] flex flex-col rounded-t-3xl border-t border-x border-line bg-canvas shadow-3 outline-hidden',
                                     'transition-[height] duration-300 ease-out motion-reduce:transition-none',
                                     full ? 'h-[97dvh]' : 'h-[50dvh]',
                                     className,
@@ -328,10 +328,10 @@ function MobileSheet({
                                 </div>
                                 <div
                                     data-testid="snap-drawer-body"
-                                    className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))]"
+                                    className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-4 pb-[calc(2rem+env(safe-area-inset-bottom))]"
                                 >
                                     {children}
-                                    <ScrollFade className="-mx-4 -mb-[calc(1rem+env(safe-area-inset-bottom))]" />
+                                    <ScrollFade className="-mx-4 -mb-[calc(2rem+env(safe-area-inset-bottom))]" />
                                 </div>
                             </motion.div>
                         </DialogPrimitive.Content>

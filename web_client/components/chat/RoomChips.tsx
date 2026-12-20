@@ -33,9 +33,11 @@ interface RoomChipsProps {
     onSelectFilter?: (filter: RoomViewFilter) => void;
     /**
      * Opens the sheet of a room (card-recap PR C, decision D2): one "Scheda <stanza>" button for the
-     * selected room, at the end of the toolbar; none with "Tutte" or "Generale" selected.
+     * selected room; none with "Tutte" or "Generale" selected.
      */
     onOpenRoom?: (roomId: string) => void;
+    /** Hides the bar on mobile while a room sheet covers this area, keeping DOM mounted for focus return. */
+    hidden?: boolean;
 }
 
 /**
@@ -55,6 +57,7 @@ function RoomChipsComponent({
     onSelect,
     onSelectFilter,
     onOpenRoom,
+    hidden = false,
 }: RoomChipsProps) {
     const [isCreating, setIsCreating] = useState(false);
     const effectiveFilter: RoomViewFilter = viewFilter ?? activeRoomId ?? 'all';
@@ -88,7 +91,11 @@ function RoomChipsComponent({
 
     return (
         <div
-            className="flex items-center gap-2 px-4 pt-2 pb-1 flex-shrink-0"
+            className={cn(
+                'flex items-center gap-2 px-4 pt-2 pb-1 flex-shrink-0',
+                hidden && 'hidden',
+            )}
+            aria-hidden={hidden || undefined}
             role="toolbar"
             aria-label="Stanze del progetto"
             onKeyDown={handleToolbarKeyDown}

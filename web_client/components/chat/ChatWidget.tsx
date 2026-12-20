@@ -35,7 +35,7 @@ import { buildMediaPayload } from '@/lib/chat/message-media';
 import { countMessagesByRoom, filterMessagesByRoom, type RoomViewFilter } from '@/lib/chat/room-filter';
 import { useOpenChatEvents } from '@/hooks/useOpenChatEvents';
 import { setChatWindowOpen } from '@/lib/chat/chat-window-state';
-import { openRoomSheet } from '@/lib/room-sheet-url';
+import { openRoomSheet, useRoomSheetParam } from '@/lib/room-sheet-url';
 
 /**
  * ChatWidget Component
@@ -206,6 +206,10 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
     const { isInitialized, user } = useAuth();
     // The room sheet is read through the backend, which refuses guests (their project id is an access token).
     const isSignedIn = !!user && !user.isAnonymous;
+    const openSheetRoomId = useRoomSheetParam();
+    const isRoomSheetOpen =
+        isSignedIn &&
+        Boolean(userChatId && openSheetRoomId && rooms.some((room) => room.room_id === openSheetRoomId));
 
     const chatContainerRef = useRef<HTMLDivElement>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
@@ -234,7 +238,8 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
                 event.defaultPrevented ||
                 event.isComposing ||
                 selectedImage ||
-                clearDialogOpen
+                clearDialogOpen ||
+                isRoomSheetOpen
             ) {
                 return;
             }
@@ -243,7 +248,7 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [isInline, isOpen, selectedImage, clearDialogOpen]);
+    }, [isInline, isOpen, selectedImage, clearDialogOpen, isRoomSheetOpen]);
 
     // 4. Status Queue (Visuals)
     const { currentStatus, addStatus, clearQueue } = useStatusQueue();
@@ -534,6 +539,7 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
                         onSelect={setActiveRoomId}
                         onSelectFilter={handleSelectFilter}
                         onOpenRoom={isSignedIn ? openRoomSheet : undefined}
+                        hidden={isMobile && isRoomSheetOpen}
                     />
                 )}
 

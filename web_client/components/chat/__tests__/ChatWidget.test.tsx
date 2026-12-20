@@ -121,7 +121,8 @@ jest.mock('../ChatToggleButton', () => ({
 }));
 jest.mock('@/hooks/useChatHistory', () => ({ useChatHistory: () => ({ historyLoaded: true, historyMessages: [] }) }));
 jest.mock('@/hooks/useChatScroll', () => ({ useChatScroll: () => ({ messagesContainerRef: { current: null }, messagesEndRef: { current: null }, scrollToBottom: jest.fn() }) }));
-jest.mock('@/hooks/useMobileViewport', () => ({ useMobileViewport: () => ({ isMobile: false }) }));
+const mockIsMobile = { current: false };
+jest.mock('@/hooks/useMobileViewport', () => ({ useMobileViewport: () => ({ isMobile: mockIsMobile.current, keyboardHeight: 0 }) }));
 jest.mock('@/hooks/useTypingIndicator', () => ({ useTypingIndicator: () => null }));
 
 const mockUseUpload = jest.fn((): Record<string, unknown> => ({
@@ -145,6 +146,7 @@ describe('ChatWidget', () => {
         mockRooms.current = [];
         mockActiveRoomId.current = undefined;
         mockIsLoading.current = false;
+        mockIsMobile.current = false;
         mockClearChat.mockReset().mockResolvedValue({
             mode: 'hard_delete',
             room_id: null,
@@ -544,6 +546,70 @@ describe('ChatWidget', () => {
             await user.click(screen.getByRole('button', { name: /^Bagno/ }));
 
             expect(screen.queryByRole('button', { name: 'Scheda Bagno' })).not.toBeInTheDocument();
+        });
+
+        test('hides RoomChips on mobile while RoomSheet is open and restores visibility on close', async () => {
+            MotionGlobalConfig.skipAnimations = true;
+            const user = userEvent.setup();
+            mockIsMobile.current = true;
+            mockIsDesktop.current = false;
+            try {
+                const { container } = render(<ChatWidget variant="inline" />);
+                const toolbar = container.querySelector('[role="toolbar"]') as HTMLElement;
+                expect(toolbar).not.toHaveClass('hidden');
+
+                await user.click(screen.getByRole('button', { name: /^Bagno/ }));
+                await user.click(screen.getByRole('button', { name: 'Scheda Bagno' }));
+
+                expect(await screen.findByRole('dialog', { name: 'Scheda Bagno' })).toBeInTheDocument();
+                expect(toolbar.closest('[aria-hidden="true"]')).toHaveClass('hidden');
+
+                await user.click(screen.getByRole('button', { name: 'Chiudi Scheda Bagno' }));
+                await waitFor(() => {
+                    expect(screen.queryByRole('dialog', { name: 'Scheda Bagno' })).not.toBeInTheDocument();
+                });
+                expect(toolbar.closest('[aria-hidden="true"]')).toBeNull();
+            } finally {
+                MotionGlobalConfig.skipAnimations = false;
+            }
+        });
+
+        test('keeps RoomChips visible on desktop while SidePanel RoomSheet is open', async () => {
+            MotionGlobalConfig.skipAnimations = true;
+            mockIsMobile.current = false;
+            mockIsDesktop.current = true;
+            window.history.replaceState(null, '', '/?scheda=r_bagno');
+            try {
+                const { container } = render(<ChatWidget variant="inline" />);
+                expect(await screen.findByRole('dialog', { name: 'Scheda Bagno' })).toBeInTheDocument();
+
+                const toolbar = container.querySelector('[role="toolbar"]') as HTMLElement;
+                expect(toolbar.closest('[aria-hidden="true"]')).toBeNull();
+            } finally {
+                mockIsDesktop.current = false;
+                MotionGlobalConfig.skipAnimations = false;
+            }
+        });
+
+        test('pressing Escape while floating ChatWidget and RoomSheet are open does not close ChatWidget', async () => {
+            MotionGlobalConfig.skipAnimations = true;
+            const user = userEvent.setup();
+            window.history.replaceState(null, '', '/?scheda=r_bagno');
+            try {
+                render(<ChatWidget variant="floating" />);
+                await user.click(screen.getByRole('button', { name: 'Apri chat' }));
+                expect(await screen.findByTestId('chat-window')).toBeInTheDocument();
+                expect(await screen.findByRole('dialog', { name: 'Scheda Bagno' })).toBeInTheDocument();
+
+                await act(async () => {
+                    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+                    await new Promise((resolve) => setTimeout(resolve, 30));
+                });
+
+                expect(screen.getByTestId('chat-window')).toBeInTheDocument();
+            } finally {
+                MotionGlobalConfig.skipAnimations = false;
+            }
         });
     });
 
