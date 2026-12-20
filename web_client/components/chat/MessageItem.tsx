@@ -391,7 +391,7 @@ export const MessageItem = React.memo<MessageItemProps>(({ message, sessionId, o
                             : "bg-surface border border-line text-ink rounded-[20px_20px_20px_4px] shadow-sm shadow-shade/5" // Organic shape AI
                     )}>
                         <div className={cn(
-                            "prose prose-sm prose-p:my-1 prose-pre:bg-surface-muted prose-pre:p-2 prose-pre:rounded-lg prose-pre:overflow-x-auto max-w-none break-words [word-break:break-word] overflow-hidden w-full",
+                            "prose prose-sm leading-snug prose-p:my-1 prose-p:leading-snug prose-ul:my-1 prose-ol:my-1 prose-li:my-0 prose-li:leading-snug prose-headings:my-1.5 prose-headings:leading-snug [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 prose-pre:bg-surface-muted prose-pre:p-2 prose-pre:rounded-lg prose-pre:overflow-x-auto max-w-none break-words [word-break:break-word] overflow-hidden w-full",
                             message.role === 'user' && "prose-invert text-on-primary prose-p:text-on-primary prose-headings:text-on-primary prose-strong:text-on-primary prose-a:text-on-primary"
                         )}>
                             {/* The login card carries its own text: the reply is not repeated above it. */}
