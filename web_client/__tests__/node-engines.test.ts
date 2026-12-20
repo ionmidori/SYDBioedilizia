@@ -1,4 +1,3 @@
-import { execFileSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import semver from 'semver';
@@ -6,16 +5,10 @@ import semver from 'semver';
 /**
  * Regression guard for the ERR_REQUIRE_ESM production crash (Phase 107).
  *
- * `firebase-admin` -> `jwks-rsa@4` -> `jose@6`. jwks-rsa does a plain CommonJS
- * `require('jose')`, but jose 6 is pure ESM ("type": "module", no CJS build).
- * That require only works on Node versions with `require(esm)` support
- * (^20.19 || ^22.12 || >=23) — which is exactly what jwks-rsa declares in its
- * own `engines`.
- *
- * The repo declared no `engines.node` at all, so Vercel deployed on whatever
- * major was pinned in the project settings — an older one — and every Server
- * Action that verified a Firebase ID token crashed at module-load time with
- * ERR_REQUIRE_ESM. It was invisible locally because dev runs Node 24.
+ * Then `firebase-admin` pulled in an ESM-only dependency that needed a recent
+ * Node, the repo declared no `engines.node`, and Vercel deployed an older major:
+ * every Server Action that verified a token crashed at module load. (The Admin
+ * SDK left web_client in Dec 2026; the guard stays for every other dependency.)
  *
  * These tests pin the invariant: our declared Node version must satisfy the
  * `engines.node` of every installed dependency that declares one.
@@ -80,24 +73,6 @@ describe('declared Node.js engine', () => {
         }
 
         expect(offenders).toEqual([]);
-    });
-
-    it('runs on a Node version that supports require() of an ESM-only module', () => {
-        // The exact interop jwks-rsa depends on. Guards local/CI parity with
-        // the deployed runtime.
-        expect(semver.satisfies(process.version, '^20.19 || ^22.12 || >=23')).toBe(true);
-    });
-
-    it('can require() jose from CommonJS the way jwks-rsa does', () => {
-        // Must run in a real Node process: inside Jest, `require` is Jest's own
-        // module runtime, which cannot parse ESM and would fail regardless of
-        // the Node version — telling us nothing about the production runtime.
-        expect(() =>
-            execFileSync(process.execPath, ['-e', "require('jose')"], {
-                cwd: repoRoot,
-                stdio: 'pipe',
-            })
-        ).not.toThrow();
     });
 
     it('runs on a Node version that satisfies the declared engines.node', () => {

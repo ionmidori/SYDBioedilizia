@@ -68,7 +68,7 @@ function getFirebaseErrorMessage(error: unknown, fallback: string): string {
 /**
  * Validates and persists the current signed-in user's displayName directly via
  * Firebase Auth Client SDK so profile updates never depend on cookie staleness
- * or Node-only firebase-admin/auth ESM loading on serverless runtimes.
+ * or server credentials (the frontend holds no Admin SDK key).
  */
 export async function updateProfileDisplayName(rawDisplayName: string): Promise<ProfileActionResult> {
     const currentUser = auth.currentUser;

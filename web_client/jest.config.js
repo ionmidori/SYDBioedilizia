@@ -41,7 +41,6 @@ const customJestConfig = {
         // Kept out of the denominator so the percentage measures testable code.
         '!lib/m3-motion.ts',
         '!lib/firebase.ts',
-        '!lib/firebase-admin.ts',
         '!**/*.d.ts',
         '!**/node_modules/**',
         '!**/.next/**',
