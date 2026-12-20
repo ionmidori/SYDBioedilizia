@@ -81,6 +81,7 @@ from src.tools.room_tools import brief_lines, media_label, room_of
 from src.utils.circuit_breaker import vertex_ai_breaker
 from src.utils.data_sanitizer import sanitize_input
 from src.utils.download import download_session_media, session_media_path
+from src.utils.security import detect_image_type
 from src.utils.stream_protocol import (
     redact_chunk,
     stream_active_room,
@@ -449,6 +450,16 @@ async def _card_pending(session_id: str, house_quote: Awaitable[dict[str, Any] |
     return any(section.pending for section in card.sections)
 
 
+def _normalized_mime(mime: str | None) -> str:
+    """"Image/PNG; charset=x" -> "image/png"."""
+    return (mime or "").split(";", 1)[0].strip().lower()
+
+
+def _looks_like_pdf(data: bytes) -> bool:
+    """PDF readers accept the "%PDF-" header anywhere in the first 1024 bytes."""
+    return b"%PDF-" in data[:1024]
+
+
 # What the model reads in place of a PDF the safety scan did not let through
 # (SYD-SEC-08): it can tell the client, without guessing at the content.
 _DOCUMENT_NOT_READ_NOTE = (
@@ -748,7 +759,18 @@ class ADKOrchestrator(BaseOrchestrator):
                     download_session_media(url, session_id),
                     _media_label_part(url, default_kind, session_id, room_labels),
                 )
-                final_mime = hinted_mime or stored_mime
+                final_mime = _normalized_mime(hinted_mime or stored_mime)
+                # The bytes decide, not the client's hint: a PDF sent as "image/png"
+                # or "application/PDF" is still a PDF to the model (SYD-SEC-08).
+                if _looks_like_pdf(image_bytes):
+                    final_mime = "application/pdf"
+                if not (final_mime == "application/pdf" or final_mime.startswith("image/")):
+                    # A stored type missing or generic ("application/octet-stream"):
+                    # an image is still recognised by its own bytes.
+                    final_mime = detect_image_type(image_bytes[:16]) or final_mime
+                if not (final_mime == "application/pdf" or final_mime.startswith("image/")):
+                    logger.warning(f"[ADK] Media {i} dropped: unsupported type {final_mime[:60]!r}")
+                    return None
                 if default_kind != "document" and final_mime == "application/pdf":
                     label_part = await _media_label_part(url, "document", session_id, room_labels)
                 logger.info(f"[ADK] Fetched media {i}: {len(image_bytes)} bytes ({final_mime})")
