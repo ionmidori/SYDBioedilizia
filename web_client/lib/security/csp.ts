@@ -20,6 +20,8 @@
  * 'strict-dynamic' (CSP3) is required by spec to ignore them.
  */
 
+import { PROJECT_MEDIA_CSP_SOURCES } from './media-sources';
+
 /**
  * Vercel Toolbar (vercel.live) origins.
  *
@@ -48,6 +50,17 @@ const TOOLBAR_STYLE_ORIGIN = 'https://vercel.live';
 const TOOLBAR_FRAME_ORIGIN = 'https://vercel.live';
 const TOOLBAR_IMG_ORIGINS = 'https://vercel.live https://vercel.com';
 const TOOLBAR_CONNECT_ORIGINS = 'https://vercel.live wss://ws-us3.pusher.com';
+
+/**
+ * Google account avatars (user.photoURL): old accounts are served from lh3 to
+ * lh6. Hosts, not the whole googleusercontent.com domain: some of its
+ * subdomains serve content a third party runs and logs (e.g. Apps Script web
+ * apps), an exfiltration channel for an injected image (SYD-SEC-09).
+ */
+const AVATAR_IMG_ORIGINS = ['lh3', 'lh4', 'lh5', 'lh6'].map((h) => `https://${h}.googleusercontent.com`).join(' ');
+
+/** This project's buckets only (path-scoped): see lib/security/media-sources.ts. */
+const PROJECT_MEDIA_ORIGINS = PROJECT_MEDIA_CSP_SOURCES.join(' ');
 
 const SCRIPT_FALLBACK_ORIGINS =
   `https://www.google.com https://www.gstatic.com https://apis.google.com ${TOOLBAR_SCRIPT_ORIGIN}`;
@@ -118,10 +131,10 @@ export function buildCspHeader({ nonce, isDev = false }: BuildCspOptions = {}): 
     default-src 'self';
     script-src ${scriptSrc};
     style-src 'self' 'unsafe-inline' ${TOOLBAR_STYLE_ORIGIN};
-    img-src 'self' blob: data: https://firebasestorage.googleapis.com https://storage.googleapis.com https://*.googleusercontent.com https://images.unsplash.com ${TOOLBAR_IMG_ORIGINS};
+    img-src 'self' blob: data: ${PROJECT_MEDIA_ORIGINS} ${AVATAR_IMG_ORIGINS} https://images.unsplash.com ${TOOLBAR_IMG_ORIGINS};
     font-src 'self' data:;
     connect-src ${CONNECT_ORIGINS}${USE_EMULATORS ? ` ${EMULATOR_CONNECT_ORIGINS}` : ''};
-    media-src 'self' blob: https://firebasestorage.googleapis.com https://storage.googleapis.com;
+    media-src 'self' blob: ${PROJECT_MEDIA_ORIGINS};
     object-src 'none';
     base-uri 'self';
     form-action 'self';

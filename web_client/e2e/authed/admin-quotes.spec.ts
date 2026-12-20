@@ -15,7 +15,7 @@ import { test, expect } from './fixtures/authed-test';
  */
 
 const PID = 'proj-e2e';
-const PHOTO = 'https://storage.googleapis.com/e2e-bucket/foto-1.png';
+const PHOTO = 'https://storage.googleapis.com/demo-syd-e2e.appspot.com/foto-1.png';
 // 1x1 transparent PNG
 const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
@@ -205,7 +205,7 @@ async function installFakeBackend(page: import('@playwright/test').Page, overrid
       if (ifMatch !== `"v${f.version}"`) return json(route, 409, { error_code: 'VERSION_CONFLICT', message: 'changed' });
       f.status = 'approved';
       f.approvedRevision = f.version;
-      return json(route, 200, writeResponse(f, { pdf_ready: true, pdf_preview_url: 'https://storage.googleapis.com/e2e-bucket/p.pdf' }));
+      return json(route, 200, writeResponse(f, { pdf_ready: true, pdf_preview_url: 'https://storage.googleapis.com/demo-syd-e2e.appspot.com/p.pdf' }));
     }
     if (path === `/quotes/${PID}/reopen`) {
       const body = request.postDataJSON() as { reason: string };

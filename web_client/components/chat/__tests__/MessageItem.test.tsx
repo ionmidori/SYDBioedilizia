@@ -420,3 +420,35 @@ describe('MessageItem — user PDF attachments', () => {
         expect(link).toHaveTextContent('Planimetria Piano Terra.pdf');
     });
 });
+
+describe('MessageItem — images written in the text (SYD-SEC-09)', () => {
+    const PROJECT_FILE = 'https://storage.googleapis.com/chatbotluca-a8a73.firebasestorage.app/projects/p1/a.jpg';
+    const FOREIGN_FILE = 'https://storage.googleapis.com/attacker-bucket/pixel.png?d=chat-data';
+
+    const renderAssistant = (text: string) =>
+        render(
+            <MessageItem
+                message={{ id: 'm1', role: 'assistant', parts: [{ type: 'text', text }] } as unknown as Message}
+                sessionId="s1"
+                onImageClick={jest.fn()}
+            />
+        );
+
+    it('shows a markdown image of the project bucket and drops one from any other bucket', () => {
+        renderAssistant('ecco');
+        const Img = lastComponents!.img;
+        const { container: ok } = render(<Img src={PROJECT_FILE} alt="foto" />);
+        const { container: foreign } = render(<Img src={FOREIGN_FILE} alt="x" />);
+        const { container: elsewhere } = render(<Img src="https://evil.test/a.png" alt="x" />);
+        expect(ok).not.toBeEmptyDOMElement();
+        expect(foreign).toBeEmptyDOMElement();
+        expect(elsewhere).toBeEmptyDOMElement();
+    });
+
+    it('turns an attachment tag into an image only for a project file', () => {
+        renderAssistant(`[Immagine allegata: ${PROJECT_FILE}] e [Immagine allegata: ${FOREIGN_FILE}]`);
+        const markdown = screen.getByTestId('markdown').textContent ?? '';
+        expect(markdown).toContain(`![Immagine allegata](${PROJECT_FILE})`);
+        expect(markdown).not.toContain('attacker-bucket');
+    });
+});
