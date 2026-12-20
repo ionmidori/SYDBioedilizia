@@ -14,6 +14,7 @@ from src.adk.media_model_plugin import _is_customer_media
 from src.auth.jwt_handler import verify_token
 from src.core import media_policy
 from src.core.config import settings
+from src.core.exceptions import DocumentNotScannableError, DocumentRejectedError, DocumentScanUnavailableError
 from src.models.media import DocumentMediaAsset
 from src.repositories.conversation_repository import ConversationRepository
 from src.schemas.internal import UserSession
@@ -205,7 +206,8 @@ async def test_upload_document_rejects_mime_mismatch():
 @pytest.mark.usefixtures("_auth")
 async def test_upload_document_rejects_oversized_pdf():
     max_doc_size = media_policy.MAX_DOCUMENT_SIZE
-    assert max_doc_size == 25 * 1024 * 1024
+    # Model Armor scans PDFs up to 4 MB (SYD-SEC-08): no larger one is accepted.
+    assert max_doc_size == 4 * 1000 * 1000
     repo = _own_session_repo()
     with patch("src.api.routes.upload.get_conversation_repository", return_value=repo), \
          patch("src.api.routes.upload.reserve_quota", new=AsyncMock()):
@@ -304,8 +306,11 @@ def test_extract_chat_attachments_splits_documents_and_keeps_backward_compat():
     }
 
 
-@pytest.mark.asyncio
-async def test_adk_orchestrator_attaches_pdf_blob_and_document_label():
+async def _turn_parts_with_pdf(
+    scan: AsyncMock | None = None, *, stored: tuple[bytes, str] = (_VALID_PDF, "application/pdf"),
+    hint: str | None = None,
+) -> list[types.Part]:
+    """The parts the model receives for a turn attaching one PDF."""
     now = utc_now()
     kitchen = RoomSchema(room_id="r_cucina", label="Cucina", room_type="cucina", created_at=now, updated_at=now)
     room_repo = _room_repo_with("r_cucina")
@@ -330,7 +335,7 @@ async def test_adk_orchestrator_attaches_pdf_blob_and_document_label():
         messages=[MagicMock(content="analizza planimetria")],
         media_urls=["https://storage.googleapis.com/b/user-uploads/sess-1/doc1.pdf?X-Goog-Signature=sec"],
         video_file_uris=[],
-        media_types=[],
+        media_types=[hint] if hint else [],
         room_id="r_cucina",
     )
     user = MagicMock(uid="owner-uid", is_guest=False)
@@ -340,13 +345,63 @@ async def test_adk_orchestrator_attaches_pdf_blob_and_document_label():
          patch.object(adk_orchestrator, "get_conversation_repository", return_value=conv_repo), \
          patch.object(adk_orchestrator, "get_session_service", return_value=session_svc), \
          patch.object(adk_orchestrator, "get_async_firestore_client"), \
-         patch.object(adk_orchestrator, "download_session_media", new=AsyncMock(return_value=(_VALID_PDF, "application/pdf"))), \
+         patch.object(adk_orchestrator, "download_session_media", new=AsyncMock(return_value=stored)), \
+         patch.object(adk_orchestrator, "ensure_pdf_is_safe", new=scan or AsyncMock()), \
          patch.object(adk_orchestrator, "session_media_path", return_value="user-uploads/sess-1/doc1.pdf"):
         _ = [chunk async for chunk in orch._stream_events(req, user, assistant_msg_id="a1")]
 
-    parts = orch.runner.run_async.call_args.kwargs["new_message"].parts
+    return orch.runner.run_async.call_args.kwargs["new_message"].parts
+
+
+@pytest.mark.asyncio
+async def test_adk_orchestrator_attaches_pdf_blob_and_document_label():
+    scan = AsyncMock()
+    parts = await _turn_parts_with_pdf(scan)
+    scan.assert_awaited_once_with(_VALID_PDF)
     label_idx = next(i for i, p in enumerate(parts) if p.text and "[Documento · senza stanza]" in p.text)
     pdf_part = parts[label_idx + 1]
     assert pdf_part.inline_data is not None
     assert pdf_part.inline_data.mime_type == "application/pdf"
     assert pdf_part.inline_data.data == _VALID_PDF
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("refusal", [DocumentRejectedError, DocumentNotScannableError, DocumentScanUnavailableError])
+async def test_a_pdf_refused_by_the_scan_never_reaches_the_model(refusal):
+    # SYD-SEC-08: also a PDF that reached Storage without the upload route.
+    parts = await _turn_parts_with_pdf(AsyncMock(side_effect=refusal()))
+    assert not any(p.inline_data for p in parts)
+    assert any(p.text and "Documento non letto" in p.text for p in parts)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stored_mime", "hint"),
+    [("image/png", None), ("application/pdf", "image/jpeg"), ("application/pdf", "Application/PDF; x=1")],
+)
+async def test_the_bytes_decide_a_pdf_is_scanned_whatever_its_label(stored_mime, hint):
+    scan = AsyncMock(side_effect=DocumentRejectedError())
+    parts = await _turn_parts_with_pdf(scan, stored=(_VALID_PDF, stored_mime), hint=hint)
+    scan.assert_awaited_once_with(_VALID_PDF)
+    assert not any(p.inline_data for p in parts)
+
+
+@pytest.mark.asyncio
+async def test_a_media_of_an_unsupported_type_is_dropped():
+    parts = await _turn_parts_with_pdf(stored=(b"<html>not media</html>", "text/html"))
+    assert not any(p.inline_data for p in parts)
+
+
+def test_mime_normalization():
+    assert adk_orchestrator._normalized_mime(" Image/PNG; charset=x ") == "image/png"
+    assert adk_orchestrator._normalized_mime(None) == ""
+    assert adk_orchestrator._looks_like_pdf(b"\n\n%PDF-1.7 ...")
+    assert not adk_orchestrator._looks_like_pdf(b"\x89PNG\r\n")
+
+
+@pytest.mark.asyncio
+async def test_an_image_with_a_generic_stored_type_is_still_sent():
+    png = bytes.fromhex("89504E470D0A1A0A") + b"\x00" * 32
+    parts = await _turn_parts_with_pdf(stored=(png, "application/octet-stream"))
+    media = [p for p in parts if p.inline_data]
+    assert [m.inline_data.mime_type for m in media] == ["image/png"]

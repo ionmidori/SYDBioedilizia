@@ -453,3 +453,34 @@ class QuoteNotEditableError(AppException):
     status_code = 409
     error_code = "QUOTE_NOT_EDITABLE"
     message = "Il preventivo è già stato inviato: per cambiare qualcosa scrivi in chat."
+
+
+class DocumentRejectedError(AppException):
+    """An uploaded document failed the safety scan (SYD-SEC-08).
+
+    The message names no filter: the reason would tell an attacker what to change.
+    """
+    status_code = 422
+    error_code = "DOCUMENT_REJECTED"
+    message = "Questo documento non può essere usato. Prova con un altro file."
+
+
+class DocumentScanUnavailableError(AppException):
+    """Model Armor did not answer and MODEL_ARMOR_FAIL_CLOSED is on: retry later."""
+    status_code = 503
+    error_code = "DOCUMENT_SCAN_UNAVAILABLE"
+    message = "Il controllo dei documenti non è disponibile in questo momento. Riprova tra qualche minuto."
+
+
+class DocumentNotScannableError(AppException):
+    """Model Armor could not scan the PDF (too many images, or a file it refuses).
+
+    An unscanned document would reach the model unchecked, so it is refused; the
+    message tells the client what to change (SYD-SEC-08).
+    """
+    status_code = 422
+    error_code = "DOCUMENT_NOT_SCANNABLE"
+    message = (
+        "Non riusciamo a controllare questo PDF (per esempio contiene più di 5 immagini). "
+        "Carica le immagini come foto, oppure un PDF più semplice."
+    )

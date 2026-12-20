@@ -376,6 +376,11 @@ class Settings(BaseSettings):
                     "included (scans take 0.1-0.8s). Past it the verdict follows "
                     "MODEL_ARMOR_FAIL_CLOSED, like any other Model Armor error.",
     )
+    MODEL_ARMOR_DOCUMENT_TIMEOUT_SECONDS: float = Field(
+        default=15.0,
+        description="Deadline for the Model Armor scan of an uploaded PDF (SYD-SEC-08), retries "
+                    "included. Past it the upload follows MODEL_ARMOR_FAIL_CLOSED.",
+    )
     MODEL_ARMOR_FAIL_CLOSED: bool = Field(
         default=False,
         description="F-02: when True, a Model Armor API error/timeout BLOCKS the "

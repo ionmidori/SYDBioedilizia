@@ -21,7 +21,7 @@ from functools import lru_cache
 
 from google.api_core import retry as api_retry
 from google.api_core.client_options import ClientOptions
-from google.api_core.exceptions import GoogleAPIError
+from google.api_core.exceptions import BadRequest, GoogleAPIError
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +47,12 @@ class SanitizationVerdict:
     filter_match_state: str  # "MATCH_FOUND" | "NO_MATCH_FOUND"
     matched_filters: dict[str, str]  # filter_name -> match_state
     raw_response: object  # Original API response for debugging
+    # Filters that did not run (e.g. a file over Model Armor's size limit).
+    skipped_filters: tuple[str, ...] = ()
+
+    def matched_any(self, filters: frozenset[str]) -> bool:
+        """True if one of these filters found a match."""
+        return any(self.matched_filters.get(name) == "MATCH_FOUND" for name in filters)
 
 
 class ModelArmorService:
@@ -80,6 +86,14 @@ class ModelArmorService:
             initial=0.1,
             maximum=1.0,
             timeout=self._timeout,
+        )
+        # A PDF takes longer than a chat message: its own, wider deadline.
+        self._document_timeout = settings.MODEL_ARMOR_DOCUMENT_TIMEOUT_SECONDS
+        self._document_retry = api_retry.Retry(
+            predicate=api_retry.if_transient_error,
+            initial=0.2,
+            maximum=2.0,
+            timeout=self._document_timeout,
         )
         self._client = self._create_client()
         logger.info(
@@ -154,6 +168,45 @@ class ModelArmorService:
                 exc,
                 exc_info=True,
             )
+            return self._error_verdict("UNEXPECTED_ERROR")
+
+    def sanitize_pdf(self, content: bytes) -> SanitizationVerdict:
+        """Scan an uploaded PDF as user input (SYD-SEC-08).
+
+        The model reads the document, so an instruction hidden in it is an
+        indirect prompt injection. Model Armor extracts the text itself; a file
+        over its limit (4 MB, or more than 5 embedded images) comes back with
+        every filter skipped. Never raises: an error gives the error verdict.
+        """
+        try:
+            from google.cloud import modelarmor_v1
+
+            request = modelarmor_v1.SanitizeUserPromptRequest(
+                name=self._template_name,
+                user_prompt_data=modelarmor_v1.DataItem(
+                    byte_item=modelarmor_v1.ByteDataItem(
+                        byte_data_type=modelarmor_v1.ByteDataItem.ByteItemType.PDF,
+                        byte_data=content,
+                    )
+                ),
+            )
+            response = self._client.sanitize_user_prompt(
+                request=request, timeout=self._document_timeout, retry=self._document_retry
+            )
+            return self._parse_result(response.sanitization_result)
+        except BadRequest as exc:
+            # The file itself was refused (400, e.g. INVALID_DOCUMENT_INPUT: the
+            # REST transport raises BadRequest, InvalidArgument is its gRPC
+            # subclass), not an outage: it cannot be scanned.
+            logger.warning("[ModelArmor] PDF refused as input: %s", exc)
+            return SanitizationVerdict(
+                is_blocked=True, filter_match_state="INVALID_INPUT", matched_filters={}, raw_response=None
+            )
+        except GoogleAPIError as exc:
+            logger.warning("[ModelArmor] API error on sanitize_pdf: %s", exc, exc_info=True)
+            return self._error_verdict("API_ERROR")
+        except Exception as exc:
+            logger.error("[ModelArmor] Unexpected error on sanitize_pdf: %s", exc, exc_info=True)
             return self._error_verdict("UNEXPECTED_ERROR")
 
     def warm_up(self) -> None:
@@ -232,17 +285,21 @@ class ModelArmorService:
             "sdp": "sdp_filter_result",
         }
         matched_filters: dict[str, str] = {}
+        skipped_filters: list[str] = []
         for filter_key, filter_value in sanitization_result.filter_results.items():
             attr_name = _KEY_TO_ATTR.get(filter_key)
             sub_result = getattr(filter_value, attr_name, None) if attr_name else None
             if sub_result is not None and hasattr(sub_result, "match_state"):
                 matched_filters[filter_key] = _enum_name(sub_result.match_state)
+                if _enum_name(getattr(sub_result, "execution_state", "")) == "EXECUTION_SKIPPED":
+                    skipped_filters.append(filter_key)
 
         return SanitizationVerdict(
             is_blocked=is_blocked,
             filter_match_state=filter_match_state,
             matched_filters=matched_filters,
             raw_response=sanitization_result,
+            skipped_filters=tuple(sorted(skipped_filters)),
         )
 
 

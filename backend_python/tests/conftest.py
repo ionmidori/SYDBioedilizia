@@ -85,6 +85,15 @@ def _reset_genai_client_cache():
     get_genai_client.cache_clear()
 
 
+@pytest.fixture(autouse=True)
+def _document_scan_without_model_armor():
+    """The PDF scan must never reach the real Model Armor API: a developer's .env
+    can carry a template id (tests/unit/test_document_scan.py drives the scan
+    with its own fake service)."""
+    with patch("src.services.model_armor.document_scan.get_model_armor_service", return_value=None):
+        yield
+
+
 def _every_message(scope):
     """The room-scope check answering the same scope for every message."""
     return lambda messages, *_, **__: [scope] * len(messages)

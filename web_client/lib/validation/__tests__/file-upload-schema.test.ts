@@ -23,8 +23,8 @@ describe('validateFileForUpload', () => {
         });
     });
 
-    it('accepts a PDF under 25MB', () => {
-        expect(validateFileForUpload(makeFile('a.pdf', 'application/pdf', 5 * MB))).toEqual({
+    it('accepts a PDF under 4MB', () => {
+        expect(validateFileForUpload(makeFile('a.pdf', 'application/pdf', 3 * MB))).toEqual({
             valid: true,
             type: 'document',
         });
@@ -43,10 +43,10 @@ describe('validateFileForUpload', () => {
         expect(result.error).toContain('10MB');
     });
 
-    it('rejects a document over the 25MB cap', () => {
-        const result = validateFileForUpload(makeFile('big.pdf', 'application/pdf', 26 * MB));
+    it('rejects a document over the 4MB cap', () => {
+        const result = validateFileForUpload(makeFile('big.pdf', 'application/pdf', 4 * 1000 * 1000 + 1));
         expect(result.valid).toBe(false);
-        expect(result.error).toContain('25MB');
+        expect(result.error).toContain('4MB');
     });
 
     it('rejects a video over the 100MB cap', () => {

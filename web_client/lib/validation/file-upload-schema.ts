@@ -34,7 +34,7 @@ export const imageUploadSchema = fileUploadSchema.extend({
  */
 export const documentUploadSchema = fileUploadSchema.extend({
     type: z.literal("document"),
-    size: z.number().max(25 * 1024 * 1024, "I documenti non possono superare i 25MB"),
+    size: z.number().max(4 * 1000 * 1000, "I documenti non possono superare i 4MB"),
     mimeType: z.enum(["application/pdf"], {
         message: "Solo file PDF sono supportati"
     }),

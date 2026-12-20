@@ -62,6 +62,25 @@ describe('parseUploadError', () => {
         });
     });
 
+    describe('document scan (SYD-SEC-08)', () => {
+        it('shows how to fix a PDF that could not be scanned', () => {
+            const message = 'Non riusciamo a controllare questo PDF (per esempio contiene più di 5 immagini).';
+            const failure = parseUploadError(422, body({ error_code: 'DOCUMENT_NOT_SCANNABLE', message }));
+            expect(failure).toEqual({ message, code: 'DOCUMENT_NOT_SCANNABLE', retryable: false });
+        });
+
+        it('keeps the reason of a refused document generic', () => {
+            const failure = parseUploadError(422, body({ error_code: 'DOCUMENT_REJECTED', message: 'pi_and_jailbreak' }));
+            expect(failure.message).toBe('File non valido o non supportato.');
+        });
+
+        it('offers a retry when the scan is unavailable', () => {
+            const message = 'Il controllo dei documenti non è disponibile in questo momento. Riprova tra qualche minuto.';
+            const failure = parseUploadError(503, body({ error_code: 'DOCUMENT_SCAN_UNAVAILABLE', message }));
+            expect(failure).toEqual({ message, code: 'DOCUMENT_SCAN_UNAVAILABLE', retryable: true });
+        });
+    });
+
     describe('other statuses', () => {
         it('429 without a quota code is a rate limit, retryable', () => {
             const failure = parseUploadError(429, body({ error: 'Rate limit exceeded: 20 per 1 minute' }));

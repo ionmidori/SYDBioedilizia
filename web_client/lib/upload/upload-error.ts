@@ -20,8 +20,17 @@ export interface UploadFailure {
     retryable: boolean;
 }
 
-/** Codes whose backend `message` is written for users and is shown verbatim. */
-const USER_FACING_CODES = new Set(['QUOTA_EXCEEDED', 'QUOTA_UNAVAILABLE', 'FEATURE_NOT_AVAILABLE']);
+/**
+ * Codes whose backend `message` is written for users and is shown verbatim.
+ * Not DOCUMENT_REJECTED (an attack found in a PDF): its reason stays generic.
+ */
+const USER_FACING_CODES = new Set([
+    'QUOTA_EXCEEDED',
+    'QUOTA_UNAVAILABLE',
+    'FEATURE_NOT_AVAILABLE',
+    'DOCUMENT_NOT_SCANNABLE',
+    'DOCUMENT_SCAN_UNAVAILABLE',
+]);
 
 const GENERIC: UploadFailure = { message: 'Caricamento non riuscito. Riprova.', retryable: true };
 
@@ -72,7 +81,7 @@ export function parseUploadError(status: number, responseText: string): UploadFa
         };
     }
     if (status === 400 || status === 415 || status === 422) {
-        return { message: 'File non valido o non supportato.', code, retryable: false };
+        return { message: shown ?? 'File non valido o non supportato.', code, retryable: false };
     }
     return { ...GENERIC, code };
 }

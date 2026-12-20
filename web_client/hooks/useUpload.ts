@@ -50,7 +50,7 @@ interface UseUploadOptions {
 }
 
 const MAX_IMAGE_SIZE = 10 * 1024 * 1024; // 10MB (matches backend MAX_IMAGE_SIZE)
-const MAX_DOCUMENT_SIZE = 25 * 1024 * 1024; // 25MB (matches backend MAX_DOCUMENT_SIZE)
+const MAX_DOCUMENT_SIZE = 4 * 1000 * 1000; // 4MB (matches backend MAX_DOCUMENT_SIZE: Model Armor's scan limit)
 
 const DEFAULT_OPTIONS: Required<UseUploadOptions> = {
     maxSize: 100 * 1024 * 1024, // 100MB
@@ -328,7 +328,7 @@ export function useUpload(options: UseUploadOptions = {}) {
                     continue;
                 }
 
-                // Validate size (PDF documents follow backend 25MB cap)
+                // Validate size (PDF documents follow backend 4MB cap)
                 const effectiveMaxSize =
                     file.type === 'application/pdf'
                         ? Math.min(maxSize, MAX_DOCUMENT_SIZE)

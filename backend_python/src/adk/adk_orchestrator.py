@@ -59,7 +59,12 @@ from src.adk.video_attachments import (
 )
 from src.core.chat_timing import current_turn
 from src.core.context import bind_session
-from src.core.exceptions import AppException
+from src.core.exceptions import (
+    AppException,
+    DocumentNotScannableError,
+    DocumentRejectedError,
+    DocumentScanUnavailableError,
+)
 from src.db.firebase_client import get_async_firestore_client
 from src.repositories.conversation_repository import get_conversation_repository
 from src.repositories.room_repository import get_room_repository
@@ -67,6 +72,7 @@ from src.schemas.room import RoomSchema
 from src.services.base_orchestrator import BaseOrchestrator
 from src.services.card_event import CARD_EVENT_TEXTS
 from src.services.confirmation_service import confirmation_state
+from src.services.model_armor.document_scan import ensure_pdf_is_safe
 from src.services.quote_drafts import read_quote_status
 from src.services.quote_state import QuoteStatus
 from src.services.room_brief import BriefTurn, schedule_room_brief_refresh
@@ -75,6 +81,7 @@ from src.tools.room_tools import brief_lines, media_label, room_of
 from src.utils.circuit_breaker import vertex_ai_breaker
 from src.utils.data_sanitizer import sanitize_input
 from src.utils.download import download_session_media, session_media_path
+from src.utils.security import detect_image_type
 from src.utils.stream_protocol import (
     redact_chunk,
     stream_active_room,
@@ -443,6 +450,24 @@ async def _card_pending(session_id: str, house_quote: Awaitable[dict[str, Any] |
     return any(section.pending for section in card.sections)
 
 
+def _normalized_mime(mime: str | None) -> str:
+    """"Image/PNG; charset=x" -> "image/png"."""
+    return (mime or "").split(";", 1)[0].strip().lower()
+
+
+def _looks_like_pdf(data: bytes) -> bool:
+    """PDF readers accept the "%PDF-" header anywhere in the first 1024 bytes."""
+    return b"%PDF-" in data[:1024]
+
+
+# What the model reads in place of a PDF the safety scan did not let through
+# (SYD-SEC-08): it can tell the client, without guessing at the content.
+_DOCUMENT_NOT_READ_NOTE = (
+    "\n[Documento non letto: non ha superato il controllo di sicurezza o non è stato possibile "
+    "controllarlo. Chiedi al cliente di caricarlo di nuovo o di riassumerne il contenuto.]\n"
+)
+
+
 async def _media_label_part(ref: str, file_type: str, session_id: str, room_labels: dict[str, str]) -> types.Part:
     """`[Foto <file_id> · <stanza>]` before a media of the turn: the model knows
     which file and which room it is looking at, and passes the id to the room
@@ -734,10 +759,29 @@ class ADKOrchestrator(BaseOrchestrator):
                     download_session_media(url, session_id),
                     _media_label_part(url, default_kind, session_id, room_labels),
                 )
-                final_mime = hinted_mime or stored_mime
+                final_mime = _normalized_mime(hinted_mime or stored_mime)
+                # The bytes decide, not the client's hint: a PDF sent as "image/png"
+                # or "application/PDF" is still a PDF to the model (SYD-SEC-08).
+                if _looks_like_pdf(image_bytes):
+                    final_mime = "application/pdf"
+                if not (final_mime == "application/pdf" or final_mime.startswith("image/")):
+                    # A stored type missing or generic ("application/octet-stream"):
+                    # an image is still recognised by its own bytes.
+                    final_mime = detect_image_type(image_bytes[:16]) or final_mime
+                if not (final_mime == "application/pdf" or final_mime.startswith("image/")):
+                    logger.warning(f"[ADK] Media {i} dropped: unsupported type {final_mime[:60]!r}")
+                    return None
                 if default_kind != "document" and final_mime == "application/pdf":
                     label_part = await _media_label_part(url, "document", session_id, room_labels)
                 logger.info(f"[ADK] Fetched media {i}: {len(image_bytes)} bytes ({final_mime})")
+                if final_mime == "application/pdf":
+                    # SYD-SEC-08: scanned right before the model reads it, also when
+                    # it reached Storage without the upload route (dashboard).
+                    try:
+                        await ensure_pdf_is_safe(image_bytes)
+                    except (DocumentRejectedError, DocumentNotScannableError, DocumentScanUnavailableError) as refused:
+                        logger.warning(f"[ADK] Document {i} not given to the model: {refused.error_code}")
+                        return [label_part, types.Part(text=_DOCUMENT_NOT_READ_NOTE)]
                 # The label goes before the media: "[Foto f_123 · Bagno]" / "[Documento ...]".
                 media_part = types.Part(inline_data=types.Blob(mime_type=final_mime, data=image_bytes))
                 return [label_part, media_part]
