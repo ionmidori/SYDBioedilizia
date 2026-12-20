@@ -497,3 +497,40 @@ class DocumentTooLargeError(AppException):
     status_code = 413
     error_code = "DOCUMENT_TOO_LARGE"
     message = f"Il PDF supera i 15 MB. Dividilo in più file più piccoli. {_CONTACT_SYD}"
+
+
+# ─── Voice dictation (Speech-to-Text) ─────────────────────────────────────────
+
+class AudioValidationError(AppException):
+    """Uploaded audio failed MIME allowlist or binary magic-bytes inspection."""
+    status_code = 400
+    error_code = "AUDIO_INVALID_FORMAT"
+    message = "Formato audio non supportato. Riprova a registrare il messaggio."
+
+
+class AudioEmptyError(AppException):
+    """Uploaded audio payload is empty or too short to contain speech."""
+    status_code = 400
+    error_code = "AUDIO_EMPTY"
+    message = "Nessun audio rilevato. Parla vicino al microfono e riprova."
+
+
+class AudioTooLargeError(AppException):
+    """Uploaded audio payload exceeds TRANSCRIBE_MAX_BYTES."""
+    status_code = 413
+    error_code = "AUDIO_TOO_LARGE"
+    message = "La registrazione supera il limite massimo consentito (5 MB). Prova con un messaggio più breve."
+
+
+class TranscriptionServiceError(ServiceError):
+    """Vertex AI speech-to-text failed or returned an unusable error."""
+    status_code = 502
+    error_code = "TRANSCRIPTION_FAILED"
+    message = "Trascrizione vocale momentaneamente non disponibile. Riprova tra poco o scrivi il messaggio."
+
+
+class TranscriptionTimeoutError(ServiceError):
+    """Vertex AI speech-to-text exceeded TRANSCRIBE_TIMEOUT_SECONDS."""
+    status_code = 504
+    error_code = "TRANSCRIPTION_TIMEOUT"
+    message = "La trascrizione ha impiegato troppo tempo. Riprova con un messaggio più breve."

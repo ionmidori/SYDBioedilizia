@@ -46,6 +46,7 @@ QUOTA_LIMITS_ANONYMOUS = {
     "save_quote": 0,
     "chat_turn": 40,
     "card_signal": 10,
+    "transcribe_audio": 100,
 }
 
 QUOTA_LIMITS_AUTHENTICATED = {
@@ -56,6 +57,7 @@ QUOTA_LIMITS_AUTHENTICATED = {
     "upload_document": 5,
     "chat_turn": 300,
     "card_signal": 50,
+    "transcribe_audio": 100,
 }
 
 # SYD-SEC-06: what all guests behind one network share per day, ten times one
@@ -70,6 +72,7 @@ QUOTA_LIMITS_GUEST_NETWORK = {
     "upload_image": 50,
     "upload_document": 20,
     "upload_video": 10,
+    "transcribe_audio": 1000,
 }
 
 # Weekly limits (7 days rolling window)
@@ -140,6 +143,7 @@ _TOOL_LABELS = {
     "save_quote": "preparazioni del preventivo",
     "chat_turn": "messaggi in chat",
     "card_signal": "conferme dalla scheda del preventivo",
+    "transcribe_audio": "dettature vocali",
 }
 _PERIOD_LABELS = {"daily": "giornaliero", "weekly": "settimanale"}
 
