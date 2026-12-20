@@ -10,15 +10,13 @@ on:
       # Golden vectors shared with the frontend (tests/unit/test_money_golden.py).
       - 'contracts/**'
       - '.github/workflows/backend-tests.yml'
+      - '.github/workflows/changed-paths.yml'
+  # No `paths:` here: the jobs are required checks on main, so the workflow must
+  # start on every PR. The `changes` job below applies the same paths instead.
   pull_request:
     branches:
       - 'main'
       - 'develop'
-    paths:
-      - 'backend_python/**'
-      # Golden vectors shared with the frontend (tests/unit/test_money_golden.py).
-      - 'contracts/**'
-      - '.github/workflows/backend-tests.yml'
 
 # Least privilege: this workflow only reads the repo and uploads coverage.
 permissions:
@@ -31,8 +29,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: 'Changes'
+    uses: ./.github/workflows/changed-paths.yml
+    permissions:
+      contents: read
+      pull-requests: read
+    with:
+      # Keep in step with `on.push.paths` above.
+      patterns: |
+        backend_python/*
+        contracts/*
+        .github/workflows/backend-tests.yml
+        .github/workflows/changed-paths.yml
+
   test:
     name: 'Pytest CI'
+    needs: changes
+    # `!= 'false'` fails open: if change detection broke, the tests still run.
+    if: "${{ !cancelled() && needs.changes.outputs.relevant != 'false' }}"
     runs-on: 'ubuntu-latest'
 
     env:
@@ -118,6 +133,8 @@ jobs:
 
   docker-build:
     name: 'Docker image build'
+    needs: changes
+    if: "${{ !cancelled() && needs.changes.outputs.relevant != 'false' }}"
     runs-on: 'ubuntu-latest'
 
     # The image is what Cloud Run actually runs, and nothing in CI built it

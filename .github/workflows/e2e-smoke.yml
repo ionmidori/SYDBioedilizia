@@ -15,20 +15,13 @@ on:
       - 'firebase.json'
       - 'firestore.rules'
       - 'firestore.indexes.json'
+      - '.github/workflows/changed-paths.yml'
+  # No `paths:` here: the jobs are required checks on main, so the workflow must
+  # start on every PR. The `changes` job below applies the same paths instead.
   pull_request:
     branches:
       - 'main'
       - 'develop'
-    paths:
-      - 'web_client/**'
-      # Workspace root: lockfile + npm config that resolve web_client deps.
-      - 'package.json'
-      - 'package-lock.json'
-      - '.npmrc'
-      - '.github/workflows/e2e-smoke.yml'
-      - 'firebase.json'
-      - 'firestore.rules'
-      - 'firestore.indexes.json'
 
 # Least privilege: read-only checkout, artifact upload uses the default token.
 permissions:
@@ -39,8 +32,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: 'Changes'
+    uses: ./.github/workflows/changed-paths.yml
+    permissions:
+      contents: read
+      pull-requests: read
+    with:
+      # Keep in step with `on.push.paths` above.
+      patterns: |
+        web_client/*
+        package.json
+        package-lock.json
+        .npmrc
+        .github/workflows/e2e-smoke.yml
+        .github/workflows/changed-paths.yml
+        firebase.json
+        firestore.rules
+        firestore.indexes.json
+
   smoke:
     name: 'Playwright smoke (chromium)'
+    needs: changes
+    # `!= 'false'` fails open: if change detection broke, the tests still run.
+    if: "${{ !cancelled() && needs.changes.outputs.relevant != 'false' }}"
     runs-on: 'ubuntu-latest'
     # Official Playwright image: Chromium and its system libraries are baked in,
     # so the job never runs `apt-get` against the runner's Ubuntu mirror (on
@@ -102,6 +117,8 @@ jobs:
 
   authed:
     name: 'Playwright authed (Firebase emulators)'
+    needs: changes
+    if: "${{ !cancelled() && needs.changes.outputs.relevant != 'false' }}"
     runs-on: 'ubuntu-latest'
     # Same image and pin as the smoke job — keep the two in sync.
     container:

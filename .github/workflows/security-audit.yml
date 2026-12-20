@@ -13,12 +13,11 @@ on:
       - 'package-lock.json'
       - 'package.json'
       - '.github/workflows/security-audit.yml'
+      - '.github/workflows/changed-paths.yml'
+  # No `paths:` here: 'Root npm audit' is a required check on main, so the
+  # workflow must start on every PR. The `changes` job applies the paths instead.
   pull_request:
     branches: ['main', 'develop']
-    paths:
-      - 'package-lock.json'
-      - 'package.json'
-      - '.github/workflows/security-audit.yml'
   schedule:
     # Weekly safety net — catches newly-published advisories even when no
     # manifest changed.
@@ -34,8 +33,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: 'Changes'
+    # Outputs 'true' on schedule/manual runs, so those always audit.
+    uses: ./.github/workflows/changed-paths.yml
+    permissions:
+      contents: read
+      pull-requests: read
+    with:
+      # Keep in step with `on.push.paths` above.
+      patterns: |
+        package-lock.json
+        package.json
+        .github/workflows/security-audit.yml
+        .github/workflows/changed-paths.yml
+
   root-npm-audit:
     name: 'Root npm audit'
+    needs: changes
+    # `!= 'false'` fails open: if change detection broke, the audit still runs.
+    if: "${{ !cancelled() && needs.changes.outputs.relevant != 'false' }}"
     runs-on: 'ubuntu-latest'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

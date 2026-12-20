@@ -113,7 +113,11 @@ describe('declared Node.js engine', () => {
     it('Frontend Checks (which runs this guard) triggers on any workflow change', () => {
         // Otherwise a PR adding a workflow with a hardcoded Node never runs the guard.
         const text = fs.readFileSync(path.join(repoRoot, '.github', 'workflows', 'frontend-checks.yml'), 'utf8');
-        expect(text.match(/^\s*- '\.github\/workflows\/\*\*'$/gm)?.length).toBe(2); // push + pull_request
+        // push: `paths:` filter. pull_request: no filter (required check), the
+        // `changes` job gates the run on the same paths via changed-paths.yml.
+        expect(text.match(/^\s*- '\.github\/workflows\/\*\*'$/gm)?.length).toBe(1);
+        expect(text).toMatch(/^\s*\.github\/workflows\/\*$/m);
+        expect(text).not.toMatch(/^ {2}pull_request:\n(?: {4}.*\n)*? {4}paths:/m);
     });
 });
 
