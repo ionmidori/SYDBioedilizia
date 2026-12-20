@@ -103,7 +103,9 @@ test.describe('chat file upload', () => {
 
     const preview = page.getByTestId('file-preview');
     await expect(preview).toHaveAttribute('data-upload-status', 'error');
-    await expect(page.getByTestId('upload-errors')).toHaveText('Formato file non supportato.');
+    await expect(page.getByTestId('upload-errors')).toHaveText(
+      'Formato file non supportato. Se ti serve aiuto, contatta SYD Bioedilizia.',
+    );
     await expect(preview.getByRole('button', { name: 'Riprova il caricamento' })).toHaveCount(0);
   });
 
