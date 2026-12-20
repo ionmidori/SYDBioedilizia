@@ -81,7 +81,7 @@ describe('RoomChips', () => {
             expect(screen.queryByRole('button', { name: 'Cucina' })).not.toBeInTheDocument();
         });
 
-        it('shows the active room name on the collapsed launcher when filtered to a room', () => {
+        it('keeps the collapsed launcher minimal without duplicating the active room name and expands horizontally to the right', () => {
             render(
                 <RoomChips
                     projectId="p1"
@@ -93,10 +93,17 @@ describe('RoomChips', () => {
                 />,
             );
 
+            const roomsRow = screen.getByTestId('rooms-bar-row');
             const launcher = screen.getByTestId('rooms-launcher');
+            expect(roomsRow).toHaveClass('flex', 'items-center');
+            expect(roomsRow).not.toHaveClass('flex-col-reverse');
             expect(launcher).toHaveTextContent('Stanze');
-            expect(launcher).toHaveTextContent('Bagno');
-            expect(launcher).toHaveTextContent('2');
+            expect(launcher).not.toHaveTextContent('Bagno');
+
+            fireEvent.click(launcher);
+            const toolbar = screen.getByRole('toolbar', { name: 'Stanze del progetto' });
+            expect(roomsRow).toContainElement(toolbar);
+            expect(launcher.compareDocumentPosition(toolbar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
         });
 
         it('expands to show all room chips on click, stops pulsing, and collapses on second click', async () => {

@@ -494,8 +494,8 @@ describe('MessageItem — images written in the text (SYD-SEC-09)', () => {
     });
 });
 
-describe('MessageItem — mirrored full-width layout and bottom-aligned avatars', () => {
-    it('aligns assistant avatar to the bottom and lets the bubble use full usable width', () => {
+describe('MessageItem — bottom-aligned avatars and standard bubble width', () => {
+    it('aligns assistant avatar to the bottom and caps bubble width at 92% (stopping before opposing avatar)', () => {
         render(
             <MessageItem
                 message={{ id: 'a1', role: 'assistant', parts: [{ type: 'text', text: 'Risposta di test' }] } as unknown as Message}
@@ -505,13 +505,13 @@ describe('MessageItem — mirrored full-width layout and bottom-aligned avatars'
         );
 
         const row = screen.getByTestId('chat-message');
-        expect(row).toHaveClass('w-full', 'items-end');
-        expect(row).not.toHaveClass('max-w-[92%]');
+        expect(row).toHaveClass('max-w-[92%]', 'items-end');
+        expect(row).not.toHaveClass('w-full');
         expect(row).not.toHaveClass('items-start');
         expect(row).not.toHaveClass('flex-row-reverse');
     });
 
-    it('mirrors bottom-aligned avatar and full usable width on user messages', () => {
+    it('mirrors bottom-aligned avatar and 92% max-width on user messages', () => {
         render(
             <MessageItem
                 message={{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Messaggio utente' }] } as unknown as Message}
@@ -521,7 +521,7 @@ describe('MessageItem — mirrored full-width layout and bottom-aligned avatars'
         );
 
         const row = screen.getByTestId('chat-message');
-        expect(row).toHaveClass('w-full', 'items-end', 'flex-row-reverse');
-        expect(row).not.toHaveClass('max-w-[92%]');
+        expect(row).toHaveClass('max-w-[92%]', 'ml-auto', 'items-end', 'flex-row-reverse');
+        expect(row).not.toHaveClass('w-full');
     });
 });
