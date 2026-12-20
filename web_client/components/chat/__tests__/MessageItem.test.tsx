@@ -396,6 +396,20 @@ describe('MessageItem — welcome quick actions', () => {
             expect(btn.className).not.toContain('transition-all');
         });
     });
+
+    it('overrides prose-sm tall line-height and list margins for compact chat bubble readability', () => {
+        renderWithCompany(
+            <MessageItem message={welcomeMessage} sessionId="s1" onImageClick={jest.fn()} />,
+        );
+
+        const proseContainer = screen.getByTestId('markdown').parentElement!;
+        expect(proseContainer.className).toContain('leading-snug');
+        expect(proseContainer.className).toContain('prose-p:leading-snug');
+        expect(proseContainer.className).toContain('prose-li:leading-snug');
+        expect(proseContainer.className).toContain('prose-ul:my-1');
+        expect(proseContainer.className).toContain('prose-ol:my-1');
+        expect(proseContainer.className).toContain('prose-li:my-0');
+    });
 });
 
 describe('MessageItem — user PDF attachments', () => {
