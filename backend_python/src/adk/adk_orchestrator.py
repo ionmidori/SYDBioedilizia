@@ -461,11 +461,13 @@ def _looks_like_pdf(data: bytes) -> bool:
 
 
 # What the model reads in place of a PDF the safety scan did not let through
-# (SYD-SEC-08): it can tell the client, without guessing at the content.
-_DOCUMENT_NOT_READ_NOTE = (
-    "\n[Documento non letto: non ha superato il controllo di sicurezza o non è stato possibile "
-    "controllarlo. Chiedi al cliente di caricarlo di nuovo o di riassumerne il contenuto.]\n"
-)
+# (SYD-SEC-08): it tells the client why, without guessing at the content.
+def _document_not_read_note(reason: str) -> str:
+    """The refusal's own message (what to fix, how to reach SYD), for the model to relay."""
+    return (
+        f"\n[Documento non letto. Motivo da riferire al cliente con parole tue, contatti compresi: {reason} "
+        "In alternativa può riassumerne il contenuto in chat.]\n"
+    )
 
 
 async def _media_label_part(ref: str, file_type: str, session_id: str, room_labels: dict[str, str]) -> types.Part:
@@ -776,12 +778,19 @@ class ADKOrchestrator(BaseOrchestrator):
                 logger.info(f"[ADK] Fetched media {i}: {len(image_bytes)} bytes ({final_mime})")
                 if final_mime == "application/pdf":
                     # SYD-SEC-08: scanned right before the model reads it, also when
-                    # it reached Storage without the upload route (dashboard).
+                    # it reached Storage without the upload route (dashboard). The
+                    # model reads exactly what was scanned: a large PDF, its parts.
                     try:
-                        await ensure_pdf_is_safe(image_bytes)
+                        scanned = await ensure_pdf_is_safe(image_bytes)
                     except (DocumentRejectedError, DocumentNotScannableError, DocumentScanUnavailableError) as refused:
                         logger.warning(f"[ADK] Document {i} not given to the model: {refused.error_code}")
-                        return [label_part, types.Part(text=_DOCUMENT_NOT_READ_NOTE)]
+                        return [label_part, types.Part(text=_document_not_read_note(refused.message))]
+                    if len(scanned) > 1:
+                        return [
+                            label_part,
+                            types.Part(text=f"\n[Documento diviso in {len(scanned)} parti, in ordine di pagina]\n"),
+                            *(types.Part(inline_data=types.Blob(mime_type=final_mime, data=part)) for part in scanned),
+                        ]
                 # The label goes before the media: "[Foto f_123 · Bagno]" / "[Documento ...]".
                 media_part = types.Part(inline_data=types.Blob(mime_type=final_mime, data=image_bytes))
                 return [label_part, media_part]

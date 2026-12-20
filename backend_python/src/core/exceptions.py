@@ -455,6 +455,12 @@ class QuoteNotEditableError(AppException):
     message = "Il preventivo è già stato inviato: per cambiare qualcosa scrivi in chat."
 
 
+# Every PDF refusal tells the client what to do and to contact SYD for help
+# (owner, 20 Dec 2026). These defaults name no contact detail: callers append
+# the current phone and email (src/services/support_contact.py).
+_CONTACT_SYD = "Se ti serve aiuto, contatta SYD Bioedilizia."
+
+
 class DocumentRejectedError(AppException):
     """An uploaded document failed the safety scan (SYD-SEC-08).
 
@@ -462,25 +468,32 @@ class DocumentRejectedError(AppException):
     """
     status_code = 422
     error_code = "DOCUMENT_REJECTED"
-    message = "Questo documento non può essere usato. Prova con un altro file."
+    message = f"Questo documento non può essere usato. Prova con un altro file. {_CONTACT_SYD}"
 
 
 class DocumentScanUnavailableError(AppException):
-    """Model Armor did not answer and MODEL_ARMOR_FAIL_CLOSED is on: retry later."""
+    """Model Armor gave no verdict (error or timeout): retry later."""
     status_code = 503
     error_code = "DOCUMENT_SCAN_UNAVAILABLE"
-    message = "Il controllo dei documenti non è disponibile in questo momento. Riprova tra qualche minuto."
+    message = (
+        "Il controllo dei documenti non è disponibile in questo momento. Riprova tra qualche minuto. "
+        f"{_CONTACT_SYD}"
+    )
 
 
 class DocumentNotScannableError(AppException):
-    """Model Armor could not scan the PDF (too many images, or a file it refuses).
+    """The PDF cannot be scanned (a page too heavy, damaged, protected, ...).
 
     An unscanned document would reach the model unchecked, so it is refused; the
-    message tells the client what to change (SYD-SEC-08).
+    message (set by the caller for each reason) tells the client what to change.
     """
     status_code = 422
     error_code = "DOCUMENT_NOT_SCANNABLE"
-    message = (
-        "Non riusciamo a controllare questo PDF (per esempio contiene più di 5 immagini). "
-        "Carica le immagini come foto, oppure un PDF più semplice."
-    )
+    message = f"Non riusciamo a controllare questo PDF. Prova con un PDF più semplice. {_CONTACT_SYD}"
+
+
+class DocumentTooLargeError(AppException):
+    """A PDF over MAX_DOCUMENT_SIZE."""
+    status_code = 413
+    error_code = "DOCUMENT_TOO_LARGE"
+    message = f"Il PDF supera i 15 MB. Dividilo in più file più piccoli. {_CONTACT_SYD}"

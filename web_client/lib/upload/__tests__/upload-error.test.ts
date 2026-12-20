@@ -1,4 +1,4 @@
-import { networkUploadFailure, parseUploadError, UploadError } from '../upload-error';
+import { CONTACT_SYD, networkUploadFailure, parseUploadError, UploadError } from '../upload-error';
 
 const body = (payload: unknown) => JSON.stringify(payload);
 
@@ -69,9 +69,17 @@ describe('parseUploadError', () => {
             expect(failure).toEqual({ message, code: 'DOCUMENT_NOT_SCANNABLE', retryable: false });
         });
 
-        it('keeps the reason of a refused document generic', () => {
-            const failure = parseUploadError(422, body({ error_code: 'DOCUMENT_REJECTED', message: 'pi_and_jailbreak' }));
-            expect(failure.message).toBe('File non valido o non supportato.');
+        it.each(['DOCUMENT_REJECTED', 'DOCUMENT_NOT_SCANNABLE', 'DOCUMENT_TOO_LARGE'])(
+            'shows the backend reason of %s, which says how to reach SYD',
+            (code) => {
+                const message = 'Questo documento non può essere usato. Per aiuto contatta SYD Bioedilizia: +39 000 · a@b.it.';
+                const failure = parseUploadError(code === 'DOCUMENT_TOO_LARGE' ? 413 : 422, body({ error_code: code, message }));
+                expect(failure).toEqual({ message, code, retryable: false });
+            },
+        );
+
+        it.each([413, 415, 422])('a %i without a backend reason still says to contact SYD', (status) => {
+            expect(parseUploadError(status, body({ detail: 'English' })).message).toContain(CONTACT_SYD);
         });
 
         it('offers a retry when the scan is unavailable', () => {

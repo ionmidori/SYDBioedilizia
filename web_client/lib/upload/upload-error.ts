@@ -22,15 +22,21 @@ export interface UploadFailure {
 
 /**
  * Codes whose backend `message` is written for users and is shown verbatim.
- * Not DOCUMENT_REJECTED (an attack found in a PDF): its reason stays generic.
+ * The PDF ones say why and how to reach SYD (DOCUMENT_REJECTED names no
+ * filter: its reason stays generic on the backend).
  */
 const USER_FACING_CODES = new Set([
     'QUOTA_EXCEEDED',
     'QUOTA_UNAVAILABLE',
     'FEATURE_NOT_AVAILABLE',
+    'DOCUMENT_REJECTED',
     'DOCUMENT_NOT_SCANNABLE',
     'DOCUMENT_SCAN_UNAVAILABLE',
+    'DOCUMENT_TOO_LARGE',
 ]);
+
+/** Every refusal of a file says how to get help (owner, 20 Dec 2026). */
+export const CONTACT_SYD = 'Se ti serve aiuto, contatta SYD Bioedilizia.';
 
 const GENERIC: UploadFailure = { message: 'Caricamento non riuscito. Riprova.', retryable: true };
 
@@ -66,7 +72,9 @@ export function parseUploadError(status: number, responseText: string): UploadFa
             retryable: true,
         };
     }
-    if (status === 413) return { message: 'Il file è troppo grande.', code, retryable: false };
+    if (status === 413) {
+        return { message: shown ?? `Il file è troppo grande. ${CONTACT_SYD}`, code, retryable: false };
+    }
     if (status === 401) return { message: 'Sessione scaduta. Ricarica la pagina e riprova.', code, retryable: false };
     if (status === 403) {
         if (code === 'APP_CHECK_FAILED') {
@@ -81,7 +89,7 @@ export function parseUploadError(status: number, responseText: string): UploadFa
         };
     }
     if (status === 400 || status === 415 || status === 422) {
-        return { message: shown ?? 'File non valido o non supportato.', code, retryable: false };
+        return { message: shown ?? `File non valido o non supportato. ${CONTACT_SYD}`, code, retryable: false };
     }
     return { ...GENERIC, code };
 }

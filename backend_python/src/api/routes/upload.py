@@ -20,7 +20,7 @@ from firebase_admin import storage as fb_storage
 from pydantic import BaseModel
 from src.auth.jwt_handler import verify_token
 from src.core.client_ip import request_guest_network_key
-from src.core.exceptions import DocumentRejectedError
+from src.core.exceptions import DocumentRejectedError, DocumentTooLargeError
 from src.core.logger import get_logger
 from src.core.media_policy import (
     MAX_DOCUMENT_SIZE,
@@ -35,6 +35,7 @@ from src.repositories.room_repository import get_room_repository
 from src.schemas.internal import UserSession
 from src.schemas.room import ROOM_ID_PATTERN
 from src.services.model_armor.document_scan import ensure_pdf_is_safe
+from src.services.support_contact import with_contact
 from src.tools.quota import release_quota, reserve_quota
 from src.utils.security import (
     sanitize_filename,
@@ -119,6 +120,18 @@ async def _check_target(session_id: str, room_id: str | None, user_session: User
     # RoomNotFoundError reaches the global handler as a 404.
     if room_id is not None:
         await get_room_repository().require_room(session_id, room_id)
+
+
+def _too_large_refusal(media_kind: str, exc: HTTPException) -> Exception:
+    """A PDF over the limit gets a refusal that says how to fix it and how to
+    reach SYD (every PDF refusal does, SYD-SEC-08); anything else is unchanged."""
+    if media_kind != "document" or exc.status_code != 413:
+        return exc
+    return DocumentTooLargeError(
+        message=with_contact(
+            f"Il PDF supera i {MAX_DOCUMENT_SIZE // 1_000_000} MB. Dividilo in più file più piccoli e riprova."
+        )
+    )
 
 
 # ── Chunked File Reading (Memory Safety) ───────────────────────────────────
@@ -231,7 +244,10 @@ async def _validate_and_store(
     safe_filename = await sanitize_filename(file.filename or default_filename)
 
     # Chunked read with enforced size limit (memory safety)
-    content = await _safe_read_file(file, max_size)
+    try:
+        content = await _safe_read_file(file, max_size)
+    except HTTPException as exc:
+        raise _too_large_refusal(media_kind, exc) from exc
 
     # SYD-SEC-08: the model reads documents, so an injection hidden in one is
     # refused before it is stored (the caller gives the quota use back).
@@ -277,7 +293,10 @@ async def _store_buffered_upload(
     user_id = user_session.uid
 
     # 1. Early rejection via Content-Length header (fast fail, advisory only)
-    _reject_oversized_body(request, max_size)
+    try:
+        _reject_oversized_body(request, max_size)
+    except HTTPException as exc:
+        raise _too_large_refusal(media_kind, exc) from exc
 
     # 2. Quota, counted now (atomic): uploads sent together cannot all pass on
     #    the same count. A denial is a 429/403/503 for the global exception

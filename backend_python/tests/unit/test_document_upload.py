@@ -206,8 +206,8 @@ async def test_upload_document_rejects_mime_mismatch():
 @pytest.mark.usefixtures("_auth")
 async def test_upload_document_rejects_oversized_pdf():
     max_doc_size = media_policy.MAX_DOCUMENT_SIZE
-    # Model Armor scans PDFs up to 4 MB (SYD-SEC-08): no larger one is accepted.
-    assert max_doc_size == 4 * 1000 * 1000
+    # Up to 15 MB (larger ones are scanned part by part, SYD-SEC-08).
+    assert max_doc_size == 15 * 1000 * 1000
     repo = _own_session_repo()
     with patch("src.api.routes.upload.get_conversation_repository", return_value=repo), \
          patch("src.api.routes.upload.reserve_quota", new=AsyncMock()):
@@ -230,6 +230,9 @@ async def test_upload_document_rejects_oversized_pdf():
                     files={"file": ("over.pdf", _VALID_PDF, "application/pdf")},
                 )
             assert resp_body.status_code == 413
+            body = resp_body.json()
+            assert body["error_code"] == "DOCUMENT_TOO_LARGE"
+            assert "Dividilo" in body["message"] and "contatta SYD Bioedilizia" in body["message"]
 
 
 @pytest.mark.asyncio
@@ -346,7 +349,7 @@ async def _turn_parts_with_pdf(
          patch.object(adk_orchestrator, "get_session_service", return_value=session_svc), \
          patch.object(adk_orchestrator, "get_async_firestore_client"), \
          patch.object(adk_orchestrator, "download_session_media", new=AsyncMock(return_value=stored)), \
-         patch.object(adk_orchestrator, "ensure_pdf_is_safe", new=scan or AsyncMock()), \
+         patch.object(adk_orchestrator, "ensure_pdf_is_safe", new=scan or AsyncMock(return_value=[stored[0]])), \
          patch.object(adk_orchestrator, "session_media_path", return_value="user-uploads/sess-1/doc1.pdf"):
         _ = [chunk async for chunk in orch._stream_events(req, user, assistant_msg_id="a1")]
 
@@ -355,7 +358,7 @@ async def _turn_parts_with_pdf(
 
 @pytest.mark.asyncio
 async def test_adk_orchestrator_attaches_pdf_blob_and_document_label():
-    scan = AsyncMock()
+    scan = AsyncMock(return_value=[_VALID_PDF])
     parts = await _turn_parts_with_pdf(scan)
     scan.assert_awaited_once_with(_VALID_PDF)
     label_idx = next(i for i, p in enumerate(parts) if p.text and "[Documento · senza stanza]" in p.text)
@@ -384,6 +387,15 @@ async def test_the_bytes_decide_a_pdf_is_scanned_whatever_its_label(stored_mime,
     parts = await _turn_parts_with_pdf(scan, stored=(_VALID_PDF, stored_mime), hint=hint)
     scan.assert_awaited_once_with(_VALID_PDF)
     assert not any(p.inline_data for p in parts)
+
+
+@pytest.mark.asyncio
+async def test_a_split_pdf_reaches_the_model_as_its_scanned_parts():
+    scan = AsyncMock(return_value=[b"%PDF-part-1", b"%PDF-part-2"])
+    parts = await _turn_parts_with_pdf(scan)
+    blobs = [p.inline_data.data for p in parts if p.inline_data]
+    assert blobs == [b"%PDF-part-1", b"%PDF-part-2"]  # never the original
+    assert any(p.text and "diviso in 2 parti" in p.text for p in parts)
 
 
 @pytest.mark.asyncio
