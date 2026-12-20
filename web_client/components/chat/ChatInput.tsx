@@ -3,22 +3,23 @@
 /**
  * ChatInput Component
  *
- * Unified two-row M3 Expressive composer card:
+ * Compact single-row M3 Expressive composer card:
  * - Optional top strip for attachment previews (`FilePreviewItem`) + upload errors
- * - Full-width auto-growing `<textarea>` (`useAutoResizeTextarea`) with IME guard,
- *   clipboard image paste, and drag-and-drop file support
- * - Ergonomic bottom action bar (Attach left · Voice + Send right) that cleanly
- *   swaps into the full-width voice bar during recording/transcribing
+ * - Single bottom-aligned row (`items-end`): Attach left · auto-growing `<textarea>` center ·
+ *   hybrid smart action cluster right (Mic only when idle; Mic + Send closely grouped once text
+ *   or a completed attachment is ready, or disabled Send fallback when dictation is unsupported)
+ * - Clean full-width voice bar during recording/transcribing with stable live-region mount
  * - Dismissible inline alerts (`ComposerAlert`) replacing blocking `window.alert()`
  *
  * @see hooks/useUpload.ts - Source of upload state
  */
 import React, { RefObject, useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import Link from 'next/link';
-import { AnimatePresence } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { Button } from '@/components/ui/button';
 import { Send, Paperclip, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { M3Spring } from '@/lib/m3-motion';
 import type { UploadItem } from '@/types/media';
 import { FilePreviewItem } from '@/components/chat/FilePreviewItem';
 import { UploadErrorNotice } from '@/components/chat/UploadErrorNotice';
@@ -85,6 +86,7 @@ export function ChatInput({
     const [fileError, setFileError] = useState<string | null>(null);
     const [videoToTrim, setVideoToTrim] = useState<File | null>(null);
     const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+    const reduceMotion = useReducedMotion() ?? false;
 
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const attachButtonRef = useRef<HTMLButtonElement>(null);
@@ -164,14 +166,17 @@ export function ChatInput({
         [uploadItems],
     );
     const isGlobalUploading = hasActiveUploads;
+    const hasText = inputValue.trim().length > 0;
     const isAttachmentDisabled =
         isLoading || isGlobalUploading || authLoading || isVoiceActive;
     const isSendDisabled =
         isLoading ||
         authLoading ||
         isVoiceActive ||
-        (!inputValue.trim() && !hasSuccessfulUploads) ||
+        (!hasText && !hasSuccessfulUploads) ||
         hasActiveUploads;
+    const showSendButton = !voice.isSupported || hasText || hasSuccessfulUploads;
+    const sendButtonTransition = reduceMotion ? { duration: 0 } : M3Spring.standard;
 
     // Handle click outside to close attachment menu
     useEffect(() => {
@@ -342,10 +347,10 @@ export function ChatInput({
 
     return (
         <div
-            className="px-3 sm:px-4 bg-surface border-t border-line shrink-0 w-full"
+            className="px-3 sm:px-3.5 bg-surface border-t border-line shrink-0 w-full"
             style={{
-                paddingTop: '10px',
-                paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 0.75rem)',
+                paddingTop: '8px',
+                paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 0.5rem)',
             }}
         >
             {voice.error && (
@@ -435,14 +440,14 @@ export function ChatInput({
                 tabIndex={-1}
             />
 
-            {/* Unified Two-Row Composer Card */}
+            {/* Compact Single-Row Composer Card */}
             <div
                 data-testid="chat-composer-card"
                 onDragOver={handleDragOver}
                 onDragLeave={handleDragLeave}
                 onDrop={handleDrop}
                 className={cn(
-                    'rounded-2xl border bg-surface-muted/50',
+                    'rounded-3xl border bg-surface-muted/50',
                     'transition-[border-color,background-color,box-shadow] duration-150',
                     'focus-within:bg-surface focus-within:border-primary focus-within:ring-1 focus-within:ring-ring',
                     isFocused ? 'bg-surface border-primary ring-1 ring-ring' : 'border-line',
@@ -472,41 +477,17 @@ export function ChatInput({
                     </div>
                 )}
 
-                {/* Middle Row: Full-Width Auto-Growing Textarea */}
-                <div className="px-3.5 pt-2.5 pb-1">
-                    <textarea
-                        ref={textareaRef}
-                        value={inputValue}
-                        onChange={(e) => setInputValue(e.target.value)}
-                        onKeyDown={handleKeyDown}
-                        onPaste={handlePaste}
-                        onFocus={handleFocus}
-                        onBlur={() => setIsFocused(false)}
-                        enterKeyHint="send"
-                        autoCapitalize="sentences"
-                        autoCorrect="on"
-                        spellCheck
-                        placeholder={
-                            authLoading ? 'Connessione in corso...' : 'Descrivi cosa vuoi ristrutturare...'
-                        }
-                        aria-label="Messaggio chat"
-                        className={cn(
-                            'w-full bg-transparent text-ink caret-primary-ink',
-                            'placeholder:text-ink-muted',
-                            'text-base md:text-sm leading-5',
-                            'max-h-36 min-h-[36px] focus:outline-hidden resize-none overscroll-contain',
-                            'block opacity-100',
-                        )}
-                        rows={1}
-                        disabled={isLoading || authLoading || isVoiceActive}
-                    />
-                </div>
-
-                {/* Bottom Row: Action Bar (single VoiceDictationButton stays mounted across states) */}
-                <div className="flex items-center justify-between gap-2 px-2 pb-1.5 pt-0.5 min-h-[48px]">
+                {/* Single-Row Composer: Attach · Textarea · Hybrid Smart Actions */}
+                <div
+                    data-testid="chat-composer-row"
+                    className={cn(
+                        'flex px-1.5 py-1',
+                        isVoiceBarActive ? 'flex-col gap-1' : 'flex-row items-end gap-1',
+                    )}
+                >
                     {/* Left: Attachment Menu Trigger & Popover */}
                     {!isVoiceBarActive && (
-                        <div key="composer-attach" className="relative" ref={containerRef}>
+                        <div key="composer-attach" className="relative shrink-0" ref={containerRef}>
                             <Button
                                 ref={attachButtonRef}
                                 type="button"
@@ -514,7 +495,7 @@ export function ChatInput({
                                 size="icon"
                                 className={cn(
                                     'text-ink-muted hover:text-primary-ink shrink-0 relative',
-                                    'hover:bg-primary-subtle transition-colors w-11 h-11 sm:w-10 sm:h-10',
+                                    'hover:bg-primary-subtle transition-colors w-11 h-11 sm:w-9 sm:h-9',
                                     'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring rounded-full cursor-pointer',
                                     'touch-manipulation select-none',
                                     isAttachMenuOpen && 'bg-primary-subtle text-primary-ink',
@@ -526,7 +507,10 @@ export function ChatInput({
                                 aria-haspopup="menu"
                             >
                                 {isGlobalUploading ? (
-                                    <Loader2 className="w-5 h-5 animate-spin text-primary-ink" aria-hidden="true" />
+                                    <Loader2
+                                        className={cn('w-5 h-5 text-primary-ink', !reduceMotion && 'animate-spin')}
+                                        aria-hidden="true"
+                                    />
                                 ) : (
                                     <Paperclip className="w-5 h-5" aria-hidden="true" />
                                 )}
@@ -555,11 +539,51 @@ export function ChatInput({
                         </div>
                     )}
 
-                    {/* Right (expands full-width when voice bar active): Voice Dictation + Send */}
+                    {/* Center: Auto-Growing Textarea (stays mounted; sr-only during empty-input voice recording) */}
+                    <div
+                        key="composer-textarea"
+                        className={cn(
+                            isVoiceBarActive
+                                ? inputValue
+                                    ? 'w-full px-2.5 pt-1 pb-0.5'
+                                    : 'sr-only'
+                                : 'flex-1 min-w-0 px-1 py-2.5 sm:py-1.5',
+                        )}
+                    >
+                        <textarea
+                            ref={textareaRef}
+                            value={inputValue}
+                            onChange={(e) => setInputValue(e.target.value)}
+                            onKeyDown={handleKeyDown}
+                            onPaste={handlePaste}
+                            onFocus={handleFocus}
+                            onBlur={() => setIsFocused(false)}
+                            enterKeyHint="send"
+                            autoCapitalize="sentences"
+                            autoCorrect="on"
+                            spellCheck
+                            placeholder={
+                                authLoading ? 'Connessione in corso...' : 'Descrivi cosa vuoi ristrutturare...'
+                            }
+                            aria-label="Messaggio chat"
+                            className={cn(
+                                'w-full bg-transparent text-ink caret-primary-ink',
+                                'placeholder:text-ink-muted',
+                                'text-base md:text-sm leading-5',
+                                'max-h-36 min-h-[24px] focus:outline-hidden resize-none overscroll-contain',
+                                'block opacity-100',
+                            )}
+                            rows={1}
+                            disabled={isLoading || authLoading || isVoiceActive}
+                        />
+                    </div>
+
+                    {/* Right (expands full-width when voice bar active): Hybrid Voice + Send */}
                     <div
                         key="composer-actions"
+                        data-testid="composer-actions"
                         className={cn(
-                            'flex items-center gap-1.5',
+                            'flex items-center gap-0.5',
                             isVoiceBarActive ? 'w-full' : 'shrink-0',
                         )}
                     >
@@ -574,43 +598,52 @@ export function ChatInput({
                             onCancel={voice.cancel}
                         />
 
-                        {!isVoiceBarActive && (
-                            <Button
-                                type="button"
-                                onClick={() => {
-                                    triggerHaptic();
-                                    onSubmit();
-                                }}
-                                disabled={isSendDisabled}
-                                className={cn(
-                                    'rounded-full transition-[background-color,color,transform] duration-150 shrink-0',
-                                    'w-11 h-11 sm:w-10 sm:h-10 touch-manipulation select-none',
-                                    'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
-                                    !isSendDisabled
-                                        ? 'bg-primary hover:bg-primary-hover text-on-primary shadow-1 cursor-pointer'
-                                        : 'bg-surface-muted text-ink-subtle cursor-not-allowed',
-                                )}
-                                size="icon"
-                                aria-label="Invia messaggio"
-                            >
-                                <Send className="w-5 h-5" aria-hidden="true" />
-                            </Button>
-                        )}
+                        <AnimatePresence initial={false}>
+                            {!isVoiceBarActive && showSendButton && (
+                                <motion.div
+                                    key="send-button"
+                                    initial={reduceMotion ? false : { opacity: 0, scale: 0.85 }}
+                                    animate={{ opacity: 1, scale: 1 }}
+                                    exit={reduceMotion ? undefined : { opacity: 0, scale: 0.85 }}
+                                    transition={sendButtonTransition}
+                                    className="shrink-0"
+                                >
+                                    <Button
+                                        type="button"
+                                        onClick={() => {
+                                            triggerHaptic();
+                                            onSubmit();
+                                        }}
+                                        disabled={isSendDisabled}
+                                        className={cn(
+                                            'rounded-full transition-[background-color,color,transform] duration-150 shrink-0',
+                                            'w-11 h-11 sm:w-9 sm:h-9 touch-manipulation select-none',
+                                            'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+                                            !isSendDisabled
+                                                ? 'bg-primary hover:bg-primary-hover text-on-primary shadow-1 cursor-pointer'
+                                                : 'bg-surface-muted text-ink-subtle cursor-not-allowed',
+                                        )}
+                                        size="icon"
+                                        aria-label="Invia messaggio"
+                                    >
+                                        <Send className="w-4 h-4 sm:w-4 sm:h-4" aria-hidden="true" />
+                                    </Button>
+                                </motion.div>
+                            )}
+                        </AnimatePresence>
                     </div>
                 </div>
             </div>
 
-            {/* Disclaimer GDPR / AI Act — trasparenza sull'uso di IA e rinvio all'informativa privacy */}
-            <p className="mt-1.5 text-center text-[11px] leading-snug text-ink-subtle">
-                SYD è un&apos;intelligenza artificiale e può commettere errori. I tuoi dati sono
-                trattati secondo la nostra{' '}
+            {/* Disclaimer GDPR / AI Act — compatto su 1 riga con rinvio all'informativa privacy */}
+            <p className="mt-1 text-center text-[11px] leading-tight text-ink-subtle">
+                SYD è un&apos;IA e può commettere errori ·{' '}
                 <Link
                     href="/privacy"
                     className="underline hover:text-primary-ink transition-colors"
                 >
-                    Informativa sulla Privacy
+                    Informativa Privacy
                 </Link>
-                .
             </p>
 
             <VideoTrimmer

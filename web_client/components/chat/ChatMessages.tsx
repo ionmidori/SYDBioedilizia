@@ -102,12 +102,12 @@ const ChatMessagesComponent = ({
         <div
             ref={messagesContainerRef}
             data-testid="chat-messages"
-            className="flex-1 overflow-y-auto p-4 space-y-6 scrollbar-thin scrollbar-thumb-line-strong/30 hover:scrollbar-thumb-line-strong/50 scrollbar-track-transparent overscroll-contain touch-pan-y"
+            className="flex-1 overflow-y-auto px-3 py-2.5 space-y-3.5 scrollbar-thin scrollbar-thumb-line-strong/30 hover:scrollbar-thumb-line-strong/50 scrollbar-track-transparent overscroll-contain touch-pan-y"
             style={scrollStyle}
         >
             {/* Keep this flex-col div as the persistent firstElementChild so
                 useChatScroll's ResizeObserver never detaches when toggling the room empty state. */}
-            <div className="flex flex-col space-y-6">
+            <div className="flex flex-col space-y-3.5">
                 {activeRoomLabel && (
                     <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
                         {messages.length === 0
@@ -162,7 +162,7 @@ const ChatMessagesComponent = ({
                     initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, scale: 0.9 }}
-                    className="flex gap-3"
+                    className="flex gap-2.5"
                 >
                     <ArchitectAvatar className="w-8 h-8 shrink-0" />
                     <div className="pl-2">

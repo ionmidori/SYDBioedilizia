@@ -202,18 +202,46 @@ describe('ChatInput', () => {
         expect(textarea).toBeDisabled();
     });
 
-    it('should disable send button when input is empty', () => {
+    it('hides send button when input is empty and voice dictation is supported, keeping only the microphone on the right', () => {
         render(<ChatInput {...defaultProps} inputValue="" />);
 
-        const sendButton = screen.getByTestId('icon-send').closest('button');
-        expect(sendButton).toBeDisabled();
+        expect(screen.queryByRole('button', { name: 'Invia messaggio' })).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Avvia dettatura vocale' })).toBeInTheDocument();
     });
 
-    it('should enable send button when input has value', () => {
+    it('falls back to showing disabled send button when input is empty and voice dictation is unsupported', () => {
+        mockVoiceState.isSupported = false;
+        render(<ChatInput {...defaultProps} inputValue="" />);
+
+        const sendButton = screen.getByRole('button', { name: 'Invia messaggio' });
+        expect(sendButton).toBeDisabled();
+        expect(screen.queryByRole('button', { name: 'Avvia dettatura vocale' })).not.toBeInTheDocument();
+    });
+
+    it('renders single-row composer with microphone and send button closely grouped when input has text', () => {
         render(<ChatInput {...defaultProps} inputValue="Test" />);
 
-        const sendButton = screen.getByTestId('icon-send').closest('button');
+        const row = screen.getByTestId('chat-composer-row');
+        expect(row.className).toContain('flex-row');
+        expect(row.className).toContain('items-end');
+
+        const micButton = screen.getByRole('button', { name: 'Avvia dettatura vocale' });
+        const sendButton = screen.getByRole('button', { name: 'Invia messaggio' });
+        expect(micButton).toBeInTheDocument();
         expect(sendButton).not.toBeDisabled();
+
+        const actionsCluster = screen.getByTestId('composer-actions');
+        expect(actionsCluster.className).toContain('gap-0.5');
+        expect(actionsCluster).toContainElement(micButton);
+        expect(actionsCluster).toContainElement(sendButton);
+    });
+
+    it('renders a compact single-line AI/privacy disclaimer with link to /privacy', () => {
+        render(<ChatInput {...defaultProps} />);
+
+        const privacyLink = screen.getByRole('link', { name: /informativa privacy/i });
+        expect(privacyLink).toHaveAttribute('href', '/privacy');
+        expect(privacyLink.closest('p')?.textContent).toContain("SYD è un'IA e può commettere errori");
     });
 
     it('should call onSubmit when send button clicked', () => {
@@ -251,7 +279,7 @@ describe('ChatInput', () => {
         expect(screen.getByText(/allega/i)).toBeInTheDocument();
     });
 
-    it('keeps Send disabled when only failed uploads exist without text, and enables it on success', () => {
+    it('omits Send when only failed uploads exist without text, and shows both Mic and enabled Send on upload success', () => {
         const failedOnly = {
             err1: {
                 id: 'err1',
@@ -264,7 +292,8 @@ describe('ChatInput', () => {
             },
         };
         const { rerender } = render(<ChatInput {...defaultProps} inputValue="" uploads={failedOnly} />);
-        expect(screen.getByTestId('icon-send').closest('button')).toBeDisabled();
+        expect(screen.queryByRole('button', { name: 'Invia messaggio' })).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Avvia dettatura vocale' })).toBeInTheDocument();
 
         rerender(
             <ChatInput
@@ -281,7 +310,8 @@ describe('ChatInput', () => {
                 }}
             />
         );
-        expect(screen.getByTestId('icon-send').closest('button')).not.toBeDisabled();
+        expect(screen.getByRole('button', { name: 'Avvia dettatura vocale' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Invia messaggio' })).not.toBeDisabled();
     });
 
     it('forwards non-video file selections to onFileSelect without blocking alert popups', () => {

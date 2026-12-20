@@ -57,6 +57,37 @@ describe('ChatHeader', () => {
         expect(screen.getByText(/syd/i)).toBeInTheDocument();
     });
 
+    it('renders a slim single-row inline header with compact 32px avatar and WCAG mobile touch targets', () => {
+        const { container } = render(
+            <ChatHeader
+                {...defaultProps}
+                clearActionLabel="Pulisci tutta la chat"
+                onRequestClear={jest.fn()}
+            />,
+        );
+
+        const avatarWrapper = container.querySelector('.w-8.h-8');
+        expect(avatarWrapper).toBeInTheDocument();
+
+        const title = screen.getByRole('heading', { name: 'SYD' });
+        const subtitle = screen.getByText('Architetto personale');
+        expect(title.parentElement).toBe(subtitle.parentElement);
+        expect(title.parentElement?.className).toContain('flex');
+        expect(title.parentElement?.className).not.toContain('flex-col');
+
+        const menuButton = screen.getByRole('button', { name: 'Altre azioni chat' });
+        const minimizeButton = screen.getByRole('button', { name: 'Riduci la chat' });
+        for (const button of [menuButton, minimizeButton]) {
+            expect(button.className).toContain('w-11');
+            expect(button.className).toContain('h-11');
+            expect(button.className).toContain('touch-manipulation');
+            expect(button.className).toContain('select-none');
+            expect(button.className).not.toContain('border-line');
+            expect(button.className).not.toContain('outline-none');
+            expect(button.className).not.toContain('transition-all');
+        }
+    });
+
     it('does not render overflow menu button when onRequestClear is omitted', () => {
         render(<ChatHeader {...defaultProps} clearActionLabel="Pulisci tutta la chat" />);
 

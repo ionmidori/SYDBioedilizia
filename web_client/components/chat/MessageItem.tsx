@@ -288,7 +288,7 @@ export const MessageItem = React.memo<MessageItemProps>(({ message, sessionId, o
             data-message-id={message.id}
             data-message-role={message.role}
             className={cn(
-                "flex gap-3 max-w-[90%] group/msg",
+                "flex gap-2.5 max-w-[92%] group/msg",
                 message.role === 'user' ? "ml-auto flex-row-reverse" : "items-start"
             )}
         >
@@ -296,7 +296,7 @@ export const MessageItem = React.memo<MessageItemProps>(({ message, sessionId, o
             {message.role === 'user' ? (
                 <Link
                     href="/dashboard/profile"
-                    className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 border mt-1 transition-all hover:scale-110 active:scale-95 group overflow-hidden relative"
+                    className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 border mt-0.5 transition-transform hover:scale-110 active:scale-95 group overflow-hidden relative"
                     title="Impostazioni Profilo"
                 >
                     {user?.photoURL ? (
@@ -317,11 +317,11 @@ export const MessageItem = React.memo<MessageItemProps>(({ message, sessionId, o
                     )}
                 </Link>
             ) : (
-                <ArchitectAvatar className="w-8 h-8 mt-1 shrink-0" />
+                <ArchitectAvatar className="w-8 h-8 mt-0.5 shrink-0" />
             )}
 
             {/* Message Content Stack (Split Bubbles for User) */}
-            <div className={cn("flex flex-col gap-2 min-w-0 font-light", message.role === 'user' ? "items-end" : "items-start")}>
+            <div className={cn("flex flex-col gap-1.5 min-w-0 font-light", message.role === 'user' ? "items-end" : "items-start")}>
 
                 {/* 1. User Images Bubble (Visual Only) */}
                 {message.role === 'user' && (() => {
@@ -385,10 +385,10 @@ export const MessageItem = React.memo<MessageItemProps>(({ message, sessionId, o
                     <div className={cn(
                         // Solid backgrounds, no backdrop-filter: a blurred bubble had to be fully
                         // repainted on every height change while a reply streamed in.
-                        "p-4 text-sm leading-relaxed transition-colors duration-300",
+                        "px-3.5 py-2.5 text-sm leading-snug transition-colors duration-300",
                         message.role === 'user'
-                            ? "bg-primary text-on-primary rounded-[24px_24px_4px_24px] border border-transparent shadow-md" // Organic shape USER
-                            : "bg-surface border border-line text-ink rounded-[24px_24px_24px_4px] shadow-sm shadow-shade/5" // Organic shape AI
+                            ? "bg-primary text-on-primary rounded-[20px_20px_4px_20px] border border-transparent shadow-md" // Organic shape USER
+                            : "bg-surface border border-line text-ink rounded-[20px_20px_20px_4px] shadow-sm shadow-shade/5" // Organic shape AI
                     )}>
                         <div className={cn(
                             "prose prose-sm prose-p:my-1 prose-pre:bg-surface-muted prose-pre:p-2 prose-pre:rounded-lg prose-pre:overflow-x-auto max-w-none break-words [word-break:break-word] overflow-hidden w-full",
@@ -404,15 +404,15 @@ export const MessageItem = React.memo<MessageItemProps>(({ message, sessionId, o
 
                             {/* Interactive quick-start chips on the welcome message */}
                             {message.id === 'welcome-msg' && onQuickPrompt && (
-                                <div className="mt-3.5 flex flex-col gap-2 not-prose" role="group" aria-label="Azioni rapide">
+                                <div className="mt-2.5 flex flex-col gap-1.5 not-prose" role="group" aria-label="Azioni rapide">
                                     {WELCOME_QUICK_ACTIONS.map(({ icon: Icon, title, subtitle, prompt }) => (
                                         <button
                                             key={title}
                                             type="button"
                                             onClick={() => onQuickPrompt(prompt)}
-                                            className="group/chip flex items-center gap-3 w-full text-left px-3 py-2.5 rounded-xl bg-surface-muted/60 hover:bg-primary-subtle border border-line hover:border-primary/40 transition-colors cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                                            className="group/chip flex items-center gap-2.5 w-full text-left px-2.5 py-2 min-h-[44px] sm:min-h-0 rounded-xl bg-surface-muted/60 hover:bg-primary-subtle border border-line hover:border-primary/40 transition-colors cursor-pointer touch-manipulation select-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                                         >
-                                            <span className="p-2 rounded-lg bg-primary-subtle text-primary-ink group-hover/chip:bg-primary group-hover/chip:text-on-primary transition-colors shrink-0">
+                                            <span className="p-1.5 rounded-lg bg-primary-subtle text-primary-ink group-hover/chip:bg-primary group-hover/chip:text-on-primary transition-colors shrink-0">
                                                 <Icon className="w-4 h-4" aria-hidden="true" />
                                             </span>
                                             <span className="flex-1 min-w-0">
@@ -425,7 +425,7 @@ export const MessageItem = React.memo<MessageItemProps>(({ message, sessionId, o
                                                     </span>
                                                 )}
                                             </span>
-                                            <ArrowRight className="w-3.5 h-3.5 text-ink-subtle group-hover/chip:text-primary-ink group-hover/chip:translate-x-0.5 transition-all shrink-0" aria-hidden="true" />
+                                            <ArrowRight className="w-3.5 h-3.5 text-ink-subtle group-hover/chip:text-primary-ink group-hover/chip:translate-x-0.5 transition-[color,transform] shrink-0" aria-hidden="true" />
                                         </button>
                                     ))}
                                 </div>

@@ -60,7 +60,7 @@ const FOCUS_RING_CLASSES =
   'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring';
 
 const TOUCH_TARGET_CLASSES =
-  'w-11 h-11 sm:w-10 sm:h-10 touch-manipulation select-none';
+  'w-11 h-11 sm:w-9 sm:h-9 touch-manipulation select-none';
 
 /**
  * Push-to-talk microphone control for the chat composer.
@@ -141,7 +141,7 @@ export function VoiceDictationButton({
             animate={{ opacity: 1, scale: 1 }}
             exit={reduceMotion ? undefined : { opacity: 0, scale: 0.96 }}
             transition={transition}
-            className="flex w-full items-center justify-between gap-2 rounded-full border border-danger/30 bg-danger-subtle text-danger-ink pl-3 pr-1 min-h-11 sm:min-h-10"
+            className="flex w-full items-center justify-between gap-2 rounded-full border border-danger/30 bg-danger-subtle text-danger-ink pl-3 pr-1 min-h-11 sm:min-h-9"
           >
             <div className="flex items-center gap-2 min-w-0">
               <motion.span
@@ -217,7 +217,7 @@ export function VoiceDictationButton({
             animate={{ opacity: 1, scale: 1 }}
             exit={reduceMotion ? undefined : { opacity: 0, scale: 0.96 }}
             transition={transition}
-            className="flex w-full items-center justify-between gap-2 rounded-full border border-line bg-primary-subtle text-primary-ink pl-1 pr-1 min-h-11 sm:min-h-10"
+            className="flex w-full items-center justify-between gap-2 rounded-full border border-line bg-primary-subtle text-primary-ink pl-1 pr-1 min-h-11 sm:min-h-9"
           >
             <div className="flex items-center gap-1.5 min-w-0">
               <Button

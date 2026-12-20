@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Minimize2, MoreVertical, RotateCcw } from 'lucide-react';
 import ArchitectAvatar from '@/components/ArchitectAvatar';
+import { cn } from '@/lib/utils';
 
 export interface ChatHeaderProps {
     onMinimize?: () => void;
@@ -14,8 +15,10 @@ export interface ChatHeaderProps {
 }
 
 const HEADER_DRAG_HANDLE = (
-    <div className="md:hidden absolute top-2 left-1/2 -translate-x-1/2 w-10 h-1.5 bg-line-strong/60 rounded-full pointer-events-none" />
+    <div className="md:hidden absolute top-1.5 left-1/2 -translate-x-1/2 w-8 h-1 bg-line-strong/60 rounded-full pointer-events-none" />
 );
+const HEADER_ICON_BUTTON_CLASS =
+    'w-11 h-11 md:w-8 md:h-8 text-ink-muted hover:text-primary-ink hover:bg-primary-subtle rounded-full transition-colors cursor-pointer touch-manipulation select-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring';
 const MORE_VERTICAL_ICON = <MoreVertical className="w-4 h-4" aria-hidden="true" />;
 const ROTATE_CCW_ICON = <RotateCcw className="w-4 h-4 shrink-0 text-ink-muted" aria-hidden="true" />;
 const MINIMIZE_ICON = <Minimize2 className="w-4 h-4" aria-hidden="true" />;
@@ -99,33 +102,42 @@ function ChatHeaderComponent({
     return (
         <div
             onPointerDown={onPointerDown}
-            className={`flex flex-col p-0 bg-surface border-b border-line shadow-sm flex-shrink-0 relative z-[60] ${onPointerDown ? 'touch-none cursor-grab active:cursor-grabbing' : ''}`}
-            style={{ paddingTop: 'max(0.5rem, env(safe-area-inset-top))' }}
+            className={cn(
+                'flex flex-col p-0 bg-surface border-b border-line shadow-sm shrink-0 relative z-[60]',
+                onPointerDown && 'touch-none cursor-grab active:cursor-grabbing',
+            )}
+            style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
         >
             {/* M3 Drag Handle Indicator (mobile only) */}
             {onPointerDown ? HEADER_DRAG_HANDLE : null}
 
-            {/* Standard spacing for desktop/mobile without handle */}
-            <div className="pt-2" />
-
-            <div className="flex items-center justify-between px-4 pb-3.5">
-                {/* Left: Branding (Always visible) */}
-                <div className="flex items-center gap-3">
-                    <ArchitectAvatar />
-                    <div>
-                        <div className="flex flex-col">
-                            <h3 className="font-serif font-bold text-ink text-lg leading-none">
-                                SYD
-                            </h3>
-                            <span className="text-xs font-sans font-medium text-primary-ink mt-1">
-                                Architetto personale
-                            </span>
-                        </div>
+            <div
+                className={cn(
+                    'flex items-center justify-between gap-2 px-3 sm:px-3.5',
+                    onPointerDown ? 'pt-3 pb-1.5 md:py-1.5' : 'py-1.5',
+                )}
+            >
+                {/* Left: Slim Single-Row Branding */}
+                <div className="flex items-center gap-2.5 min-w-0">
+                    <ArchitectAvatar className="w-8 h-8 shrink-0" />
+                    <div className="flex items-center gap-1.5 min-w-0">
+                        <h3 className="font-serif font-bold text-ink text-base leading-none shrink-0">
+                            SYD
+                        </h3>
+                        <span
+                            aria-hidden="true"
+                            className="text-ink-subtle text-xs leading-none select-none shrink-0"
+                        >
+                            ·
+                        </span>
+                        <span className="text-xs font-sans font-medium text-primary-ink leading-none truncate">
+                            Architetto personale
+                        </span>
                     </div>
                 </div>
 
                 {/* Right: Actions */}
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1 shrink-0">
                     {showClearMenu ? (
                         <div
                             ref={menuContainerRef}
@@ -143,7 +155,7 @@ function ChatHeaderComponent({
                                 aria-controls={menuId}
                                 onPointerDown={stopPointerDown}
                                 onClick={toggleMenu}
-                                className="text-ink-muted hover:text-primary-ink hover:bg-primary-subtle border border-line bg-surface-muted/50 rounded-full transition-colors cursor-pointer"
+                                className={HEADER_ICON_BUTTON_CLASS}
                             >
                                 {MORE_VERTICAL_ICON}
                             </Button>
@@ -177,7 +189,7 @@ function ChatHeaderComponent({
                             size="icon"
                             onClick={onMinimize}
                             aria-label="Riduci la chat"
-                            className="text-ink-muted hover:text-primary-ink hover:bg-primary-subtle border border-line bg-surface-muted/50 rounded-full transition-colors cursor-pointer"
+                            className={HEADER_ICON_BUTTON_CLASS}
                             // Prevent drag when clicking the button
                             onPointerDown={stopPointerDown}
                         >
