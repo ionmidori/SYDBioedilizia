@@ -122,10 +122,9 @@ export const MessageItem = React.memo<MessageItemProps>(({ message, sessionId, o
     const text = getMessageText(message);
     // The AI SDK v7 keeps assistant message state text-only — transient tool
     // results are NOT added to message.parts, and the SDK strips custom fields
-    // like `toolInvocations` (same reason `rating` is re-resolved from history
-    // above). So when the live SDK message carries no tool data, fall back to the
-    // Firestore-history version, where useChatHistory's smart-merge has already
-    // linked each tool result (e.g. a render's `imageUrl`) to its assistant turn.
+    // like `toolInvocations`. So when the live SDK message carries no tool data,
+    // fall back to the Firestore-history version, where useChatHistory's smart-merge
+    // has already linked each tool result (e.g. a render's `imageUrl`) to its assistant turn.
     const toolInvocations = resolveToolInvocations(message, originalMessage);
 
     // Helper: Convert custom backend image syntax to Markdown

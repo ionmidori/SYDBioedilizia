@@ -39,6 +39,8 @@ interface RoomChipsProps {
     onOpenRoom?: (roomId: string) => void;
     /** Hides the bar on mobile while a room sheet covers this area, keeping DOM mounted for focus return. */
     hidden?: boolean;
+    /** Suppresses capture-phase Escape collapse while a higher-priority overlay (RoomSheet, modal, lightbox) is open. */
+    suppressEscape?: boolean;
 }
 
 /**
@@ -59,6 +61,7 @@ function RoomChipsComponent({
     onSelectFilter,
     onOpenRoom,
     hidden = false,
+    suppressEscape = false,
 }: RoomChipsProps) {
     const [isCreating, setIsCreating] = useState(false);
     const [isExpanded, setIsExpanded] = useState(false);
@@ -75,18 +78,19 @@ function RoomChipsComponent({
         }
     }
 
-    // Escape closes the expanded rooms strip in capture phase without closing floating ChatWidget.
+    // Escape closes the expanded rooms strip in capture phase without closing floating ChatWidget,
+    // unless a higher-priority overlay (RoomSheet, ClearChatDialog, ImageLightbox, or Nuova stanza) owns Escape.
     useEffect(() => {
-        if (!isExpanded || isCreating) return;
+        if (!isExpanded || isCreating || suppressEscape) return;
         const handleKeyDown = (event: globalThis.KeyboardEvent) => {
-            if (event.key !== 'Escape') return;
+            if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
             event.preventDefault();
             setIsExpanded(false);
             launcherRef.current?.focus();
         };
         window.addEventListener('keydown', handleKeyDown, true);
         return () => window.removeEventListener('keydown', handleKeyDown, true);
-    }, [isExpanded, isCreating]);
+    }, [isExpanded, isCreating, suppressEscape]);
 
     const effectiveFilter: RoomViewFilter = viewFilter ?? activeRoomId ?? 'all';
     const selectedRoom =
@@ -134,7 +138,7 @@ function RoomChipsComponent({
             <AnimatePresence initial={false}>
                 {sheetRoom && onOpenRoom && (
                     <motion.div
-                        key={sheetRoom.room_id}
+                        key="room-sheet-row"
                         data-testid="room-sheet-row"
                         initial={reduceMotion ? false : { opacity: 0, y: 4 }}
                         animate={{ opacity: 1, y: 0 }}
@@ -161,8 +165,75 @@ function RoomChipsComponent({
                 )}
             </AnimatePresence>
 
-            {/* Lower row: expandable rooms strip (opens upward) + anchored pulsing launcher pill */}
-            <div data-testid="rooms-bar-row" className="flex flex-col gap-1.5">
+            {/* Lower row: flex-col-reverse keeps launcher first in DOM (natural Tab -> chips on expand)
+                while visually expanding the chips strip upward above the anchored launcher pill. */}
+            <div data-testid="rooms-bar-row" className="flex flex-col-reverse gap-1.5">
+                <div className="flex items-center">
+                    <motion.button
+                        ref={launcherRef}
+                        type="button"
+                        data-testid="rooms-launcher"
+                        aria-expanded={isExpanded}
+                        aria-controls={stripId}
+                        whileTap={reduceMotion ? undefined : { scale: 0.98 }}
+                        onClick={() => setIsExpanded((prev) => !prev)}
+                        className={cn(
+                            'inline-flex items-center gap-2 max-w-full rounded-full border bg-surface px-3',
+                            'h-11 md:h-9 text-sm shadow-xs transition-colors cursor-pointer touch-manipulation select-none',
+                            'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+                            isExpanded
+                                ? 'border-primary bg-primary-subtle/30'
+                                : 'border-line hover:border-primary hover:bg-primary-subtle/40',
+                        )}
+                    >
+                        <span className="relative inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-primary-subtle text-primary-ink">
+                            {!isExpanded && !hidden && !reduceMotion && (
+                                <motion.span
+                                    data-testid="rooms-launcher-pulse"
+                                    aria-hidden="true"
+                                    className="pointer-events-none absolute inset-0 rounded-full border-2 border-primary"
+                                    initial={{ scale: 1, opacity: 0 }}
+                                    animate={{ scale: [1, 1.55], opacity: [0.45, 0] }}
+                                    transition={{
+                                        duration: 1.4,
+                                        delay: 2.5,
+                                        repeat: Infinity,
+                                        repeatDelay: 5,
+                                        ease: 'easeOut',
+                                    }}
+                                />
+                            )}
+                            <LauncherIcon className="w-3.5 h-3.5" aria-hidden="true" />
+                        </span>
+                        <span className="font-semibold text-ink shrink-0">Stanze</span>
+                        {launcherLabel && (
+                            <>
+                                <span aria-hidden="true" className="text-ink-subtle shrink-0">
+                                    ·
+                                </span>
+                                <span className="max-w-[9rem] truncate font-medium text-primary-ink">
+                                    {launcherLabel}
+                                </span>
+                            </>
+                        )}
+                        <span
+                            aria-hidden="true"
+                            className="text-xs tabular-nums leading-none px-1.5 py-0.5 rounded-full font-semibold bg-primary-subtle text-primary-ink shrink-0"
+                        >
+                            {rooms.length}
+                        </span>
+                        <span className="sr-only">({rooms.length})</span>
+                        <motion.span
+                            aria-hidden="true"
+                            animate={{ rotate: isExpanded ? 180 : 0 }}
+                            transition={reduceMotion ? { duration: 0 } : M3Spring.standard}
+                            className="inline-flex text-ink-muted shrink-0"
+                        >
+                            <ChevronUp className="w-4 h-4" />
+                        </motion.span>
+                    </motion.button>
+                </div>
+
                 <AnimatePresence initial={false}>
                     {isExpanded && (
                         <motion.div
@@ -267,71 +338,6 @@ function RoomChipsComponent({
                         </motion.div>
                     )}
                 </AnimatePresence>
-
-                <div className="flex items-center">
-                    <motion.button
-                        ref={launcherRef}
-                        type="button"
-                        data-testid="rooms-launcher"
-                        aria-expanded={isExpanded}
-                        aria-controls={stripId}
-                        whileTap={reduceMotion ? undefined : { scale: 0.98 }}
-                        onClick={() => setIsExpanded((prev) => !prev)}
-                        className={cn(
-                            'inline-flex items-center gap-2 max-w-full rounded-full border bg-surface px-3',
-                            'h-11 md:h-9 text-sm shadow-xs transition-[background-color,border-color,transform] cursor-pointer touch-manipulation select-none',
-                            'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
-                            isExpanded
-                                ? 'border-primary bg-primary-subtle/30'
-                                : 'border-line hover:border-primary hover:bg-primary-subtle/40',
-                        )}
-                    >
-                        <span className="relative inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-primary-subtle text-primary-ink">
-                            {!isExpanded && !reduceMotion && (
-                                <motion.span
-                                    data-testid="rooms-launcher-pulse"
-                                    aria-hidden="true"
-                                    className="pointer-events-none absolute inset-0 rounded-full border-2 border-primary"
-                                    initial={{ scale: 1, opacity: 0 }}
-                                    animate={{ scale: [1, 1.55], opacity: [0.45, 0] }}
-                                    transition={{
-                                        duration: 1.4,
-                                        delay: 2.5,
-                                        repeat: Infinity,
-                                        repeatDelay: 5,
-                                        ease: 'easeOut',
-                                    }}
-                                />
-                            )}
-                            <LauncherIcon className="w-3.5 h-3.5" aria-hidden="true" />
-                        </span>
-                        <span className="font-semibold text-ink shrink-0">Stanze</span>
-                        {launcherLabel && (
-                            <>
-                                <span aria-hidden="true" className="text-ink-subtle shrink-0">
-                                    ·
-                                </span>
-                                <span className="max-w-[9rem] truncate font-medium text-primary-ink">
-                                    {launcherLabel}
-                                </span>
-                            </>
-                        )}
-                        <span
-                            aria-hidden="true"
-                            className="text-xs tabular-nums leading-none px-1.5 py-0.5 rounded-full font-semibold bg-primary-subtle text-primary-ink shrink-0"
-                        >
-                            {rooms.length}
-                        </span>
-                        <motion.span
-                            aria-hidden="true"
-                            animate={{ rotate: isExpanded ? 180 : 0 }}
-                            transition={reduceMotion ? { duration: 0 } : M3Spring.standard}
-                            className="inline-flex text-ink-muted shrink-0"
-                        >
-                            <ChevronUp className="w-4 h-4" />
-                        </motion.span>
-                    </motion.button>
-                </div>
             </div>
 
             <ResponsiveDrawer

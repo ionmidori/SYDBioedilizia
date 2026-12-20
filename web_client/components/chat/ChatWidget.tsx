@@ -200,7 +200,7 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
 
     const dragControls = useDragControls();
 
-    // Uploads and feedback use the chat's own sessionId (from the provider). A
+    // Uploads use the chat's own sessionId (from the provider). A
     // locally derived id ("global-guest" for every guest) put guest files under
     // a shared prefix and made the backend drop attached videos as foreign.
     const { isInitialized, user } = useAuth();
@@ -540,6 +540,7 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
                         onSelectFilter={handleSelectFilter}
                         onOpenRoom={isSignedIn ? openRoomSheet : undefined}
                         hidden={isMobile && isRoomSheetOpen}
+                        suppressEscape={isRoomSheetOpen || clearDialogOpen || Boolean(selectedImage)}
                     />
                 )}
 
