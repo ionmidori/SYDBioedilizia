@@ -178,6 +178,7 @@ test.describe('the house', () => {
     await page.goto('/dashboard', { waitUntil: 'load' });
     await page.getByRole('button', { name: 'Apri chat' }).click();
     const chat = page.getByTestId('chat-window');
+    await chat.getByTestId('rooms-launcher').click();
     await chat.getByRole('button', { name: /^Bagno/ }).click();
 
     await chat.getByRole('button', { name: 'Scheda Bagno' }).click();

@@ -485,6 +485,9 @@ describe('ChatWidget', () => {
         // Default: Tutte shows all 3 messages
         expect(MockChatMessages.mock.calls.at(-1)?.[0].messages?.map((m) => m.id)).toEqual(['m1', 'm2', 'm3']);
 
+        // Expand the collapsible rooms launcher
+        await user.click(screen.getByTestId('rooms-launcher'));
+
         // Click Bagno: only m1
         await user.click(screen.getByRole('button', { name: /Bagno/i }));
         expect(MockChatMessages.mock.calls.at(-1)?.[0].messages?.map((m) => m.id)).toEqual(['m1']);
@@ -517,6 +520,7 @@ describe('ChatWidget', () => {
             const user = userEvent.setup();
             render(<ChatWidget variant="inline" />);
 
+            await user.click(screen.getByTestId('rooms-launcher'));
             await user.click(screen.getByRole('button', { name: /^Bagno/ }));
             await user.click(screen.getByRole('button', { name: 'Scheda Bagno' }));
 
@@ -543,6 +547,7 @@ describe('ChatWidget', () => {
             mockUseAuth.mockReturnValue({ isInitialized: true, user: { uid: 'g1', isAnonymous: true }, refreshToken: jest.fn() });
             render(<ChatWidget variant="inline" />);
 
+            await user.click(screen.getByTestId('rooms-launcher'));
             await user.click(screen.getByRole('button', { name: /^Bagno/ }));
 
             expect(screen.queryByRole('button', { name: 'Scheda Bagno' })).not.toBeInTheDocument();
@@ -554,21 +559,24 @@ describe('ChatWidget', () => {
             mockIsMobile.current = true;
             mockIsDesktop.current = false;
             try {
-                const { container } = render(<ChatWidget variant="inline" />);
-                const toolbar = container.querySelector('[role="toolbar"]') as HTMLElement;
-                expect(toolbar).not.toHaveClass('hidden');
+                render(<ChatWidget variant="inline" />);
+                const roomsBar = screen.getByTestId('room-chips-bar');
+                expect(roomsBar).not.toHaveClass('hidden');
 
+                await user.click(screen.getByTestId('rooms-launcher'));
                 await user.click(screen.getByRole('button', { name: /^Bagno/ }));
                 await user.click(screen.getByRole('button', { name: 'Scheda Bagno' }));
 
                 expect(await screen.findByRole('dialog', { name: 'Scheda Bagno' })).toBeInTheDocument();
-                expect(toolbar.closest('[aria-hidden="true"]')).toHaveClass('hidden');
+                expect(roomsBar).toHaveClass('hidden');
+                expect(roomsBar).toHaveAttribute('aria-hidden', 'true');
 
                 await user.click(screen.getByRole('button', { name: 'Chiudi Scheda Bagno' }));
                 await waitFor(() => {
                     expect(screen.queryByRole('dialog', { name: 'Scheda Bagno' })).not.toBeInTheDocument();
                 });
-                expect(toolbar.closest('[aria-hidden="true"]')).toBeNull();
+                expect(roomsBar).not.toHaveClass('hidden');
+                expect(roomsBar).not.toHaveAttribute('aria-hidden', 'true');
             } finally {
                 MotionGlobalConfig.skipAnimations = false;
             }
@@ -580,11 +588,12 @@ describe('ChatWidget', () => {
             mockIsDesktop.current = true;
             window.history.replaceState(null, '', '/?scheda=r_bagno');
             try {
-                const { container } = render(<ChatWidget variant="inline" />);
+                render(<ChatWidget variant="inline" />);
                 expect(await screen.findByRole('dialog', { name: 'Scheda Bagno' })).toBeInTheDocument();
 
-                const toolbar = container.querySelector('[role="toolbar"]') as HTMLElement;
-                expect(toolbar.closest('[aria-hidden="true"]')).toBeNull();
+                const roomsBar = screen.getByTestId('room-chips-bar');
+                expect(roomsBar).not.toHaveClass('hidden');
+                expect(roomsBar).not.toHaveAttribute('aria-hidden', 'true');
             } finally {
                 mockIsDesktop.current = false;
                 MotionGlobalConfig.skipAnimations = false;
@@ -679,6 +688,7 @@ describe('ChatWidget', () => {
             render(<ChatWidget variant="inline" />);
 
             // Room Bagno selected
+            await user.click(screen.getByTestId('rooms-launcher'));
             await user.click(screen.getByRole('button', { name: /Bagno/i }));
             let headerProps = MockChatHeader.mock.calls.at(-1)?.[0] as {
                 clearActionLabel?: string;
@@ -875,6 +885,7 @@ describe('ChatWidget', () => {
 
             const view = render(<ChatWidget variant="inline" />);
 
+            await user.click(screen.getByTestId('rooms-launcher'));
             const blankRoomButton = screen.getAllByRole('button').find((btn) =>
                 btn.getAttribute('aria-pressed') === 'false',
             );

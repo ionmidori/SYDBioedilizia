@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useState, type FormEvent, type KeyboardEvent } from 'react';
+import React, { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { ChevronRight, ClipboardList, LayoutGrid, Loader2, Plus } from 'lucide-react';
+import { ChevronRight, ChevronUp, ClipboardList, DoorOpen, LayoutGrid, Loader2, Plus } from 'lucide-react';
 import { ResponsiveDrawer } from '@/components/ui/responsive-drawer';
 import { Button } from '@/components/ui/button';
 import { M3Spring } from '@/lib/m3-motion';
@@ -61,11 +61,41 @@ function RoomChipsComponent({
     hidden = false,
 }: RoomChipsProps) {
     const [isCreating, setIsCreating] = useState(false);
+    const [isExpanded, setIsExpanded] = useState(false);
+    const [prevHidden, setPrevHidden] = useState(hidden);
+    const stripId = useId();
+    const launcherRef = useRef<HTMLButtonElement>(null);
     const reduceMotion = useReducedMotion() ?? false;
+
+    // Collapse the expanded rooms strip cleanly when mobile RoomSheet hides the bar.
+    if (hidden !== prevHidden) {
+        setPrevHidden(hidden);
+        if (hidden && isExpanded) {
+            setIsExpanded(false);
+        }
+    }
+
+    // Escape closes the expanded rooms strip in capture phase without closing floating ChatWidget.
+    useEffect(() => {
+        if (!isExpanded || isCreating) return;
+        const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+            if (event.key !== 'Escape') return;
+            event.preventDefault();
+            setIsExpanded(false);
+            launcherRef.current?.focus();
+        };
+        window.addEventListener('keydown', handleKeyDown, true);
+        return () => window.removeEventListener('keydown', handleKeyDown, true);
+    }, [isExpanded, isCreating]);
+
     const effectiveFilter: RoomViewFilter = viewFilter ?? activeRoomId ?? 'all';
-    const sheetRoom = onOpenRoom && effectiveFilter !== GENERAL_ROOM_ID
-        ? rooms.find((room) => room.room_id === effectiveFilter)
-        : undefined;
+    const selectedRoom =
+        effectiveFilter !== 'all'
+            ? rooms.find((room) => room.room_id === effectiveFilter)
+            : undefined;
+    const sheetRoom = onOpenRoom && effectiveFilter !== GENERAL_ROOM_ID ? selectedRoom : undefined;
+    const LauncherIcon = selectedRoom ? ROOM_TYPE_ICONS[selectedRoom.room_type] : DoorOpen;
+    const launcherLabel = selectedRoom ? selectedRoom.label.trim() : '';
 
     const handleRoomClick = (roomId: string) => {
         if (onSelectFilter) {
@@ -131,89 +161,177 @@ function RoomChipsComponent({
                 )}
             </AnimatePresence>
 
-            {/* Lower row: rooms toolbar */}
-            <div
-                data-testid="rooms-bar-row"
-                className="flex items-center gap-2"
-                role="toolbar"
-                aria-label="Stanze del progetto"
-                onKeyDown={handleToolbarKeyDown}
-            >
-            <div data-testid="room-chips-scroll" className="flex min-w-0 flex-1 gap-2 overflow-x-auto scrollbar-hide snap-x">
-            {onSelectFilter && (
-                <motion.button
-                    type="button"
-                    whileTap={{ scale: 0.95 }}
-                    onClick={() => onSelectFilter('all')}
-                    aria-pressed={effectiveFilter === 'all'}
-                    className={cn(
-                        CHIP_CLASS,
-                        effectiveFilter === 'all'
-                            ? 'bg-primary text-on-primary border-primary'
-                            : 'bg-surface text-ink border-line hover:border-primary hover:bg-primary-subtle/50',
+            {/* Lower row: expandable rooms strip (opens upward) + anchored pulsing launcher pill */}
+            <div data-testid="rooms-bar-row" className="flex flex-col gap-1.5">
+                <AnimatePresence initial={false}>
+                    {isExpanded && (
+                        <motion.div
+                            key="rooms-strip"
+                            id={stripId}
+                            role="toolbar"
+                            aria-label="Stanze del progetto"
+                            onKeyDown={handleToolbarKeyDown}
+                            initial={reduceMotion ? false : { opacity: 0, y: 6 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={reduceMotion ? undefined : { opacity: 0, y: 4 }}
+                            transition={reduceMotion ? { duration: 0 } : M3Spring.standard}
+                            className="w-full"
+                        >
+                            <div
+                                data-testid="room-chips-scroll"
+                                className="flex min-w-0 flex-1 gap-2 overflow-x-auto scrollbar-hide snap-x overscroll-contain"
+                            >
+                                {onSelectFilter && (
+                                    <motion.button
+                                        type="button"
+                                        whileTap={reduceMotion ? undefined : { scale: 0.96 }}
+                                        onClick={() => onSelectFilter('all')}
+                                        aria-pressed={effectiveFilter === 'all'}
+                                        className={cn(
+                                            CHIP_CLASS,
+                                            effectiveFilter === 'all'
+                                                ? 'bg-primary text-on-primary border-primary'
+                                                : 'bg-surface text-ink border-line hover:border-primary hover:bg-primary-subtle/50',
+                                        )}
+                                    >
+                                        <LayoutGrid className="w-4 h-4" aria-hidden="true" />
+                                        <span>Tutte</span>
+                                    </motion.button>
+                                )}
+                                {rooms.map((room) => {
+                                    const Icon = ROOM_TYPE_ICONS[room.room_type];
+                                    const isSelected = effectiveFilter === room.room_id;
+                                    const isSendTargetWhileAll =
+                                        effectiveFilter === 'all' && room.room_id === activeRoomId;
+                                    const count = roomMessageCounts?.get(room.room_id) ?? 0;
+                                    const ariaParts = [room.label];
+                                    if (count > 0) {
+                                        ariaParts.push(count === 1 ? '1 messaggio' : `${count} messaggi`);
+                                    }
+                                    if (isSendTargetWhileAll) {
+                                        ariaParts.push('stanza attiva per i nuovi messaggi');
+                                    }
+                                    return (
+                                        <motion.button
+                                            key={room.room_id}
+                                            type="button"
+                                            whileTap={reduceMotion ? undefined : { scale: 0.96 }}
+                                            onClick={() => handleRoomClick(room.room_id)}
+                                            aria-pressed={isSelected}
+                                            aria-label={ariaParts.join(', ')}
+                                            title={
+                                                isSendTargetWhileAll
+                                                    ? 'Stanza attiva per i nuovi messaggi'
+                                                    : undefined
+                                            }
+                                            className={cn(
+                                                CHIP_CLASS,
+                                                isSelected
+                                                    ? 'bg-primary text-on-primary border-primary'
+                                                    : isSendTargetWhileAll
+                                                        ? 'bg-primary-subtle/40 text-ink border-primary/50 hover:border-primary'
+                                                        : 'bg-surface text-ink border-line hover:border-primary hover:bg-primary-subtle/50',
+                                            )}
+                                        >
+                                            <Icon className="w-4 h-4" aria-hidden="true" />
+                                            <span className="max-w-[10rem] truncate">{room.label}</span>
+                                            {count > 0 && (
+                                                <span
+                                                    aria-hidden="true"
+                                                    className={cn(
+                                                        'text-xs tabular-nums leading-none px-1.5 py-0.5 rounded-full font-semibold',
+                                                        isSelected
+                                                            ? 'bg-canvas text-primary-ink'
+                                                            : 'bg-primary-subtle text-primary-ink',
+                                                    )}
+                                                >
+                                                    {count}
+                                                </span>
+                                            )}
+                                        </motion.button>
+                                    );
+                                })}
+                                <motion.button
+                                    type="button"
+                                    whileTap={reduceMotion ? undefined : { scale: 0.96 }}
+                                    onClick={() => setIsCreating(true)}
+                                    className={cn(
+                                        CHIP_CLASS,
+                                        'border-dashed border-primary/50 text-primary-ink hover:bg-primary-subtle',
+                                    )}
+                                >
+                                    <Plus className="w-4 h-4" aria-hidden="true" />
+                                    Nuova stanza
+                                </motion.button>
+                            </div>
+                        </motion.div>
                     )}
-                >
-                    <LayoutGrid className="w-4 h-4" aria-hidden="true" />
-                    <span>Tutte</span>
-                </motion.button>
-            )}
-            {rooms.map((room) => {
-                const Icon = ROOM_TYPE_ICONS[room.room_type];
-                const isSelected = effectiveFilter === room.room_id;
-                const isSendTargetWhileAll = effectiveFilter === 'all' && room.room_id === activeRoomId;
-                const count = roomMessageCounts?.get(room.room_id) ?? 0;
-                const ariaParts = [room.label];
-                if (count > 0) ariaParts.push(count === 1 ? '1 messaggio' : `${count} messaggi`);
-                if (isSendTargetWhileAll) ariaParts.push('stanza attiva per i nuovi messaggi');
-                return (
+                </AnimatePresence>
+
+                <div className="flex items-center">
                     <motion.button
-                        key={room.room_id}
+                        ref={launcherRef}
                         type="button"
-                        whileTap={{ scale: 0.95 }}
-                        onClick={() => handleRoomClick(room.room_id)}
-                        aria-pressed={isSelected}
-                        aria-label={ariaParts.join(', ')}
-                        title={isSendTargetWhileAll ? 'Stanza attiva per i nuovi messaggi' : undefined}
+                        data-testid="rooms-launcher"
+                        aria-expanded={isExpanded}
+                        aria-controls={stripId}
+                        whileTap={reduceMotion ? undefined : { scale: 0.98 }}
+                        onClick={() => setIsExpanded((prev) => !prev)}
                         className={cn(
-                            CHIP_CLASS,
-                            isSelected
-                                ? 'bg-primary text-on-primary border-primary'
-                                : isSendTargetWhileAll
-                                    ? 'bg-primary-subtle/40 text-ink border-primary/50 hover:border-primary'
-                                    : 'bg-surface text-ink border-line hover:border-primary hover:bg-primary-subtle/50',
+                            'inline-flex items-center gap-2 max-w-full rounded-full border bg-surface px-3',
+                            'h-11 md:h-9 text-sm shadow-xs transition-[background-color,border-color,transform] cursor-pointer touch-manipulation select-none',
+                            'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+                            isExpanded
+                                ? 'border-primary bg-primary-subtle/30'
+                                : 'border-line hover:border-primary hover:bg-primary-subtle/40',
                         )}
                     >
-                        <Icon className="w-4 h-4" aria-hidden="true" />
-                        <span className="max-w-[10rem] truncate">{room.label}</span>
-                        {count > 0 && (
-                            <span
-                                aria-hidden="true"
-                                className={cn(
-                                    'text-xs tabular-nums leading-none px-1.5 py-0.5 rounded-full font-semibold',
-                                    isSelected
-                                        ? 'bg-canvas text-primary-ink'
-                                        : 'bg-primary-subtle text-primary-ink',
-                                )}
-                            >
-                                {count}
-                            </span>
+                        <span className="relative inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-primary-subtle text-primary-ink">
+                            {!isExpanded && !reduceMotion && (
+                                <motion.span
+                                    data-testid="rooms-launcher-pulse"
+                                    aria-hidden="true"
+                                    className="pointer-events-none absolute inset-0 rounded-full border-2 border-primary"
+                                    initial={{ scale: 1, opacity: 0 }}
+                                    animate={{ scale: [1, 1.55], opacity: [0.45, 0] }}
+                                    transition={{
+                                        duration: 1.4,
+                                        delay: 2.5,
+                                        repeat: Infinity,
+                                        repeatDelay: 5,
+                                        ease: 'easeOut',
+                                    }}
+                                />
+                            )}
+                            <LauncherIcon className="w-3.5 h-3.5" aria-hidden="true" />
+                        </span>
+                        <span className="font-semibold text-ink shrink-0">Stanze</span>
+                        {launcherLabel && (
+                            <>
+                                <span aria-hidden="true" className="text-ink-subtle shrink-0">
+                                    ·
+                                </span>
+                                <span className="max-w-[9rem] truncate font-medium text-primary-ink">
+                                    {launcherLabel}
+                                </span>
+                            </>
                         )}
+                        <span
+                            aria-hidden="true"
+                            className="text-xs tabular-nums leading-none px-1.5 py-0.5 rounded-full font-semibold bg-primary-subtle text-primary-ink shrink-0"
+                        >
+                            {rooms.length}
+                        </span>
+                        <motion.span
+                            aria-hidden="true"
+                            animate={{ rotate: isExpanded ? 180 : 0 }}
+                            transition={reduceMotion ? { duration: 0 } : M3Spring.standard}
+                            className="inline-flex text-ink-muted shrink-0"
+                        >
+                            <ChevronUp className="w-4 h-4" />
+                        </motion.span>
                     </motion.button>
-                );
-            })}
-            <motion.button
-                type="button"
-                whileTap={{ scale: 0.95 }}
-                onClick={() => setIsCreating(true)}
-                className={cn(
-                    CHIP_CLASS,
-                    'border-dashed border-primary/50 text-primary-ink hover:bg-primary-subtle',
-                )}
-            >
-                <Plus className="w-4 h-4" aria-hidden="true" />
-                Nuova stanza
-            </motion.button>
-            </div>
+                </div>
             </div>
 
             <ResponsiveDrawer
