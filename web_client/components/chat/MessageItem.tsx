@@ -283,8 +283,8 @@ export const MessageItem = React.memo<MessageItemProps>(({ message, sessionId, o
             data-message-id={message.id}
             data-message-role={message.role}
             className={cn(
-                "flex gap-2.5 w-full items-end group/msg",
-                message.role === 'user' && "flex-row-reverse"
+                "flex gap-2.5 max-w-[92%] items-end group/msg",
+                message.role === 'user' && "ml-auto flex-row-reverse"
             )}
         >
             {/* Avatar */}
@@ -316,7 +316,7 @@ export const MessageItem = React.memo<MessageItemProps>(({ message, sessionId, o
             )}
 
             {/* Message Content Stack (Split Bubbles for User) */}
-            <div className={cn("flex flex-col gap-1.5 flex-1 min-w-0 font-light", message.role === 'user' ? "items-end" : "items-start")}>
+            <div className={cn("flex flex-col gap-1.5 min-w-0 font-light", message.role === 'user' ? "items-end" : "items-start")}>
 
                 {/* 1. User Images Bubble (Visual Only) */}
                 {message.role === 'user' && (() => {
