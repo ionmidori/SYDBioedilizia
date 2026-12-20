@@ -75,6 +75,30 @@ describe('AttachmentMenu', () => {
     }
   });
 
+  it('intercepts Escape in capture phase before earlier window bubble listeners (e.g. ChatWidget)', () => {
+    const observedDefaultPrevented: boolean[] = [];
+    const earlierBubbleListener = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        observedDefaultPrevented.push(event.defaultPrevented);
+      }
+    };
+    window.addEventListener('keydown', earlierBubbleListener);
+
+    try {
+      const onClose = jest.fn();
+      render(<AttachmentMenu {...makeProps({ onClose })} />);
+
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', cancelable: true, bubbles: true }),
+      );
+
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(observedDefaultPrevented).toEqual([true]);
+    } finally {
+      window.removeEventListener('keydown', earlierBubbleListener);
+    }
+  });
+
   it('runs the option and closes the menu on click', async () => {
     const user = userEvent.setup();
     const props = makeProps();

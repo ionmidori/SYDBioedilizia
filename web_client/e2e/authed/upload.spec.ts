@@ -9,8 +9,8 @@ import { chatStreamHandler } from './fixtures/ui-message-stream';
  * in the roadmap — images cap at 10MB, and a single selection is capped at 3
  * files, not 5.
  *
- * Validation failures surface through `window.alert`, so they are asserted via
- * the dialog event rather than the DOM.
+ * Selection-limit errors surface through the inline `ComposerAlert`
+ * (`data-testid="composer-file-error"`), without blocking `window.alert`.
  */
 
 const IMAGE_ASSET = {
@@ -33,23 +33,6 @@ const TINY_PNG = Buffer.from(
 );
 
 const pngFile = (name: string) => ({ name, mimeType: 'image/png', buffer: TINY_PNG });
-
-/**
- * Collects `window.alert` messages.
- *
- * A registered `page.on('dialog')` handler that dismisses immediately is
- * required here: `alert()` blocks the page's JS, so waiting on the dialog with
- * `page.waitForEvent('dialog')` instead deadlocks the very call that triggered
- * it (setInputFiles never resolves).
- */
-function collectDialogs(page: import('@playwright/test').Page): string[] {
-  const messages: string[] = [];
-  page.on('dialog', async (dialog) => {
-    messages.push(dialog.message());
-    await dialog.dismiss().catch(() => undefined);
-  });
-  return messages;
-}
 
 test.describe('chat file upload', () => {
   test.beforeEach(async ({ page }) => {
@@ -111,13 +94,12 @@ test.describe('chat file upload', () => {
 
   test('caps a single selection at 3 files', async ({ page }) => {
     await page.route('**/api/py/upload/image', jsonRoute(IMAGE_ASSET));
-    const alerts = collectDialogs(page);
 
     await page
       .getByTestId('chat-file-input')
       .setInputFiles([pngFile('a.png'), pngFile('b.png'), pngFile('c.png'), pngFile('d.png')]);
 
-    await expect.poll(() => alerts.join('\n')).toContain('al massimo 3 file');
+    await expect(page.getByTestId('composer-file-error')).toContainText('al massimo 3 file');
 
     // The first 3 are still accepted — the cap truncates, it does not abort.
     await expect(page.getByTestId('file-preview')).toHaveCount(3);

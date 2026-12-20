@@ -502,9 +502,67 @@ export function ChatInput({
                     />
                 </div>
 
-                {/* Bottom Row: Action Bar (or full-width Voice Bar when recording/transcribing) */}
+                {/* Bottom Row: Action Bar (single VoiceDictationButton stays mounted across states) */}
                 <div className="flex items-center justify-between gap-2 px-2 pb-1.5 pt-0.5 min-h-[48px]">
-                    {isVoiceBarActive ? (
+                    {/* Left: Attachment Menu Trigger & Popover */}
+                    {!isVoiceBarActive && (
+                        <div key="composer-attach" className="relative" ref={containerRef}>
+                            <Button
+                                ref={attachButtonRef}
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className={cn(
+                                    'text-ink-muted hover:text-primary-ink shrink-0 relative',
+                                    'hover:bg-primary-subtle transition-colors w-11 h-11 sm:w-10 sm:h-10',
+                                    'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring rounded-full cursor-pointer',
+                                    'touch-manipulation select-none',
+                                    isAttachMenuOpen && 'bg-primary-subtle text-primary-ink',
+                                )}
+                                onClick={() => setIsAttachMenuOpen((prev) => !prev)}
+                                disabled={isAttachmentDisabled}
+                                aria-label="Apri menu allegati"
+                                aria-expanded={isAttachMenuOpen}
+                                aria-haspopup="menu"
+                            >
+                                {isGlobalUploading ? (
+                                    <Loader2 className="w-5 h-5 animate-spin text-primary-ink" aria-hidden="true" />
+                                ) : (
+                                    <Paperclip className="w-5 h-5" aria-hidden="true" />
+                                )}
+                            </Button>
+
+                            <AttachmentMenu
+                                isOpen={isAttachMenuOpen}
+                                onClose={() => setIsAttachMenuOpen(false)}
+                                triggerRef={attachButtonRef}
+                                onGalleryPhotoClick={() => {
+                                    galleryPhotoRef.current?.click();
+                                }}
+                                onCameraClick={() => {
+                                    cameraInputRef.current?.click();
+                                }}
+                                onVideoClick={() => {
+                                    videoInputRef.current?.click();
+                                }}
+                                onDocumentClick={() => {
+                                    documentInputRef.current?.click();
+                                }}
+                                onCloudClick={() => {
+                                    cloudInputRef.current?.click();
+                                }}
+                            />
+                        </div>
+                    )}
+
+                    {/* Right (expands full-width when voice bar active): Voice Dictation + Send */}
+                    <div
+                        key="composer-actions"
+                        className={cn(
+                            'flex items-center gap-1.5',
+                            isVoiceBarActive ? 'w-full' : 'shrink-0',
+                        )}
+                    >
                         <VoiceDictationButton
                             status={voice.status}
                             isSupported={voice.isSupported}
@@ -515,93 +573,30 @@ export function ChatInput({
                             onStop={voice.stop}
                             onCancel={voice.cancel}
                         />
-                    ) : (
-                        <>
-                            {/* Left: Attachment Menu Trigger & Popover */}
-                            <div className="relative" ref={containerRef}>
-                                <Button
-                                    ref={attachButtonRef}
-                                    type="button"
-                                    variant="ghost"
-                                    size="icon"
-                                    className={cn(
-                                        'text-ink-muted hover:text-primary-ink shrink-0 relative',
-                                        'hover:bg-primary-subtle transition-colors w-11 h-11 sm:w-10 sm:h-10',
-                                        'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring rounded-full cursor-pointer',
-                                        'touch-manipulation select-none',
-                                        isAttachMenuOpen && 'bg-primary-subtle text-primary-ink',
-                                    )}
-                                    onClick={() => setIsAttachMenuOpen((prev) => !prev)}
-                                    disabled={isAttachmentDisabled}
-                                    aria-label="Apri menu allegati"
-                                    aria-expanded={isAttachMenuOpen}
-                                    aria-haspopup="menu"
-                                >
-                                    {isGlobalUploading ? (
-                                        <Loader2 className="w-5 h-5 animate-spin text-primary-ink" aria-hidden="true" />
-                                    ) : (
-                                        <Paperclip className="w-5 h-5" aria-hidden="true" />
-                                    )}
-                                </Button>
 
-                                <AttachmentMenu
-                                    isOpen={isAttachMenuOpen}
-                                    onClose={() => setIsAttachMenuOpen(false)}
-                                    triggerRef={attachButtonRef}
-                                    onGalleryPhotoClick={() => {
-                                        galleryPhotoRef.current?.click();
-                                    }}
-                                    onCameraClick={() => {
-                                        cameraInputRef.current?.click();
-                                    }}
-                                    onVideoClick={() => {
-                                        videoInputRef.current?.click();
-                                    }}
-                                    onDocumentClick={() => {
-                                        documentInputRef.current?.click();
-                                    }}
-                                    onCloudClick={() => {
-                                        cloudInputRef.current?.click();
-                                    }}
-                                />
-                            </div>
-
-                            {/* Right: Voice Dictation + Send */}
-                            <div className="flex items-center gap-1.5 shrink-0">
-                                <VoiceDictationButton
-                                    status={voice.status}
-                                    isSupported={voice.isSupported}
-                                    elapsedSeconds={voice.elapsedSeconds}
-                                    remainingSeconds={voice.remainingSeconds}
-                                    disabled={isLoading || authLoading}
-                                    onStart={handleStartVoice}
-                                    onStop={voice.stop}
-                                    onCancel={voice.cancel}
-                                />
-
-                                <Button
-                                    type="button"
-                                    onClick={() => {
-                                        triggerHaptic();
-                                        onSubmit();
-                                    }}
-                                    disabled={isSendDisabled}
-                                    className={cn(
-                                        'rounded-full transition-[background-color,color,transform] duration-150 shrink-0',
-                                        'w-11 h-11 sm:w-10 sm:h-10 touch-manipulation select-none',
-                                        'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
-                                        !isSendDisabled
-                                            ? 'bg-primary hover:bg-primary-hover text-on-primary shadow-1 cursor-pointer'
-                                            : 'bg-surface-muted text-ink-subtle cursor-not-allowed',
-                                    )}
-                                    size="icon"
-                                    aria-label="Invia messaggio"
-                                >
-                                    <Send className="w-5 h-5" aria-hidden="true" />
-                                </Button>
-                            </div>
-                        </>
-                    )}
+                        {!isVoiceBarActive && (
+                            <Button
+                                type="button"
+                                onClick={() => {
+                                    triggerHaptic();
+                                    onSubmit();
+                                }}
+                                disabled={isSendDisabled}
+                                className={cn(
+                                    'rounded-full transition-[background-color,color,transform] duration-150 shrink-0',
+                                    'w-11 h-11 sm:w-10 sm:h-10 touch-manipulation select-none',
+                                    'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+                                    !isSendDisabled
+                                        ? 'bg-primary hover:bg-primary-hover text-on-primary shadow-1 cursor-pointer'
+                                        : 'bg-surface-muted text-ink-subtle cursor-not-allowed',
+                                )}
+                                size="icon"
+                                aria-label="Invia messaggio"
+                            >
+                                <Send className="w-5 h-5" aria-hidden="true" />
+                            </Button>
+                        )}
+                    </div>
                 </div>
             </div>
 

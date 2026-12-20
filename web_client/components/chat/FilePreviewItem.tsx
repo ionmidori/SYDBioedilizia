@@ -115,7 +115,7 @@ export function FilePreviewItem({
             data-testid="file-preview"
             data-upload-status={item.status}
             className={cn(
-                'relative group rounded-lg overflow-hidden border shadow-lg',
+                'relative group shrink-0 rounded-lg overflow-hidden border shadow-lg',
                 sizeClasses[size],
                 item.status === 'error'
                     ? 'border-danger/50'
@@ -214,7 +214,7 @@ export function FilePreviewItem({
                                     className={cn(
                                         'mt-1 w-6 h-6 inline-flex items-center justify-center rounded-full',
                                         'bg-on-scrim/20 hover:bg-on-scrim/40 transition-colors touch-manipulation select-none',
-                                        'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring'
+                                        'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring'
                                     )}
                                     aria-label="Riprova il caricamento"
                                 >
@@ -234,7 +234,7 @@ export function FilePreviewItem({
                         'absolute top-0.5 right-0.5 w-6 h-6 rounded-full flex items-center justify-center text-on-scrim z-10',
                         'bg-shade/50 hover:bg-shade/80 transition-[opacity,background-color] touch-manipulation select-none',
                         'opacity-80 group-hover:opacity-100 focus-visible:opacity-100',
-                        'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring'
+                        'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring'
                     )}
                     onClick={handleRemove}
                     aria-label={

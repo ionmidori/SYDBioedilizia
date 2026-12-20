@@ -89,9 +89,13 @@ describe('FilePreviewItem — failed upload', () => {
             />
         );
 
+        const previewRoot = screen.getByTestId('file-preview');
+        expect(previewRoot.className).toContain('shrink-0');
+
         const removeBtn = screen.getByRole('button', { name: /rimuovi file/i });
         const retryBtn = screen.getByRole('button', { name: /riprova il caricamento/i });
 
+        expect(removeBtn.className).toContain('focus-visible:ring-inset');
         for (const btn of [removeBtn, retryBtn]) {
             expect(btn).toHaveAttribute('type', 'button');
             expect(btn.className).toContain('w-6');

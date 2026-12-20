@@ -519,6 +519,20 @@ describe('ChatInput', () => {
         }
     });
 
+    it('keeps VoiceDictationButton live region mounted across idle -> recording -> idle transitions', () => {
+        mockVoiceState.status = 'idle';
+        const { rerender } = render(<ChatInput {...defaultProps} />);
+        const initialStatusNode = screen.getByRole('status');
+
+        mockVoiceState.status = 'recording';
+        rerender(<ChatInput {...defaultProps} />);
+        expect(screen.getByRole('status')).toBe(initialStatusNode);
+
+        mockVoiceState.status = 'idle';
+        rerender(<ChatInput {...defaultProps} />);
+        expect(screen.getByRole('status')).toBe(initialStatusNode);
+    });
+
     it('cleans up visualViewport resize listener on unmount after focus', () => {
         const vv = window.visualViewport;
         expect(vv).toBeDefined();
