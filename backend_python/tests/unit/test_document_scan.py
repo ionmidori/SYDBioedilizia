@@ -143,8 +143,9 @@ async def _scan_split(
 
 async def test_a_pdf_too_large_for_one_scan_is_scanned_part_by_part() -> None:
     service, readable = await _scan_split(_CLEAN, _CLEAN, _CLEAN, parts=3, large=True)
-    assert [c.args[0] for c in service.sanitize_pdf.call_args_list] == [b"part-0", b"part-1", b"part-2"]
-    # The model reads exactly what was scanned, never the original.
+    # Scanned in parallel: every part once, in any order.
+    assert sorted(c.args[0] for c in service.sanitize_pdf.call_args_list) == [b"part-0", b"part-1", b"part-2"]
+    # The model reads exactly what was scanned, in page order, never the original.
     assert readable == [b"part-0", b"part-1", b"part-2"]
 
 
