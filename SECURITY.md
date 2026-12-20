@@ -6,7 +6,7 @@ This document outlines the security posture and the reporting protocol for **SYD
 
 Our architecture follows a strict **3-tier boundary** that minimizes the attack surface. Traffic flows in one direction only, and no tier can be skipped:
 
-1.  **Frontend (Next.js, `web_client/`)**: Presentation and UI state. The browser never talks to AI models, the vector database or privileged Firebase APIs; the few server-side operations of the web app verify the user's ID token before acting on that user's own data.
+1.  **Frontend (Next.js, `web_client/`)**: Presentation and UI state. The browser never talks to AI models, the vector database or privileged Firebase APIs, and the web app holds no Firebase Admin credentials: its server-side routes forward requests to the backend, which verifies the user's ID token.
 2.  **Backend (FastAPI, `backend_python/`)**: Business logic, personal data processing, authorization and database access.
 3.  **AI orchestration (Google ADK, `backend_python/src/adk/`)**: Reached only through the backend. Tools take the user and session from the server-side context, never from arguments chosen by the model.
 
@@ -22,7 +22,7 @@ Our architecture follows a strict **3-tier boundary** that minimizes the attack 
 ### 2. Authorization
 
 - **Role-based access control** through verified custom claims on every administrative route; account deletion requires a recent sign-in.
-- **Firestore and Storage security rules**: owner-only access to personal data, projects and project media. Data the backend manages (projects, file metadata, rooms, privileged fields) is not writable by clients.
+- **Firestore and Storage security rules**: owner-only access to personal data, projects and project media. Data the backend manages (user profiles and preferences, projects, file metadata, rooms) is not writable by clients.
 - Every route that receives a resource id checks that the caller owns it.
 
 ---
@@ -60,6 +60,7 @@ Our architecture follows a strict **3-tier boundary** that minimizes the attack 
 - **Dependabot** watches the backend, the npm workspace, the Docker image and the GitHub Actions. The backend image installs from a verified lock file.
 - **Audits on every pull request**: `npm audit`, `pip-audit` and **CodeQL**.
 - **GitHub Actions** use least-privilege permissions and are pinned to full commit SHAs.
+- **Protected `main`**: changes land only through pull requests, and the CI checks must pass before a merge.
 
 ---
 
@@ -83,4 +84,4 @@ Only the current production deployment, built from the `main` branch, receives s
 
 ---
 
-**Last Updated**: 2026-12-19
+**Last Updated**: 2026-12-20

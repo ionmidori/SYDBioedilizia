@@ -48,7 +48,10 @@ service cloud.firestore {
     // ==========================================
 
     match /users/{userId}/preferences/{prefId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+      // The owner reads them live (useUserPreferences, onSnapshot); writes go
+      // through PUT /api/users/preferences, so the backend validates them.
+      allow read: if request.auth != null && request.auth.uid == userId;
+      allow write: if false;
     }
 
     // ==========================================
@@ -137,22 +140,14 @@ service cloud.firestore {
       // Allow authenticated users to read their own data
       allow read: if request.auth != null && request.auth.uid == userId;
 
-      // Allow authenticated users to write their own data + schema validation.
-      // SECURITY (F-10): block privilege/claim fields from being self-assigned
-      // in the user document. Authorization is enforced via Firebase custom
-      // claims (server-side), never from this doc, so these keys are never
-      // legitimately client-writable — denying them prevents confusion and any
-      // UI that might (incorrectly) trust a doc-level role.
-      // The user's chat (Phase 139) is decided by the backend: the client can
-      // neither set nor change the pointer, but keeps writing its other fields.
-      allow write: if request.auth != null
-        && request.auth.uid == userId
-        && request.resource.data.size() <= 30
-        && !request.resource.data.keys().hasAny(['role', 'roles', 'admin', 'isAdmin', 'claims', 'customClaims', 'permissions'])
-        && !request.resource.data.diff(resource == null ? {} : resource.data).affectedKeys().hasAny(['chat_id', 'chat_assigned_at'])
-        && (!('email' in request.resource.data) || request.resource.data.email is string)
-        && (!('displayName' in request.resource.data) || (request.resource.data.displayName is string && request.resource.data.displayName.size() <= 200))
-        && (!('photoURL' in request.resource.data) || request.resource.data.photoURL is string);
+      // Written by the backend only (Admin SDK bypasses rules); the web client
+      // never writes here. Every field is backend-managed: the chat pointer
+      // (Phase 139), the contact phone, and the account lifecycle stamps
+      // (last_active_at, lifecycle_warned_at/_disabled_at/_anonymized_at) that
+      // drive the 12-month deactivation and the erasure flow. A client-writable
+      // doc let the owner stamp itself out of the retention policy.
+      // SECURITY (audit 2026-12-18, Info: lifecycle fields client-writable).
+      allow write: if false;
     }
 
     // ==========================================
