@@ -407,10 +407,10 @@ describe('useUpload', () => {
         expect(MockXHR.instances).toHaveLength(0);
     });
 
-    it('enforces the 25MB limit for PDF files even with default maxSize', async () => {
+    it('enforces the 4MB limit for PDF files even with default maxSize', async () => {
         const { result } = renderHook(() => useUpload({ sessionId: 'sess-pdf' }));
         const hugePdf = new File(['%PDF-1.7'], 'Enorme.pdf', { type: 'application/pdf' });
-        Object.defineProperty(hugePdf, 'size', { value: 26 * 1024 * 1024 });
+        Object.defineProperty(hugePdf, 'size', { value: 4 * 1000 * 1000 + 1 });
 
         await act(async () => {
             await result.current.addFiles([hugePdf]);

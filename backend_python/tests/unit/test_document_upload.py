@@ -205,7 +205,8 @@ async def test_upload_document_rejects_mime_mismatch():
 @pytest.mark.usefixtures("_auth")
 async def test_upload_document_rejects_oversized_pdf():
     max_doc_size = media_policy.MAX_DOCUMENT_SIZE
-    assert max_doc_size == 25 * 1024 * 1024
+    # Model Armor scans PDFs up to 4 MB (SYD-SEC-08): no larger one is accepted.
+    assert max_doc_size == 4 * 1000 * 1000
     repo = _own_session_repo()
     with patch("src.api.routes.upload.get_conversation_repository", return_value=repo), \
          patch("src.api.routes.upload.reserve_quota", new=AsyncMock()):

@@ -20,6 +20,7 @@ from firebase_admin import storage as fb_storage
 from pydantic import BaseModel
 from src.auth.jwt_handler import verify_token
 from src.core.client_ip import request_guest_network_key
+from src.core.exceptions import DocumentRejectedError
 from src.core.logger import get_logger
 from src.core.media_policy import (
     MAX_DOCUMENT_SIZE,
@@ -33,6 +34,7 @@ from src.repositories.conversation_repository import get_conversation_repository
 from src.repositories.room_repository import get_room_repository
 from src.schemas.internal import UserSession
 from src.schemas.room import ROOM_ID_PATTERN
+from src.services.model_armor.document_scan import ensure_pdf_is_safe
 from src.tools.quota import release_quota, reserve_quota
 from src.utils.security import (
     sanitize_filename,
@@ -231,6 +233,11 @@ async def _validate_and_store(
     # Chunked read with enforced size limit (memory safety)
     content = await _safe_read_file(file, max_size)
 
+    # SYD-SEC-08: the model reads documents, so an injection hidden in one is
+    # refused before it is stored (the caller gives the quota use back).
+    if media_kind == "document":
+        await ensure_pdf_is_safe(content)
+
     # Unique storage path
     asset_id = uuid.uuid4().hex
     ext = (
@@ -283,6 +290,10 @@ async def _store_buffered_upload(
         validated_mime, safe_filename, content, file_path, asset_id, signed_url = await _validate_and_store(
             file, session_id, max_size, media_kind, default_filename, default_ext, validate_magic_bytes
         )
+    except DocumentRejectedError:
+        # An attack found in the file keeps its quota use: refusals cost the
+        # sender, so variants cannot be tried for free (SYD-SEC-08).
+        raise
     except BaseException:
         await release_quota(user_id, tool_name, reservation)
         raise

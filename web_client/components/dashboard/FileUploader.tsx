@@ -388,7 +388,7 @@ export function FileUploader({ projectId, roomId = null, onUploadComplete, maxFi
                         Immagini (JPG, PNG, WEBP) • PDF • Video (MP4, MOV)
                     </p>
                     <p className="text-xs text-ink-muted mt-2">
-                        Max {maxFiles} file • Immagini: 10MB • PDF: 25MB • Video: 100MB
+                        Max {maxFiles} file • Immagini: 10MB • PDF: 4MB • Video: 100MB
                     </p>
                 </div>
             )}
