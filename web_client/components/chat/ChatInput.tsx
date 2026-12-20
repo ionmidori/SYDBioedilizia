@@ -11,15 +11,20 @@
  *
  * @see hooks/useUpload.ts - Source of upload state
  */
-import React, { RefObject, useState, useMemo, useRef, useEffect } from 'react';
+import React, { RefObject, useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { AnimatePresence } from 'framer-motion';
 import { Button } from '@/components/ui/button';
-import { Send, Paperclip, Loader2 } from 'lucide-react';
+import { Send, Paperclip, Loader2, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { UploadItem } from '@/types/media';
 import { FilePreviewItem } from '@/components/chat/FilePreviewItem';
 import { UploadErrorNotice } from '@/components/chat/UploadErrorNotice';
+import { VoiceDictationButton } from '@/components/chat/VoiceDictationButton';
+import {
+    DEFAULT_MAX_RECORDING_SECONDS,
+    useVoiceDictation,
+} from '@/hooks/useVoiceDictation';
 import { triggerHaptic } from '@/lib/haptics';
 import { validateVideo } from "@/lib/media-utils";
 import { AttachmentMenu } from '@/components/chat/AttachmentMenu';
@@ -69,6 +74,8 @@ export function ChatInput({
 }: ChatInputProps) {
     const [isFocused, setIsFocused] = useState(false);
     const [isAttachMenuOpen, setIsAttachMenuOpen] = useState(false);
+    const textareaRef = useRef<HTMLTextAreaElement>(null);
+    const inputValueRef = useRef(inputValue);
     const cameraInputRef = useRef<HTMLInputElement>(null);
     const videoInputRef = useRef<HTMLInputElement>(null);
     const galleryPhotoRef = useRef<HTMLInputElement>(null); // Photo Library: image/* only, no capture
@@ -76,6 +83,48 @@ export function ChatInput({
     // Cloud (Google Drive / iCloud Drive): nessun capture → il picker di sistema mostra Drive/iCloud come sorgenti
     const cloudInputRef = useRef<HTMLInputElement>(null);
     const containerRef = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        inputValueRef.current = inputValue;
+    }, [inputValue]);
+
+    const handleTranscript = useCallback(
+        (transcript: string) => {
+            const current = inputValueRef.current;
+            const nextValue = current.trim()
+                ? `${current.trimEnd()} ${transcript}`
+                : transcript;
+            inputValueRef.current = nextValue;
+            setInputValue(nextValue);
+
+            requestAnimationFrame(() => {
+                const el = textareaRef.current;
+                if (el) {
+                    el.focus();
+                    el.setSelectionRange(nextValue.length, nextValue.length);
+                }
+            });
+        },
+        [setInputValue],
+    );
+
+    const voice = useVoiceDictation({
+        maxSeconds: DEFAULT_MAX_RECORDING_SECONDS,
+        disabled: isLoading || authLoading,
+        onTranscript: handleTranscript,
+    });
+
+    const isVoiceActive =
+        voice.status === 'requesting' ||
+        voice.status === 'recording' ||
+        voice.status === 'transcribing';
+
+    const { start: startVoice } = voice;
+
+    const handleStartVoice = useCallback(() => {
+        setIsAttachMenuOpen(false);
+        void startVoice();
+    }, [startVoice]);
 
     // Derived state
     const uploadItems = useMemo(() => Object.values(uploads), [uploads]);
@@ -91,6 +140,7 @@ export function ChatInput({
     const isSendDisabled =
         isLoading ||
         authLoading ||
+        isVoiceActive ||
         (!inputValue.trim() && !hasSuccessfulUploads) ||
         hasActiveUploads;
 
@@ -214,6 +264,23 @@ export function ChatInput({
                 paddingBottom: 'calc(env(safe-area-inset-bottom) + 1.5rem)', // Explicit safe area + 24px
             }}
         >
+            {voice.error && (
+                <div
+                    role="alert"
+                    data-testid="voice-dictation-error"
+                    className="mb-2 flex items-start justify-between gap-2 rounded-xl border border-danger/30 bg-danger-subtle px-3 py-2 text-xs leading-snug text-danger-ink"
+                >
+                    <span>{voice.error}</span>
+                    <button
+                        type="button"
+                        onClick={voice.clearError}
+                        aria-label="Chiudi errore dettatura vocale"
+                        className="shrink-0 inline-flex items-center justify-center min-w-6 min-h-6 -mr-1 -my-0.5 rounded-full text-danger-ink hover:bg-surface-muted transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+                    >
+                        <X className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                </div>
+            )}
             <div className="flex gap-2 items-end max-w-full">
                 {/* Attachment Menu Trigger & Dropdown */}
                 <div className="relative" ref={containerRef}>
@@ -228,7 +295,7 @@ export function ChatInput({
                             'mb-1' // Align with Send button
                         )}
                         onClick={() => setIsAttachMenuOpen(!isAttachMenuOpen)}
-                        disabled={isLoading || isGlobalUploading || authLoading}
+                        disabled={isLoading || isGlobalUploading || authLoading || isVoiceActive}
                         aria-label="Apri menu allegati"
                         aria-expanded={isAttachMenuOpen}
                         aria-haspopup="true"
@@ -260,6 +327,18 @@ export function ChatInput({
                         }}
                     />
                 </div>
+
+                {/* Push-to-talk Voice Dictation (open to all users — Decision D2) */}
+                <VoiceDictationButton
+                    status={voice.status}
+                    isSupported={voice.isSupported}
+                    elapsedSeconds={voice.elapsedSeconds}
+                    remainingSeconds={voice.remainingSeconds}
+                    disabled={isLoading || authLoading}
+                    onStart={handleStartVoice}
+                    onStop={voice.stop}
+                    onCancel={voice.cancel}
+                />
 
                 {/*
                  * Hidden File Inputs — uno per tipo, con accept stretto per privacy e UX mobile.
@@ -388,6 +467,7 @@ export function ChatInput({
                         )}
                     >
                         <textarea
+                            ref={textareaRef}
                             value={inputValue}
                             onChange={(e) => setInputValue(e.target.value)}
                             onKeyDown={handleKeyDown}

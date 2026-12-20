@@ -240,6 +240,30 @@ describe('VoiceDictationButton', () => {
     expect(props.onCancel).not.toHaveBeenCalled();
   });
 
+  it('intercepts Escape in capture phase before earlier window bubble listeners (e.g. ChatWidget)', () => {
+    const observedDefaultPrevented: boolean[] = [];
+    const earlierChatWidgetListener = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        observedDefaultPrevented.push(event.defaultPrevented);
+      }
+    };
+    window.addEventListener('keydown', earlierChatWidgetListener);
+
+    try {
+      const props = makeProps({ status: 'recording' });
+      render(<VoiceDictationButton {...props} />);
+
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', cancelable: true, bubbles: true }),
+      );
+
+      expect(props.onCancel).toHaveBeenCalledTimes(1);
+      expect(observedDefaultPrevented).toEqual([true]);
+    } finally {
+      window.removeEventListener('keydown', earlierChatWidgetListener);
+    }
+  });
+
   it('shows transcribing spinner, live announcement, and active cancel button', async () => {
     const user = userEvent.setup();
     const props = makeProps({ status: 'transcribing' });
