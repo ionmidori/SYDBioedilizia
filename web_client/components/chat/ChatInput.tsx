@@ -29,7 +29,10 @@ import {
     DEFAULT_MAX_RECORDING_SECONDS,
     useVoiceDictation,
 } from '@/hooks/useVoiceDictation';
-import { useAutoResizeTextarea } from '@/hooks/useAutoResizeTextarea';
+import {
+    DEFAULT_TEXTAREA_MAX_HEIGHT,
+    useAutoResizeTextarea,
+} from '@/hooks/useAutoResizeTextarea';
 import { triggerHaptic } from '@/lib/haptics';
 import { validateVideo } from "@/lib/media-utils";
 import { AttachmentMenu } from '@/components/chat/AttachmentMenu';
@@ -100,8 +103,6 @@ export function ChatInput({
     // Cloud (Google Drive / iCloud Drive): nessun capture → il picker di sistema mostra Drive/iCloud come sorgenti
     const cloudInputRef = useRef<HTMLInputElement>(null);
     const containerRef = useRef<HTMLDivElement>(null);
-
-    useAutoResizeTextarea(textareaRef, inputValue);
 
     useEffect(() => {
         inputValueRef.current = inputValue;
@@ -177,6 +178,13 @@ export function ChatInput({
         hasActiveUploads;
     const showSendButton = !voice.isSupported || hasText || hasSuccessfulUploads;
     const sendButtonTransition = reduceMotion ? { duration: 0 } : M3Spring.standard;
+
+    useAutoResizeTextarea(
+        textareaRef,
+        inputValue,
+        DEFAULT_TEXTAREA_MAX_HEIGHT,
+        `${isVoiceBarActive}:${showSendButton}`,
+    );
 
     // Handle click outside to close attachment menu
     useEffect(() => {
@@ -604,7 +612,11 @@ export function ChatInput({
                                     key="send-button"
                                     initial={reduceMotion ? false : { opacity: 0, scale: 0.85 }}
                                     animate={{ opacity: 1, scale: 1 }}
-                                    exit={reduceMotion ? undefined : { opacity: 0, scale: 0.85 }}
+                                    exit={
+                                        reduceMotion || isVoiceBarActive
+                                            ? undefined
+                                            : { opacity: 0, scale: 0.85 }
+                                    }
                                     transition={sendButtonTransition}
                                     className="shrink-0"
                                 >
@@ -626,7 +638,7 @@ export function ChatInput({
                                         size="icon"
                                         aria-label="Invia messaggio"
                                     >
-                                        <Send className="w-4 h-4 sm:w-4 sm:h-4" aria-hidden="true" />
+                                        <Send className="w-4 h-4" aria-hidden="true" />
                                     </Button>
                                 </motion.div>
                             )}
@@ -636,11 +648,11 @@ export function ChatInput({
             </div>
 
             {/* Disclaimer GDPR / AI Act — compatto su 1 riga con rinvio all'informativa privacy */}
-            <p className="mt-1 text-center text-[11px] leading-tight text-ink-subtle">
+            <p className="mt-1 text-center text-[11px] leading-tight text-ink-muted">
                 SYD è un&apos;IA e può commettere errori ·{' '}
                 <Link
                     href="/privacy"
-                    className="underline hover:text-primary-ink transition-colors"
+                    className="underline hover:text-primary-ink transition-colors rounded-xs focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                 >
                     Informativa Privacy
                 </Link>

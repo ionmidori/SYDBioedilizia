@@ -108,15 +108,14 @@ function ChatHeaderComponent({
             )}
             style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
         >
-            {/* M3 Drag Handle Indicator (mobile only) */}
-            {onPointerDown ? HEADER_DRAG_HANDLE : null}
-
             <div
                 className={cn(
-                    'flex items-center justify-between gap-2 px-3 sm:px-3.5',
+                    'relative flex items-center justify-between gap-2 px-3 sm:px-3.5',
                     onPointerDown ? 'pt-3 pb-1.5 md:py-1.5' : 'py-1.5',
                 )}
             >
+                {/* M3 Drag Handle Indicator (mobile only, anchored below safe-area-inset-top) */}
+                {onPointerDown ? HEADER_DRAG_HANDLE : null}
                 {/* Left: Slim Single-Row Branding */}
                 <div className="flex items-center gap-2.5 min-w-0">
                     <ArchitectAvatar className="w-8 h-8 shrink-0" />

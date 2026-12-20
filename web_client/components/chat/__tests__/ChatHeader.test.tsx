@@ -88,6 +88,17 @@ describe('ChatHeader', () => {
         }
     });
 
+    it('positions mobile drag handle inside the inner relative row below safe-area-inset-top', () => {
+        const { container } = render(
+            <ChatHeader {...defaultProps} onPointerDown={jest.fn()} />,
+        );
+
+        const outerHeader = container.firstElementChild as HTMLElement;
+        const innerRow = outerHeader.firstElementChild as HTMLElement;
+        expect(innerRow.className).toContain('relative');
+        expect(innerRow.querySelector('.pointer-events-none')).toBeInTheDocument();
+    });
+
     it('does not render overflow menu button when onRequestClear is omitted', () => {
         render(<ChatHeader {...defaultProps} clearActionLabel="Pulisci tutta la chat" />);
 

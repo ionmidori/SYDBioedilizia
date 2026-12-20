@@ -236,12 +236,33 @@ describe('ChatInput', () => {
         expect(actionsCluster).toContainElement(sendButton);
     });
 
-    it('renders a compact single-line AI/privacy disclaimer with link to /privacy', () => {
+    it('renders a compact single-line AI/privacy disclaimer with WCAG ink-muted text and focus-visible link to /privacy', () => {
         render(<ChatInput {...defaultProps} />);
 
         const privacyLink = screen.getByRole('link', { name: /informativa privacy/i });
         expect(privacyLink).toHaveAttribute('href', '/privacy');
-        expect(privacyLink.closest('p')?.textContent).toContain("SYD è un'IA e può commettere errori");
+        expect(privacyLink.className).toContain('focus-visible:outline-hidden');
+        expect(privacyLink.className).toContain('focus-visible:ring-2');
+
+        const disclaimer = privacyLink.closest('p');
+        expect(disclaimer?.textContent).toContain("SYD è un'IA e può commettere errori");
+        expect(disclaimer?.className).toContain('text-ink-muted');
+        expect(disclaimer?.className).not.toContain('text-ink-subtle');
+    });
+
+    it('visually hides empty textarea with sr-only during recording and keeps non-empty textarea visible above the voice bar', () => {
+        mockVoiceState.status = 'recording';
+        const { rerender } = render(<ChatInput {...defaultProps} inputValue="" />);
+
+        const emptyWrapper = screen.getByLabelText('Messaggio chat').parentElement;
+        expect(emptyWrapper?.className).toContain('sr-only');
+        expect(screen.queryByRole('button', { name: 'Invia messaggio' })).not.toBeInTheDocument();
+
+        rerender(<ChatInput {...defaultProps} inputValue="Testo già scritto" />);
+        const filledWrapper = screen.getByLabelText('Messaggio chat').parentElement;
+        expect(filledWrapper?.className).not.toContain('sr-only');
+        expect(filledWrapper?.className).toContain('w-full');
+        expect(screen.queryByRole('button', { name: 'Invia messaggio' })).not.toBeInTheDocument();
     });
 
     it('should call onSubmit when send button clicked', () => {
