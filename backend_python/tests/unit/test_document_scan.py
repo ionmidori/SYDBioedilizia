@@ -1,4 +1,5 @@
-"""SYD-SEC-08: uploaded PDFs are scanned by Model Armor before they are stored.
+"""SYD-SEC-08: PDFs are scanned by Model Armor before the model reads them
+(large ones part by part), and every refusal says why and how to reach SYD.
 
 The model reads documents, so an injection hidden in one is an indirect prompt
 injection the chat-text scan never sees.
@@ -13,8 +14,16 @@ from main import app
 from src.auth.jwt_handler import verify_token
 from src.core.exceptions import DocumentNotScannableError, DocumentRejectedError, DocumentScanUnavailableError
 from src.schemas.internal import UserSession
+from src.services.company_info_service import CompanyInfoService
 from src.services.model_armor import document_scan
 from src.services.model_armor.model_armor_client import ModelArmorService, SanitizationVerdict
+from src.services.model_armor.pdf_splitter import (
+    PdfHasAttachmentsError,
+    PdfPageTooLargeError,
+    PdfTooComplexError,
+    PdfTooManyPartsError,
+    PdfUnreadableError,
+)
 
 _PDF = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n"
 MATCH = modelarmor_v1.FilterMatchState.MATCH_FOUND
@@ -62,9 +71,9 @@ async def test_personal_data_or_rai_alone_never_refuses_a_document(benign: str) 
     await _scan(_verdict({benign: "MATCH_FOUND", "pi_and_jailbreak": "NO_MATCH_FOUND"}, state="MATCH_FOUND", blocked=True))
 
 
-async def test_a_file_model_armor_did_not_scan_is_refused_even_fail_open() -> None:
-    # More than 5 embedded images: every filter skipped. Accepting it would let
-    # anyone skip the scan on purpose.
+async def test_a_file_model_armor_did_not_scan_and_cannot_split_is_refused_even_fail_open() -> None:
+    # More than 5 embedded images: every filter skipped, then split; this one
+    # cannot be split. Accepting it would let anyone skip the scan on purpose.
     with pytest.raises(DocumentNotScannableError):
         await _scan(_verdict({"pi_and_jailbreak": "NO_MATCH_FOUND"}, skipped=("pi_and_jailbreak", "rai")))
 
@@ -106,6 +115,125 @@ async def test_a_refused_pdf_is_scanned_again() -> None:
 async def test_model_armor_off_scans_nothing() -> None:
     with patch.object(document_scan, "get_model_armor_service", return_value=None):
         await document_scan.ensure_pdf_is_safe(_PDF)
+
+
+# ── Large PDFs: part by part ─────────────────────────────────────────────────
+
+_CLEAN = _verdict({"pi_and_jailbreak": "NO_MATCH_FOUND"})
+_SKIPPED = _verdict({"pi_and_jailbreak": "NO_MATCH_FOUND"}, skipped=("pi_and_jailbreak",))
+_ATTACK = _verdict({"pi_and_jailbreak": "MATCH_FOUND"}, state="MATCH_FOUND", blocked=True)
+_ERROR = _verdict(state="API_ERROR")
+_INVALID = _verdict(state="INVALID_INPUT", blocked=True)
+
+
+async def _scan_split(
+    *verdicts: SanitizationVerdict, parts: int = 2, large: bool = False
+) -> tuple[MagicMock, list[bytes]]:
+    """Scan with the splitter faked: `verdicts` answer the calls in order.
+    Returns the service and what the model may read."""
+    service = MagicMock()
+    service.sanitize_pdf.side_effect = list(verdicts)
+    split = MagicMock(return_value=[f"part-{n}".encode() for n in range(parts)])
+    with patch.object(document_scan, "get_model_armor_service", return_value=service), \
+         patch.object(document_scan, "split_for_scan", split), \
+         patch.object(document_scan, "MAX_SCANNED_DOCUMENT_SIZE", 10 if large else 10**9):
+        readable = await document_scan.ensure_pdf_is_safe(_PDF)
+    return service, readable
+
+
+async def test_a_pdf_too_large_for_one_scan_is_scanned_part_by_part() -> None:
+    service, readable = await _scan_split(_CLEAN, _CLEAN, _CLEAN, parts=3, large=True)
+    # Scanned in parallel: every part once, in any order.
+    assert sorted(c.args[0] for c in service.sanitize_pdf.call_args_list) == [b"part-0", b"part-1", b"part-2"]
+    # The model reads exactly what was scanned, in page order, never the original.
+    assert readable == [b"part-0", b"part-1", b"part-2"]
+
+
+async def test_a_pdf_with_too_many_images_is_scanned_again_part_by_part() -> None:
+    service, readable = await _scan_split(_SKIPPED, _CLEAN, _CLEAN)
+    assert service.sanitize_pdf.call_count == 3
+    assert readable == [b"part-0", b"part-1"]
+
+
+async def test_one_clean_scan_lets_the_model_read_the_original() -> None:
+    with patch.object(document_scan, "get_model_armor_service", return_value=_service_returning(_CLEAN)):
+        assert await document_scan.ensure_pdf_is_safe(_PDF) == [_PDF]
+
+
+async def test_a_split_with_no_parts_is_refused() -> None:
+    with pytest.raises(DocumentNotScannableError):
+        await _scan_split(parts=0, large=True)
+
+
+@pytest.mark.parametrize(
+    ("verdicts", "refusal"),
+    [
+        ((_CLEAN, _ATTACK), DocumentRejectedError),
+        ((_ERROR, _ATTACK), DocumentRejectedError),  # an attack wins over an error
+        ((_CLEAN, _SKIPPED), DocumentNotScannableError),
+        ((_INVALID, _CLEAN), DocumentNotScannableError),
+        ((_CLEAN, _ERROR), DocumentScanUnavailableError),
+    ],
+)
+async def test_one_bad_part_refuses_the_whole_file(verdicts, refusal) -> None:
+    with pytest.raises(refusal):
+        await _scan_split(*verdicts, large=True)
+
+
+async def test_a_split_pdf_is_scanned_again_on_the_turn() -> None:
+    # Not cached: the turn rebuilds the parts the model reads, so it scans them.
+    await _scan_split(_CLEAN, _CLEAN, large=True)
+    service, _ = await _scan_split(_CLEAN, _CLEAN, large=True)
+    assert service.sanitize_pdf.call_count == 2
+
+
+@pytest.mark.parametrize(
+    ("error", "says"),
+    [
+        (PdfPageTooLargeError(7), "La pagina 7"),
+        (PdfUnreadableError("x"), "password"),
+        (PdfHasAttachmentsError("x"), "allegati"),
+        (PdfTooManyPartsError("x"), "troppe pagine"),
+    ],
+)
+async def test_a_pdf_that_cannot_be_split_says_why(error, says) -> None:
+    with patch.object(document_scan, "get_model_armor_service", return_value=MagicMock()), \
+         patch.object(document_scan, "split_for_scan", MagicMock(side_effect=error)), \
+         patch.object(document_scan, "MAX_SCANNED_DOCUMENT_SIZE", 10):
+        with pytest.raises(DocumentNotScannableError) as refused:
+            await document_scan.ensure_pdf_is_safe(_PDF)
+    assert says in refused.value.message
+
+
+async def test_a_split_out_of_time_or_too_complex_is_refused_clearly() -> None:
+    with patch.object(document_scan, "get_model_armor_service", return_value=MagicMock()), \
+         patch.object(document_scan, "split_for_scan", MagicMock(side_effect=PdfTooComplexError("out of time"))), \
+         patch.object(document_scan, "MAX_SCANNED_DOCUMENT_SIZE", 10):
+        with pytest.raises(DocumentNotScannableError) as refused:
+            await document_scan.ensure_pdf_is_safe(_PDF)
+    assert "troppo complesso" in refused.value.message
+
+
+async def test_a_file_model_armor_refuses_as_input_is_never_split() -> None:
+    # pypdf's lenient repair must not rescue a file Model Armor refused.
+    split = MagicMock()
+    with patch.object(document_scan, "get_model_armor_service", return_value=_service_returning(_INVALID)), \
+         patch.object(document_scan, "split_for_scan", split):
+        with pytest.raises(DocumentNotScannableError):
+            await document_scan.ensure_pdf_is_safe(_PDF)
+    split.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "verdicts", [(_ATTACK, _CLEAN), (_SKIPPED, _CLEAN), (_ERROR, _CLEAN)],
+)
+async def test_every_refusal_says_how_to_reach_syd(verdicts) -> None:
+    with pytest.raises((DocumentRejectedError, DocumentNotScannableError, DocumentScanUnavailableError)) as refused:
+        await _scan_split(*verdicts, large=True)
+    message = refused.value.message
+    assert "contatta SYD Bioedilizia" in message
+    identity = CompanyInfoService.snapshot().identity
+    assert identity.phone in message and identity.email in message
 
 
 def test_the_refusal_names_no_filter() -> None:

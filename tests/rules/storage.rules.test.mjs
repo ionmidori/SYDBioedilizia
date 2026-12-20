@@ -22,6 +22,7 @@ const env = await initializeTestEnvironment({
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const IMG = { contentType: 'image/png' };
+const PDF = { contentType: 'application/pdf' };
 const google = { firebase: { sign_in_provider: 'google.com' } };
 const anon = { firebase: { sign_in_provider: 'anonymous' } };
 
@@ -50,6 +51,8 @@ const cases = [
   ['other lists uploads', false, () => listAll(ref(other, 'projects/p1/uploads'))],
   ['upload to missing project', false, () => uploadBytes(ref(owner, 'projects/nope/uploads/x.png'), PNG, IMG)],
   ['anonymous token reads upload', false, () => getBytes(ref(anonOwner, 'projects/p1/uploads/a.png'))],
+  ['owner uploads a 15 MB PDF', true, () => uploadBytes(ref(owner, 'projects/p1/uploads/plan.pdf'), new Uint8Array(15 * 1000 * 1000), PDF)],
+  ['owner uploads a PDF over 15 MB', false, () => uploadBytes(ref(owner, 'projects/p1/uploads/big.pdf'), new Uint8Array(15 * 1000 * 1000 + 1), PDF)],
   ['owner uploads wrong type', false, () => uploadBytes(ref(owner, 'projects/p1/uploads/x.exe'), PNG, { contentType: 'application/x-msdownload' })],
   // portfolio/{file}: public showcase, read-only for everyone
   ['guest reads a portfolio image', true, () => getBytes(ref(guest, 'portfolio/p.webp'))],

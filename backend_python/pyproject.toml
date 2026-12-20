@@ -38,6 +38,9 @@ dependencies = [
     # the console exporter and traces never reached GCP Cloud Trace.
     "opentelemetry-exporter-gcp-trace>=1.15.0",
     "tzdata>=2026.6",
+    # Splits large PDFs into parts Model Armor can scan (SYD-SEC-08,
+    # src/services/model_armor/pdf_splitter.py); also scripts/ and tests.
+    "pypdf>=7.3.1",
 ]
 
 [project.optional-dependencies]
@@ -46,11 +49,6 @@ dev = [
     "pytest-asyncio>=1.5.0",
     "pytest-cov>=7.1.0",
     "pytest-mock>=3.17.0",
-    # Not used at runtime: only scripts/ (Prezzario ingestion, excluded from the
-    # Cloud Run image) and tests/unit/test_pdf_service_v2.py read PDFs with it.
-    # The Dockerfile's `uv sync --no-dev` installs no extras, so it stays out of
-    # the production image; CI installs it via `uv sync --all-extras`.
-    "pypdf>=7.3.1",
 ]
 
 [tool.ruff]

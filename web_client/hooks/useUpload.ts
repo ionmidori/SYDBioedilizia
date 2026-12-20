@@ -25,7 +25,13 @@ import { getToken } from 'firebase/app-check';
 import { appCheck } from '@/lib/firebase';
 import { useAuth } from './useAuth';
 import type { UploadItem, UploadStatus, MediaAsset } from '@/types/media';
-import { networkUploadFailure, parseUploadError, UploadError, type UploadFailure } from '@/lib/upload/upload-error';
+import {
+    CONTACT_SYD,
+    networkUploadFailure,
+    parseUploadError,
+    UploadError,
+    type UploadFailure,
+} from '@/lib/upload/upload-error';
 import {
     compressImage,
     shouldCompress,
@@ -50,7 +56,7 @@ interface UseUploadOptions {
 }
 
 const MAX_IMAGE_SIZE = 10 * 1024 * 1024; // 10MB (matches backend MAX_IMAGE_SIZE)
-const MAX_DOCUMENT_SIZE = 4 * 1000 * 1000; // 4MB (matches backend MAX_DOCUMENT_SIZE: Model Armor's scan limit)
+const MAX_DOCUMENT_SIZE = 15 * 1000 * 1000; // 15MB (matches backend MAX_DOCUMENT_SIZE)
 
 const DEFAULT_OPTIONS: Required<UseUploadOptions> = {
     maxSize: 100 * 1024 * 1024, // 100MB
@@ -323,12 +329,12 @@ export function useUpload(options: UseUploadOptions = {}) {
                 if (!isAllowedType(file, allowedTypes)) {
                     console.warn(`[useUpload] Rejecting unsupported file: ${file.name} (${file.type})`);
                     rejectedFiles.push(
-                        createRejectedUploadItem(file, 'Formato file non supportato.')
+                        createRejectedUploadItem(file, `Formato file non supportato. ${CONTACT_SYD}`)
                     );
                     continue;
                 }
 
-                // Validate size (PDF documents follow backend 4MB cap)
+                // Validate size (PDF documents follow the backend 15MB cap)
                 const effectiveMaxSize =
                     file.type === 'application/pdf'
                         ? Math.min(maxSize, MAX_DOCUMENT_SIZE)
@@ -338,7 +344,9 @@ export function useUpload(options: UseUploadOptions = {}) {
                     rejectedFiles.push(
                         createRejectedUploadItem(
                             file,
-                            'Il file supera la dimensione massima consentita.'
+                            file.type === 'application/pdf'
+                                ? `Il PDF supera i 15 MB. Dividilo in più file più piccoli e riprova. ${CONTACT_SYD}`
+                                : 'Il file supera la dimensione massima consentita.'
                         )
                     );
                     continue;
