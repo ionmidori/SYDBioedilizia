@@ -6,6 +6,7 @@ injection the chat-text scan never sees.
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from google.api_core.exceptions import BadRequest, GoogleAPIError, InternalServerError, InvalidArgument
 from google.cloud import modelarmor_v1
 from httpx import ASGITransport, AsyncClient
 from main import app
@@ -32,6 +33,13 @@ def _service_returning(verdict: SanitizationVerdict) -> MagicMock:
     service = MagicMock()
     service.sanitize_pdf.return_value = verdict
     return service
+
+
+@pytest.fixture(autouse=True)
+def _empty_clean_cache():
+    document_scan._clean_digests.clear()
+    yield
+    document_scan._clean_digests.clear()
 
 
 async def _scan(verdict: SanitizationVerdict) -> None:
@@ -70,13 +78,29 @@ async def test_a_file_model_armor_refuses_as_input_is_refused() -> None:
         await _scan(_verdict(state="INVALID_INPUT", blocked=True))
 
 
-async def test_an_outage_follows_fail_open() -> None:
-    await _scan(_verdict(state="API_ERROR", blocked=False))
-
-
-async def test_an_outage_follows_fail_closed() -> None:
+@pytest.mark.parametrize("state", ["API_ERROR", "UNEXPECTED_ERROR"])
+@pytest.mark.parametrize("fail_closed", [False, True])
+async def test_no_verdict_no_document_whatever_the_fail_closed_setting(state: str, fail_closed: bool) -> None:
+    # A crafted PDF could cause an error or a timeout on purpose.
     with pytest.raises(DocumentScanUnavailableError):
-        await _scan(_verdict(state="API_ERROR", blocked=True))
+        await _scan(_verdict(state=state, blocked=fail_closed))
+
+
+async def test_a_clean_pdf_is_not_scanned_twice() -> None:
+    service = _service_returning(_verdict({"pi_and_jailbreak": "NO_MATCH_FOUND"}))
+    with patch.object(document_scan, "get_model_armor_service", return_value=service):
+        await document_scan.ensure_pdf_is_safe(_PDF + b"cache-test")
+        await document_scan.ensure_pdf_is_safe(_PDF + b"cache-test")
+    service.sanitize_pdf.assert_called_once()
+
+
+async def test_a_refused_pdf_is_scanned_again() -> None:
+    service = _service_returning(_verdict({"pi_and_jailbreak": "MATCH_FOUND"}, state="MATCH_FOUND", blocked=True))
+    with patch.object(document_scan, "get_model_armor_service", return_value=service):
+        for _ in range(2):
+            with pytest.raises(DocumentRejectedError):
+                await document_scan.ensure_pdf_is_safe(_PDF + b"refused")
+    assert service.sanitize_pdf.call_count == 2
 
 
 async def test_model_armor_off_scans_nothing() -> None:
@@ -111,13 +135,20 @@ def test_sanitize_pdf_sends_the_bytes_as_a_pdf_item() -> None:
     assert item.byte_data == _PDF
 
 
-def test_an_invalid_argument_is_a_refused_input_not_an_outage() -> None:
-    from google.api_core.exceptions import InvalidArgument
-
+@pytest.mark.parametrize("error", [BadRequest, InvalidArgument])
+def test_a_refused_file_is_an_invalid_input_not_an_outage(error: type[GoogleAPIError]) -> None:
+    # The real API answers a bad document with 400 INVALID_DOCUMENT_INPUT (BadRequest on REST).
     client = MagicMock()
-    client.sanitize_user_prompt.side_effect = InvalidArgument("document too large")
+    client.sanitize_user_prompt.side_effect = error("Invalid document input received.")
     verdict = _service_with(client).sanitize_pdf(_PDF)
     assert verdict.filter_match_state == "INVALID_INPUT"
+
+
+def test_a_server_error_is_an_outage() -> None:
+    client = MagicMock()
+    client.sanitize_user_prompt.side_effect = InternalServerError("boom")
+    verdict = _service_with(client).sanitize_pdf(_PDF)
+    assert verdict.filter_match_state == "API_ERROR"
 
 
 def test_sanitize_pdf_never_raises() -> None:

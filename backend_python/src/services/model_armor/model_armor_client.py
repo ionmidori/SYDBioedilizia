@@ -21,7 +21,7 @@ from functools import lru_cache
 
 from google.api_core import retry as api_retry
 from google.api_core.client_options import ClientOptions
-from google.api_core.exceptions import GoogleAPIError, InvalidArgument
+from google.api_core.exceptions import BadRequest, GoogleAPIError
 
 logger = logging.getLogger(__name__)
 
@@ -194,8 +194,10 @@ class ModelArmorService:
                 request=request, timeout=self._document_timeout, retry=self._document_retry
             )
             return self._parse_result(response.sanitization_result)
-        except InvalidArgument as exc:
-            # The file itself was refused (not an outage): it cannot be scanned.
+        except BadRequest as exc:
+            # The file itself was refused (400, e.g. INVALID_DOCUMENT_INPUT: the
+            # REST transport raises BadRequest, InvalidArgument is its gRPC
+            # subclass), not an outage: it cannot be scanned.
             logger.warning("[ModelArmor] PDF refused as input: %s", exc)
             return SanitizationVerdict(
                 is_blocked=True, filter_match_state="INVALID_INPUT", matched_filters={}, raw_response=None

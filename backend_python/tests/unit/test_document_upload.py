@@ -14,6 +14,7 @@ from src.adk.media_model_plugin import _is_customer_media
 from src.auth.jwt_handler import verify_token
 from src.core import media_policy
 from src.core.config import settings
+from src.core.exceptions import DocumentNotScannableError, DocumentRejectedError, DocumentScanUnavailableError
 from src.models.media import DocumentMediaAsset
 from src.repositories.conversation_repository import ConversationRepository
 from src.schemas.internal import UserSession
@@ -305,8 +306,8 @@ def test_extract_chat_attachments_splits_documents_and_keeps_backward_compat():
     }
 
 
-@pytest.mark.asyncio
-async def test_adk_orchestrator_attaches_pdf_blob_and_document_label():
+async def _turn_parts_with_pdf(scan: AsyncMock | None = None) -> list[types.Part]:
+    """The parts the model receives for a turn attaching one PDF."""
     now = utc_now()
     kitchen = RoomSchema(room_id="r_cucina", label="Cucina", room_type="cucina", created_at=now, updated_at=now)
     room_repo = _room_repo_with("r_cucina")
@@ -342,12 +343,29 @@ async def test_adk_orchestrator_attaches_pdf_blob_and_document_label():
          patch.object(adk_orchestrator, "get_session_service", return_value=session_svc), \
          patch.object(adk_orchestrator, "get_async_firestore_client"), \
          patch.object(adk_orchestrator, "download_session_media", new=AsyncMock(return_value=(_VALID_PDF, "application/pdf"))), \
+         patch.object(adk_orchestrator, "ensure_pdf_is_safe", new=scan or AsyncMock()), \
          patch.object(adk_orchestrator, "session_media_path", return_value="user-uploads/sess-1/doc1.pdf"):
         _ = [chunk async for chunk in orch._stream_events(req, user, assistant_msg_id="a1")]
 
-    parts = orch.runner.run_async.call_args.kwargs["new_message"].parts
+    return orch.runner.run_async.call_args.kwargs["new_message"].parts
+
+
+@pytest.mark.asyncio
+async def test_adk_orchestrator_attaches_pdf_blob_and_document_label():
+    scan = AsyncMock()
+    parts = await _turn_parts_with_pdf(scan)
+    scan.assert_awaited_once_with(_VALID_PDF)
     label_idx = next(i for i, p in enumerate(parts) if p.text and "[Documento · senza stanza]" in p.text)
     pdf_part = parts[label_idx + 1]
     assert pdf_part.inline_data is not None
     assert pdf_part.inline_data.mime_type == "application/pdf"
     assert pdf_part.inline_data.data == _VALID_PDF
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("refusal", [DocumentRejectedError, DocumentNotScannableError, DocumentScanUnavailableError])
+async def test_a_pdf_refused_by_the_scan_never_reaches_the_model(refusal):
+    # SYD-SEC-08: also a PDF that reached Storage without the upload route.
+    parts = await _turn_parts_with_pdf(AsyncMock(side_effect=refusal()))
+    assert not any(p.inline_data for p in parts)
+    assert any(p.text and "Documento non letto" in p.text for p in parts)
