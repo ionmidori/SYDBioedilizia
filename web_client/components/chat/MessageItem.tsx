@@ -283,15 +283,15 @@ export const MessageItem = React.memo<MessageItemProps>(({ message, sessionId, o
             data-message-id={message.id}
             data-message-role={message.role}
             className={cn(
-                "flex gap-2.5 max-w-[92%] group/msg",
-                message.role === 'user' ? "ml-auto flex-row-reverse" : "items-start"
+                "flex gap-2.5 w-full items-end group/msg",
+                message.role === 'user' && "flex-row-reverse"
             )}
         >
             {/* Avatar */}
             {message.role === 'user' ? (
                 <Link
                     href="/dashboard/profile"
-                    className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 border mt-0.5 transition-transform hover:scale-110 active:scale-95 group overflow-hidden relative"
+                    className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 border mb-0.5 transition-transform hover:scale-110 active:scale-95 group overflow-hidden relative"
                     title="Impostazioni Profilo"
                 >
                     {user?.photoURL ? (
@@ -312,11 +312,11 @@ export const MessageItem = React.memo<MessageItemProps>(({ message, sessionId, o
                     )}
                 </Link>
             ) : (
-                <ArchitectAvatar className="w-8 h-8 mt-0.5 shrink-0" />
+                <ArchitectAvatar className="w-8 h-8 mb-0.5 shrink-0" />
             )}
 
             {/* Message Content Stack (Split Bubbles for User) */}
-            <div className={cn("flex flex-col gap-1.5 min-w-0 font-light", message.role === 'user' ? "items-end" : "items-start")}>
+            <div className={cn("flex flex-col gap-1.5 flex-1 min-w-0 font-light", message.role === 'user' ? "items-end" : "items-start")}>
 
                 {/* 1. User Images Bubble (Visual Only) */}
                 {message.role === 'user' && (() => {

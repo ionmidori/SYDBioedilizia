@@ -162,9 +162,9 @@ const ChatMessagesComponent = ({
                     initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, scale: 0.9 }}
-                    className="flex gap-2.5"
+                    className="flex gap-2.5 items-end"
                 >
-                    <ArchitectAvatar className="w-8 h-8 shrink-0" />
+                    <ArchitectAvatar className="w-8 h-8 mb-0.5 shrink-0" />
                     <div className="pl-2">
                         <ThinkingIndicator
                             message={typingMessage || undefined}

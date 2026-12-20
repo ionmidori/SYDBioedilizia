@@ -479,3 +479,35 @@ describe('MessageItem — images written in the text (SYD-SEC-09)', () => {
         expect(markdown).not.toContain('attacker-bucket');
     });
 });
+
+describe('MessageItem — mirrored full-width layout and bottom-aligned avatars', () => {
+    it('aligns assistant avatar to the bottom and lets the bubble use full usable width', () => {
+        render(
+            <MessageItem
+                message={{ id: 'a1', role: 'assistant', parts: [{ type: 'text', text: 'Risposta di test' }] } as unknown as Message}
+                sessionId="s1"
+                onImageClick={jest.fn()}
+            />
+        );
+
+        const row = screen.getByTestId('chat-message');
+        expect(row).toHaveClass('w-full', 'items-end');
+        expect(row).not.toHaveClass('max-w-[92%]');
+        expect(row).not.toHaveClass('items-start');
+        expect(row).not.toHaveClass('flex-row-reverse');
+    });
+
+    it('mirrors bottom-aligned avatar and full usable width on user messages', () => {
+        render(
+            <MessageItem
+                message={{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Messaggio utente' }] } as unknown as Message}
+                sessionId="s1"
+                onImageClick={jest.fn()}
+            />
+        );
+
+        const row = screen.getByTestId('chat-message');
+        expect(row).toHaveClass('w-full', 'items-end', 'flex-row-reverse');
+        expect(row).not.toHaveClass('max-w-[92%]');
+    });
+});
