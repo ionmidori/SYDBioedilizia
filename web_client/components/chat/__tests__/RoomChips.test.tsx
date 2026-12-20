@@ -1,7 +1,18 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MotionGlobalConfig } from 'framer-motion';
 import { RoomChips } from '../RoomChips';
 import { roomsApi } from '@/lib/rooms-api';
 import type { RoomChip } from '@/hooks/useProjectRooms';
+
+let mockReducedMotion = false;
+
+jest.mock('framer-motion', () => {
+    const actual = jest.requireActual('framer-motion');
+    return {
+        ...actual,
+        useReducedMotion: () => mockReducedMotion,
+    };
+});
 
 jest.mock('@/lib/rooms-api', () => ({
     roomsApi: { createRoom: jest.fn(), listRooms: jest.fn() },
@@ -24,15 +35,189 @@ const ROOMS: RoomChip[] = [
     { room_id: 'r_bagno', label: 'Bagno', room_type: 'bagno' },
 ];
 
-function renderChips(activeRoomId: string | null = 'r_bagno') {
+const DEFAULT_TAILWIND_PALETTE_REGEX =
+    /\b(?:bg|text|border|ring)-(?:white|black|slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)(?:-\d{2,3})?(?:\/\d+)?\b/;
+
+function renderChips(activeRoomId: string | null = 'r_bagno', { expand = true } = {}) {
     const onSelect = jest.fn();
     render(<RoomChips projectId="p1" rooms={ROOMS} activeRoomId={activeRoomId} onSelect={onSelect} />);
+    if (expand) {
+        fireEvent.click(screen.getByTestId('rooms-launcher'));
+    }
     return onSelect;
 }
 
-beforeEach(() => jest.clearAllMocks());
+beforeEach(() => {
+    jest.clearAllMocks();
+    mockReducedMotion = false;
+    MotionGlobalConfig.skipAnimations = true;
+});
+
+afterEach(() => {
+    MotionGlobalConfig.skipAnimations = false;
+});
 
 describe('RoomChips', () => {
+    describe('collapsible pulsing rooms launcher', () => {
+        it('starts collapsed with a pulsing rooms launcher pill and hides room chips until clicked', () => {
+            render(
+                <RoomChips
+                    projectId="p1"
+                    rooms={ROOMS}
+                    activeRoomId="r_bagno"
+                    viewFilter="all"
+                    onSelect={jest.fn()}
+                    onSelectFilter={jest.fn()}
+                />,
+            );
+
+            const launcher = screen.getByTestId('rooms-launcher');
+            expect(launcher).toHaveAttribute('aria-expanded', 'false');
+            expect(launcher).toHaveAttribute('aria-controls');
+            expect(launcher).toHaveTextContent('Stanze');
+            expect(launcher).toHaveTextContent('2');
+            expect(screen.getByTestId('rooms-launcher-pulse')).toBeInTheDocument();
+            expect(screen.queryByRole('toolbar', { name: 'Stanze del progetto' })).not.toBeInTheDocument();
+            expect(screen.queryByRole('button', { name: 'Cucina' })).not.toBeInTheDocument();
+        });
+
+        it('shows the active room name on the collapsed launcher when filtered to a room', () => {
+            render(
+                <RoomChips
+                    projectId="p1"
+                    rooms={ROOMS}
+                    activeRoomId="r_bagno"
+                    viewFilter="r_bagno"
+                    onSelect={jest.fn()}
+                    onSelectFilter={jest.fn()}
+                />,
+            );
+
+            const launcher = screen.getByTestId('rooms-launcher');
+            expect(launcher).toHaveTextContent('Stanze');
+            expect(launcher).toHaveTextContent('Bagno');
+            expect(launcher).toHaveTextContent('2');
+        });
+
+        it('expands to show all room chips on click, stops pulsing, and collapses on second click', async () => {
+            render(
+                <RoomChips
+                    projectId="p1"
+                    rooms={ROOMS}
+                    activeRoomId="r_bagno"
+                    viewFilter="all"
+                    onSelect={jest.fn()}
+                    onSelectFilter={jest.fn()}
+                />,
+            );
+
+            const launcher = screen.getByTestId('rooms-launcher');
+            fireEvent.click(launcher);
+
+            expect(launcher).toHaveAttribute('aria-expanded', 'true');
+            expect(screen.queryByTestId('rooms-launcher-pulse')).not.toBeInTheDocument();
+            expect(screen.getByRole('toolbar', { name: 'Stanze del progetto' })).toBeInTheDocument();
+            expect(screen.getByRole('button', { name: 'Tutte' })).toBeInTheDocument();
+            expect(screen.getByRole('button', { name: 'Cucina' })).toBeInTheDocument();
+            expect(screen.getByRole('button', { name: 'Nuova stanza' })).toBeInTheDocument();
+
+            fireEvent.click(launcher);
+            await waitFor(() => {
+                expect(screen.queryByRole('toolbar', { name: 'Stanze del progetto' })).not.toBeInTheDocument();
+            });
+            expect(launcher).toHaveAttribute('aria-expanded', 'false');
+        });
+
+        it('collapses on capture-phase Escape without closing floating ChatWidget and restores focus to launcher', async () => {
+            const observedDefaultPrevented: boolean[] = [];
+            const bubbleChatWidgetListener = (e: KeyboardEvent) => {
+                if (e.key === 'Escape') observedDefaultPrevented.push(e.defaultPrevented);
+            };
+            window.addEventListener('keydown', bubbleChatWidgetListener);
+
+            try {
+                render(
+                    <RoomChips
+                        projectId="p1"
+                        rooms={ROOMS}
+                        activeRoomId="r_bagno"
+                        viewFilter="all"
+                        onSelect={jest.fn()}
+                        onSelectFilter={jest.fn()}
+                    />,
+                );
+
+                const launcher = screen.getByTestId('rooms-launcher');
+                fireEvent.click(launcher);
+                const cucina = screen.getByRole('button', { name: 'Cucina' });
+                cucina.focus();
+
+                act(() => {
+                    window.dispatchEvent(
+                        new KeyboardEvent('keydown', { key: 'Escape', cancelable: true, bubbles: true }),
+                    );
+                });
+
+                await waitFor(() => {
+                    expect(screen.queryByRole('toolbar', { name: 'Stanze del progetto' })).not.toBeInTheDocument();
+                });
+                expect(observedDefaultPrevented).toEqual([true]);
+                expect(launcher).toHaveFocus();
+            } finally {
+                window.removeEventListener('keydown', bubbleChatWidgetListener);
+            }
+        });
+
+        it('disables the pulsing attention ring when user prefers reduced motion', () => {
+            mockReducedMotion = true;
+            render(
+                <RoomChips
+                    projectId="p1"
+                    rooms={ROOMS}
+                    activeRoomId="r_bagno"
+                    viewFilter="all"
+                    onSelect={jest.fn()}
+                    onSelectFilter={jest.fn()}
+                />,
+            );
+
+            expect(screen.getByTestId('rooms-launcher')).toBeInTheDocument();
+            expect(screen.queryByTestId('rooms-launcher-pulse')).not.toBeInTheDocument();
+        });
+
+        it('uses WCAG 2.2 AA touch targets, M3 semantic roles, and avoids outline-none / transition-all', () => {
+            const { container } = render(
+                <RoomChips
+                    projectId="p1"
+                    rooms={ROOMS}
+                    activeRoomId="r_bagno"
+                    viewFilter="r_bagno"
+                    onSelect={jest.fn()}
+                    onSelectFilter={jest.fn()}
+                    onOpenRoom={jest.fn()}
+                />,
+            );
+
+            fireEvent.click(screen.getByTestId('rooms-launcher'));
+
+            const buttons = screen.getAllByRole('button');
+            buttons.forEach((btn) => {
+                expect(btn.className).toContain('h-11');
+                expect(btn.className).toContain('touch-manipulation');
+                expect(btn.className).toContain('select-none');
+                expect(btn.className).toContain('focus-visible:outline-hidden');
+                expect(btn.className).toContain('focus-visible:ring-2');
+            });
+
+            container.querySelectorAll<HTMLElement>('[class]').forEach((el) => {
+                if (typeof el.className !== 'string') return;
+                expect(el.className).not.toMatch(DEFAULT_TAILWIND_PALETTE_REGEX);
+                expect(el.className).not.toContain('outline-none');
+                expect(el.className).not.toContain('transition-all');
+            });
+        });
+    });
+
     it('shows one chip per room with the active one pressed', () => {
         renderChips();
         expect(screen.getByRole('toolbar', { name: 'Stanze del progetto' })).toBeInTheDocument();
@@ -103,6 +288,8 @@ describe('RoomChips', () => {
             />,
         );
 
+        fireEvent.click(screen.getByTestId('rooms-launcher'));
+
         const tutteBtn = screen.getByRole('button', { name: 'Tutte' });
         expect(tutteBtn).toHaveAttribute('aria-pressed', 'true');
         const bagnoBtn = screen.getByRole('button', {
@@ -131,6 +318,8 @@ describe('RoomChips', () => {
             />,
         );
 
+        fireEvent.click(screen.getByTestId('rooms-launcher'));
+
         const toolbar = screen.getByRole('toolbar', { name: 'Stanze del progetto' });
         const tutte = screen.getByRole('button', { name: 'Tutte' });
         const cucina = screen.getByRole('button', { name: 'Cucina' });
@@ -150,7 +339,7 @@ describe('RoomChips', () => {
     describe('"Scheda <stanza>" button (decision D2)', () => {
         const ROOMS_WITH_GENERAL: RoomChip[] = [...ROOMS, { room_id: 'generale', label: 'Generale', room_type: 'altro' }];
 
-        function renderWithSheet(viewFilter: string) {
+        function renderWithSheet(viewFilter: string, { expand = false } = {}) {
             const onOpenRoom = jest.fn();
             render(
                 <RoomChips
@@ -163,11 +352,14 @@ describe('RoomChips', () => {
                     onOpenRoom={onOpenRoom}
                 />,
             );
+            if (expand) {
+                fireEvent.click(screen.getByTestId('rooms-launcher'));
+            }
             return onOpenRoom;
         }
 
-        it('is one button for the selected room only, not one per chip', () => {
-            const onOpenRoom = renderWithSheet('r_bagno');
+        it('is one button for the selected room only, visible even while rooms launcher is collapsed', () => {
+            const onOpenRoom = renderWithSheet('r_bagno', { expand: false });
 
             const buttons = screen.getAllByRole('button', { name: /^Scheda / });
             expect(buttons).toHaveLength(1);
@@ -185,21 +377,27 @@ describe('RoomChips', () => {
             expect(screen.queryByRole('button', { name: /^Scheda / })).not.toBeInTheDocument();
         });
 
-        it('stays outside the scrolling chips row, always in view', () => {
-            renderWithSheet('r_bagno');
+        it('renders on its own dedicated row above the rooms bar, not on the same horizontal line', () => {
+            renderWithSheet('r_bagno', { expand: true });
+            const sheetRow = screen.getByTestId('room-sheet-row');
+            const roomsRow = screen.getByTestId('rooms-bar-row');
             const action = screen.getByRole('button', { name: 'Scheda Bagno' });
+
+            expect(sheetRow).toContainElement(action);
+            expect(roomsRow).not.toContainElement(action);
             expect(screen.getByTestId('room-chips-scroll')).not.toContainElement(action);
-            expect(screen.getByRole('toolbar', { name: 'Stanze del progetto' })).toContainElement(action);
+            expect(sheetRow.compareDocumentPosition(roomsRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
         });
 
-        it('is the last stop of the toolbar arrows', () => {
-            renderWithSheet('r_bagno');
+        it('keeps roving toolbar arrows scoped to the rooms row while Scheda stays independently focusable', () => {
+            renderWithSheet('r_bagno', { expand: true });
             const toolbar = screen.getByRole('toolbar', { name: 'Stanze del progetto' });
             const tutte = screen.getByRole('button', { name: 'Tutte' });
+            const nuova = screen.getByRole('button', { name: 'Nuova stanza' });
             tutte.focus();
 
             fireEvent.keyDown(toolbar, { key: 'End' });
-            expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Scheda Bagno' }));
+            expect(document.activeElement).toBe(nuova);
             fireEvent.keyDown(toolbar, { key: 'ArrowRight' });
             expect(document.activeElement).toBe(tutte);
         });

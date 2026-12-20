@@ -23,7 +23,7 @@ import { PORTFOLIO_REVALIDATE_SECONDS } from './config';
 import { isBrowser } from './runtime';
 import type { PortfolioItem } from './types';
 
-// Same variable as the chat/feedback proxies (app/api/*/route.ts).
+// Same variable as the chat proxy (app/api/chat/route.ts).
 const BACKEND_URL = process.env.PYTHON_BACKEND_URL || 'http://127.0.0.1:8080';
 
 // Build: short, two pages wait for it inside the build budget. Runtime: the

@@ -121,7 +121,8 @@ jest.mock('../ChatToggleButton', () => ({
 }));
 jest.mock('@/hooks/useChatHistory', () => ({ useChatHistory: () => ({ historyLoaded: true, historyMessages: [] }) }));
 jest.mock('@/hooks/useChatScroll', () => ({ useChatScroll: () => ({ messagesContainerRef: { current: null }, messagesEndRef: { current: null }, scrollToBottom: jest.fn() }) }));
-jest.mock('@/hooks/useMobileViewport', () => ({ useMobileViewport: () => ({ isMobile: false }) }));
+const mockIsMobile = { current: false };
+jest.mock('@/hooks/useMobileViewport', () => ({ useMobileViewport: () => ({ isMobile: mockIsMobile.current, keyboardHeight: 0 }) }));
 jest.mock('@/hooks/useTypingIndicator', () => ({ useTypingIndicator: () => null }));
 
 const mockUseUpload = jest.fn((): Record<string, unknown> => ({
@@ -145,6 +146,7 @@ describe('ChatWidget', () => {
         mockRooms.current = [];
         mockActiveRoomId.current = undefined;
         mockIsLoading.current = false;
+        mockIsMobile.current = false;
         mockClearChat.mockReset().mockResolvedValue({
             mode: 'hard_delete',
             room_id: null,
@@ -483,6 +485,9 @@ describe('ChatWidget', () => {
         // Default: Tutte shows all 3 messages
         expect(MockChatMessages.mock.calls.at(-1)?.[0].messages?.map((m) => m.id)).toEqual(['m1', 'm2', 'm3']);
 
+        // Expand the collapsible rooms launcher
+        await user.click(screen.getByTestId('rooms-launcher'));
+
         // Click Bagno: only m1
         await user.click(screen.getByRole('button', { name: /Bagno/i }));
         expect(MockChatMessages.mock.calls.at(-1)?.[0].messages?.map((m) => m.id)).toEqual(['m1']);
@@ -515,6 +520,7 @@ describe('ChatWidget', () => {
             const user = userEvent.setup();
             render(<ChatWidget variant="inline" />);
 
+            await user.click(screen.getByTestId('rooms-launcher'));
             await user.click(screen.getByRole('button', { name: /^Bagno/ }));
             await user.click(screen.getByRole('button', { name: 'Scheda Bagno' }));
 
@@ -541,9 +547,92 @@ describe('ChatWidget', () => {
             mockUseAuth.mockReturnValue({ isInitialized: true, user: { uid: 'g1', isAnonymous: true }, refreshToken: jest.fn() });
             render(<ChatWidget variant="inline" />);
 
+            await user.click(screen.getByTestId('rooms-launcher'));
             await user.click(screen.getByRole('button', { name: /^Bagno/ }));
 
             expect(screen.queryByRole('button', { name: 'Scheda Bagno' })).not.toBeInTheDocument();
+        });
+
+        test('hides RoomChips on mobile while RoomSheet is open and restores visibility and opener focus on close', async () => {
+            MotionGlobalConfig.skipAnimations = true;
+            const user = userEvent.setup();
+            mockIsMobile.current = true;
+            mockIsDesktop.current = false;
+            try {
+                render(<ChatWidget variant="inline" />);
+                const roomsBar = screen.getByTestId('room-chips-bar');
+                expect(roomsBar).not.toHaveClass('hidden');
+
+                await user.click(screen.getByTestId('rooms-launcher'));
+                await user.click(screen.getByRole('button', { name: /^Bagno/ }));
+                const opener = screen.getByRole('button', { name: 'Scheda Bagno' });
+                await user.click(opener);
+
+                expect(await screen.findByRole('dialog', { name: 'Scheda Bagno' })).toBeInTheDocument();
+                expect(roomsBar).toHaveClass('hidden');
+                expect(roomsBar).toHaveAttribute('aria-hidden', 'true');
+                expect(screen.queryByTestId('rooms-launcher-pulse')).not.toBeInTheDocument();
+
+                await user.click(screen.getByRole('button', { name: 'Chiudi Scheda Bagno' }));
+                await waitFor(() => {
+                    expect(screen.queryByRole('dialog', { name: 'Scheda Bagno' })).not.toBeInTheDocument();
+                });
+                expect(roomsBar).not.toHaveClass('hidden');
+                expect(roomsBar).not.toHaveAttribute('aria-hidden', 'true');
+                expect(opener).toHaveFocus();
+            } finally {
+                MotionGlobalConfig.skipAnimations = false;
+            }
+        });
+
+        test('keeps RoomChips visible on desktop while SidePanel RoomSheet is open and lets Escape close SidePanel before expanded rooms strip', async () => {
+            MotionGlobalConfig.skipAnimations = true;
+            const user = userEvent.setup();
+            mockIsMobile.current = false;
+            mockIsDesktop.current = true;
+            try {
+                render(<ChatWidget variant="inline" />);
+                await user.click(screen.getByTestId('rooms-launcher'));
+                await user.click(screen.getByRole('button', { name: /^Bagno/ }));
+                await user.click(screen.getByRole('button', { name: 'Scheda Bagno' }));
+
+                expect(await screen.findByRole('dialog', { name: 'Scheda Bagno' })).toBeInTheDocument();
+                const roomsBar = screen.getByTestId('room-chips-bar');
+                expect(roomsBar).not.toHaveClass('hidden');
+                expect(roomsBar).not.toHaveAttribute('aria-hidden', 'true');
+                expect(screen.getByRole('toolbar', { name: 'Stanze del progetto' })).toBeInTheDocument();
+
+                // First Escape closes SidePanel, NOT the expanded rooms strip
+                await user.keyboard('{Escape}');
+                await waitFor(() => {
+                    expect(screen.queryByRole('dialog', { name: 'Scheda Bagno' })).not.toBeInTheDocument();
+                });
+                expect(screen.getByRole('toolbar', { name: 'Stanze del progetto' })).toBeInTheDocument();
+            } finally {
+                mockIsDesktop.current = false;
+                MotionGlobalConfig.skipAnimations = false;
+            }
+        });
+
+        test('pressing Escape while floating ChatWidget and RoomSheet are open closes only RoomSheet and keeps ChatWidget open', async () => {
+            MotionGlobalConfig.skipAnimations = true;
+            const user = userEvent.setup();
+            window.history.replaceState(null, '', '/?scheda=r_bagno');
+            try {
+                render(<ChatWidget variant="floating" />);
+                await user.click(screen.getByRole('button', { name: 'Apri chat' }));
+                expect(await screen.findByTestId('chat-window')).toBeInTheDocument();
+                expect(await screen.findByRole('dialog', { name: 'Scheda Bagno' })).toBeInTheDocument();
+
+                await user.keyboard('{Escape}');
+
+                await waitFor(() => {
+                    expect(screen.queryByRole('dialog', { name: 'Scheda Bagno' })).not.toBeInTheDocument();
+                });
+                expect(screen.getByTestId('chat-window')).toBeInTheDocument();
+            } finally {
+                MotionGlobalConfig.skipAnimations = false;
+            }
         });
     });
 
@@ -613,6 +702,7 @@ describe('ChatWidget', () => {
             render(<ChatWidget variant="inline" />);
 
             // Room Bagno selected
+            await user.click(screen.getByTestId('rooms-launcher'));
             await user.click(screen.getByRole('button', { name: /Bagno/i }));
             let headerProps = MockChatHeader.mock.calls.at(-1)?.[0] as {
                 clearActionLabel?: string;
@@ -809,6 +899,7 @@ describe('ChatWidget', () => {
 
             const view = render(<ChatWidget variant="inline" />);
 
+            await user.click(screen.getByTestId('rooms-launcher'));
             const blankRoomButton = screen.getAllByRole('button').find((btn) =>
                 btn.getAttribute('aria-pressed') === 'false',
             );

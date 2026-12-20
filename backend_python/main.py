@@ -518,11 +518,6 @@ from src.api.routes.users_router import router as users_router
 
 app.include_router(users_router)
 
-# Register feedback router (self-correction loop — evaluating-adk-agents skill)
-from src.api.routes.feedback import feedback_router
-
-app.include_router(feedback_router)
-
 # Register public content routes (testimonials, portfolio — replaces direct Firestore reads)
 from src.api.routes.content_routes import router as content_router
 

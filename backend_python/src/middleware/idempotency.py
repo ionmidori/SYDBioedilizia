@@ -80,7 +80,6 @@ class _CachedResponse:
 
 
 _IDEMPOTENCY_PATHS: frozenset[str] = frozenset({
-    "/feedback",
     "/api/content/testimonials",
 })
 _IDEMPOTENCY_PATH_RE = re.compile(

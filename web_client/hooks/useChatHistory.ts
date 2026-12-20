@@ -194,7 +194,6 @@ export function useChatHistory(
                                 toolInvocations,
                                 tool_call_id: data.tool_call_id,
                                 attachments,
-                                rating: data.rating,
                                 roomId,
                             } as Message];
                         });

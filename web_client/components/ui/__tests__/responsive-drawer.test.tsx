@@ -189,6 +189,17 @@ describe('ResponsiveDrawer kind="side-panel" on mobile', () => {
 
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Bagno' })).not.toBeInTheDocument());
   });
+
+  it('stacks above ChatWidget (z-[110]) without a duplicate bottom border', async () => {
+    render(<Page kind="side-panel" />);
+    await userEvent.click(screen.getByRole('button', { name: 'Scheda Bagno' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Bagno' });
+
+    expect(sheet.className).toContain('z-[110]');
+    expect(sheet.className).toContain('border-t');
+    expect(sheet.className).toContain('border-x');
+    expect(sheet.className).not.toMatch(/(?:^|\s)border(?:\s|$)/);
+  });
 });
 
 describe('ResponsiveDrawer default kind (dialog), unchanged', () => {

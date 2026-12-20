@@ -10,7 +10,6 @@ import { isRenderError, ToolStatus } from '@/components/chat/ToolStatus';
 import { LoginRequest } from '@/components/chat/tools/LoginRequest';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/hooks/useAuth';
-import { MessageFeedback } from '@/components/chat/MessageFeedback';
 import Link from 'next/link';
 import Image from 'next/image';
 
@@ -108,10 +107,7 @@ const WELCOME_QUICK_ACTIONS: readonly WelcomeQuickAction[] = [
 export const MessageItem = React.memo<MessageItemProps>(({ message, sessionId, onImageClick, onQuickPrompt, historyMessage, animate = false, showConfirmations = false, onCardSignal }) => {
     const { user } = useAuth();
     const identity = useCompanyIdentity();
-    // Vercel AI SDK strips custom fields like "rating" from the messages array during internal state updates.
-    // To ensure the thumbs up/down state persists across reloads, we use the raw message from Firestore history.
     const originalMessage = historyMessage;
-    const resolvedRating = originalMessage?.rating ?? message.rating ?? 0;
 
     // Helper: Extract text from both old (content) and new (parts[]) formats
     const getMessageText = (msg: Message): string => {
@@ -126,10 +122,9 @@ export const MessageItem = React.memo<MessageItemProps>(({ message, sessionId, o
     const text = getMessageText(message);
     // The AI SDK v7 keeps assistant message state text-only — transient tool
     // results are NOT added to message.parts, and the SDK strips custom fields
-    // like `toolInvocations` (same reason `rating` is re-resolved from history
-    // above). So when the live SDK message carries no tool data, fall back to the
-    // Firestore-history version, where useChatHistory's smart-merge has already
-    // linked each tool result (e.g. a render's `imageUrl`) to its assistant turn.
+    // like `toolInvocations`. So when the live SDK message carries no tool data,
+    // fall back to the Firestore-history version, where useChatHistory's smart-merge
+    // has already linked each tool result (e.g. a render's `imageUrl`) to its assistant turn.
     const toolInvocations = resolveToolInvocations(message, originalMessage);
 
     // Helper: Convert custom backend image syntax to Markdown
@@ -288,15 +283,15 @@ export const MessageItem = React.memo<MessageItemProps>(({ message, sessionId, o
             data-message-id={message.id}
             data-message-role={message.role}
             className={cn(
-                "flex gap-2.5 max-w-[92%] group/msg",
-                message.role === 'user' ? "ml-auto flex-row-reverse" : "items-start"
+                "flex gap-2.5 w-full items-end group/msg",
+                message.role === 'user' && "flex-row-reverse"
             )}
         >
             {/* Avatar */}
             {message.role === 'user' ? (
                 <Link
                     href="/dashboard/profile"
-                    className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 border mt-0.5 transition-transform hover:scale-110 active:scale-95 group overflow-hidden relative"
+                    className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 border mb-0.5 transition-transform hover:scale-110 active:scale-95 group overflow-hidden relative"
                     title="Impostazioni Profilo"
                 >
                     {user?.photoURL ? (
@@ -317,11 +312,11 @@ export const MessageItem = React.memo<MessageItemProps>(({ message, sessionId, o
                     )}
                 </Link>
             ) : (
-                <ArchitectAvatar className="w-8 h-8 mt-0.5 shrink-0" />
+                <ArchitectAvatar className="w-8 h-8 mb-0.5 shrink-0" />
             )}
 
             {/* Message Content Stack (Split Bubbles for User) */}
-            <div className={cn("flex flex-col gap-1.5 min-w-0 font-light", message.role === 'user' ? "items-end" : "items-start")}>
+            <div className={cn("flex flex-col gap-1.5 flex-1 min-w-0 font-light", message.role === 'user' ? "items-end" : "items-start")}>
 
                 {/* 1. User Images Bubble (Visual Only) */}
                 {message.role === 'user' && (() => {
@@ -466,11 +461,6 @@ export const MessageItem = React.memo<MessageItemProps>(({ message, sessionId, o
 
                 {/* Quick ways to reach SYD, under a reply that writes a company contact */}
                 {showContactActions && identity && <ContactActions identity={identity} />}
-
-                {/* Feedback: thumbs up/down on assistant messages (self-correction loop) */}
-                {message.role === 'assistant' && text && sessionId && (
-                    <MessageFeedback messageId={message.id} sessionId={sessionId} initialRating={resolvedRating} />
-                )}
             </div>
         </motion.div>
     );
