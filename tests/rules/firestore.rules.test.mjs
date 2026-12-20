@@ -114,11 +114,20 @@ const cases = [
   ['owner reads a 30-day-old chat', true, () => getDoc(doc(owner, 'sessions/chat-old'))],
   ['other reads the chat', false, () => getDoc(doc(other, 'sessions/chat-old'))],
   ['owner reads own user doc', true, () => getDoc(doc(owner, 'users/owner'))],
-  ['owner updates its display name', true, () => updateDoc(doc(owner, 'users/owner'), { displayName: 'Mario R.' })],
+  // users/{uid}: backend-only writes (chat pointer, phone, lifecycle stamps)
+  ['owner updates its display name', false, () => updateDoc(doc(owner, 'users/owner'), { displayName: 'Mario R.' })],
   ['owner points its chat elsewhere', false, () => updateDoc(doc(owner, 'users/owner'), { chat_id: 'chat-x' })],
   ['owner stamps the chat assignment', false, () => updateDoc(doc(owner, 'users/owner'), { chat_assigned_at: new Date() })],
+  ['owner pushes its last activity forward', false, () => updateDoc(doc(owner, 'users/owner'), { last_active_at: new Date(Date.now() + 365 * 86_400_000) })],
+  ['owner marks itself as anonymized', false, () => updateDoc(doc(owner, 'users/owner'), { lifecycle_anonymized_at: new Date() })],
+  ['owner deletes its user doc', false, () => deleteDoc(doc(owner, 'users/owner'))],
   ['new user creates its doc with a chat', false, () => setDoc(doc(other, 'users/attacker'), { chat_id: 'chat-old' })],
-  ['new user creates its doc', true, () => setDoc(doc(other, 'users/attacker'), { displayName: 'Eve' })],
+  ['new user creates its doc', false, () => setDoc(doc(other, 'users/attacker'), { displayName: 'Eve' })],
+  ['other reads the user doc', false, () => getDoc(doc(other, 'users/owner'))],
+  // users/{uid}/preferences: owner reads live, writes go through the backend
+  ['owner reads its preferences', true, () => getDoc(doc(owner, 'users/owner/preferences/general'))],
+  ['owner writes its preferences', false, () => setDoc(doc(owner, 'users/owner/preferences/general'), { language: 'it' })],
+  ['other reads the preferences', false, () => getDoc(doc(other, 'users/owner/preferences/general'))],
   // chat messages: only through a parent session the user owns (no more
   // global-<uid> / guest-<uid> ids picked by the client)
   ['owner reads its chat messages', true, () => getDocs(collection(owner, 'sessions/chat-old/messages'))],
