@@ -3,6 +3,8 @@
 
 MAX_IMAGE_SIZE = 10 * 1024 * 1024   # 10MB
 MAX_VIDEO_SIZE = 100 * 1024 * 1024  # 100MB
+MAX_AUDIO_SIZE = 5 * 1024 * 1024    # 5MB (voice dictation, max 60s Opus/AAC)
+MIN_AUDIO_BYTES = 12                # Minimum bytes required to inspect container headers
 # PDFs up to 15 MB (owner 20 Dec 2026). Model Armor scans at most 4 MB (decimal,
 # the smaller reading of its limit) with at most 5 embedded images: a PDF beyond
 # either is split by page and every part is scanned (SYD-SEC-08,
@@ -14,3 +16,16 @@ MAX_SCANNED_IMAGES = 5
 # Video MIME type (as detected from magic bytes and stored on the object) -> file extension
 VIDEO_MIME_EXTENSIONS = {"video/mp4": "mp4", "video/quicktime": "mov", "video/webm": "webm"}
 VIDEO_EXTENSION_MIMES = {ext: mime for mime, ext in VIDEO_MIME_EXTENSIONS.items()}
+
+# Canonical audio MIME mapping for voice dictation (MediaRecorder Chrome/Firefox/iOS Safari -> Vertex AI)
+CANONICAL_AUDIO_MIME: dict[str, str] = {
+    "audio/webm": "audio/webm",
+    "audio/ogg": "audio/ogg",
+    "audio/mp4": "audio/mp4",
+    "audio/m4a": "audio/mp4",
+    "audio/x-m4a": "audio/mp4",
+    "audio/aac": "audio/aac",
+    "audio/wav": "audio/wav",
+    "audio/x-wav": "audio/wav",
+}
+ALLOWED_AUDIO_MIMES: frozenset[str] = frozenset(CANONICAL_AUDIO_MIME.keys())

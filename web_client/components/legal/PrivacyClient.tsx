@@ -50,7 +50,7 @@ export function PrivacyClient() {
                             Privacy <span className="text-primary-ink italic">Policy</span>
                         </h1>
                         <p className="mt-6 text-ink-subtle font-medium tracking-[0.2em] uppercase text-xs">
-                            Ultimo aggiornamento: 6 Ottobre 2026
+                            Ultimo aggiornamento: 20 Dicembre 2026
                         </p>
                     </header>
 
@@ -93,7 +93,11 @@ export function PrivacyClient() {
                                 <p>
                                     I messaggi che scrivi all&apos;assistente virtuale, le foto e le planimetrie che carichi, i rendering generati e i dati delle richieste di preventivo: descrizione dei lavori, ambienti, metrature e i recapiti che decidi di lasciarci (nome, e-mail, telefono). Ti chiediamo di non inserire nella chat dati non necessari, in particolare dati sulla salute o dati di altre persone.
                                 </p>
-                                <h3 className={`${H3} mt-8`}>d) Recensioni</h3>
+                                <h3 className={`${H3} mt-8`}>d) Dettatura vocale in chat</h3>
+                                <p>
+                                    Se utilizzi la dettatura vocale, l&apos;audio registrato tramite il microfono del dispositivo viene elaborato esclusivamente in memoria per la trascrizione automatica in testo tramite Google Cloud Vertex AI (Gemini 3.5 Transcribe, area europea) e non viene salvato né conservato sui nostri server o archivi. Solo il testo che scegli esplicitamente di inviare entra nella conversazione ed è soggetto ai normali tempi di conservazione della chat. Ti chiediamo di non dettare dati non necessari, in particolare dati sulla salute o dati di altre persone.
+                                </p>
+                                <h3 className={`${H3} mt-8`}>e) Recensioni</h3>
                                 <p>
                                     Se lasci una recensione: nome, località, testo e valutazione. Vengono pubblicate sul Sito solo dopo la nostra approvazione.
                                 </p>
@@ -130,6 +134,7 @@ export function PrivacyClient() {
                             <h2 className="text-2xl font-serif text-accent-ink italic">Tempo di conservazione</h2>
                             <ul className="list-disc list-inside space-y-2 text-sm">
                                 <li><strong>Account, conversazioni, foto e rendering</strong>: finché l&apos;account è attivo. Dopo 12 mesi di inattività ti avvisiamo via e-mail; a 13 mesi l&apos;account viene disattivato; a 24 mesi conversazioni e dati personali vengono cancellati o resi anonimi e l&apos;account eliminato. Puoi chiederne la cancellazione in qualsiasi momento.</li>
+                                <li><strong>Registrazioni vocali (dettatura in chat)</strong>: nessuna conservazione; l&apos;audio è elaborato in tempo reale in memoria e scartato immediatamente al termine della trascrizione.</li>
                                 <li><strong>Richieste di preventivo</strong>: per il tempo necessario a gestire la richiesta e, se segue un contratto, per 10 anni come previsto dalla normativa civilistica e fiscale.</li>
                                 <li><strong>Recensioni</strong>: finché restano pubblicate o fino alla revoca del consenso.</li>
                                 <li><strong>Dati di navigazione e log di sicurezza</strong>: per il periodo strettamente necessario, di norma non oltre 12 mesi, salvo necessità di accertare illeciti.</li>
@@ -142,7 +147,7 @@ export function PrivacyClient() {
                                 I dati sono trattati da personale autorizzato del Titolare e da fornitori che agiscono come responsabili del trattamento (art. 28 GDPR):
                             </p>
                             <ul className="list-disc list-inside space-y-2 text-sm text-ink-muted">
-                                <li>Google (Firebase Authentication, Cloud Firestore, Cloud Storage, App Check e reCAPTCHA, Cloud Run, Vertex AI / Gemini per l&apos;assistente virtuale e i rendering, Model Armor per il filtro dei contenuti, Gmail per l&apos;invio delle e-mail);</li>
+                                <li>Google (Firebase Authentication, Cloud Firestore, Cloud Storage, App Check e reCAPTCHA, Cloud Run, Vertex AI / Gemini per l&apos;assistente virtuale, la trascrizione vocale e i rendering, Model Armor per il filtro dei contenuti, Gmail per l&apos;invio delle e-mail);</li>
                                 <li>Vercel Inc. (hosting del Sito, Vercel Analytics e Speed Insights);</li>
                                 <li>Pinecone Systems Inc. (ricerca nel prezzario usato per i preventivi; non riceve dati personali dell&apos;utente);</li>
                                 <li>professionisti e consulenti (contabili, legali, amministrativi) e, se necessario, autorità ed enti pubblici in forza di legge.</li>

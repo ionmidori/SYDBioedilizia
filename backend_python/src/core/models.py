@@ -48,6 +48,7 @@ class ModelRole(StrEnum):
     CHANGE_CHECK = "change_check"
     ROOM_SCOPE = "room_scope"
     IMAGE = "image"
+    TRANSCRIBE = "transcribe"
 
 
 # Roles served by ADK chat agents: they get the per-call limits (timeout, retry,
@@ -76,6 +77,14 @@ def get_model_profile(role: ModelRole) -> ModelProfile:
     """Resolve the configured profile for `role` (read at call time, env-driven)."""
     if role is ModelRole.IMAGE:
         return ModelProfile(role=role, model=settings.MODEL_IMAGE)
+    if role is ModelRole.TRANSCRIBE:
+        return ModelProfile(
+            role=role,
+            model=settings.MODEL_TRANSCRIBE,
+            thinking_level=None,
+            timeout_seconds=settings.TRANSCRIBE_TIMEOUT_SECONDS,
+            retry_attempts=settings.TRANSCRIBE_RETRY_ATTEMPTS,
+        )
     key = role.value.upper()
     model = getattr(settings, f"MODEL_{key}") or settings.CHAT_MODEL_VERSION
     thinking = getattr(settings, f"THINKING_LEVEL_{key}")
@@ -167,6 +176,30 @@ def get_genai_client() -> genai.Client:
     return genai.Client(api_key=settings.api_key)
 
 
+@lru_cache(maxsize=1)
+def get_transcribe_client() -> genai.Client:
+    """Dedicated google-genai client for speech-to-text on TRANSCRIBE_LOCATION.
+
+    Decoupled from GOOGLE_CLOUD_LOCATION so voice dictation can stay on Vertex
+    AI `eu` while chat/vision uses `global`. One client per process reuses its
+    HTTP connection pool across calls.
+    """
+    if settings.GOOGLE_GENAI_USE_VERTEXAI:
+        return genai.Client(
+            vertexai=True,
+            project=settings.GOOGLE_CLOUD_PROJECT,
+            location=settings.TRANSCRIBE_LOCATION,
+        )
+    return genai.Client(api_key=settings.api_key)
+
+
+def get_client_for_role(role: ModelRole) -> genai.Client:
+    """Return the google-genai client configured for `role`'s backend location."""
+    if role is ModelRole.TRANSCRIBE:
+        return get_transcribe_client()
+    return get_genai_client()
+
+
 def configured_models() -> dict[ModelRole, str]:
     return {role: get_model_id(role) for role in ModelRole}
 
@@ -190,14 +223,22 @@ async def validate_configured_models() -> list[str]:
 
     Returns the problems found (empty list = all good); logs each at ERROR.
     With MODEL_VALIDATION_STRICT=true the caller should refuse to start.
-    The lookups run concurrently, each bounded by MODEL_VALIDATION_TIMEOUT_SECONDS.
+    The lookups run concurrently, each bounded by MODEL_VALIDATION_TIMEOUT_SECONDS,
+    routing each role to its own location client (e.g. TRANSCRIBE -> eu).
     """
-    client = get_genai_client()
     config = types.GetModelConfig(
         http_options=types.HttpOptions(timeout=round(settings.MODEL_VALIDATION_TIMEOUT_SECONDS * 1000))
     )
+    client_roles: dict[tuple[int, str], tuple[genai.Client, str]] = {}
+    for role, model in configured_models().items():
+        client = get_client_for_role(role)
+        client_roles[(id(client), model)] = (client, model)
+    lookups = [
+        client_roles[key]
+        for key in sorted(client_roles, key=lambda item: (item[1], item[0]))
+    ]
     results = await asyncio.gather(
-        *(_model_problem(client, model, config) for model in sorted(set(configured_models().values())))
+        *(_model_problem(client, model, config) for client, model in lookups)
     )
     problems = [problem for problem in results if problem is not None]
     if not problems:

@@ -8,6 +8,8 @@ beyond simple MIME type checks, including Magic Bytes validation.
 import logging
 
 from fastapi import HTTPException, UploadFile
+from src.core.exceptions import AudioEmptyError, AudioValidationError
+from src.core.media_policy import ALLOWED_AUDIO_MIMES, CANONICAL_AUDIO_MIME, MIN_AUDIO_BYTES
 
 logger = logging.getLogger(__name__)
 
@@ -295,6 +297,102 @@ async def validate_document_magic_bytes(file: UploadFile, max_header_size: int =
             status_code=500,
             detail="Document validation failed. Please try again.",
         ) from e
+
+
+def normalize_mime_type(raw: str | None) -> str:
+    """Strip MIME parameters (e.g. ``';codecs=opus'``) and normalize to lowercase."""
+    if not raw:
+        return ""
+    return raw.split(";", 1)[0].strip().lower()
+
+
+def detect_audio_type(header: bytes) -> str | None:
+    """Detect canonical audio MIME type from the first bytes of a container, else None.
+
+    Supports WebM/Matroska (EBML), OGG (Opus/Vorbis), WAV (RIFF..WAVE, excluding
+    WebP/AVI), MP4/M4A (ISO BMFF ``ftyp`` box), and AAC ADTS frames.
+    """
+    if len(header) < MIN_AUDIO_BYTES:
+        return None
+
+    # WebM / Matroska (EBML header)
+    if header.startswith(b"\x1a\x45\xdf\xa3"):
+        return "audio/webm"
+
+    # OGG container (Opus / Vorbis)
+    if header.startswith(b"OggS"):
+        return "audio/ogg"
+
+    # WAV (RIFF....WAVE — explicitly excludes RIFF....WEBP and RIFF....AVI )
+    if header[:4] == b"RIFF" and header[8:12] == b"WAVE":
+        return "audio/wav"
+
+    # MP4 / M4A (ISO BMFF `ftyp` box at bytes 4..8, box size >= 16 bytes)
+    if header[4:8] == b"ftyp" and int.from_bytes(header[:4], "big") >= 16:
+        return "audio/mp4"
+
+    # AAC ADTS frame sync (12-bit 0xFFF, 2-bit layer == 00 -> excludes JPEG 0xFFD8 & MP3 0xFFFB)
+    # and valid sampling frequency index (bits 5..2 of byte 2 != reserved 0b1111).
+    if header[0] == 0xFF and (header[1] & 0xF6) == 0xF0 and (header[2] & 0x3C) != 0x3C:
+        return "audio/aac"
+
+    return None
+
+
+async def validate_audio_magic_bytes(file: UploadFile, max_header_size: int = 32) -> str:
+    """Validate an uploaded audio file via Content-Type allowlist + Magic Bytes inspection.
+
+    Strips MIME codec parameters (e.g. ``audio/webm;codecs=opus`` -> ``audio/webm``)
+    and normalizes aliases (e.g. ``audio/x-m4a`` -> ``audio/mp4``). Always resets
+    the upload stream position to ``0`` after reading the header.
+
+    Returns:
+        Canonical validated MIME type suitable for Vertex AI.
+
+    Raises:
+        AudioEmptyError: If payload is shorter than ``MIN_AUDIO_BYTES``.
+        AudioValidationError: If Content-Type is missing/disallowed, signature is
+            unrecognized, or declared and detected container types do not match.
+    """
+    header = await file.read(max_header_size)
+    await file.seek(0)
+
+    if len(header) < MIN_AUDIO_BYTES:
+        raise AudioEmptyError()
+
+    declared_raw = normalize_mime_type(file.content_type)
+    if not declared_raw or declared_raw not in ALLOWED_AUDIO_MIMES:
+        logger.warning(
+            "[Security] Rejected audio with unsupported Content-Type",
+            extra={"event": "audio_invalid_mime", "declared_mime": declared_raw or "missing"},
+        )
+        raise AudioValidationError()
+
+    declared_canonical = CANONICAL_AUDIO_MIME[declared_raw]
+    detected_type = detect_audio_type(header)
+    if not detected_type:
+        logger.warning(
+            "[Security] Rejected audio with unrecognized magic bytes",
+            extra={
+                "event": "audio_unknown_signature",
+                "declared_mime": declared_canonical,
+                "header_hex": header[:16].hex(),
+            },
+        )
+        raise AudioValidationError()
+
+    if detected_type != declared_canonical:
+        logger.warning(
+            "[Security] Rejected audio with MIME/signature mismatch",
+            extra={
+                "event": "audio_mime_mismatch",
+                "declared_mime": declared_canonical,
+                "detected_mime": detected_type,
+            },
+        )
+        raise AudioValidationError()
+
+    return detected_type
 
 
 async def sanitize_filename(filename: str, max_length: int = 255) -> str:
