@@ -37,6 +37,9 @@ def clean_registry(monkeypatch):
         monkeypatch.setattr(settings, f"MODEL_{role}", None)
         monkeypatch.setattr(settings, f"THINKING_LEVEL_{role}", None)
     monkeypatch.setattr(settings, "MODEL_IMAGE", "image-model")
+    monkeypatch.setattr(settings, "MODEL_TRANSCRIBE", "transcribe-model")
+    monkeypatch.setattr(settings, "TRANSCRIBE_TIMEOUT_SECONDS", 30.0)
+    monkeypatch.setattr(settings, "TRANSCRIBE_RETRY_ATTEMPTS", 2)
     monkeypatch.setattr(settings, "LLM_TIMEOUT_SECONDS", None)
     monkeypatch.setattr(settings, "LLM_RETRY_ATTEMPTS", None)
     monkeypatch.setattr(settings, "LLM_RETRY_ATTEMPTS_QUOTE", None)
@@ -46,9 +49,89 @@ def clean_registry(monkeypatch):
 
 
 def test_text_roles_fall_back_to_chat_model(clean_registry):
+    dedicated = {
+        ModelRole.IMAGE: "image-model",
+        ModelRole.TRANSCRIBE: "transcribe-model",
+    }
     for role in ModelRole:
-        expected = "image-model" if role is ModelRole.IMAGE else "fallback-model"
+        expected = dedicated.get(role, "fallback-model")
         assert get_model_id(role) == expected
+
+
+def test_transcribe_role_never_falls_back_to_chat_model(clean_registry):
+    assert get_model_id(ModelRole.TRANSCRIBE) == "transcribe-model"
+    profile = get_model_profile(ModelRole.TRANSCRIBE)
+    assert profile.thinking_level is None
+    assert profile.timeout_seconds == settings.TRANSCRIBE_TIMEOUT_SECONDS
+    assert profile.retry_attempts == settings.TRANSCRIBE_RETRY_ATTEMPTS
+    retry = build_retry_options(ModelRole.TRANSCRIBE)
+    assert retry is not None
+    assert retry.attempts == 2
+
+
+def test_transcribe_settings_defaults_and_bounds():
+    assert Settings.model_fields["MODEL_TRANSCRIBE"].default == "gemini-3.5-transcribe"
+    assert Settings.model_fields["TRANSCRIBE_LOCATION"].default == "eu"
+    assert Settings.model_fields["TRANSCRIBE_MAX_SECONDS"].default == 60
+    assert Settings.model_fields["TRANSCRIBE_MAX_BYTES"].default == 5 * 1024 * 1024
+    assert Settings.model_fields["TRANSCRIBE_TIMEOUT_SECONDS"].default == 30.0
+    assert Settings.model_fields["TRANSCRIBE_RETRY_ATTEMPTS"].default == 2
+
+    with pytest.raises(ValidationError):
+        Settings(TRANSCRIBE_LOCATION="europe-west1")  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        Settings(TRANSCRIBE_MAX_SECONDS=5)
+    with pytest.raises(ValidationError):
+        Settings(TRANSCRIBE_TIMEOUT_SECONDS=0)
+
+
+def test_transcribe_client_uses_dedicated_vertex_location(clean_registry):
+    clean_registry.setattr(settings, "GOOGLE_GENAI_USE_VERTEXAI", True)
+    clean_registry.setattr(settings, "GOOGLE_CLOUD_PROJECT", "proj")
+    clean_registry.setattr(settings, "GOOGLE_CLOUD_LOCATION", "global")
+    clean_registry.setattr(settings, "TRANSCRIBE_LOCATION", "eu")
+    with patch("src.core.models.genai.Client") as client_cls:
+        first = models.get_transcribe_client()
+        second = models.get_transcribe_client()
+    assert first is second
+    client_cls.assert_called_once_with(vertexai=True, project="proj", location="eu")
+
+
+def test_transcribe_client_uses_api_key_when_vertex_disabled(clean_registry):
+    clean_registry.setattr(settings, "GOOGLE_GENAI_USE_VERTEXAI", False)
+    with patch("src.core.models.genai.Client") as client_cls:
+        models.get_transcribe_client()
+    client_cls.assert_called_once_with(api_key=settings.api_key)
+
+
+def test_get_client_for_role_routes_transcribe_to_dedicated_client(clean_registry):
+    main_client = MagicMock(name="main")
+    transcribe_client = MagicMock(name="transcribe")
+    with (
+        patch("src.core.models.get_genai_client", return_value=main_client),
+        patch("src.core.models.get_transcribe_client", return_value=transcribe_client),
+    ):
+        assert models.get_client_for_role(ModelRole.TRANSCRIBE) is transcribe_client
+        assert models.get_client_for_role(ModelRole.ROUTER) is main_client
+        assert models.get_client_for_role(ModelRole.IMAGE) is main_client
+
+
+async def test_validate_configured_models_checks_transcribe_on_its_own_client(clean_registry):
+    clean_registry.setattr(settings, "MODEL_TRANSCRIBE", "transcribe-model")
+    main_client = MagicMock()
+    main_client.aio.models.get = AsyncMock(return_value=SimpleNamespace(name="m"))
+    transcribe_client = MagicMock()
+    transcribe_client.aio.models.get = AsyncMock(return_value=SimpleNamespace(name="t"))
+    with (
+        patch("src.core.models.get_genai_client", return_value=main_client),
+        patch("src.core.models.get_transcribe_client", return_value=transcribe_client),
+    ):
+        problems = await models.validate_configured_models()
+    assert problems == []
+    transcribe_models = [c.kwargs["model"] for c in transcribe_client.aio.models.get.await_args_list]
+    assert transcribe_models == ["transcribe-model"]
+    main_models = [c.kwargs["model"] for c in main_client.aio.models.get.await_args_list]
+    assert "transcribe-model" not in main_models
 
 
 def test_role_override_wins(clean_registry):
@@ -212,7 +295,10 @@ async def test_validate_reports_unavailable_models(clean_registry):
 
     client = MagicMock()
     client.aio.models.get = AsyncMock(side_effect=fake_get)
-    with patch("src.core.models.get_genai_client", return_value=client):
+    with (
+        patch("src.core.models.get_genai_client", return_value=client),
+        patch("src.core.models.get_transcribe_client", return_value=client),
+    ):
         problems = await models.validate_configured_models()
 
     assert len(problems) == 1
@@ -225,7 +311,10 @@ async def test_validate_bounds_each_lookup_with_an_http_timeout(clean_registry):
     clean_registry.setattr(settings, "MODEL_VALIDATION_TIMEOUT_SECONDS", 7.5)
     client = MagicMock()
     client.aio.models.get = AsyncMock(return_value=SimpleNamespace(name="m"))
-    with patch("src.core.models.get_genai_client", return_value=client):
+    with (
+        patch("src.core.models.get_genai_client", return_value=client),
+        patch("src.core.models.get_transcribe_client", return_value=client),
+    ):
         await models.validate_configured_models()
 
     for call in client.aio.models.get.await_args_list:
@@ -299,7 +388,10 @@ async def test_validate_checks_every_model_even_when_a_lookup_times_out(clean_re
 
     client = MagicMock()
     client.aio.models.get = AsyncMock(side_effect=fake_get)
-    with patch("src.core.models.get_genai_client", return_value=client):
+    with (
+        patch("src.core.models.get_genai_client", return_value=client),
+        patch("src.core.models.get_transcribe_client", return_value=client),
+    ):
         problems = await models.validate_configured_models()
 
     assert len(problems) == 1
@@ -323,7 +415,10 @@ async def test_validate_looks_models_up_concurrently(clean_registry):
 
     client = MagicMock()
     client.aio.models.get = AsyncMock(side_effect=fake_get)
-    with patch("src.core.models.get_genai_client", return_value=client):
+    with (
+        patch("src.core.models.get_genai_client", return_value=client),
+        patch("src.core.models.get_transcribe_client", return_value=client),
+    ):
         await models.validate_configured_models()
 
     assert peak == len(set(models.configured_models().values())) > 1

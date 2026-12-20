@@ -3,6 +3,7 @@
 
 MAX_IMAGE_SIZE = 10 * 1024 * 1024   # 10MB
 MAX_VIDEO_SIZE = 100 * 1024 * 1024  # 100MB
+MAX_AUDIO_SIZE = 5 * 1024 * 1024    # 5MB (voice dictation, max 60s Opus/AAC)
 # PDFs up to 15 MB (owner 20 Dec 2026). Model Armor scans at most 4 MB (decimal,
 # the smaller reading of its limit) with at most 5 embedded images: a PDF beyond
 # either is split by page and every part is scanned (SYD-SEC-08,

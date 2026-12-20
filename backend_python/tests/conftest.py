@@ -76,13 +76,15 @@ def _company_info_without_firestore():
 
 @pytest.fixture(autouse=True)
 def _reset_genai_client_cache():
-    """get_genai_client() is a process singleton: a client (or mock) created by
-    one test must not leak into the next."""
-    from src.core.models import get_genai_client
+    """get_genai_client() and get_transcribe_client() are process singletons:
+    a client (or mock) created by one test must not leak into the next."""
+    from src.core.models import get_genai_client, get_transcribe_client
 
     get_genai_client.cache_clear()
+    get_transcribe_client.cache_clear()
     yield
     get_genai_client.cache_clear()
+    get_transcribe_client.cache_clear()
 
 
 @pytest.fixture(autouse=True)

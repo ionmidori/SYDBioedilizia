@@ -3,6 +3,8 @@ from typing import Literal
 from pydantic import AliasChoices, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from src.core.media_policy import MAX_AUDIO_SIZE
+
 
 class Settings(BaseSettings):
     """
@@ -122,6 +124,39 @@ class Settings(BaseSettings):
     MODEL_IMAGE: str = Field(
         default="gemini-3.1-flash-image-preview",
         description="Image generation / editing (renders).",
+    )
+    MODEL_TRANSCRIBE: str = Field(
+        default="gemini-3.5-transcribe",
+        description="Speech-to-text model for push-to-talk voice dictation in chat.",
+    )
+    TRANSCRIBE_LOCATION: Literal["eu", "global", "us"] = Field(
+        default="eu",
+        description="Vertex AI location for MODEL_TRANSCRIBE (eu keeps audio processing in the EU; "
+                    "regional endpoints like europe-west1 do not serve Gemini 3.5 Transcribe).",
+    )
+    TRANSCRIBE_MAX_SECONDS: int = Field(
+        default=60,
+        ge=10,
+        le=300,
+        description="Maximum duration (seconds) of a single voice dictation recording.",
+    )
+    TRANSCRIBE_MAX_BYTES: int = Field(
+        default=MAX_AUDIO_SIZE,
+        ge=65536,
+        le=15 * 1024 * 1024,
+        description="Maximum upload payload size (bytes) for POST /api/transcribe.",
+    )
+    TRANSCRIBE_TIMEOUT_SECONDS: float = Field(
+        default=30.0,
+        gt=0,
+        le=120.0,
+        description="Per-attempt HTTP timeout (seconds) for Vertex AI transcription calls.",
+    )
+    TRANSCRIBE_RETRY_ATTEMPTS: int = Field(
+        default=2,
+        ge=1,
+        le=5,
+        description="Total attempts for transient Vertex AI transcription errors (1 = no retry).",
     )
     # Per-role thinking level: minimal | low | medium | high. Unset = model default.
     THINKING_LEVEL_ROUTER: str | None = Field(default="minimal")
