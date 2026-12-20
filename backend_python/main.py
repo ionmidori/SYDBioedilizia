@@ -561,6 +561,11 @@ from src.api.routes.lifecycle_routes import router as lifecycle_router
 
 app.include_router(lifecycle_router)
 
+# Register voice dictation router (push-to-talk speech-to-text)
+from src.api.routes.transcribe import router as transcribe_router
+
+app.include_router(transcribe_router)
+
 
 class ChatMessage(BaseModel):
     # Client-supplied AI SDK message id. Persisted as the Firestore document id
