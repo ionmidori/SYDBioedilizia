@@ -185,21 +185,27 @@ describe('RoomChips', () => {
             expect(screen.queryByRole('button', { name: /^Scheda / })).not.toBeInTheDocument();
         });
 
-        it('stays outside the scrolling chips row, always in view', () => {
+        it('renders on its own dedicated row above the rooms bar, not on the same horizontal line', () => {
             renderWithSheet('r_bagno');
+            const sheetRow = screen.getByTestId('room-sheet-row');
+            const roomsRow = screen.getByTestId('rooms-bar-row');
             const action = screen.getByRole('button', { name: 'Scheda Bagno' });
+
+            expect(sheetRow).toContainElement(action);
+            expect(roomsRow).not.toContainElement(action);
             expect(screen.getByTestId('room-chips-scroll')).not.toContainElement(action);
-            expect(screen.getByRole('toolbar', { name: 'Stanze del progetto' })).toContainElement(action);
+            expect(sheetRow.compareDocumentPosition(roomsRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
         });
 
-        it('is the last stop of the toolbar arrows', () => {
+        it('keeps roving toolbar arrows scoped to the rooms row while Scheda stays independently focusable', () => {
             renderWithSheet('r_bagno');
             const toolbar = screen.getByRole('toolbar', { name: 'Stanze del progetto' });
             const tutte = screen.getByRole('button', { name: 'Tutte' });
+            const nuova = screen.getByRole('button', { name: 'Nuova stanza' });
             tutte.focus();
 
             fireEvent.keyDown(toolbar, { key: 'End' });
-            expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Scheda Bagno' }));
+            expect(document.activeElement).toBe(nuova);
             fireEvent.keyDown(toolbar, { key: 'ArrowRight' });
             expect(document.activeElement).toBe(tutte);
         });

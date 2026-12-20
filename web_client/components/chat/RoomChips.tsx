@@ -1,10 +1,11 @@
 'use client';
 
 import React, { useState, type FormEvent, type KeyboardEvent } from 'react';
-import { motion } from 'framer-motion';
-import { ClipboardList, LayoutGrid, Loader2, Plus } from 'lucide-react';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { ChevronRight, ClipboardList, LayoutGrid, Loader2, Plus } from 'lucide-react';
 import { ResponsiveDrawer } from '@/components/ui/responsive-drawer';
 import { Button } from '@/components/ui/button';
+import { M3Spring } from '@/lib/m3-motion';
 import { roomsApi } from '@/lib/rooms-api';
 import { logger } from '@/lib/logger';
 import { cn } from '@/lib/utils';
@@ -16,7 +17,7 @@ import { ROOM_TYPE_ICONS, ROOM_TYPE_LABELS } from '@/components/rooms/room-types
 
 const CHIP_CLASS = cn(
     'inline-flex items-center gap-1.5 shrink-0 snap-start scroll-mx-4 rounded-full border px-3',
-    'h-11 md:h-9 text-sm font-medium whitespace-nowrap transition-colors',
+    'h-11 md:h-9 text-sm font-medium whitespace-nowrap transition-colors cursor-pointer touch-manipulation select-none',
     'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
 );
 
@@ -60,6 +61,7 @@ function RoomChipsComponent({
     hidden = false,
 }: RoomChipsProps) {
     const [isCreating, setIsCreating] = useState(false);
+    const reduceMotion = useReducedMotion() ?? false;
     const effectiveFilter: RoomViewFilter = viewFilter ?? activeRoomId ?? 'all';
     const sheetRoom = onOpenRoom && effectiveFilter !== GENERAL_ROOM_ID
         ? rooms.find((room) => room.room_id === effectiveFilter)
@@ -91,16 +93,52 @@ function RoomChipsComponent({
 
     return (
         <div
+            data-testid="room-chips-bar"
             className={cn(
-                'flex items-center gap-2 px-4 pt-2 pb-1 flex-shrink-0',
+                'flex flex-col gap-1.5 px-3 sm:px-3.5 pt-1.5 pb-1 shrink-0',
                 hidden && 'hidden',
             )}
             aria-hidden={hidden || undefined}
-            role="toolbar"
-            aria-label="Stanze del progetto"
-            onKeyDown={handleToolbarKeyDown}
         >
-            {/* The chips scroll; the room's "Scheda" stays outside, always in view (also at 390 px). */}
+            {/* Dedicated upper row: "Scheda <stanza>" sits above the rooms bar, never competing for horizontal chip width. */}
+            <AnimatePresence initial={false}>
+                {sheetRoom && onOpenRoom && (
+                    <motion.div
+                        key={sheetRoom.room_id}
+                        data-testid="room-sheet-row"
+                        initial={reduceMotion ? false : { opacity: 0, y: 4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={reduceMotion ? undefined : { opacity: 0, y: 4 }}
+                        transition={reduceMotion ? { duration: 0 } : M3Spring.standard}
+                        className="flex items-center"
+                    >
+                        <motion.button
+                            type="button"
+                            whileTap={reduceMotion ? undefined : { scale: 0.98 }}
+                            onClick={() => onOpenRoom(sheetRoom.room_id)}
+                            className={cn(
+                                'inline-flex items-center gap-2 max-w-full rounded-full border border-line-strong bg-surface px-3.5',
+                                'h-11 md:h-9 text-sm font-medium text-primary-ink shadow-xs',
+                                'hover:border-primary hover:bg-primary-subtle transition-colors cursor-pointer touch-manipulation select-none',
+                                'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+                            )}
+                        >
+                            <ClipboardList className="w-4 h-4 shrink-0" aria-hidden="true" />
+                            <span className="truncate">Scheda {sheetRoom.label}</span>
+                            <ChevronRight className="w-3.5 h-3.5 text-ink-muted shrink-0" aria-hidden="true" />
+                        </motion.button>
+                    </motion.div>
+                )}
+            </AnimatePresence>
+
+            {/* Lower row: rooms toolbar */}
+            <div
+                data-testid="rooms-bar-row"
+                className="flex items-center gap-2"
+                role="toolbar"
+                aria-label="Stanze del progetto"
+                onKeyDown={handleToolbarKeyDown}
+            >
             <div data-testid="room-chips-scroll" className="flex min-w-0 flex-1 gap-2 overflow-x-auto scrollbar-hide snap-x">
             {onSelectFilter && (
                 <motion.button
@@ -176,17 +214,7 @@ function RoomChipsComponent({
                 Nuova stanza
             </motion.button>
             </div>
-            {sheetRoom && onOpenRoom && (
-                <motion.button
-                    type="button"
-                    whileTap={{ scale: 0.95 }}
-                    onClick={() => onOpenRoom(sheetRoom.room_id)}
-                    className={cn(CHIP_CLASS, 'border-line-strong bg-surface text-primary-ink hover:bg-primary-subtle')}
-                >
-                    <ClipboardList className="w-4 h-4" aria-hidden="true" />
-                    <span className="max-w-[10rem] truncate">Scheda {sheetRoom.label}</span>
-                </motion.button>
-            )}
+            </div>
 
             <ResponsiveDrawer
                 open={isCreating}
