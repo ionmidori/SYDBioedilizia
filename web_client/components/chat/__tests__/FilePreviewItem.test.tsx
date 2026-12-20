@@ -80,6 +80,28 @@ describe('FilePreviewItem — failed upload', () => {
         expect(screen.getByText('planimetria-casa.pdf')).toBeInTheDocument();
     });
 
+    it('gives remove and retry 24px targets with a focus ring and no transition-all (WCAG 2.5.8)', () => {
+        render(
+            <FilePreviewItem
+                item={item({ error: 'Rete assente', retryable: true })}
+                onRemove={jest.fn()}
+                onRetry={jest.fn()}
+            />
+        );
+
+        const removeBtn = screen.getByRole('button', { name: /rimuovi file/i });
+        const retryBtn = screen.getByRole('button', { name: /riprova il caricamento/i });
+
+        for (const btn of [removeBtn, retryBtn]) {
+            expect(btn).toHaveAttribute('type', 'button');
+            expect(btn.className).toContain('w-6');
+            expect(btn.className).toContain('h-6');
+            expect(btn.className).toContain('focus-visible:outline-hidden');
+            expect(btn.className).toContain('focus-visible:ring-2');
+            expect(btn.className).not.toContain('transition-all');
+        }
+    });
+
     it('renders fallback icon instead of an empty <Image src=""> for rejected images', () => {
         const rejectedImage = item({
             status: 'error',
