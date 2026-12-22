@@ -139,7 +139,11 @@ admin_tool/config.yaml
 
 # project memory & directives — LOCAL ONLY, must NOT be pushed to GitHub
 directives/
-docs/
+docs/*
+# ADR-001 is the exception: the code points to it
+!docs/adr/
+docs/adr/*
+!docs/adr/ADR-001-realtime-onSnapshot-vs-SSE.md
 gemini.md
 CLAUDE.md
 # generated and re-added by `next dev` (Next.js 16.3+)

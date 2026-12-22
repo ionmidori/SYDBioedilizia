@@ -1,6 +1,6 @@
 {
   "name": "renovation-ai",
-  "version": "4.0.0",
+  "version": "4.6.6",
   "private": true,
   "engines": {
     "node": "^24.12.0"
@@ -19,7 +19,6 @@
     "test:visual": "playwright test e2e/theme --grep @visual",
     "test:visual:auth": "playwright test --config=playwright.emulator.config.ts theme.spec --grep @visual",
     "test:a11y": "playwright test e2e/theme --grep a11y",
-    "prepare": "husky",
     "type-check": "tsc --noEmit",
     "deadcode": "knip --no-progress",
     "format": "prettier --write \"**/*.{ts,tsx,json,md,css}\"",
@@ -27,18 +26,6 @@
     "analyze": "cross-env ANALYZE=true next build --webpack",
     "analyze:server": "cross-env ANALYZE=true BUNDLE_ANALYZE=server next build --webpack",
     "analyze:browser": "cross-env ANALYZE=true BUNDLE_ANALYZE=browser next build --webpack"
-  },
-  "lint-staged": {
-    "*.{ts,tsx}": [
-      "eslint --fix",
-      "prettier --write"
-    ],
-    "*.{json,md,css}": [
-      "prettier --write"
-    ],
-    "backend_python/**/*.py": [
-      "uv run --project backend_python ruff check --fix --force-exclude"
-    ]
   },
   "optionalDependencies": {
     "@tailwindcss/oxide-linux-x64-gnu": "*",
@@ -94,11 +81,9 @@
     "eslint": "^9.39.5",
     "eslint-config-next": "16.5.3",
     "eslint-plugin-better-tailwindcss": "^4.12.0",
-    "husky": "^9.1.7",
     "jest": "^30.5.2",
     "jest-environment-jsdom": "^30.5.2",
     "knip": "^6.57.0",
-    "lint-staged": "^17.7.0",
     "prettier": "^3.10.3",
     "semver": "^7.8.6",
     "svgo": "4.1.0",

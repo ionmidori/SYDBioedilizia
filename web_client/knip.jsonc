@@ -9,16 +9,11 @@
   "entry": [
     "e2e/authed/auth.setup.ts"
   ],
-  // Disabled so CRLF vs LF line endings in .husky/pre-commit do not differ
-  // between Windows local runs and Linux CI runners.
-  "husky": false,
   "ignoreDependencies": [
     // Hoisted to monorepo root node_modules (npm workspaces): Knip cannot map
     // their package.json `bin` fields when invoked inside web_client/.
     "cross-env",
-    "husky",
     "jest",
-    "lint-staged",
     "prettier",
     "svgo",
     // Transitive test-only imports (from jest-environment-jsdom and firebase).
@@ -31,11 +26,8 @@
     "eslint",
     "jest",
     "cross-env",
-    "husky",
     "tsc",
-    "prettier",
-    // Python toolchain binary invoked by lint-staged for backend_python/*.py.
-    "uv"
+    "prettier"
   ],
   "rules": {
     "files": "error",

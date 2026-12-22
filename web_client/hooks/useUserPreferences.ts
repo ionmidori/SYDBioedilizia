@@ -36,7 +36,7 @@ export function useUserPreferences() {
 
         // ADR-001: Documented onSnapshot exception. Data is user-owned (users/{uid}/...) and read-only.
         // All writes are delegated to the backend via usersApi.updatePreferences().
-        // See: docs/ADR/ADR-001-realtime-onSnapshot-vs-SSE.md
+        // See: docs/adr/ADR-001-realtime-onSnapshot-vs-SSE.md
         const preferencesRef = doc(db, 'users', user.uid, 'preferences', 'general');
 
         const unsubscribe = onSnapshot(

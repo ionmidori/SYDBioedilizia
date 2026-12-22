@@ -7,7 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.6.6] — 2026-12-23
+
+First release cut with the rule in [CONTRIBUTING.md](CONTRIBUTING.md#versioning).
+It collects everything since 4.4.6; the numbers in between were only used in
+internal notes.
+
 ### Added
+- **Voice dictation in chat** (#774): `POST /api/transcribe`, 60 s per clip, audio
+  kept in memory only.
+- **Editorial home page** (#726–#733): scroll sequence, portrait hero photo, light
+  layout without Three.js or GSAP.
+- **Room cards in chat** (#673–#676, #775–#785): clickable room sheet, rooms created
+  from the conversation, per-room filter and clear/restart, compact composer.
+- **Quote sent only by the client's button** (#673, #700), AI revision proposals for
+  the team (#651, #653), and the client chat in the admin dossier (#654).
+- **Regional price list as a fallback** in the admin draft, with its source (#713).
+- **PDF uploads up to 15 MB**, large ones scanned part by part (#770).
+- **Daily caps** on chat turns, quote analyses, uploads and renders, also per
+  network for guests (#756, #758, #759, #765).
+- **FAQ "Guida ai lavori"** and the blog guide on the order of works (#716, #717).
+- **Dead-code checks** (`knip`, `vulture`) and `npm run contract:diff` (#699, #764).
+- **ADR-001** on real-time Firestore reads, back in the repository.
 - **One home chat per user & multi-room projects** (Phases 138–139): a single
   persistent home conversation per user (`users/{uid}.chat_id`), guest-to-account
   conversation transfer on sign-in (`/api/guest-claim`), rooms subcollection
@@ -82,12 +103,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Frontend CI**: production `next build` step now runs in `frontend-checks`.
 - **Backend type gate**: pyright runs in `basic` mode (`pyrightconfig.json`) with
   every bug-catching rule ratcheted to `error` and zero findings in `src/`.
-- **Pre-commit**: `ruff check --fix` now runs on staged `backend_python/**/*.py`
-  files via lint-staged (previously TypeScript-only).
 - Repository governance: `LICENSE` (proprietary), `CONTRIBUTING.md`,
   `.github/CODEOWNERS`, and this `CHANGELOG.md`.
 
 ### Changed
+- **No prices in the client chat** (#712).
+- **Client area and admin console** redesigned (#677, #685, #686).
+- **Required checks** on `main`: CI workflows start on every PR (#772).
+- **One version** for the whole repository; the backend reads it from
+  `pyproject.toml`.
 - **Runtime**: backend production Docker image and CI now run **Python 3.15**
   (`python:3.15-slim-trixie`, `.python-version`), with ADK evaluations isolated
   in `backend_python/.venv-eval` on Python 3.14 (`scripts/run-evals.mjs`).
@@ -117,6 +141,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the build fails on `uv.lock` drift.
 
 ### Removed
+- **Husky and lint-staged**: the hook was never active; `npm run preflight` and CI
+  are the gate.
+- **Unused code**: the 7-day PDF link (#792), the chat history route (#760),
+  Perplexity and `get_market_prices` (#708), the reCAPTCHA v3 fallback (#735).
 - **Quote batches** (Phase 138): quotes are submitted directly for the home
   project (`batch_id`, batch endpoints and batch admin views removed).
 - **Passwordless Magic Link & Apple sign-in**: removed in favor of hardened
@@ -136,6 +164,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   outbox (Phase 128).
 
 ### Security
+- **Security audit of 2026-12-18** (SEC-01 to SEC-13, #751–#771): file metadata,
+  profiles and preferences written by the backend only, uploaded PDFs scanned by
+  Model Armor before storage, images only from the project's buckets, client IP
+  trusted only from Vercel, no Firebase service account key on Cloud Run and no
+  Admin SDK in the frontend.
 - **Log identifier masking**: raw project/session UUIDs and user UIDs removed
   from application log calls, masked as `[ID]` by `JsonFormatter` and guarded by
   `test_log_no_ids.py`; conversations correlate through `session_ref`.
@@ -181,7 +214,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-[Unreleased]: https://github.com/ionmidori/SYDBioedilizia/compare/v4.4.6...HEAD
-[4.4.6]: https://github.com/ionmidori/SYDBioedilizia/compare/v4.4.5...v4.4.6
-[4.4.5]: https://github.com/ionmidori/SYDBioedilizia/compare/v4.4.3...v4.4.5
-[4.4.3]: https://github.com/ionmidori/SYDBioedilizia/releases/tag/v4.4.3
+[Unreleased]: https://github.com/ionmidori/SYDBioedilizia/compare/v4.6.6...HEAD
+[4.6.6]: https://github.com/ionmidori/SYDBioedilizia/releases/tag/v4.6.6

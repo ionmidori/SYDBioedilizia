@@ -33,6 +33,7 @@ from src.core.logger import get_logger, setup_logging
 from src.core.models import validate_configured_models
 from src.core.rate_limit import charge_extra, limiter
 from src.core.schemas import APIErrorResponse
+from src.core.version import APP_VERSION
 from src.core.warmup import WarmupStep, run_warmup
 from src.db.firebase_client import get_async_firestore_client, init_firebase
 from src.repositories.room_repository import get_room_repository
@@ -150,7 +151,7 @@ async def lifespan(_app: FastAPI):
         logger.warning(f"Non-fatal error during shutdown cleanup: {_e}")
     logger.info("SYD Brain API shutdown complete.")
 
-app = FastAPI(title="SYD Brain", version="2.9.21", lifespan=lifespan)
+app = FastAPI(title="SYD Brain", version=APP_VERSION, lifespan=lifespan)
 app.state.limiter = limiter
 # slowapi's handler is typed (Request, RateLimitExceeded) -> Response; starlette's
 # add_exception_handler wants (Request, Exception) -> Response. The narrower exc
