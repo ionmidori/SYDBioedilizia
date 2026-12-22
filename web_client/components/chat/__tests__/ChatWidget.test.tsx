@@ -562,6 +562,7 @@ describe('ChatWidget', () => {
                 render(<ChatWidget variant="inline" />);
                 const roomsBar = screen.getByTestId('room-chips-bar');
                 expect(roomsBar).not.toHaveClass('hidden');
+                expect(screen.queryByRole('button', { name: 'Scheda Bagno' })).not.toBeInTheDocument();
 
                 await user.click(screen.getByTestId('rooms-launcher'));
                 await user.click(screen.getByRole('button', { name: /^Bagno/ }));
@@ -579,6 +580,7 @@ describe('ChatWidget', () => {
                 });
                 expect(roomsBar).not.toHaveClass('hidden');
                 expect(roomsBar).not.toHaveAttribute('aria-hidden', 'true');
+                expect(screen.getByTestId('rooms-launcher')).toHaveAttribute('aria-expanded', 'true');
                 expect(opener).toHaveFocus();
             } finally {
                 MotionGlobalConfig.skipAnimations = false;
