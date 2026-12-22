@@ -38,6 +38,8 @@ from opentelemetry.sdk.trace.export import (
     SpanExportResult,
 )
 
+from src.core.version import APP_VERSION
+
 logger = logging.getLogger(__name__)
 
 _SERVICE_NAME = "syd-brain-api"
@@ -93,7 +95,7 @@ def init_tracing() -> None:
 
     resource = Resource.create({
         "service.name": _SERVICE_NAME,
-        "service.version": "4.0.17",
+        "service.version": APP_VERSION,
         "deployment.environment": settings.ENV,
         "cloud.provider": "gcp",
         "cloud.region": settings.ADK_LOCATION,

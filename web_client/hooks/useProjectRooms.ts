@@ -44,6 +44,10 @@ const NO_ROOMS: UseProjectRoomsReturn = { rooms: [], loadedFor: null };
  * An empty first snapshot calls the REST listing once, which creates the
  * "Generale" room of a project that predates rooms; the listener then
  * receives it like any other room.
+ *
+ * ADR-001: documented onSnapshot exception. The data is the user's own and
+ * read-only here; every write goes through the backend.
+ * See: docs/adr/ADR-001-realtime-onSnapshot-vs-SSE.md
  */
 export function useProjectRooms(projectId: string | null): UseProjectRoomsReturn {
     const [state, setState] = useState<UseProjectRoomsReturn>({ rooms: [], loadedFor: null });

@@ -87,9 +87,8 @@ uv run pip-audit --strict --desc --ignore-vuln CVE-2026-137940
 uv run pytest
 ```
 
-A **pre-commit hook** (husky + lint-staged) runs ESLint/Prettier on staged
-`*.{ts,tsx,json,md,css}` files and `ruff check --fix` on staged
-`backend_python/**/*.py` files. Do not bypass it with `--no-verify`.
+There is no pre-commit hook: `npm run preflight` before the PR and the required
+CI checks are the gate.
 
 ## Type checking (pyright)
 
@@ -119,6 +118,36 @@ existing ones when you touch a module (the policy is in `pyproject.toml`).
   isn't applied by CI: say in the PR which command to run after the merge.
 - Update [CHANGELOG.md](CHANGELOG.md) under `## [Unreleased]` for user-visible
   changes.
+
+## Versioning
+
+One version for the whole repository, [Semantic Versioning](https://semver.org/):
+`package.json`, `web_client/package.json` and `backend_python/pyproject.toml`
+always hold the same number, and the backend reads its own from `pyproject.toml`.
+`tests/unit/test_app_version.py` fails if they differ or if the changelog lags.
+
+**Which number**, decided by the biggest change since the last release:
+
+| Bump | When |
+|---|---|
+| MAJOR | Something that worked stops working without action: a data migration, a removed feature, an API change that breaks an open client |
+| MINOR | At least one new feature (`feat`) |
+| PATCH | Everything else: `fix`, `perf`, `refactor`, dependency updates |
+
+**When.** Every merge to `main` deploys, but a merge is not a release: PRs only
+add their line under `## [Unreleased]` in the changelog and never touch the
+number. Cut a release when a feature phase is finished, and in any case at the
+start of the month if `[Unreleased]` is not empty.
+
+**How**, in one `chore(release): vX.Y.Z` PR:
+
+1. `npm version X.Y.Z --workspaces --include-workspace-root --no-git-tag-version`
+   from the root, then `uv version X.Y.Z` in `backend_python/` (both update their
+   lock file).
+2. In `CHANGELOG.md`, rename `[Unreleased]` to `[X.Y.Z] — YYYY-MM-DD`, open a new
+   empty `[Unreleased]` and update the links at the bottom.
+3. After the merge, tag the merge commit and publish the release:
+   `gh release create vX.Y.Z --target <merge-sha> --title vX.Y.Z --notes "See CHANGELOG.md"`.
 
 ## Dependency updates
 
