@@ -114,7 +114,10 @@ jobs:
         # where the user text is one dict value and the only list is constant, and reads the
         # answers with msgspec. Check again if we use more of the pinecone API or import orjson;
         # remove the four as soon as orjson ships a fix.
-        run: uv run pip-audit --strict --desc --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4404 --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406
+        # CVE-2026-137940: pillow 13.0.0, in ImageMath. No fixed release yet. Not reachable:
+        # our code never uses ImageMath (checked 22 Dec 2026). Check again if we start to;
+        # remove it as soon as pillow ships a fix.
+        run: uv run pip-audit --strict --desc --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4404 --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406 --ignore-vuln CVE-2026-137940
 
       - name: 'Run tests + coverage gate'
         # --cov-fail-under is a ratchet floor (current total ~59%), not the goal.
