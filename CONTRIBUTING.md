@@ -83,7 +83,7 @@ npm run build              # production build must succeed
 cd backend_python
 uv run ruff check src/ main.py tests/
 uv run pyright             # type gate (see "Type checking" below)
-uv run pip-audit --strict --desc --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4404 --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406
+uv run pip-audit --strict --desc --ignore-vuln CVE-2026-137940
 uv run pytest
 ```
 
