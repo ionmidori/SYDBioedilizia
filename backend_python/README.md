@@ -127,7 +127,7 @@ Run the commands from `backend_python/` unless noted.
 uv run pytest                      # ~3,500 offline unit & contract tests, no network or live API
 uv run ruff check src/ main.py tests/
 uv run pyright                     # config in pyrightconfig.json
-uv run pip-audit --strict --desc --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4404 --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406
+uv run pip-audit --strict --desc --ignore-vuln CVE-2026-137940
 ```
 
 The ADK agent evaluations call the live Gemini API and need `GOOGLE_API_KEY` (or Vertex AI ADC):
