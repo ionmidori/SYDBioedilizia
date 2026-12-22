@@ -37,7 +37,7 @@ Components colour themselves only with **roles**: `bg-canvas`, `bg-surface`, `te
 - **Text roles take no opacity** (`text-ink/60` is rejected by the guard test): their contrast is only checkable at full strength. Use `text-ink-muted` or `text-ink-subtle` (large text and icons only).
 - **Surfaces:** a container with `surface-inverse` (footer, final CTA band, the chat welcome bubble) redefines the roles for its subtree, and the logo takes its `on-dark` tone with it. Children keep `text-ink`, `border-line`, ...: no per-surface classes, no `tone` prop.
 - **Depth** comes from elevation (`shadow-1/2/3`, or `<Card elevation>`), not glass; `glass` is the exception for bars and panels over scrolling content.
-- **New shadcn components:** run `npm run theme:migrate -- --write "<glob>"` to move their classes onto the roles, then `--check`.
+- **New shadcn components:** replace their default palette classes with the roles, then run lint.
 
 ## Typography
 

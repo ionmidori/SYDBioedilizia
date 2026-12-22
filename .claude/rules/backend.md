@@ -6,7 +6,7 @@ paths:
 # Backend Architecture (Python/FastAPI)
 
 ## 3-Tier Flow (CRITICAL)
-Frontend -> Backend -> ADK Orchestrator is the ONLY flow. Never bypass tiers.
+Frontend -> Backend -> ADK Orchestrator is the flow for all business logic and every AI call: never bypass tiers. Two exceptions, both under the Firebase rules: read-only `onSnapshot` on the user's own Firestore data, and file uploads/downloads through Firebase Storage. The client never writes to Firestore.
 
 ## Key Entry Points
 - `main.py` -> `/chat/stream` streaming endpoint (token streaming; per-turn latency logged as `chat_turn_timing`, see `src/core/chat_timing.py`). `to_ui_message_stream` (`src/utils/stream_protocol.py`) reads the turn in a task of its own and sends an SSE comment (`: keep-alive`, ignored by the AI SDK parser) after every 15 s without a chunk: Safari on iPhone dropped a quote turn silent for ~100 s ("Load failed", 9 Dec 2026)
@@ -36,9 +36,9 @@ All raw ASGI (never `BaseHTTPMiddleware`: it buffers `/chat/stream`). Order guar
 ## Code Conventions
 - **Pydantic V2**: Use `model_config`, `Field(alias=...)`, `model_dump()`
 - **Logging**: Use structured logger from `core/logger.py` (auto-injects request ID)
-- **Errors**: Raise `AppException` (from `core/exceptions.py`) with error codes
+- **Errors**: raise `AppException` (from `core/exceptions.py`) with an error code in new code, and always when the client must recognise the error. Existing `HTTPException`s can stay: convert them only when you already change that route
 - **Async**: Prefer `async def` for I/O. Wrap sync Firebase SDK calls in `run_in_threadpool()` or `asyncio.to_thread()`
-- **No inline imports**: All imports at module top-level unless resolving circular deps
+- **Imports** at module top-level, except to break a circular import or defer a heavy library: say which in a comment
 - **BLE001 ratchet**: never add a new `# noqa: BLE001`; narrow existing ones when touching a module (canonical policy: `pyproject.toml`, ruff section)
 - **Brand (quote emails, PDF)**: colours only as semantic roles through `src/core/brand.py` (`BRAND.color("<role>")`), generated from `web_client/brand` by `npm run brand:build` into `src/brand/`; never a hex or a ReportLab named colour (guard: `tests/unit/test_brand.py`)
 - **Money**: amounts are `Decimal` through `src/core/money.py` (`Money` field type, `line_total` / `compute_totals` / `sum_amounts` / `to_cents`, ROUND_HALF_UP to the cent) and stay JSON numbers in Firestore and the API. Never `round(…, 2)` or float arithmetic on an amount (guard: `tests/unit/test_money_guard.py`). Same rule as `web_client/lib/money.ts`, pinned by `contracts/money/golden_vectors.json` (regenerate with `scripts/generate_money_vectors.py`)
@@ -73,7 +73,6 @@ MUST maintain 1:1 parity between Pydantic (Python) and TypeScript interfaces.
 - CORS whitelist for Vercel deployments — update `main.py` for new domains
 
 ## ADK Settings (.env)
-- `ORCHESTRATOR_MODE=vertex_adk`
 - Chat agents share `LLM_TIMEOUT_SECONDS` / `LLM_RETRY_ATTEMPTS` (production 20 s × 2, per attempt; a `ReadTimeout` before the response headers is retried, a stall after the first chunk is not); the quote agent has its own `LLM_RETRY_ATTEMPTS_QUOTE` (default 3, independent of `LLM_RETRY_ATTEMPTS`: to stop every retry set both to 1. Why: the quote model sometimes stalls until the timeout, the retry answers in seconds — logs 16–30 Nov 2026) and its own `LLM_TIMEOUT_SECONDS_QUOTE` (default 30 s, always wins over `LLM_TIMEOUT_SECONDS` for the quote agent; None falls back, from code only. Why: gemini-4-hydrogen takes 10–22 s, at 20 s every attempt of a turn could time out — logs 2 Dec 2026. Keep timeout × attempts well under the 180 s turn limit in `adk_orchestrator.py`)
 - `ADK_LOCATION` does NOT select the Gemini region (only a tracing label). The Gemini backend is chosen by the
   google-genai client from `GOOGLE_GENAI_USE_VERTEXAI` / `GOOGLE_CLOUD_PROJECT` / `GOOGLE_CLOUD_LOCATION`;
