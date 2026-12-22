@@ -1,5 +1,5 @@
 """
-PdfService: branded A4 "bozza di preventivo" (Phase 128 — PDF v2, layout v3) + upload.
+PdfService: branded A4 "bozza di preventivo" (Phase 128 — PDF v2, layout v3).
 
 Uses ReportLab Platypus (pure Python, zero system deps). The document is an
 AUTOMATIC DRAFT quote that a SYD technician approves after a site visit or a
@@ -21,14 +21,11 @@ Rules this module guarantees (tests: tests/unit/test_pdf_service_v2.py):
 
 Pattern: generating-pdf-documents skill (CPU-bound work → asyncio.to_thread).
 """
-import asyncio
 import datetime
-import logging
 from io import BytesIO
 from typing import Any
 from xml.sax.saxutils import escape
 
-from firebase_admin import storage
 from reportlab.lib.colors import Color, HexColor
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
@@ -51,8 +48,6 @@ from src.core.company import company, quote_terms
 from src.core.money import sum_amounts
 from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL
 from src.utils.format_it import format_date, format_eur, format_number, format_qty
-
-logger = logging.getLogger(__name__)
 
 
 def _role(role: str, surface: str = "default") -> Color:
@@ -79,11 +74,6 @@ _STATUS_INK = _role("warning-ink")
 # The items table header sits on the brand's night-blue band (the site's footer).
 _BAND = _role("canvas", "inverse")
 _ON_BAND = _role("ink", "inverse")
-
-# Signed URL expiration: 7 days — the URL is embedded in the client delivery
-# email and must outlive the inbox turnaround (the on-demand /quote/{id}/pdf
-# endpoint keeps its own short 15-minute TTL for interactive use).
-_SIGNED_URL_EXPIRY = datetime.timedelta(days=7)
 
 _DOC_TITLE = "Bozza di preventivo"
 _WATERMARK = "BOZZA"
@@ -509,53 +499,3 @@ class PdfService:
         doc.build(story, canvasmaker=lambda *a, **k: _NumberedCanvas(*a, footer_left=footer, **k))
         buffer.seek(0)
         return buffer.getvalue()
-
-    def upload_pdf(
-        self,
-        pdf_bytes: bytes,
-        project_id: str,
-        quote_number: str | None = None,
-        version: int | None = None,
-    ) -> tuple[str, str]:
-        """
-        Upload PDF to Firebase Storage and return (signed URL valid 7 days,
-        storage blob path).
-
-        With a `quote_number` the object is `{number}_r{version}.pdf` (no
-        personal data in the name); without one the legacy timestamp name is used.
-
-        The blob path is persisted on the quote document (pdf_blob_path) so the
-        client area can mint fresh short-lived signed URLs on demand
-        (GET /quote/{id}/pdf) without re-uploading.
-
-        This is a SYNC method (Firebase Admin SDK is synchronous).
-        Call via asyncio.to_thread() from async context.
-        """
-        bucket = storage.bucket()
-        blob_path = quote_pdf_blob_path(project_id, quote_number, version)
-        blob = bucket.blob(blob_path)
-        blob.upload_from_string(pdf_bytes, content_type="application/pdf")
-        url: str = blob.generate_signed_url(
-            expiration=_SIGNED_URL_EXPIRY, method="GET",
-        )
-        logger.info("PDF uploaded.", extra={"quote_number": quote_number or "-", "blob": blob_path})
-        return url, blob_path
-
-    def generate_and_deliver(self, quote_data: dict) -> str:
-        """
-        Orchestrate PDF generation + upload (synchronous — call via asyncio.to_thread).
-
-        Returns:
-            Signed PDF URL.
-        """
-        pdf_bytes = self.generate_pdf_bytes(quote_data)
-        project_id: str = quote_data.get("project_id", "unknown")
-        url, _ = self.upload_pdf(pdf_bytes, project_id, quote_data.get("quote_number"), quote_data.get("version"))
-        return url
-
-    async def async_generate_and_deliver(self, quote_data: dict) -> str:
-        """
-        Async wrapper for generate_and_deliver.
-        Runs PDF generation + Firebase upload in a thread pool to avoid blocking the event loop.
-        """
-        return await asyncio.to_thread(self.generate_and_deliver, quote_data)

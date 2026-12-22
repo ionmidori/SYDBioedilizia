@@ -3,11 +3,8 @@ Quote email delivery tests — PR 1 (backend delivery).
 
 Covers:
   - NotificationService._send_email: multipart HTML + PDF attachment (back-compat plain)
-  - NotificationService.deliver_quote_to_client: PDF bytes attached, 7-day link text
-  - PdfService signed URL expiry = 7 days
   - approve pipeline: recipient resolved from project owner, NOT from the approving admin
 """
-import datetime
 from email import message_from_bytes
 from unittest.mock import AsyncMock, patch
 
@@ -109,11 +106,3 @@ class TestDeliverabilityHeaders:
 
         parsed = _sent_message(mock_send)
         assert parsed["List-Unsubscribe"] == "<mailto:privacy@sydbioedilizia.com?subject=unsubscribe>"
-
-
-# ─── PdfService signed URL expiry ────────────────────────────────────────────
-
-def test_signed_url_expiry_is_7_days():
-    from src.services.pdf_service import _SIGNED_URL_EXPIRY
-
-    assert _SIGNED_URL_EXPIRY == datetime.timedelta(days=7)
