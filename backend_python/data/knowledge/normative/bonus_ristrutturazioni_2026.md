@@ -1,9 +1,11 @@
 # Normativa e Incentivi Ristrutturazioni Italia 2026 (SYD Master Ref)
 
-## 1. Bonus Ristrutturazione 50%
-Per l'anno 2026, il Bonus Ristrutturazioni è stato confermato al 50% per le prime case e al 36% per le seconde case. 
-Il limite di spesa massimo agevolabile è di 96.000 euro per unità immobiliare per le prime case, e di 48.000 euro per le seconde.
+## 1. Bonus Ristrutturazioni 2026
+Per le spese pagate nel 2026 la detrazione IRPEF è del 50% se paga il proprietario (o chi ha un diritto reale di godimento, come l'usufrutto) e la casa è la sua abitazione principale; è del 36% in tutti gli altri casi, comprese le seconde case e le spese pagate da inquilini, comodatari o familiari conviventi.
+Il limite di spesa agevolabile è lo stesso per tutte le abitazioni: 96.000 euro per unità immobiliare. Cambia solo la percentuale.
 La detrazione viene ripartita in 10 quote annuali di pari importo.
+Queste regole valgono per le spese pagate entro il 31 dicembre 2026: per le spese dal 2027 non indicare percentuali e invita a verificare con il commercialista.
+Fonte: Agenzia delle Entrate, guida "Ristrutturazioni edilizie", febbraio 2026.
 
 ### Lavori Ammessi:
 *   Manutenzione straordinaria, restauro e risanamento conservativo, ristrutturazione edilizia.
@@ -14,11 +16,18 @@ La detrazione viene ripartita in 10 quote annuali di pari importo.
 *   Cablatura e isolamento acustico.
 
 ## 2. Ecobonus 2026 (Efficienza Energetica)
-La detrazione per gli interventi di riqualificazione energetica è fissata al 65% per gli interventi globali sull'edificio, e al 50% per interventi specifici come la sostituzione di infissi, schermature solari, e caldaie a biomassa o condensazione di classe A.
-
-### Sostituzione Infissi
-La sostituzione di finestre comprensive di infissi, delimitanti il volume riscaldato verso l'esterno o verso vani non riscaldati, è agevolabile al 50% se rispetta determinati requisiti di trasmittanza termica (U) definiti per zona climatica.
-Il limite massimo di detrazione è di 60.000 euro.
+Per le spese pagate nel 2026 la percentuale è la stessa per tutti gli interventi: 50% se paga il proprietario (o chi ha un diritto reale di godimento) e la casa è la sua abitazione principale, 36% negli altri casi. La detrazione è in 10 quote annuali.
+Detrazione massima per intervento (elenco non completo: per altri lavori verificare con il commercialista):
+*   Cappotto termico e isolamento di pareti, tetto e pavimenti: 60.000 euro, limite in comune con le finestre della stessa casa.
+*   Finestre con infissi: 60.000 euro, solo se delimitano il volume riscaldato, sostituiscono infissi esistenti e rispettano la trasmittanza termica (U) della zona climatica.
+*   Schermature solari: 60.000 euro.
+*   Pannelli solari termici: 60.000 euro.
+*   Sostituzione dell'impianto di riscaldamento con pompa di calore o sistema ibrido, e generatori a biomassa: 30.000 euro.
+*   Riqualificazione energetica dell'intero edificio: 100.000 euro.
+Dal 2025 le caldaie uniche a combustibili fossili, anche a condensazione, non sono più detraibili, né con l'Ecobonus né con il Bonus Ristrutturazioni.
+Per la stessa spesa si può usare un solo bonus. I dati dei lavori vanno inviati all'ENEA entro 90 giorni dalla fine dei lavori.
+Per le spese dal 2027 non indicare percentuali e invita a verificare con il commercialista.
+Fonte: Agenzia delle Entrate, guida "Riqualificazione energetica", dichiarazione 2026.
 
 ## 3. Pratiche Edilizie (CILA, SCIA, PdC)
 

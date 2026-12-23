@@ -24,7 +24,7 @@ Gli script che leggono PDF (`extract_prezzario.py`, `pinecone_upload_pdf.py`) us
 | `extract_prezzario.py` | Estrae le voci del prezzario dal PDF (Gemini multimodale) in JSON |
 | `merge_prezzario.py` | Unisce le parti estratte in `data/prezzario_lazio_2023_structured.json` |
 | `ingest_prezzario.py` | Upsert del prezzario su Pinecone, namespace `prezzario` (`--wipe` per svuotare prima) |
-| `ingest_normative.py` | Upsert delle normative (`data/knowledge/normative/`) su Pinecone, namespace `normative` |
+| `ingest_normative.py` | Upsert delle normative (`data/knowledge/normative/`) su Pinecone, namespace `normative`. Dopo aver modificato un file serve `--wipe`, altrimenti il vecchio testo resta accanto al nuovo |
 | `ingest_docs.py` | Chunking dei file markdown di una cartella e upsert su Pinecone (default namespace `normative`) |
 | `pinecone_upload_pdf.py` | Caricamento di un PDF sull'indice |
 | `inspect_pinecone.py` | Ispezione dell'indice (namespace, conteggi, query di prova) |

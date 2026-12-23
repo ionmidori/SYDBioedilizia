@@ -6,7 +6,7 @@ chunking before upserting to Pinecone with Integrated Inference.
 
 Usage:
     uv run python scripts/ingest_normative.py
-    uv run python scripts/ingest_normative.py --wipe   # wipe namespace first
+    uv run python scripts/ingest_normative.py --wipe   # after editing a file: replaces the old text
 """
 import os
 import sys
@@ -153,7 +153,9 @@ async def main_async(args):
     # Optional wipe
     if args.wipe:
         logger.warning(f"Wiping namespace '{NAMESPACE_NORMATIVE}'...")
-        await rag.delete_namespace(NAMESPACE_NORMATIVE)
+        if not await rag.delete_namespace(NAMESPACE_NORMATIVE):
+            # Chunk ids are random: adding now would leave the old text beside the new one.
+            sys.exit("Wipe failed: nothing was added, the index still has the previous text.")
         import time
         time.sleep(3)
 
