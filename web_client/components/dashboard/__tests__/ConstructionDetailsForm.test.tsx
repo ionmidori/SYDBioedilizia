@@ -29,4 +29,18 @@ describe('ConstructionDetailsForm', () => {
         await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['project', 'chat-1'] }));
         expect(await screen.findByText('Dettagli della casa aggiornati.')).toBeInTheDocument();
     });
+
+    it('says why it does not save when a value without a field is over its limit', async () => {
+        jest.mocked(projectsApi.updateProjectDetails).mockClear();
+        render(
+            <QueryClientProvider client={new QueryClient()}>
+                <ConstructionDetailsForm sessionId="chat-1" initialData={{ ...DETAILS, renovation_constraints: Array(51).fill('v') }} />
+            </QueryClientProvider>,
+        );
+
+        fireEvent.click(screen.getByRole('button', { name: /Salva Configurazione/ }));
+
+        expect(await screen.findByRole('status')).toHaveTextContent("I vincoli già salvati superano i limiti. Contatta l'assistenza per aggiornarli.");
+        expect(projectsApi.updateProjectDetails).not.toHaveBeenCalled();
+    });
 });
