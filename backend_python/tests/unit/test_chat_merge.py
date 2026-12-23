@@ -343,3 +343,28 @@ async def test_the_merge_is_logged_with_its_counts(db, media, caplog):
 
     record, = [r for r in caplog.records if r.getMessage() == "[ChatMerge] Chat merged"]
     assert (record.blobs, record.files, record.merged_messages) == (4, 3, 3)
+
+
+class TestRemapIds:
+    """Only a whole id is replaced: not a piece of a longer word, a path or a file name."""
+
+    IDS = {"photo1": "f_new"}
+
+    def _remap(self, value):
+        return service._remap_ids(value, service._id_pattern(self.IDS), self.IDS)
+
+    @pytest.mark.parametrize(("text", "expected"), [
+        ("photo1", "f_new"),
+        ("[Foto photo1 · Bagno]", "[Foto f_new · Bagno]"),
+        ("usa photo1, poi (photo1)", "usa f_new, poi (f_new)"),
+    ])
+    def test_a_whole_id_is_replaced(self, text, expected):
+        assert self._remap(text) == expected
+        assert self._remap({"ids": [text]}) == {"ids": [expected]}
+
+    @pytest.mark.parametrize("text", [
+        "photo1a", "photo12", "photo1_b", "photo1è", "aphoto1", "2photo1", "b_photo1", "èphoto1",
+        "renders/x/photo1.jpg", "photo1.jpg", "x/photo1",
+    ])
+    def test_an_id_inside_something_longer_is_left_alone(self, text):
+        assert self._remap(text) == text
