@@ -3,6 +3,7 @@ from typing import Any
 
 from src.tools.project_files_view import ProjectFilesView
 from src.tools.project_storage import ProjectAccessError, assert_project_owner, iter_project_blobs
+from src.utils.download import media_prefixes
 
 logger = logging.getLogger(__name__)
 
@@ -79,8 +80,8 @@ def list_project_files(
 
         count = 0
         for blob in iter_project_blobs(session_id):
-            # A quote PDF may be of a revision not sent yet: the chat never names it.
-            if blob.name.startswith(f"projects/{session_id}/quotes/"):
+            # Only what the chat may read. A quote PDF is not: it may not be sent yet.
+            if not blob.name.startswith(media_prefixes(session_id)):
                 continue
             # Filter by category if requested
             content_type = blob.content_type or ""

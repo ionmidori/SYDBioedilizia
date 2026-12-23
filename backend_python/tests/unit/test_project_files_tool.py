@@ -36,14 +36,14 @@ def test_list_files_success(mock_context_user, mock_firebase):
 
     # Mock Storage Blobs
     mock_blob = MagicMock()
-    mock_blob.name = "projects/session_abc/image.png"
+    mock_blob.name = "projects/session_abc/uploads/image.png"
     mock_blob.content_type = "image/png"
     mock_blob.generate_signed_url.return_value = "http://fake-signed-url.com"
     mock_blob.metadata = {"room": "Test", "status": "approved"}
 
     # Mock blob inside a folder (should skip root folder marker)
     mock_blob_1 = MagicMock()
-    mock_blob_1.name = "projects/session_abc/image.png"
+    mock_blob_1.name = "projects/session_abc/uploads/image.png"
 
     # Mock return
     mock_bucket.return_value.list_blobs.return_value = [mock_blob]
@@ -94,12 +94,12 @@ def test_category_filtering(mock_context_user, mock_firebase):
 
     # blobs: 1 image, 1 pdf
     img_blob = MagicMock()
-    img_blob.name = "img.png"
+    img_blob.name = f"user-uploads/{MOCK_SESSION_ID}/img.png"
     img_blob.content_type = "image/png"
     img_blob.metadata = {}  # Fix: mock metadata
 
     pdf_blob = MagicMock()
-    pdf_blob.name = "doc.pdf"
+    pdf_blob.name = f"user-uploads/{MOCK_SESSION_ID}/doc.pdf"
     pdf_blob.content_type = "application/pdf"
     pdf_blob.metadata = {}  # Fix: mock metadata
 
@@ -125,13 +125,13 @@ def test_lines_carry_file_id_and_room(mock_context_user, mock_firebase):
     mock_db, mock_bucket = mock_firebase
     _authorize(mock_db)
     blob = MagicMock()
-    blob.name = "projects/x/bagno.jpg"
+    blob.name = f"projects/{MOCK_SESSION_ID}/uploads/bagno.jpg"
     blob.content_type = "image/jpeg"
     blob.metadata = {"room": "vecchio tag"}
     mock_bucket.return_value.list_blobs.return_value = [blob]
     view = ProjectFilesView(
         room_labels={"r_bagno": "Bagno"},
-        files=[{"id": "f1", "roomId": "r_bagno", "metadata": {"storage_path": "projects/x/bagno.jpg"}}],
+        files=[{"id": "f1", "roomId": "r_bagno", "metadata": {"storage_path": f"projects/{MOCK_SESSION_ID}/uploads/bagno.jpg"}}],
     )
     assert list_project_files(MOCK_SESSION_ID, MOCK_USER_ID, view=view) == "- [Bagno] f1 · bagno.jpg (image/jpeg)"
 
@@ -161,7 +161,7 @@ def test_quote_pdfs_are_not_listed(mock_context_user, mock_firebase):
     mock_db, mock_bucket = mock_firebase
     _authorize(mock_db)
     blobs = []
-    for name in ("quotes/PRV-2026-0042_r2.pdf", "uploads/planimetria.pdf"):
+    for name in ("quotes/PRV-2026-0042_r2.pdf", "quote.pdf", "uploads/planimetria.pdf"):
         blob = MagicMock(content_type="application/pdf", metadata={})
         blob.name = f"projects/{MOCK_SESSION_ID}/{name}"
         blobs.append(blob)

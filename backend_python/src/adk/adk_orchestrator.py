@@ -757,9 +757,9 @@ class ADKOrchestrator(BaseOrchestrator):
         video_uris = getattr(request, "video_file_uris", []) or []
         media_types = getattr(request, "media_types", []) or []
 
-        # Every file is held in memory until the model call: each is read once
-        # (keyed by Storage path: two signed URLs of a file differ), and all
-        # together they stay under the turn's byte limit.
+        # Every file is held in memory:
+        # each is read once (keyed by Storage path: two signed URLs of a file
+        # differ), and all together they stay under the turn's byte limit.
         media_by_file: dict[str, tuple[int, str]] = {}
         for i, url in enumerate(media_urls):
             media_by_file.setdefault(session_media_path(url, session_id) or url, (i, url))

@@ -252,7 +252,10 @@ def session_media_path(ref: str | None, session_id: str) -> str | None:
     return path if _admin_read_allowed(bucket, path, session_id) else None
 
 
-def _read_blob_sync(bucket_name: str, path: str, max_bytes: int, budget: MediaBudget | None) -> tuple[bytes, str]:
+def _read_blob_sync(
+    bucket_name: str, path: str, max_bytes: int, budget: MediaBudget | None = None,
+    default_type: str = "application/octet-stream",
+) -> tuple[bytes, str]:
     blob = storage.bucket(bucket_name).get_blob(path)
     if blob is None:
         raise MediaUnavailableError("media file not found")
@@ -264,7 +267,7 @@ def _read_blob_sync(bucket_name: str, path: str, max_bytes: int, budget: MediaBu
     # As stored, in the generation just checked: a content encoding would be expanded
     # in memory past `blob.size`, and a replaced object may be larger.
     data = blob.download_as_bytes(raw_download=True, if_generation_match=blob.generation)
-    return data, blob.content_type or mimetypes.guess_type(path)[0] or "application/octet-stream"
+    return data, blob.content_type or mimetypes.guess_type(path)[0] or default_type
 
 
 async def download_session_media(
@@ -336,12 +339,10 @@ async def download_image_smart(
         logger.info(f"  - Bucket: {bucket_name}")
         try:
             logger.info("[SmartDownload] ⚡ Attempting direct bucket access via Admin SDK...")
-            bucket = storage.bucket(bucket_name)
-            blob = bucket.blob(blob_path)
-
             # Sync GCS SDK call, offloaded so it can't block the event loop
-            file_bytes = await run_in_threadpool(blob.download_as_bytes)
-            content_type = blob.content_type or mimetypes.guess_type(blob_path)[0] or "image/jpeg"
+            file_bytes, content_type = await run_in_threadpool(
+                _read_blob_sync, bucket_name, blob_path, _MAX_DOWNLOAD_BYTES, default_type="image/jpeg"
+            )
 
             logger.info(f"[SmartDownload] ✅ Direct access SUCCESS: {len(file_bytes)} bytes, Type: {content_type}")
             return file_bytes, content_type
