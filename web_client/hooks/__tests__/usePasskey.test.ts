@@ -177,12 +177,11 @@ describe('usePasskey — response shape regression', () => {
         ).rejects.toThrow('Challenge expired or invalid');
     });
 
-    it('unwraps publicKey and converts challenge/allowCredentials on authenticate', async () => {
+    it('unwraps publicKey and converts the challenge on authenticate, naming no user and no passkey', async () => {
         markDevicePasskey(); // device enrolled from the profile
         const wireOptions = {
             publicKey: {
                 challenge: b64url('auth-challenge'),
-                allowCredentials: [{ type: 'public-key', id: b64url('cred-a') }],
             },
         };
 
@@ -215,7 +214,8 @@ describe('usePasskey — response shape regression', () => {
         const passedPublicKey = getSpy.mock.calls[0][0].publicKey;
         expect(passedPublicKey.challenge).toBeInstanceOf(ArrayBuffer);
         expect(Buffer.from(passedPublicKey.challenge).toString()).toBe('auth-challenge');
-        expect(passedPublicKey.allowCredentials[0].id).toBeInstanceOf(ArrayBuffer);
+        expect(passedPublicKey).not.toHaveProperty('allowCredentials');
+        expect(JSON.parse(mockFetchWithAuth.mock.calls[0][1].body)).toEqual({});
     });
 });
 

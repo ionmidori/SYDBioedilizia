@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 - **Activating Face ID / fingerprint sign-in** asks for a recent sign-in, like
-  deleting the account.
+  deleting the account; the sign-in options no longer depend on the account.
 - **Chat attachments per message**: at most 10 files and 50 MB together, and each
   file is read once.
 - **Quote PDFs** are no longer listed or read by the chat assistant.

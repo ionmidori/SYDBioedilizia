@@ -389,18 +389,25 @@ def test_challenge_is_single_use_and_shared_across_instances(passkey_client):
         assert r.status_code == 400
 
 
-def test_options_for_user_without_passkey_does_not_reveal_it(passkey_client):
-    """Security audit 2026-10-03, L7: no 404 that tells who has a passkey."""
+def test_sign_in_options_have_the_same_shape_for_everyone(passkey_client):
+    """With a passkey, without one, no user in the body: only the challenge changes."""
     app, pk_mod = passkey_client
     fake_db = _FakeFirestore()
-    with patch.object(pk_mod, "get_firestore_client", return_value=fake_db), patch.object(
-        pk_mod.settings, "RP_ID", "localhost"
-    ):
-        r = TestClient(app).post(
-            "/api/passkey/authenticate/options", json={"user_id": "nobody"}, headers={"origin": ORIGIN}
-        )
-    assert r.status_code == 200
-    assert not r.json()["publicKey"].get("allowCredentials")
+    fake_db.store["AAAA"] = {"credential_data": "x"}  # returned for any uid by this fake
+    empty_db = _FakeFirestore()
+    client = TestClient(app)
+    answers = []
+    with patch.object(pk_mod.settings, "RP_ID", "localhost"):
+        for db, body in ((fake_db, {"user_id": UID}), (empty_db, {"user_id": "nobody"}), (fake_db, {"user_id": None}), (fake_db, {})):
+            with patch.object(pk_mod, "get_firestore_client", return_value=db):
+                r = client.post("/api/passkey/authenticate/options", json=body, headers={"origin": ORIGIN})
+            assert r.status_code == 200
+            options = r.json()["publicKey"]
+            assert options.pop("challenge")
+            answers.append(options)
+            assert not options.get("allowCredentials")
+            assert [doc["user_id"] for doc, _ in db.challenges.values()] == [None] * len(db.challenges)
+    assert all(answer == answers[0] for answer in answers)
 
 
 def test_expired_or_malformed_challenge_is_rejected():

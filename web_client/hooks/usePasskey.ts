@@ -209,10 +209,10 @@ export function usePasskey() {
      * 2. Call navigator.credentials.get()
      * 3. Send assertion to backend for verification
      * 4. Receive JWT token
-     * 
-     * @param userId - Optional. If omitted, browser will discover credentials automatically (Resident Keys)
+     *
+     * The browser finds the passkey by itself (Resident Keys): no user is named.
      */
-    const authenticateWithPasskey = useCallback(async (userId?: string) => {
+    const authenticateWithPasskey = useCallback(async () => {
         // Hard gate (defence in depth, also enforced by the disabled button):
         // biometric login is only allowed on a device where it was activated
         // from the user profile. Checked synchronously, before any await, so the
@@ -229,7 +229,7 @@ export function usePasskey() {
             const optionsRes = await fetchWithAuth('/api/passkey/authenticate/options', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ user_id: userId || null }),  // ✅ Null for Resident Keys
+                body: JSON.stringify({}),
                 skipAuth: true // Login is public
             });
 
@@ -245,14 +245,7 @@ export function usePasskey() {
             // Convert challenge
             const publicKey = {
                 ...options,
-                challenge: base64urlToBuffer(options.challenge),
-                // ✅ allowCredentials may be empty for Resident Keys
-                allowCredentials: options.allowCredentials?.length > 0
-                    ? options.allowCredentials.map((cred: { id: string; [key: string]: unknown }) => ({
-                        ...cred,
-                        id: base64urlToBuffer(cred.id)
-                    }))
-                    : undefined  // Undefined = browser discovers credentials
+                challenge: base64urlToBuffer(options.challenge)
             };
 
             // Get credential

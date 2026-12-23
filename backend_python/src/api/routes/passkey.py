@@ -136,10 +136,6 @@ def _get_fido2_server(rp_id: str) -> Fido2Server:
 class PasskeyRegistrationRequest(BaseModel):
     user_id: str = Field(..., description="Firebase User ID")
 
-class PasskeyAuthenticationRequest(BaseModel):
-    user_id: str | None = None
-
-
 def _challenge_key(state_challenge) -> str:
     """Normalise a fido2 state challenge to the base64url key the browser echoes
     back in clientDataJSON.
@@ -248,7 +244,7 @@ async def get_registration_options(
         user=user_entity,
         credentials=existing_creds,
         # Resident (discoverable) credential required: authentication supports a
-        # username-less flow (PasskeyAuthenticationRequest.user_id is optional)
+        # username-less flow only (no list of keys in /authenticate/options)
         resident_key_requirement=ResidentKeyRequirement.REQUIRED,
         user_verification=UserVerificationRequirement.REQUIRED,
         authenticator_attachment=AuthenticatorAttachment.PLATFORM,
@@ -335,38 +331,25 @@ async def verify_registration(
 
 @router.post("/authenticate/options")
 @limiter.limit("20/minute")
-async def get_authentication_options(
-    request: Request,
-    body: PasskeyAuthenticationRequest
-):
-    """Generate WebAuthn authentication options using python-fido2."""
-    user_id = body.user_id
+async def get_authentication_options(request: Request):
+    """Generate WebAuthn authentication options using python-fido2.
 
+    The same answer for everyone: the browser finds the passkey by itself (they are
+    all registered as discoverable) and the body is not read.
+    """
     rp_id = _resolve_rp_id(request)
     server = _get_fido2_server(rp_id)
 
-    allow_credentials = []
-    if user_id:
-        db = get_firestore_client()
-        passkeys = db.collection("users").document(user_id).collection("passkeys").stream()
-        for pk in passkeys:
-             allow_credentials.append({"id": websafe_decode(pk.id), "type": "public-key"})
-
-        # No 404 when the user has none: it told anyone which accounts have a
-        # passkey (security audit 2026-10-03, L7). An empty list falls back to
-        # the discoverable-credential flow, and verify fails as for any unknown key.
-
     options, state = server.authenticate_begin(
-        credentials=allow_credentials if allow_credentials else None,
         user_verification=UserVerificationRequirement.REQUIRED,
     )
 
     # Key the anti-replay store by the same base64url challenge the browser will
     # echo back in clientDataJSON (see _challenge_key).
     challenge_b64 = _challenge_key(state["challenge"])
-    await _save_challenge(challenge_b64, user_id, state)
+    await _save_challenge(challenge_b64, None, state)
 
-    logger.info(f"Generated passkey authentication challenge (user_id={user_id}) RP_ID: {rp_id}")
+    logger.info(f"Generated passkey authentication challenge RP_ID: {rp_id}")
     return dict(options)
 
 
@@ -399,8 +382,6 @@ async def verify_authentication(
             user_id = base64.urlsafe_b64decode(user_handle_b64 + padding).decode('utf-8')
         except Exception as e:
             raise HTTPException(status_code=400, detail="Invalid userHandle") from e
-    else:
-        user_id = challenge_data.get("user_id")
 
     if not user_id:
          raise HTTPException(status_code=400, detail="Impossibile identificare l'utente")
