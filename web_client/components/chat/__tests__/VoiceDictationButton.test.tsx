@@ -15,59 +15,85 @@ jest.mock('lucide-react', () => ({
 }));
 
 let mockReducedMotion = false;
+let mockHoldExitingChildren = false;
 
-jest.mock('framer-motion', () => ({
-  motion: {
-    button: ({
-      children,
-      ...rawProps
-    }: React.PropsWithChildren<
-      React.ButtonHTMLAttributes<HTMLButtonElement> & {
-        whileTap?: unknown;
-        transition?: unknown;
-      }
-    >) => {
-      const props = { ...rawProps };
-      delete props.whileTap;
-      delete props.transition;
-      return <button {...props}>{children}</button>;
+jest.mock('framer-motion', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const ReactActual = require('react') as typeof import('react');
+
+  function MockAnimatePresence({ children }: React.PropsWithChildren<unknown>) {
+    const prevChildRef = ReactActual.useRef<React.ReactElement | null>(null);
+    const currentChild = ReactActual.isValidElement(children) ? children : null;
+
+    if (
+      mockHoldExitingChildren &&
+      prevChildRef.current &&
+      prevChildRef.current.key !== currentChild?.key &&
+      (prevChildRef.current.props as { exit?: unknown })?.exit !== undefined
+    ) {
+      // Mirrors Framer Motion AnimatePresence mode="wait": while the same
+      // AnimatePresence stays mounted, an exiting child remains in the DOM
+      // until its exit animation finishes.
+      return prevChildRef.current;
+    }
+
+    prevChildRef.current = currentChild;
+    return <>{children}</>;
+  }
+
+  return {
+    motion: {
+      button: ({
+        children,
+        ...rawProps
+      }: React.PropsWithChildren<
+        React.ButtonHTMLAttributes<HTMLButtonElement> & {
+          whileTap?: unknown;
+          transition?: unknown;
+        }
+      >) => {
+        const props = { ...rawProps };
+        delete props.whileTap;
+        delete props.transition;
+        return <button {...props}>{children}</button>;
+      },
+      div: ({
+        children,
+        ...rawProps
+      }: React.PropsWithChildren<
+        React.HTMLAttributes<HTMLDivElement> & {
+          initial?: unknown;
+          animate?: unknown;
+          exit?: unknown;
+          transition?: unknown;
+        }
+      >) => {
+        const props = { ...rawProps };
+        delete props.initial;
+        delete props.animate;
+        delete props.exit;
+        delete props.transition;
+        return <div {...props}>{children}</div>;
+      },
+      span: ({
+        children,
+        ...rawProps
+      }: React.PropsWithChildren<
+        React.HTMLAttributes<HTMLSpanElement> & {
+          animate?: unknown;
+          transition?: unknown;
+        }
+      >) => {
+        const props = { ...rawProps };
+        delete props.animate;
+        delete props.transition;
+        return <span {...props}>{children}</span>;
+      },
     },
-    div: ({
-      children,
-      ...rawProps
-    }: React.PropsWithChildren<
-      React.HTMLAttributes<HTMLDivElement> & {
-        initial?: unknown;
-        animate?: unknown;
-        exit?: unknown;
-        transition?: unknown;
-      }
-    >) => {
-      const props = { ...rawProps };
-      delete props.initial;
-      delete props.animate;
-      delete props.exit;
-      delete props.transition;
-      return <div {...props}>{children}</div>;
-    },
-    span: ({
-      children,
-      ...rawProps
-    }: React.PropsWithChildren<
-      React.HTMLAttributes<HTMLSpanElement> & {
-        animate?: unknown;
-        transition?: unknown;
-      }
-    >) => {
-      const props = { ...rawProps };
-      delete props.animate;
-      delete props.transition;
-      return <span {...props}>{children}</span>;
-    },
-  },
-  AnimatePresence: ({ children }: React.PropsWithChildren<unknown>) => <>{children}</>,
-  useReducedMotion: () => mockReducedMotion,
-}));
+    AnimatePresence: MockAnimatePresence,
+    useReducedMotion: () => mockReducedMotion,
+  };
+});
 
 jest.mock('@/lib/haptics', () => ({
   triggerHaptic: jest.fn(),
@@ -96,6 +122,7 @@ describe('VoiceDictationButton', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockReducedMotion = false;
+    mockHoldExitingChildren = false;
   });
 
   it('returns null when browser does not support voice recording', () => {
@@ -380,4 +407,26 @@ describe('VoiceDictationButton', () => {
     const loader = screen.getByTestId('icon-loader');
     expect(loader.getAttribute('class') ?? '').not.toContain('animate-spin');
   });
+
+  it.each([
+    ['transcribing', 'idle'],
+    ['recording', 'idle'],
+    ['transcribing', 'error'],
+  ] as const)(
+    'unmounts the full-width voice bar immediately on %s -> %s without lingering in the flex row',
+    (fromStatus, toStatus) => {
+      mockHoldExitingChildren = true;
+      const { rerender } = render(
+        <VoiceDictationButton {...makeProps({ status: fromStatus })} />,
+      );
+
+      rerender(<VoiceDictationButton {...makeProps({ status: toStatus })} />);
+
+      expect(screen.queryByText('Trascrizione in corso…')).not.toBeInTheDocument();
+      expect(screen.queryByText('In ascolto…')).not.toBeInTheDocument();
+      expect(
+        screen.getByRole('button', { name: 'Avvia dettatura vocale' }),
+      ).toBeInTheDocument();
+    },
+  );
 });

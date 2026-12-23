@@ -88,4 +88,86 @@ describe('useAutoResizeTextarea', () => {
     const ref = { current: null };
     expect(() => renderHook(() => useAutoResizeTextarea(ref, 'x'))).not.toThrow();
   });
+
+  describe('ResizeObserver width synchronization', () => {
+    let observerCallback: ResizeObserverCallback | null = null;
+    let observeMock: jest.Mock;
+    let disconnectMock: jest.Mock;
+    let originalResizeObserver: typeof ResizeObserver | undefined;
+
+    beforeEach(() => {
+      observerCallback = null;
+      observeMock = jest.fn();
+      disconnectMock = jest.fn();
+      originalResizeObserver = globalThis.ResizeObserver;
+
+      globalThis.ResizeObserver = jest.fn((cb: ResizeObserverCallback) => {
+        observerCallback = cb;
+        return {
+          observe: observeMock,
+          unobserve: jest.fn(),
+          disconnect: disconnectMock,
+        };
+      }) as unknown as typeof ResizeObserver;
+    });
+
+    afterEach(() => {
+      if (originalResizeObserver === undefined) {
+        delete (globalThis as { ResizeObserver?: typeof ResizeObserver }).ResizeObserver;
+      } else {
+        globalThis.ResizeObserver = originalResizeObserver;
+      }
+    });
+
+    it('re-measures height when the textarea width changes without a value or layoutKey change', () => {
+      let currentWidth = 40;
+      let currentScrollHeight = 144;
+      const el = makeTextarea(() => currentScrollHeight);
+      Object.defineProperty(el, 'clientWidth', {
+        configurable: true,
+        get: () => currentWidth,
+      });
+      const ref = { current: el };
+
+      const { unmount } = renderHook(({ value }) => useAutoResizeTextarea(ref, value), {
+        initialProps: { value: 'Ciao vorrei ristrutturare il bagno' },
+      });
+
+      expect(observeMock).toHaveBeenCalledWith(el);
+      expect(el.style.height).toBe('144px');
+      expect(el.style.overflowY).toBe('hidden');
+
+      // Width widens back to normal composer width; height must shrink to fit 1 line.
+      currentWidth = 240;
+      currentScrollHeight = 24;
+      observerCallback?.([], {} as ResizeObserver);
+
+      expect(el.style.height).toBe('24px');
+      expect(el.style.overflowY).toBe('hidden');
+
+      unmount();
+      expect(disconnectMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('ignores height-only ResizeObserver notifications when clientWidth is unchanged', () => {
+      let currentScrollHeight = 48;
+      const el = makeTextarea(() => currentScrollHeight);
+      Object.defineProperty(el, 'clientWidth', {
+        configurable: true,
+        get: () => 240,
+      });
+      const ref = { current: el };
+
+      renderHook(({ value }) => useAutoResizeTextarea(ref, value), {
+        initialProps: { value: 'Due righe\ndi testo' },
+      });
+      expect(el.style.height).toBe('48px');
+
+      // Simulate height-only observer tick without width change: must not re-measure.
+      currentScrollHeight = 96;
+      observerCallback?.([], {} as ResizeObserver);
+
+      expect(el.style.height).toBe('48px');
+    });
+  });
 });

@@ -33,33 +33,57 @@ jest.mock('lucide-react', () => ({
     RefreshCw: () => <div data-testid="icon-refresh" />,
 }));
 
+let mockHoldExitingChildren = false;
+
 // Mock framer-motion
-jest.mock('framer-motion', () => ({
-    motion: {
-        button: ({ children, ...rawProps }: React.PropsWithChildren<React.ButtonHTMLAttributes<HTMLButtonElement> & Record<string, unknown>>) => {
-            const props = { ...rawProps };
-            delete props.whileTap;
-            delete props.transition;
-            return <button {...props}>{children}</button>;
+jest.mock('framer-motion', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const ReactActual = require('react') as typeof import('react');
+
+    function MockAnimatePresence({ children }: React.PropsWithChildren<unknown>) {
+        const prevChildRef = ReactActual.useRef<React.ReactElement | null>(null);
+        const currentChild = ReactActual.isValidElement(children) ? children : null;
+
+        if (
+            mockHoldExitingChildren &&
+            prevChildRef.current &&
+            prevChildRef.current.key !== currentChild?.key &&
+            (prevChildRef.current.props as { exit?: unknown })?.exit !== undefined
+        ) {
+            return prevChildRef.current;
+        }
+
+        prevChildRef.current = currentChild;
+        return <>{children}</>;
+    }
+
+    return {
+        motion: {
+            button: ({ children, ...rawProps }: React.PropsWithChildren<React.ButtonHTMLAttributes<HTMLButtonElement> & Record<string, unknown>>) => {
+                const props = { ...rawProps };
+                delete props.whileTap;
+                delete props.transition;
+                return <button {...props}>{children}</button>;
+            },
+            div: ({ children, ...rawProps }: React.PropsWithChildren<React.HTMLAttributes<HTMLDivElement> & Record<string, unknown>>) => {
+                const props = { ...rawProps };
+                delete props.initial;
+                delete props.animate;
+                delete props.exit;
+                delete props.transition;
+                return <div {...props}>{children}</div>;
+            },
+            span: ({ children, ...rawProps }: React.PropsWithChildren<React.HTMLAttributes<HTMLSpanElement> & Record<string, unknown>>) => {
+                const props = { ...rawProps };
+                delete props.animate;
+                delete props.transition;
+                return <span {...props}>{children}</span>;
+            },
         },
-        div: ({ children, ...rawProps }: React.PropsWithChildren<React.HTMLAttributes<HTMLDivElement> & Record<string, unknown>>) => {
-            const props = { ...rawProps };
-            delete props.initial;
-            delete props.animate;
-            delete props.exit;
-            delete props.transition;
-            return <div {...props}>{children}</div>;
-        },
-        span: ({ children, ...rawProps }: React.PropsWithChildren<React.HTMLAttributes<HTMLSpanElement> & Record<string, unknown>>) => {
-            const props = { ...rawProps };
-            delete props.animate;
-            delete props.transition;
-            return <span {...props}>{children}</span>;
-        },
-    },
-    AnimatePresence: ({ children }: React.PropsWithChildren<unknown>) => <>{children}</>,
-    useReducedMotion: () => false,
-}));
+        AnimatePresence: MockAnimatePresence,
+        useReducedMotion: () => false,
+    };
+});
 
 let capturedVoiceOptions: UseVoiceDictationOptions | null = null;
 const mockVoiceState: UseVoiceDictationResult = {
@@ -135,6 +159,7 @@ describe('ChatInput', () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
+        mockHoldExitingChildren = false;
         capturedVoiceOptions = null;
         mockVoiceState.status = 'idle';
         mockVoiceState.isSupported = true;
@@ -626,6 +651,41 @@ describe('ChatInput', () => {
 
         expect(screen.queryByText(/allega/i)).not.toBeInTheDocument();
         expect(mockVoiceState.start).toHaveBeenCalledTimes(1);
+    });
+
+    it('restores exact single-row composer immediately on transcribing -> idle without a lingering voice bar', () => {
+        mockHoldExitingChildren = true;
+        mockVoiceState.status = 'transcribing';
+        const { rerender } = render(<ChatInput {...defaultProps} inputValue="" />);
+
+        expect(screen.getByRole('button', { name: 'Annulla trascrizione' })).toBeInTheDocument();
+
+        // Simulate finalizeTranscription committing idle + inserted transcript in the same render.
+        mockVoiceState.status = 'idle';
+        rerender(<ChatInput {...defaultProps} inputValue="Vorrei rifare il bagno" />);
+
+        expect(screen.queryByRole('button', { name: 'Annulla trascrizione' })).not.toBeInTheDocument();
+        expect(screen.queryByText('Trascrizione in corso…')).not.toBeInTheDocument();
+        const row = screen.getByTestId('chat-composer-row');
+        expect(row.className).toContain('flex-row');
+        expect(row.className).toContain('items-end');
+        expect(screen.getByRole('button', { name: 'Apri menu allegati' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Avvia dettatura vocale' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Invia messaggio' })).not.toBeDisabled();
+    });
+
+    it('unmounts send button immediately when entering voice recording with existing text', () => {
+        mockHoldExitingChildren = true;
+        mockVoiceState.status = 'idle';
+        const { rerender } = render(<ChatInput {...defaultProps} inputValue="Testo già presente" />);
+
+        expect(screen.getByRole('button', { name: 'Invia messaggio' })).toBeInTheDocument();
+
+        mockVoiceState.status = 'recording';
+        rerender(<ChatInput {...defaultProps} inputValue="Testo già presente" />);
+
+        expect(screen.queryByRole('button', { name: 'Invia messaggio' })).not.toBeInTheDocument();
+        expect(screen.getByText('In ascolto…')).toBeInTheDocument();
     });
 
     describe('videos', () => {

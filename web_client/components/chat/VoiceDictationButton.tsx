@@ -133,103 +133,159 @@ export function VoiceDictationButton({
         {liveAnnouncement}
       </span>
 
-      <AnimatePresence mode="wait" initial={false}>
-        {status === 'recording' ? (
-          <motion.div
-            key="recording"
-            initial={reduceMotion ? false : { opacity: 0, scale: 0.96 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={reduceMotion ? undefined : { opacity: 0, scale: 0.96 }}
-            transition={transition}
-            className="flex w-full items-center justify-between gap-2 rounded-full border border-danger/30 bg-danger-subtle text-danger-ink pl-3 pr-1 min-h-11 sm:min-h-9"
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <motion.span
-                aria-hidden="true"
-                className="w-2.5 h-2.5 rounded-full bg-danger shrink-0"
-                animate={
-                  reduceMotion
-                    ? { opacity: 1 }
-                    : { opacity: [1, 0.35, 1], scale: [1, 0.85, 1] }
-                }
-                transition={
-                  reduceMotion
-                    ? { duration: 0 }
-                    : {
-                        duration: M3Duration.long2 * 1.5,
-                        repeat: Infinity,
-                        ease: 'easeInOut',
-                      }
-                }
-              />
-              <span
-                aria-hidden="true"
-                className="text-xs font-medium truncate select-none"
-              >
-                In ascolto…
-              </span>
-              <span
-                aria-hidden="true"
-                className="text-xs font-medium tabular-nums select-none min-w-[2.5rem] text-center"
-              >
-                {timerLabel}
-              </span>
-            </div>
-            <div className="flex items-center gap-1 shrink-0">
-              <Button
-                type="button"
-                variant="danger"
-                size="icon"
-                onClick={() => {
-                  triggerHaptic();
-                  onStop();
-                }}
-                aria-label="Ferma registrazione e trascrivi"
-                aria-pressed="true"
-                className={cn(
-                  TOUCH_TARGET_CLASSES,
-                  FOCUS_RING_CLASSES,
-                  'rounded-full shrink-0',
-                )}
-              >
-                <Square className="w-4 h-4 fill-current" aria-hidden="true" />
-              </Button>
+      {/* Separate AnimatePresence boundaries per layout mode (full-width bar vs
+          compact icon) so leaving the voice bar unmounts the wide pill on the exact
+          same commit the composer switches back to flex-row — preventing the exiting
+          bar from squeezing the textarea and inflating its measured scrollHeight. */}
+      {isActiveBar ? (
+        <AnimatePresence key="voice-bar" mode="wait" initial={false}>
+          {status === 'recording' ? (
+            <motion.div
+              key="recording"
+              initial={reduceMotion ? false : { opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={reduceMotion ? undefined : { opacity: 0, scale: 0.96 }}
+              transition={transition}
+              className="flex w-full items-center justify-between gap-2 rounded-full border border-danger/30 bg-danger-subtle text-danger-ink pl-3 pr-1 min-h-11 sm:min-h-9"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <motion.span
+                  aria-hidden="true"
+                  className="w-2.5 h-2.5 rounded-full bg-danger shrink-0"
+                  animate={
+                    reduceMotion
+                      ? { opacity: 1 }
+                      : { opacity: [1, 0.35, 1], scale: [1, 0.85, 1] }
+                  }
+                  transition={
+                    reduceMotion
+                      ? { duration: 0 }
+                      : {
+                          duration: M3Duration.long2 * 1.5,
+                          repeat: Infinity,
+                          ease: 'easeInOut',
+                        }
+                  }
+                />
+                <span
+                  aria-hidden="true"
+                  className="text-xs font-medium truncate select-none"
+                >
+                  In ascolto…
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="text-xs font-medium tabular-nums select-none min-w-[2.5rem] text-center"
+                >
+                  {timerLabel}
+                </span>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <Button
+                  type="button"
+                  variant="danger"
+                  size="icon"
+                  onClick={() => {
+                    triggerHaptic();
+                    onStop();
+                  }}
+                  aria-label="Ferma registrazione e trascrivi"
+                  aria-pressed="true"
+                  className={cn(
+                    TOUCH_TARGET_CLASSES,
+                    FOCUS_RING_CLASSES,
+                    'rounded-full shrink-0',
+                  )}
+                >
+                  <Square className="w-4 h-4 fill-current" aria-hidden="true" />
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  onClick={onCancel}
+                  aria-label="Annulla registrazione"
+                  className={cn(
+                    TOUCH_TARGET_CLASSES,
+                    FOCUS_RING_CLASSES,
+                    'rounded-full shrink-0 text-danger-ink hover:bg-surface-muted hover:text-danger-ink',
+                  )}
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </Button>
+              </div>
+            </motion.div>
+          ) : (
+            <motion.div
+              key="transcribing"
+              initial={reduceMotion ? false : { opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={reduceMotion ? undefined : { opacity: 0, scale: 0.96 }}
+              transition={transition}
+              className="flex w-full items-center justify-between gap-2 rounded-full border border-line bg-primary-subtle text-primary-ink pl-1 pr-1 min-h-11 sm:min-h-9"
+            >
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  disabled
+                  aria-label="Trascrizione in corso..."
+                  className={cn(
+                    TOUCH_TARGET_CLASSES,
+                    FOCUS_RING_CLASSES,
+                    'rounded-full shrink-0 text-primary-ink disabled:opacity-100',
+                  )}
+                >
+                  <Loader2
+                    className={cn('w-5 h-5', !reduceMotion && 'animate-spin')}
+                    aria-hidden="true"
+                  />
+                </Button>
+                <span
+                  aria-hidden="true"
+                  className="text-xs font-medium truncate select-none"
+                >
+                  Trascrizione in corso…
+                </span>
+              </div>
               <Button
                 type="button"
                 variant="ghost"
                 size="icon"
                 onClick={onCancel}
-                aria-label="Annulla registrazione"
+                aria-label="Annulla trascrizione"
                 className={cn(
                   TOUCH_TARGET_CLASSES,
                   FOCUS_RING_CLASSES,
-                  'rounded-full shrink-0 text-danger-ink hover:bg-surface-muted hover:text-danger-ink',
+                  'rounded-full shrink-0 text-primary-ink hover:bg-surface-muted hover:text-primary-ink',
                 )}
               >
                 <X className="w-4 h-4" aria-hidden="true" />
               </Button>
-            </div>
-          </motion.div>
-        ) : status === 'transcribing' ? (
-          <motion.div
-            key="transcribing"
-            initial={reduceMotion ? false : { opacity: 0, scale: 0.96 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={reduceMotion ? undefined : { opacity: 0, scale: 0.96 }}
-            transition={transition}
-            className="flex w-full items-center justify-between gap-2 rounded-full border border-line bg-primary-subtle text-primary-ink pl-1 pr-1 min-h-11 sm:min-h-9"
-          >
-            <div className="flex items-center gap-1.5 min-w-0">
+            </motion.div>
+          )}
+        </AnimatePresence>
+      ) : (
+        <AnimatePresence key="voice-icon" mode="wait" initial={false}>
+          {status === 'requesting' ? (
+            <motion.div
+              key="requesting"
+              initial={reduceMotion ? false : { opacity: 0, scale: 0.92 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={reduceMotion ? undefined : { opacity: 0, scale: 0.92 }}
+              transition={transition}
+            >
               <Button
                 type="button"
                 variant="ghost"
                 size="icon"
                 disabled
-                aria-label="Trascrizione in corso..."
+                aria-label="Richiesta accesso al microfono..."
                 className={cn(
                   TOUCH_TARGET_CLASSES,
                   FOCUS_RING_CLASSES,
-                  'rounded-full shrink-0 text-primary-ink disabled:opacity-100',
+                  'rounded-full shrink-0 bg-primary-subtle text-primary-ink disabled:opacity-100',
                 )}
               >
                 <Loader2
@@ -237,84 +293,38 @@ export function VoiceDictationButton({
                   aria-hidden="true"
                 />
               </Button>
-              <span
-                aria-hidden="true"
-                className="text-xs font-medium truncate select-none"
+            </motion.div>
+          ) : (
+            <motion.div
+              key="idle"
+              initial={reduceMotion ? false : { opacity: 0, scale: 0.92 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={reduceMotion ? undefined : { opacity: 0, scale: 0.92 }}
+              transition={transition}
+            >
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={() => {
+                  triggerHaptic();
+                  onStart();
+                }}
+                disabled={disabled}
+                aria-label="Avvia dettatura vocale"
+                aria-pressed="false"
+                className={cn(
+                  TOUCH_TARGET_CLASSES,
+                  FOCUS_RING_CLASSES,
+                  'rounded-full shrink-0 text-ink-muted hover:text-primary-ink hover:bg-primary-subtle transition-colors',
+                )}
               >
-                Trascrizione in corso…
-              </span>
-            </div>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={onCancel}
-              aria-label="Annulla trascrizione"
-              className={cn(
-                TOUCH_TARGET_CLASSES,
-                FOCUS_RING_CLASSES,
-                'rounded-full shrink-0 text-primary-ink hover:bg-surface-muted hover:text-primary-ink',
-              )}
-            >
-              <X className="w-4 h-4" aria-hidden="true" />
-            </Button>
-          </motion.div>
-        ) : status === 'requesting' ? (
-          <motion.div
-            key="requesting"
-            initial={reduceMotion ? false : { opacity: 0, scale: 0.92 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={reduceMotion ? undefined : { opacity: 0, scale: 0.92 }}
-            transition={transition}
-          >
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              disabled
-              aria-label="Richiesta accesso al microfono..."
-              className={cn(
-                TOUCH_TARGET_CLASSES,
-                FOCUS_RING_CLASSES,
-                'rounded-full shrink-0 bg-primary-subtle text-primary-ink disabled:opacity-100',
-              )}
-            >
-              <Loader2
-                className={cn('w-5 h-5', !reduceMotion && 'animate-spin')}
-                aria-hidden="true"
-              />
-            </Button>
-          </motion.div>
-        ) : (
-          <motion.div
-            key="idle"
-            initial={reduceMotion ? false : { opacity: 0, scale: 0.92 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={reduceMotion ? undefined : { opacity: 0, scale: 0.92 }}
-            transition={transition}
-          >
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={() => {
-                triggerHaptic();
-                onStart();
-              }}
-              disabled={disabled}
-              aria-label="Avvia dettatura vocale"
-              aria-pressed="false"
-              className={cn(
-                TOUCH_TARGET_CLASSES,
-                FOCUS_RING_CLASSES,
-                'rounded-full shrink-0 text-ink-muted hover:text-primary-ink hover:bg-primary-subtle transition-colors',
-              )}
-            >
-              <Mic className="w-5 h-5" aria-hidden="true" />
-            </Button>
-          </motion.div>
-        )}
-      </AnimatePresence>
+                <Mic className="w-5 h-5" aria-hidden="true" />
+              </Button>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      )}
     </div>
   );
 }

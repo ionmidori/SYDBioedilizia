@@ -626,43 +626,41 @@ export function ChatInput({
                             onCancel={voice.cancel}
                         />
 
-                        <AnimatePresence initial={false}>
-                            {!isVoiceBarActive && showSendButton && (
-                                <motion.div
-                                    key="send-button"
-                                    initial={reduceMotion ? false : { opacity: 0, scale: 0.85 }}
-                                    animate={{ opacity: 1, scale: 1 }}
-                                    exit={
-                                        reduceMotion || isVoiceBarActive
-                                            ? undefined
-                                            : { opacity: 0, scale: 0.85 }
-                                    }
-                                    transition={sendButtonTransition}
-                                    className="shrink-0"
-                                >
-                                    <Button
-                                        type="button"
-                                        onClick={() => {
-                                            triggerHaptic();
-                                            onSubmit();
-                                        }}
-                                        disabled={isSendDisabled}
-                                        className={cn(
-                                            'rounded-full transition-[background-color,color,transform] duration-150 shrink-0',
-                                            'w-11 h-11 sm:w-9 sm:h-9 touch-manipulation select-none',
-                                            'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
-                                            !isSendDisabled
-                                                ? 'bg-primary hover:bg-primary-hover text-on-primary shadow-1 cursor-pointer'
-                                                : 'bg-surface-muted text-ink-subtle cursor-not-allowed',
-                                        )}
-                                        size="icon"
-                                        aria-label="Invia messaggio"
+                        {!isVoiceBarActive && (
+                            <AnimatePresence initial={false}>
+                                {showSendButton && (
+                                    <motion.div
+                                        key="send-button"
+                                        initial={reduceMotion ? false : { opacity: 0, scale: 0.85 }}
+                                        animate={{ opacity: 1, scale: 1 }}
+                                        exit={reduceMotion ? undefined : { opacity: 0, scale: 0.85 }}
+                                        transition={sendButtonTransition}
+                                        className="shrink-0"
                                     >
-                                        <Send className="w-4 h-4" aria-hidden="true" />
-                                    </Button>
-                                </motion.div>
-                            )}
-                        </AnimatePresence>
+                                        <Button
+                                            type="button"
+                                            onClick={() => {
+                                                triggerHaptic();
+                                                onSubmit();
+                                            }}
+                                            disabled={isSendDisabled}
+                                            className={cn(
+                                                'rounded-full transition-[background-color,color,transform] duration-150 shrink-0',
+                                                'w-11 h-11 sm:w-9 sm:h-9 touch-manipulation select-none',
+                                                'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+                                                !isSendDisabled
+                                                    ? 'bg-primary hover:bg-primary-hover text-on-primary shadow-1 cursor-pointer'
+                                                    : 'bg-surface-muted text-ink-subtle cursor-not-allowed',
+                                            )}
+                                            size="icon"
+                                            aria-label="Invia messaggio"
+                                        >
+                                            <Send className="w-4 h-4" aria-hidden="true" />
+                                        </Button>
+                                    </motion.div>
+                                )}
+                            </AnimatePresence>
+                        )}
                     </div>
                 </div>
             </div>
