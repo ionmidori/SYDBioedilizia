@@ -243,9 +243,29 @@ class TestSkippedFilters:
         assert result is not None and "informazioni sensibili" in result.content.parts[0].text
         assert "pi_and_jailbreak" in caplog.text and "testo privato" not in caplog.text
 
+    @pytest.mark.parametrize("fail_closed", [False, True])
+    async def test_skipped_sensitive_data_filter_counts_on_the_output(self, scan, caplog, fail_closed):
+        result = await scan(self._verdict("sdp"), fail_closed=fail_closed)
+
+        assert (result is not None) is fail_closed
+        [record] = caplog.records
+        assert "sdp" in record.getMessage() and "testo privato" not in str(record.__dict__)
+
     async def test_other_skipped_filter_passes_silently(self, scan, caplog):
-        assert await scan(self._verdict("sdp"), fail_closed=True) is None
+        assert await scan(self._verdict("rai"), fail_closed=True) is None
         assert caplog.records == []
+
+    @pytest.mark.parametrize("fail_closed", [False, True])
+    async def test_a_scan_that_failed_without_naming_the_filters_is_not_clean(self, scan, caplog, fail_closed):
+        verdict = SanitizationVerdict(
+            is_blocked=False, filter_match_state="NO_MATCH_FOUND", matched_filters={}, raw_response=None,
+            invocation_result="PARTIAL",
+        )
+        result = await scan(verdict, fail_closed=fail_closed)
+
+        assert (result is not None) is fail_closed
+        [record] = caplog.records
+        assert "PARTIAL" in record.getMessage() and "testo privato" not in str(record.__dict__)
 
     async def test_a_match_blocks_whatever_was_skipped(self, scan):
         assert await scan(self._verdict("csam", blocked=True), fail_closed=False) is not None

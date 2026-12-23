@@ -39,6 +39,9 @@ from src.services.model_armor.model_armor_client import (
 
 logger = logging.getLogger(__name__)
 
+# The output scan is also there for sensitive data: that filter must have run too.
+_OUTPUT_FILTERS = THREAT_FILTERS | {"sdp"}
+
 # Standard rejection message when input is blocked
 _INPUT_BLOCKED_MESSAGE = (
     "Mi dispiace, non posso elaborare questa richiesta. "
@@ -100,19 +103,23 @@ def _make_blocked_response(message: str) -> LlmResponse:
     )
 
 
-def _refused_for_skipped_filters(verdict: SanitizationVerdict, agent_name: str, phase: str) -> bool:
-    """True if a threat filter did not run and MODEL_ARMOR_FAIL_CLOSED is on.
+def _refused_for_skipped_filters(
+    verdict: SanitizationVerdict, agent_name: str, phase: str, required: frozenset[str]
+) -> bool:
+    """True if a required filter did not run and MODEL_ARMOR_FAIL_CLOSED is on.
 
     A filter that did not run is not a clean verdict: it is always logged (never
-    the text), then treated like a scan that failed."""
-    skipped = sorted(THREAT_FILTERS.intersection(verdict.skipped_filters))
-    if not skipped:
+    the text), then treated like a scan that failed. The same for a scan that
+    reports itself incomplete without naming the filters."""
+    skipped = sorted(required.intersection(verdict.skipped_filters))
+    if not skipped and not verdict.unnamed_skip:
         return False
     logger.warning(
-        "[ModelArmor] Threat filters did not run for agent=%s phase=%s filters=%s",
+        "[ModelArmor] Filters did not run for agent=%s phase=%s filters=%s invocation=%s",
         agent_name,
         phase,
         skipped,
+        verdict.invocation_result,
     )
     return settings.MODEL_ARMOR_FAIL_CLOSED
 
@@ -169,7 +176,7 @@ async def model_armor_before_model(
             verdict.filter_match_state,
         )
         return _make_blocked_response(_INPUT_BLOCKED_MESSAGE)
-    if _refused_for_skipped_filters(verdict, agent_name, "input"):
+    if _refused_for_skipped_filters(verdict, agent_name, "input", THREAT_FILTERS):
         return _make_blocked_response(_INPUT_BLOCKED_MESSAGE)
 
     logger.debug(
@@ -234,7 +241,7 @@ async def model_armor_after_model(
             verdict.filter_match_state,
         )
         return _make_blocked_response(_OUTPUT_BLOCKED_MESSAGE)
-    if _refused_for_skipped_filters(verdict, agent_name, "output"):
+    if _refused_for_skipped_filters(verdict, agent_name, "output", _OUTPUT_FILTERS):
         return _make_blocked_response(_OUTPUT_BLOCKED_MESSAGE)
 
     logger.debug(

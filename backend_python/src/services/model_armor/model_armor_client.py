@@ -29,6 +29,9 @@ logger = logging.getLogger(__name__)
 # that did not run leaves the content unchecked.
 THREAT_FILTERS = frozenset({"pi_and_jailbreak", "malicious_uris", "csam"})
 
+# The sensitive-data result holds its state one level deeper, in the one of these that is set.
+_SDP_RESULTS = ("inspect_result", "deidentify_result", "redact_result")
+
 
 def _enum_name(value: object) -> str:
     """Name of a proto-plus enum value ("MATCH_FOUND").
@@ -53,6 +56,15 @@ class SanitizationVerdict:
     raw_response: object  # Original API response for debugging
     # Filters that did not run (e.g. a file over Model Armor's size limit).
     skipped_filters: tuple[str, ...] = ()
+    # "SUCCESS" | "PARTIAL" (some filters did not run) | "FAILURE" (none did); "" without an answer.
+    invocation_result: str = ""
+
+    @property
+    def unnamed_skip(self) -> bool:
+        """The scan is incomplete beyond what `skipped_filters` tells."""
+        return self.invocation_result == "FAILURE" or (
+            self.invocation_result == "PARTIAL" and not self.skipped_filters
+        )
 
     def matched_any(self, filters: frozenset[str]) -> bool:
         """True if one of these filters found a match."""
@@ -297,6 +309,11 @@ class ModelArmorService:
                 matched_filters[filter_key] = _enum_name(sub_result.match_state)
                 if _enum_name(getattr(sub_result, "execution_state", "")) == "EXECUTION_SKIPPED":
                     skipped_filters.append(filter_key)
+            elif filter_key == "sdp" and any(
+                _enum_name(getattr(getattr(sub_result, name, None), "execution_state", "")) == "EXECUTION_SKIPPED"
+                for name in _SDP_RESULTS
+            ):
+                skipped_filters.append(filter_key)
 
         return SanitizationVerdict(
             is_blocked=is_blocked,
@@ -304,6 +321,7 @@ class ModelArmorService:
             matched_filters=matched_filters,
             raw_response=sanitization_result,
             skipped_filters=tuple(sorted(skipped_filters)),
+            invocation_result=_enum_name(sanitization_result.invocation_result),
         )
 
 
