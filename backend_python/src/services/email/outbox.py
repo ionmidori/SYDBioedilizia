@@ -14,10 +14,12 @@ How:
    so two workers never send the same entry at the same time.
 3. RETRY — transient failures go back to `pending` with exponential backoff;
    after EMAIL_MAX_ATTEMPTS (or a permanent provider error) the entry is
-   dead-lettered and the delivery/quote show `failed` to the admin.
+   dead-lettered and the delivery/quote show `failed` to the admin. Attempts
+   interrupted before recording a result count too.
 4. SCHEDULE — no recurring job: Cloud Tasks runs a dispatch only when there is
    something to send — one delayed safety check right after enqueue, one task
-   at each retry time (`scheduling.py`). /internal/email/sweep remains for a
+   at each retry time, one after the lease of an attempt found still held
+   (`scheduling.py`). /internal/email/sweep remains for a
    manual recovery of anything left `pending`. A quote email still there
    ABANDONED_AFTER its attempt was due (the task was never created) no longer
    blocks the admin: a new send or a revision cancels it.
@@ -66,8 +68,10 @@ OUTBOX = "email_outbox"
 MESSAGES = "email_messages"
 DELIVERIES = "deliveries"
 LEASE = timedelta(minutes=3)
+# A task that must find a lease expired runs this long after its end.
+LEASE_MARGIN = timedelta(minutes=1)
 # Safety task after enqueue: once the lease of an interrupted inline dispatch has expired.
-SAFETY_DELAY = LEASE + timedelta(minutes=1)
+SAFETY_DELAY = LEASE + LEASE_MARGIN
 # An attempt this late is not coming: its task runs on time or does not exist.
 # Longer than SAFETY_DELAY, which covers an inline dispatch that was interrupted.
 ABANDONED_AFTER = timedelta(minutes=10)
@@ -288,14 +292,25 @@ async def enqueue_message(
 # ── Dispatch ──────────────────────────────────────────────────────────────────
 
 
+class LeaseHeld(Exception):
+    """The entry is leased: another worker is sending it, or was interrupted."""
+
+    def __init__(self, until: datetime, attempt: int) -> None:
+        super().__init__("Outbox entry leased.")
+        self.until = until
+        self.attempt = attempt
+
+
 async def lease_tx(transaction: Any, db: Any, outbox_id: str, now: datetime) -> dict[str, Any] | None:
-    """Claim the entry for LEASE; None if not due, already done, or held."""
+    """Claim the entry for LEASE; None if not due or already closed. Raises LeaseHeld
+    while another lease lasts."""
     ref = db.collection(OUTBOX).document(outbox_id)
     snap = await ref.get(transaction=transaction)
     if not snap.exists:
         return None
     entry = snap.to_dict() or {}
     status = entry.get("status")
+    attempts = int(entry.get("attempts") or 0)
     if status == "pending":
         due = entry.get("next_attempt_at")
         if isinstance(due, datetime) and due > now:
@@ -303,10 +318,10 @@ async def lease_tx(transaction: Any, db: Any, outbox_id: str, now: datetime) -> 
     elif status == "leased":
         lease_until = entry.get("lease_until")
         if isinstance(lease_until, datetime) and lease_until > now:
-            return None
+            raise LeaseHeld(lease_until, attempts)
     else:  # done / dead
         return None
-    attempts = int(entry.get("attempts") or 0) + 1
+    attempts += 1
     transaction.update(ref, {"status": "leased", "lease_until": now + LEASE, "attempts": attempts, "updated_at": now})
     return {**entry, "attempts": attempts, "id": outbox_id}
 
@@ -431,16 +446,27 @@ async def _record_failure(db: Any, entry: dict[str, Any], error: ProviderError, 
 async def dispatch_one(db: Any, outbox_id: str, provider: EmailProvider, now: datetime | None = None) -> str:
     """Lease → render → send → record. Returns sent | retry | dead | skipped.
 
-    `now` pins the clock (tests, sweeps); otherwise each step reads the real
-    time, so the backoff starts when the attempt actually ended."""
+    An entry still leased is skipped and checked once more after its lease, in
+    case the worker that holds it was interrupted.
+
+    `now` pins the clock (tests); otherwise each step reads the real time, so the
+    backoff starts when the attempt actually ended."""
     when = now or utc_now()
 
     def finished() -> datetime:
         return when if now is not None else utc_now()
 
-    entry = await _transact(db, lambda tx: lease_tx(tx, db, outbox_id, when))
+    try:
+        entry = await _transact(db, lambda tx: lease_tx(tx, db, outbox_id, when))
+    except LeaseHeld as held:
+        await schedule_dispatch(outbox_id, held.until + LEASE_MARGIN, f"l{held.attempt}")
+        return "skipped"
     if entry is None:
         return "skipped"
+    if entry["attempts"] > settings.EMAIL_MAX_ATTEMPTS:
+        # The last attempt allowed never recorded its result: closed without another send.
+        interrupted = ProviderError("Dispatch interrupted.", permanent=True, extra={"type": "Interrupted"})
+        return await _record_failure(db, {**entry, "attempts": entry["attempts"] - 1}, interrupted, finished())
     try:
         if entry.get("kind") == "quote_delivery":
             email, _quote = await build_quote_email(db, entry)
@@ -476,7 +502,8 @@ async def dispatch_soon(db: Any, outbox_id: str, now: datetime) -> None:
 
 
 async def sweep(db: Any, provider: EmailProvider, now: datetime | None = None, limit: int = 25) -> dict[str, int]:
-    """Re-dispatch due pending entries and expired leases (Cloud Scheduler)."""
+    """Re-dispatch due pending entries and expired leases (manual recovery). Each
+    entry is leased from its own start: a long sweep never holds an expired lease."""
     when = now or utc_now()
     outbox = db.collection(OUTBOX)
     due = outbox.where(filter=FieldFilter("status", "==", "pending")).where(
@@ -488,7 +515,7 @@ async def sweep(db: Any, provider: EmailProvider, now: datetime | None = None, l
     ids = [doc.id async for doc in due.stream()] + [doc.id async for doc in stale.stream()]
     counts: dict[str, int] = {"sent": 0, "retry": 0, "dead": 0, "skipped": 0}
     for outbox_id in dict.fromkeys(ids):
-        outcome = await dispatch_one(db, outbox_id, provider, when)
+        outcome = await dispatch_one(db, outbox_id, provider, now)
         counts[outcome] = counts.get(outcome, 0) + 1
     return counts
 

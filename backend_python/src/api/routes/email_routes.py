@@ -2,7 +2,8 @@
 Email platform endpoints that are NOT called by users (Phase 128 — Fase 4).
 
 - POST /internal/email/dispatch/{outbox_id} — Cloud Tasks, only when there is
-  an email to send (safety check after enqueue, retry after a failure). OIDC
+  an email to send (safety check after enqueue, retry after a failure, check
+  after the lease of an attempt still held). OIDC
   ID token of a dedicated service account: audience and email are verified
   (fail closed when not configured). Always answers 200 once authenticated:
   retries are decided by the outbox, not by Cloud Tasks.
