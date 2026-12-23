@@ -37,7 +37,7 @@ from enum import IntEnum
 
 from src.core.exceptions import DocumentNotScannableError, DocumentRejectedError, DocumentScanUnavailableError
 from src.core.media_policy import MAX_SCANNED_DOCUMENT_SIZE
-from src.services.model_armor.model_armor_client import ModelArmorService, get_model_armor_service
+from src.services.model_armor.model_armor_client import THREAT_FILTERS, ModelArmorService, get_model_armor_service
 from src.services.model_armor.pdf_splitter import (
     PdfHasAttachmentsError,
     PdfPageTooLargeError,
@@ -50,7 +50,6 @@ from src.services.support_contact import with_contact
 
 logger = logging.getLogger(__name__)
 
-_THREAT_FILTERS = frozenset({"pi_and_jailbreak", "malicious_uris", "csam"})
 _ERROR_STATES = frozenset({"API_ERROR", "UNEXPECTED_ERROR"})
 
 # Digests of PDFs found clean in one scan on this instance: the chat turn that
@@ -92,13 +91,13 @@ def _scan_sync(service: ModelArmorService, content: bytes) -> _Outcome:
     if verdict.filter_match_state in _ERROR_STATES:
         logger.warning("document_scan_unavailable", extra={"state": verdict.filter_match_state})
         return _Outcome.ERROR
-    if verdict.matched_any(_THREAT_FILTERS):
+    if verdict.matched_any(THREAT_FILTERS):
         logger.warning(
             "document_scan_blocked",
-            extra={"filters": sorted(k for k in _THREAT_FILTERS if verdict.matched_filters.get(k) == "MATCH_FOUND")},
+            extra={"filters": sorted(k for k in THREAT_FILTERS if verdict.matched_filters.get(k) == "MATCH_FOUND")},
         )
         return _Outcome.ATTACK
-    skipped_threats = sorted(_THREAT_FILTERS.intersection(verdict.skipped_filters))
+    skipped_threats = sorted(THREAT_FILTERS.intersection(verdict.skipped_filters))
     if skipped_threats:
         logger.info("document_scan_skipped", extra={"filters": skipped_threats})
         return _Outcome.SKIPPED

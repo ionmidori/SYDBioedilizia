@@ -30,7 +30,12 @@ from google.genai import types
 from src.adk.latency_plugin import llm_call_key
 from src.adk.media_model_plugin import turn_user_message
 from src.core.chat_timing import current_turn
-from src.services.model_armor.model_armor_client import get_model_armor_service
+from src.core.config import settings
+from src.services.model_armor.model_armor_client import (
+    THREAT_FILTERS,
+    SanitizationVerdict,
+    get_model_armor_service,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +100,23 @@ def _make_blocked_response(message: str) -> LlmResponse:
     )
 
 
+def _refused_for_skipped_filters(verdict: SanitizationVerdict, agent_name: str, phase: str) -> bool:
+    """True if a threat filter did not run and MODEL_ARMOR_FAIL_CLOSED is on.
+
+    A filter that did not run is not a clean verdict: it is always logged (never
+    the text), then treated like a scan that failed."""
+    skipped = sorted(THREAT_FILTERS.intersection(verdict.skipped_filters))
+    if not skipped:
+        return False
+    logger.warning(
+        "[ModelArmor] Threat filters did not run for agent=%s phase=%s filters=%s",
+        agent_name,
+        phase,
+        skipped,
+    )
+    return settings.MODEL_ARMOR_FAIL_CLOSED
+
+
 async def model_armor_before_model(
     callback_context: CallbackContext,
     llm_request: LlmRequest,
@@ -146,6 +168,8 @@ async def model_armor_before_model(
             verdict.matched_filters,
             verdict.filter_match_state,
         )
+        return _make_blocked_response(_INPUT_BLOCKED_MESSAGE)
+    if _refused_for_skipped_filters(verdict, agent_name, "input"):
         return _make_blocked_response(_INPUT_BLOCKED_MESSAGE)
 
     logger.debug(
@@ -209,6 +233,8 @@ async def model_armor_after_model(
             verdict.matched_filters,
             verdict.filter_match_state,
         )
+        return _make_blocked_response(_OUTPUT_BLOCKED_MESSAGE)
+    if _refused_for_skipped_filters(verdict, agent_name, "output"):
         return _make_blocked_response(_OUTPUT_BLOCKED_MESSAGE)
 
     logger.debug(
