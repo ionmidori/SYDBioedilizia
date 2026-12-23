@@ -1,6 +1,6 @@
 """/api/admin quote review routes (Phase 128 PR 3.1): authorisation, If-Match,
 dossier, approval + PDF (never an email), list."""
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -380,6 +380,52 @@ def test_a_sent_quote_whose_email_is_still_queued_cannot_be_sent_again(db, mail)
     for resp in (defaults, send):
         assert resp.status_code == 409 and resp.json()["error_code"] == "DELIVERY_PENDING"
     assert mail.sent == [] and db.get_data(*QUOTE)["last_delivery_id"] == "d-first"
+
+
+def _seed_queued_email(db: FakeDb, next_attempt_at: datetime) -> None:
+    """A sent quote whose email is waiting in the outbox for its next attempt."""
+    _seed(db, **{**SENT, "delivery_status": "queued"})
+    db.put(*QUOTE, "deliveries", "d-first", {
+        "delivery_id": "d-first", "to": "m@x.it", "cc": [], "subject": None, "message": None, "revision": 2,
+        "pdf_blob_path": SENT["pdf_blob_path"], "status": "queued", "attempts": 1, "events": [],
+    })
+    db.put("email_outbox", "d-first", {
+        "kind": "quote_delivery", "project_id": PID, "delivery_id": "d-first", "status": "pending",
+        "attempts": 1, "next_attempt_at": next_attempt_at,
+    })
+
+
+def test_a_quote_whose_email_never_left_can_be_revised(db, mail):
+    _seed_queued_email(db, next_attempt_at=T0)  # due long ago
+    resp = _client().post(f"/api/admin/quotes/{PID}/reopen", json={"reason": "Prezzo sbagliato"})
+    assert resp.status_code == 200 and resp.json()["status"] == "in_review"
+    # The version under correction does not reach the client, now or later.
+    assert mail.sent == [] and db.get_data("email_outbox", "d-first")["status"] == "dead"
+    assert db.get_data(*QUOTE, "deliveries", "d-first")["status"] == "failed"
+    assert db.get_data(*QUOTE)["delivery_status"] == "failed"
+
+
+def test_a_quote_whose_email_never_left_can_be_sent_again(db, mail):
+    _seed_queued_email(db, next_attempt_at=T0)
+    client = _client()
+    assert client.get(f"/api/admin/quotes/{PID}/send-defaults").status_code == 200
+    assert mail.sent == [] and db.get_data("email_outbox", "d-first")["status"] == "pending"  # reading changes nothing
+    resp = client.post(f"/api/admin/quotes/{PID}/send", json={"to": "altro@x.it"},
+                       headers={"Idempotency-Key": "click-0007"})
+    assert resp.status_code == 202 and [email.to for email in mail.sent] == ["altro@x.it"]
+    assert db.get_data("email_outbox", "d-first")["status"] == "dead"
+
+
+def test_a_quote_whose_email_is_due_soon_stays_blocked(db, mail):
+    _seed_queued_email(db, next_attempt_at=datetime.now(UTC) + timedelta(minutes=5))
+    client = _client()
+    for resp in (
+        client.get(f"/api/admin/quotes/{PID}/send-defaults"),
+        client.post(f"/api/admin/quotes/{PID}/send", json={"to": "m@x.it"}, headers={"Idempotency-Key": "click-0008"}),
+        client.post(f"/api/admin/quotes/{PID}/reopen", json={"reason": "Correzione"}),
+    ):
+        assert resp.status_code == 409 and resp.json()["error_code"] == "DELIVERY_PENDING"
+    assert db.get_data("email_outbox", "d-first")["status"] == "pending"
 
 
 def test_revision_api_leaves_out_specs(db):
