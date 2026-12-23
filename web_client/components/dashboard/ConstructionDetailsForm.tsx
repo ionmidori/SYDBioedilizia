@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { useForm } from "react-hook-form";
+import { useForm, type FieldErrors } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQueryClient } from "@tanstack/react-query";
 import { PROJECT_QUERY_KEY } from "@/hooks/use-project";
@@ -85,6 +85,15 @@ export default function ConstructionDetailsForm({
         });
     };
 
+    // The constraints have no field here: their error is shown with the outcome of the save.
+    const onInvalid = (invalid: FieldErrors<ProjectDetailsFormData>) => {
+        setSubmitMessage(
+            invalid.renovation_constraints
+                ? { type: "error", text: "I vincoli già salvati superano i limiti. Contatta l'assistenza per aggiornarli." }
+                : null
+        );
+    };
+
     return (
         <div className="w-full rounded-2xl border border-line bg-surface p-5 md:p-6">
             <div className="mb-6">
@@ -94,7 +103,7 @@ export default function ConstructionDetailsForm({
                 </p>
             </div>
 
-            <form onSubmit={handleSubmit(onSubmit)} data-vaul-no-drag="" className="space-y-6">
+            <form onSubmit={handleSubmit(onSubmit, onInvalid)} data-vaul-no-drag="" className="space-y-6">
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                     {/* Property Type */}
                     <div className="space-y-1.5">

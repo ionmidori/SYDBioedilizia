@@ -1,4 +1,4 @@
-import { addressSchema, projectDetailsSchema } from '../project-details-schema';
+import { addressSchema, projectDetailsSchema, savedProjectDetailsSchema } from '../project-details-schema';
 
 const validAddress = { street: 'Via Roma 1', city: 'Roma', zip: '00100' };
 
@@ -35,6 +35,32 @@ describe('projectDetailsSchema', () => {
         expect(
             projectDetailsSchema.safeParse({ ...validDetails, renovation_constraints: [] }).success
         ).toBe(true);
+    });
+
+    it.each([
+        ['the longest id', { id: 'p'.repeat(128) }],
+        ['the highest budget', { budget_cap: 100_000_000 }],
+        ['50 constraints of 200 chars', { renovation_constraints: Array(50).fill('v'.repeat(200)) }],
+    ])('accepts %s', (_label, override) => {
+        expect(projectDetailsSchema.safeParse({ ...validDetails, ...override }).success).toBe(true);
+    });
+
+    it.each([
+        ['an id over 128 chars', { id: 'p'.repeat(129) }, 'Identificativo del progetto non valido'],
+        ['a budget over the limit', { budget_cap: 100_000_001 }, 'Il budget può arrivare a 100 milioni di euro'],
+        ['an infinite budget', { budget_cap: Infinity }, 'Inserisci il budget'],
+        ['a budget that is not a number', { budget_cap: NaN }, 'Inserisci il budget'],
+        ['51 constraints', { renovation_constraints: Array(51).fill('v') }, 'Puoi indicare al massimo 50 vincoli'],
+        ['a constraint over 200 chars', { renovation_constraints: ['v'.repeat(201)] }, 'Ogni vincolo può avere al massimo 200 caratteri'],
+    ])('rejects %s with an Italian message', (_label, override, message) => {
+        const result = projectDetailsSchema.safeParse({ ...validDetails, ...override });
+        expect(result.error?.issues.map((i) => i.message)).toEqual([message]);
+    });
+
+    it('still reads details saved over the limits', () => {
+        const saved = { ...validDetails, budget_cap: 250_000_000, renovation_constraints: Array(60).fill('v'.repeat(500)) };
+        expect(savedProjectDetailsSchema.safeParse(saved).success).toBe(true);
+        expect(projectDetailsSchema.safeParse(saved).success).toBe(false);
     });
 
     it.each([

@@ -581,6 +581,9 @@ app.include_router(transcribe_router)
 _MESSAGE_ID = re.compile(r"(?!__.*__$)[A-Za-z0-9_-]{1,128}")
 
 
+MAX_MESSAGE_CHARS = 50_000
+
+
 class ChatMessage(BaseModel):
     # Client-supplied AI SDK message id. Persisted as the Firestore document id
     # for the user message so the streamed (optimistic) bubble and its stored row
@@ -592,10 +595,11 @@ class ChatMessage(BaseModel):
     @field_validator('content')
     @classmethod
     def validate_content_size(cls, v):
-        if isinstance(v, str) and len(v) > 50000:
-            raise ValueError('Message content exceeds maximum length (50000 chars)')
         if isinstance(v, list) and len(v) > 20:
             raise ValueError('Message content exceeds maximum parts (20)')
+        # The chat reads a list as its text (`str(content)`): that is what is measured.
+        if len(v if isinstance(v, str) else str(v)) > MAX_MESSAGE_CHARS:
+            raise ValueError(f'Message content exceeds maximum length ({MAX_MESSAGE_CHARS} chars)')
         return v
 
 

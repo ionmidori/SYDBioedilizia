@@ -9,8 +9,9 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from datetime import datetime as _datetime_type
 from enum import StrEnum
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, field_serializer
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_serializer, field_validator
 from src.schemas.room import ROOM_ID_PATTERN
 
 
@@ -45,8 +46,9 @@ class Address(BaseModel):
 
 class ProjectDetails(BaseModel):
     """
-    Comprehensive construction site details.
+    Comprehensive construction site details, as saved.
     This serves as the Single Source of Truth for AI context.
+    The size limits are on `ProjectDetailsUpdate`: details saved before them stay readable.
     """
     id: str = Field(..., description="Project session_id reference")
     footage_sqm: float = Field(..., gt=0, le=100000, description="Square meters of property")
@@ -56,12 +58,21 @@ class ProjectDetails(BaseModel):
     technical_notes: str | None = Field(None, max_length=1000, description="Additional technical notes")
     renovation_constraints: list[str] = Field(default_factory=list, description="List of renovation constraints")
 
-    @field_serializer('property_type')
-    def serialize_property_type(self, value: PropertyType) -> str:
-        """Serialize enum to its string value for JSON."""
-        return value.value
-
     model_config = ConfigDict(extra="forbid", from_attributes=True, use_enum_values=True)
+
+
+class ProjectDetailsUpdate(ProjectDetails):
+    """Body of `PATCH /api/projects/{id}/details`.
+
+    **Golden Sync**: same limits as `projectDetailsSchema` in
+    `web_client/lib/validation/project-details-schema.ts`."""
+    id: str = Field(..., max_length=128, description="Project session_id reference")
+    budget_cap: float = Field(
+        ..., gt=0, le=100_000_000, allow_inf_nan=False, description="Maximum budget in EUR"
+    )
+    renovation_constraints: list[Annotated[str, StringConstraints(max_length=200)]] = Field(
+        default_factory=list, max_length=50, description="List of renovation constraints"
+    )
 
 
 # Title of a chat the backend creates; the user does not name it (Phase 139:
@@ -102,13 +113,24 @@ class ProjectDocument(BaseModel):
 class ProjectFileMetadata(BaseModel):
     """Metadata for an uploaded project file."""
     model_config = {"extra": "forbid"}
-    file_id: str = Field(..., description="Unique file ID (used as document ID)")
-    url: str = Field(..., description="Download URL")
-    name: str = Field(..., description="Original file name")
-    type: str = Field(..., description="File type (e.g. image, document, video)")
-    size: int = Field(..., description="File size in bytes")
+    # Holds the file's name (useFileUpload.ts): spaces, accents and dots are normal.
+    file_id: str = Field(..., min_length=1, max_length=300, description="Unique file ID (used as document ID)")
+    # The name is in the URL too, percent-encoded: up to 9 characters for each of its own.
+    url: str = Field(..., max_length=4096, description="Download URL")
+    name: str = Field(..., max_length=255, description="Original file name")
+    type: str = Field(..., max_length=100, description="File type (e.g. image, document, video)")
+    size: int = Field(..., ge=0, description="File size in bytes")
     storage_path: str | None = Field(
         None, max_length=512, description="Object path in the bucket (projects/{id}/uploads/...)"
     )
     room_id: str | None = Field(None, pattern=ROOM_ID_PATTERN, description="Room the file belongs to")
+
+    @field_validator("file_id")
+    @classmethod
+    def _names_a_document(cls, value: str) -> str:
+        """Firestore's rules for a document id."""
+        reserved = value in (".", "..") or (value.startswith("__") and value.endswith("__"))
+        if reserved or "/" in value:
+            raise ValueError("Invalid file id")
+        return value
 
