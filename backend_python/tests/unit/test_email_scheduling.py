@@ -130,3 +130,50 @@ async def test_dead_letter_schedules_nothing(db, scheduled):
     scheduled.reset_mock()
     assert await outbox.dispatch_one(db, queued.delivery_id, _Failing(True), NOW) == "dead"
     scheduled.assert_not_awaited()
+
+
+async def test_a_held_email_is_checked_once_more_after_its_lease(db, scheduled):
+    """Cloud Tasks calls again soon after an interrupted attempt: the lease is still
+    there, and the email must not wait for a manual sweep."""
+    _seed(db)
+    queued = await _enqueue(db)
+    await outbox.lease_tx(FakeTransaction(db), db, queued.delivery_id, NOW)  # interrupted here
+    scheduled.reset_mock()
+
+    called_again = NOW + timedelta(seconds=30)
+    assert await outbox.dispatch_one(db, queued.delivery_id, ConsoleProvider(), called_again) == "skipped"
+
+    check = NOW + outbox.LEASE + outbox.LEASE_MARGIN
+    # The name follows the attempt: another call during the same lease adds no task.
+    scheduled.assert_awaited_once_with(queued.delivery_id, check, "l1")
+    assert await outbox.dispatch_one(db, queued.delivery_id, ConsoleProvider(), check) == "sent"
+
+
+async def test_checks_after_a_lease_end_with_the_attempts(db, scheduled, monkeypatch):
+    """The attempt over the limit only closes the email: no check follows it."""
+    monkeypatch.setattr(outbox.settings, "EMAIL_MAX_ATTEMPTS", 1)
+    _seed(db)
+    queued = await _enqueue(db)
+    scheduled.reset_mock()
+
+    when = NOW
+    for _ in range(2):  # the only attempt allowed, then the closing one: both interrupted
+        await outbox.lease_tx(FakeTransaction(db), db, queued.delivery_id, when)
+        assert await outbox.dispatch_one(db, queued.delivery_id, ConsoleProvider(), when) == "skipped"
+        when += outbox.LEASE
+
+    assert [call.args[2] for call in scheduled.await_args_list] == ["l1"]
+
+
+@pytest.mark.parametrize("state", ["done", "dead", "not_due", "missing"])
+async def test_an_email_nobody_holds_schedules_no_check(db, scheduled, state):
+    outbox_id = await outbox.enqueue_message(db, kind="admin_notification", to="a@x.it", subject="s",
+                                             text="t", html=None, now=NOW)
+    changes = {"done": {"status": "done"}, "dead": {"status": "dead"},
+               "not_due": {"next_attempt_at": NOW + timedelta(hours=1)}, "missing": {}}
+    db.docs[("email_outbox", outbox_id)].update(changes[state])
+    scheduled.reset_mock()
+
+    target = "unknown-id" if state == "missing" else outbox_id
+    assert await outbox.dispatch_one(db, target, ConsoleProvider(), NOW) == "skipped"
+    scheduled.assert_not_awaited()

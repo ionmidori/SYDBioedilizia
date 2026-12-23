@@ -7,7 +7,9 @@ clock. Instead, work is scheduled only when there is an email to send:
 - right after an email is queued: ONE delayed "safety" task (after the lease
   can expire), in case the instance stopped before the inline dispatch ran.
   If the email already left, the task finds the entry `done` and does nothing;
-- after a transient failure: ONE task at the retry time (`next_attempt_at`).
+- after a transient failure: ONE task at the retry time (`next_attempt_at`);
+- when a task finds the email still held by another attempt: ONE task after that
+  lease, in case the attempt was interrupted.
 
 No email → no task → the service is never woken up for the outbox.
 

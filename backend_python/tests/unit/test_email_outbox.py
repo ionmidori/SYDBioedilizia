@@ -311,6 +311,41 @@ async def test_a_fresh_lease_blocks_a_second_worker_until_it_expires(db):
     assert await outbox.dispatch_one(db, queued.delivery_id, ConsoleProvider(), after) == "sent"
 
 
+async def test_an_interrupted_email_is_closed_after_max_attempts(db, monkeypatch, caplog):
+    """An attempt that never ends records no failure: the limit holds for it too."""
+    monkeypatch.setattr(outbox.settings, "EMAIL_MAX_ATTEMPTS", 2)
+    _seed(db)
+    queued = await _enqueue(db)
+    when = NOW
+    for _ in range(2):  # both attempts allowed were interrupted
+        assert await outbox.lease_tx(FakeTransaction(db), db, queued.delivery_id, when) is not None
+        when += outbox.LEASE
+    provider = ConsoleProvider()
+
+    assert await outbox.dispatch_one(db, queued.delivery_id, provider, when) == "dead"
+
+    assert provider.sent == []
+    assert _outbox(db, queued.delivery_id)["status"] == "dead"
+    assert _delivery(db, queued.delivery_id)["status"] == "failed"
+    assert db.get_data(*QUOTE)["delivery_status"] == "failed"
+    [record] = _dead_letter_records(caplog)
+    assert record.last_error == "permanent:ResultUnknown" and record.attempts == 2
+
+
+async def test_an_email_of_a_deleted_project_is_closed(db):
+    _seed(db)
+    queued = await _enqueue(db)
+    for path in [path for path in db.docs if path[0] == "projects"]:
+        del db.docs[path]
+    provider = ConsoleProvider()
+
+    assert await outbox.dispatch_one(db, queued.delivery_id, provider, NOW) == "dead"
+
+    assert provider.sent == []
+    assert _outbox(db, queued.delivery_id)["status"] == "dead"
+    assert _delivery(db, queued.delivery_id) is None  # nothing of the project is written back
+
+
 async def test_render_errors_are_retried_like_transient_ones(db, monkeypatch):
     _seed(db)
     queued = await _enqueue(db)
@@ -350,6 +385,22 @@ async def test_sweep_dispatches_only_due_entries_and_expired_leases(db):
     assert _outbox(db, due.delivery_id)["status"] == "done"
     assert _outbox(db, stale)["status"] == "done"
     assert _outbox(db, future)["status"] == "pending"
+
+
+async def test_a_long_sweep_holds_each_email_from_its_own_start(db, monkeypatch):
+    clock = {"now": NOW}
+    monkeypatch.setattr(outbox, "utc_now", lambda: clock["now"])
+    for _ in range(3):
+        await outbox.enqueue_message(db, kind="admin_notification", to="a@x.it", subject="s", text="t",
+                                     html=None, now=NOW)
+
+    class SlowProvider(ConsoleProvider):
+        async def send(self, email: OutboundEmail) -> ProviderResult:
+            assert _outbox(db, email.reference)["lease_until"] == clock["now"] + outbox.LEASE
+            clock["now"] += timedelta(minutes=2)
+            return await super().send(email)
+
+    assert (await outbox.sweep(db, SlowProvider()))["sent"] == 3
 
 
 # ── Provider events (webhook) ─────────────────────────────────────────────────
