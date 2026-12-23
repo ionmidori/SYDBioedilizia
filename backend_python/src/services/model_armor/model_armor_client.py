@@ -25,6 +25,10 @@ from google.api_core.exceptions import BadRequest, GoogleAPIError
 
 logger = logging.getLogger(__name__)
 
+# Filters that mean an attack or abuse (not sensitive data nor RAI): one of these
+# that did not run leaves the content unchecked.
+THREAT_FILTERS = frozenset({"pi_and_jailbreak", "malicious_uris", "csam"})
+
 
 def _enum_name(value: object) -> str:
     """Name of a proto-plus enum value ("MATCH_FOUND").

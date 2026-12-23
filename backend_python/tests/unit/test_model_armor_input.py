@@ -11,6 +11,7 @@ Tests:
     4. Feature flag disabled → bypass (callback returns None immediately)
     5. Empty message → passes through without API call
 """
+import logging
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -21,6 +22,7 @@ import pytest
 from src.adk.guardrails import (
     model_armor_before_model,
 )
+from src.core.config import settings
 from src.services.model_armor.model_armor_client import SanitizationVerdict
 
 # ── Fixtures ─────────────────────────────────────────────────────────────────
@@ -246,3 +248,53 @@ class TestScannedTextIsTheUsersMessage:
 
         assert await model_armor_before_model(ctx, request) is None
         mock_service.sanitize_prompt.assert_called_once_with("###\nfammi il render del bagno\n###")
+
+
+class TestSkippedFilters:
+    """A filter that did not run gives no verdict: it is logged, then it follows
+    MODEL_ARMOR_FAIL_CLOSED like a scan that failed."""
+
+    @staticmethod
+    def _verdict(skipped: str, *, blocked: bool = False) -> SanitizationVerdict:
+        return SanitizationVerdict(
+            is_blocked=blocked,
+            filter_match_state="MATCH_FOUND" if blocked else "NO_MATCH_FOUND",
+            matched_filters={skipped: "NO_MATCH_FOUND"},
+            raw_response=None,
+            skipped_filters=(skipped,),
+        )
+
+    @pytest.fixture
+    def scan(self, monkeypatch, caplog, mock_callback_context, make_llm_request):
+        """Run the callback on a text whose scan returned `verdict`."""
+        async def _scan(verdict: SanitizationVerdict, *, fail_closed: bool):
+            service = MagicMock()
+            service.sanitize_prompt.return_value = verdict
+            monkeypatch.setattr("src.adk.guardrails.get_model_armor_service", lambda: service)
+            monkeypatch.setattr(settings, "MODEL_ARMOR_FAIL_CLOSED", fail_closed)
+            caplog.set_level(logging.WARNING, logger="src.adk.guardrails")
+            return await model_armor_before_model(mock_callback_context, make_llm_request("testo privato"))
+        return _scan
+
+    @pytest.mark.parametrize("name", ["pi_and_jailbreak", "malicious_uris", "csam"])
+    async def test_skipped_threat_filter_passes_with_a_warning_when_fail_open(self, scan, caplog, name):
+        assert await scan(self._verdict(name), fail_closed=False) is None
+
+        [record] = caplog.records
+        message = record.getMessage()
+        assert record.levelno == logging.WARNING
+        assert "syd_orchestrator" in message and "input" in message and name in message
+        assert "testo privato" not in str(record.__dict__)
+
+    async def test_skipped_threat_filter_is_blocked_when_fail_closed(self, scan, caplog):
+        result = await scan(self._verdict("pi_and_jailbreak"), fail_closed=True)
+
+        assert result is not None and "non posso elaborare" in result.content.parts[0].text
+        assert "pi_and_jailbreak" in caplog.text and "testo privato" not in caplog.text
+
+    async def test_other_skipped_filter_passes_silently(self, scan, caplog):
+        assert await scan(self._verdict("sdp"), fail_closed=True) is None
+        assert caplog.records == []
+
+    async def test_a_match_blocks_whatever_was_skipped(self, scan):
+        assert await scan(self._verdict("csam", blocked=True), fail_closed=False) is not None
