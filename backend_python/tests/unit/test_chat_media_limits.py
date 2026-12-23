@@ -39,6 +39,34 @@ def test_ten_media_are_accepted(field):
     ChatRequest.model_validate(_body(field, 10))
 
 
+# ── Part of a video to watch ──────────────────────────────────────────────────
+
+def _clip_body(*clips: dict) -> dict:
+    return {"sessionId": SESSION, "messages": [{"role": "user", "content": "ciao"}], "videoClips": list(clips)}
+
+
+def _clip(start: float = 0, end: float = 10) -> dict:
+    return {"fileUri": f"gs://{BUCKET}/user-uploads/{SESSION}/a.mp4", "startSeconds": start, "endSeconds": end}
+
+
+def test_the_part_of_a_video_is_read_from_the_request():
+    [clip] = ChatRequest.model_validate(_clip_body(_clip(2.5, 7))).video_clips or []
+    assert (clip.file_uri, clip.start_seconds, clip.end_seconds) == (_clip()["fileUri"], 2.5, 7)
+
+
+@pytest.mark.parametrize(
+    ("start", "end"), [(-1, 5), (5, 5), (9, 3), (float("nan"), 5), (0, float("inf")), (0, 10**9)],
+)
+def test_a_part_that_makes_no_sense_is_refused(start, end):
+    with pytest.raises(ValidationError):
+        ChatRequest.model_validate(_clip_body(_clip(start, end)))
+
+
+def test_a_turn_with_too_many_parts_is_refused():
+    with pytest.raises(ValidationError):
+        ChatRequest.model_validate(_clip_body(*[_clip()] * 11))
+
+
 # ── What is read from Storage ────────────────────────────────────────────────
 
 class _Bucket:

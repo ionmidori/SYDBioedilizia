@@ -91,6 +91,18 @@ export type MediaAsset = ImageMediaAsset | VideoMediaAsset | DocumentMediaAsset;
 
 
 
+/** Part of a video SYD watches: the start is included, the end is not. */
+export interface VideoRange {
+    startSeconds: number;
+    endSeconds: number;
+}
+
+/** Golden Sync: `VideoClip` in backend_python/src/schemas/video_clip.py. */
+export interface VideoClip extends VideoRange {
+    /** gs:// URI of the video, as in `videoFileUris` */
+    fileUri: string;
+}
+
 // =============================================================================
 // UPLOAD ITEM STATE (Frontend-only, used by useUpload hook)
 // =============================================================================
@@ -120,6 +132,8 @@ export interface UploadItem {
     serverData?: MediaAsset;
     /** Room of the project the file was filed in (Phase 138). Frontend-only. */
     roomId?: string | null;
+    /** Part of the video chosen by the user. Frontend-only. */
+    clip?: VideoRange;
     /** AbortController for cancellation */
     abortController?: AbortController;
 }

@@ -137,11 +137,18 @@ export async function compressImage(file: File): Promise<File> {
     }
 }
 
+const AVI_TYPES: ReadonlySet<string> = new Set(['video/x-msvideo', 'video/avi', 'video/msvideo']);
+
 /**
- * Validates video duration and size for mobile uploads
+ * Validates video format and size for mobile uploads
  */
 export async function validateVideo(file: File): Promise<{ valid: boolean; error?: string }> {
     if (!file.type.startsWith('video/')) return { valid: true };
+
+    // The backend cannot read AVI: say it before the upload.
+    if (AVI_TYPES.has(file.type)) {
+        return { valid: false, error: 'Formato video non supportato. Usa MP4 o MOV.' };
+    }
 
     // Limit to 50MB for mobile uploads to avoid timeout/cost issues
     if (file.size > 50 * 1024 * 1024) {

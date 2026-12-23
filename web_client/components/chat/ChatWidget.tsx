@@ -51,6 +51,7 @@ import { openRoomSheet, useRoomSheetParam } from '@/lib/room-sheet-url';
  *   (Phase 139); there is no chat to pick.
  */
 import type { Message as FirestoreMessage } from '@/types/chat';
+import type { VideoRange } from '@/types/media';
 import type { RoomChip } from '@/hooks/useProjectRooms';
 
 const CHAT_DIALOG_ID = 'syd-chat-window';
@@ -371,8 +372,8 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
 
     // 7. Handlers
 
-    const handleFileSelect = useCallback((files: File[]) => {
-        if (files.length > 0) addFiles(files);
+    const handleFileSelect = useCallback((files: File[], clips?: ReadonlyMap<File, VideoRange>) => {
+        if (files.length > 0) addFiles(files, clips);
     }, [addFiles]);
 
     // Submit Handler

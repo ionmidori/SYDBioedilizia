@@ -100,6 +100,25 @@ describe('useUpload', () => {
         mockRefreshToken.mockResolvedValue('mock-jwt-token');
     });
 
+    it('keeps the chosen part of a video, also when the upload is tried again', async () => {
+        const video = new File(['x'], 'clip.mp4', { type: 'video/mp4' });
+        const clip = { startSeconds: 3, endSeconds: 12 };
+        const { result } = renderHook(() => useUpload({ sessionId: 's1' }));
+
+        await act(async () => {
+            await result.current.addFiles([video], new Map([[video, clip]]));
+        });
+        await waitFor(() => expect(MockXHR.instances).toHaveLength(1));
+        await act(async () => MockXHR.instances[0].simulateError());
+        const [failed] = Object.values(result.current.uploads);
+        expect(failed).toMatchObject({ status: 'error', clip });
+
+        act(() => result.current.retryUpload(failed.id));
+        await waitFor(() => expect(MockXHR.instances).toHaveLength(2));
+        await act(async () => MockXHR.instances[1].simulateSuccess({ id: 'v1', asset_type: 'video' }));
+        expect(result.current.successfulUploads[0]).toMatchObject({ clip });
+    });
+
     it('should initialize with empty uploads', () => {
         const { result } = renderHook(() => useUpload());
 

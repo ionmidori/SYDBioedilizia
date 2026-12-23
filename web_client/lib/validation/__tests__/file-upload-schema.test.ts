@@ -49,6 +49,10 @@ describe('validateFileForUpload', () => {
         expect(result.error).toContain('15MB');
     });
 
+    it('rejects an AVI, which the backend cannot read', () => {
+        expect(validateFileForUpload(makeFile('a.avi', 'video/x-msvideo', MB)).valid).toBe(false);
+    });
+
     it('rejects a video over the 100MB cap', () => {
         const result = validateFileForUpload(makeFile('big.mp4', 'video/mp4', 101 * MB));
         expect(result.valid).toBe(false);

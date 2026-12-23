@@ -1,4 +1,5 @@
 import { type ChatEvent, isChatEvent } from '@/lib/chat/hidden-message';
+import type { VideoClip } from '@/types/media';
 import { normalizeMessagesForBackend, type SDKMessage } from './normalize-messages';
 
 /** Body the client (`useChatTransport`) posts to /api/chat. */
@@ -11,6 +12,8 @@ export interface ChatProxyBody {
     mediaTypes?: string[];
     mediaMetadata?: Record<string, unknown>;
     videoFileUris?: string[];
+    /** Part of each video to watch. */
+    videoClips?: VideoClip[];
     /** Room of the chat the turn is about (Phase 138); checked by the backend. */
     roomId?: string | null;
     /** A hidden turn the client sends by itself (card confirmed, quote sent): `ChatRequest.event` in the backend. */
@@ -33,6 +36,7 @@ export function buildBackendPayload(body: ChatProxyBody) {
         mediaTypes: body.mediaTypes || [],
         mediaMetadata: body.mediaMetadata || {},
         videoFileUris: body.videoFileUris || [],
+        videoClips: body.videoClips || [],
         roomId: body.roomId || null,
         // Only the events the backend knows: anything else is a normal turn.
         event: isChatEvent(body.event) ? body.event : null,

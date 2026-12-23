@@ -49,8 +49,7 @@ export const videoUploadSchema = fileUploadSchema.extend({
     size: z.number().max(100 * 1024 * 1024, "I video non possono superare i 100MB"),
     mimeType: z.enum([
         "video/mp4",
-        "video/quicktime",
-        "video/x-msvideo"
+        "video/quicktime"
     ], {
         message: "Formato video non supportato. Usa MP4 o MOV"
     }),

@@ -7,6 +7,8 @@ A broken video must cost the user that video, never the whole reply:
    session's own Storage prefixes (Vertex reads it with the project's service
    agent, so an arbitrary path would expose another user's file), and the object
    must exist, be non-empty, within the size limit and of an accepted type.
+   The part carries the seconds to watch (`_watched_part`), so later turns, which
+   send the history again, watch the same ones.
 2. During the model call (`is_media_rejection`): Vertex may still refuse a video
    that passes those checks (corrupt file, unsupported codec); the orchestrator
    then retries the turn once without videos.
@@ -27,7 +29,14 @@ from google.cloud.storage.retry import DEFAULT_RETRY
 from google.genai import errors as genai_errors
 from google.genai import types
 
-from src.core.media_policy import MAX_VIDEO_SIZE, VIDEO_EXTENSION_MIMES, VIDEO_MIME_EXTENSIONS
+from src.core.media_policy import (
+    MAX_VIDEO_SECONDS,
+    MAX_VIDEO_SIZE,
+    MIN_VIDEO_SECONDS,
+    VIDEO_EXTENSION_MIMES,
+    VIDEO_MIME_EXTENSIONS,
+)
+from src.schemas.video_clip import VideoClip
 from src.utils.download import media_prefixes
 
 logger = logging.getLogger(__name__)
@@ -119,7 +128,16 @@ def _object_metadata(bucket_name: str, path: str) -> tuple[int | None, str | Non
     return blob.size, blob.content_type
 
 
-async def _check(uri: str, path: str, bucket_name: str) -> types.Part | SkippedVideo:
+def _watched_part(clip: VideoClip | None) -> types.VideoMetadata:
+    """The chosen part, or the start of the video: from MIN_VIDEO_SECONDS to MAX_VIDEO_SECONDS.
+    An end past the end of the video is fine: Gemini stops there."""
+    start = clip.start_seconds if clip else 0.0
+    limit = start + MAX_VIDEO_SECONDS
+    end = max(min(clip.end_seconds, limit), start + MIN_VIDEO_SECONDS) if clip else limit
+    return types.VideoMetadata(start_offset=f"{start:.3f}s", end_offset=f"{end:.3f}s")
+
+
+async def _check(uri: str, path: str, bucket_name: str, watched: types.VideoMetadata) -> types.Part | SkippedVideo:
     try:
         metadata = await asyncio.to_thread(_object_metadata, bucket_name, path)
     except Exception:
@@ -127,7 +145,9 @@ async def _check(uri: str, path: str, bucket_name: str) -> types.Part | SkippedV
         # the video itself. Send it and let the model call decide (a rejection
         # there is retried without it) — never fail the turn here.
         logger.warning("[Video] Storage lookup failed, sending the video unchecked", exc_info=True)
-        return types.Part(file_data=types.FileData(file_uri=uri, mime_type=_mime_from_extension(path)))
+        return types.Part(
+            file_data=types.FileData(file_uri=uri, mime_type=_mime_from_extension(path)), video_metadata=watched
+        )
 
     if metadata is None:
         return SkippedVideo(uri, VideoSkipReason.NOT_FOUND)
@@ -138,25 +158,28 @@ async def _check(uri: str, path: str, bucket_name: str) -> types.Part | SkippedV
         return SkippedVideo(uri, VideoSkipReason.TOO_LARGE)
     if content_type not in VIDEO_MIME_EXTENSIONS:
         return SkippedVideo(uri, VideoSkipReason.UNSUPPORTED_TYPE)
-    return types.Part(file_data=types.FileData(file_uri=uri, mime_type=content_type))
+    return types.Part(file_data=types.FileData(file_uri=uri, mime_type=content_type), video_metadata=watched)
 
 
 async def prepare_video_parts(
-    uris: Sequence[str], *, session_id: str, bucket_name: str, vertex: bool
+    uris: Sequence[str], *, session_id: str, bucket_name: str, vertex: bool, clips: Sequence[VideoClip] = ()
 ) -> PreparedVideos:
-    """`file_data` parts for the usable videos of this turn, plus the skipped ones."""
+    """`file_data` parts for the usable videos of this turn, plus the skipped ones.
+    `clips`: the parts the client chose (one about a video not in `uris` is ignored)."""
     if not uris:
         return PreparedVideos(parts=(), skipped=())
     if not vertex:
         logger.warning("[Video] Video attachments need Vertex AI (gs:// input): skipped")
         return PreparedVideos(parts=(), skipped=tuple(SkippedVideo(u, VideoSkipReason.BACKEND_UNSUPPORTED) for u in uris))
 
+    clip_by_uri = {clip.file_uri: clip for clip in clips}
+
     async def _one(uri: str) -> types.Part | SkippedVideo:
         path = _session_path(uri, session_id=session_id, bucket_name=bucket_name)
         if path is None:
             logger.warning("[Video] Rejected video URI outside the session's files")
             return SkippedVideo(uri, VideoSkipReason.OUTSIDE_SESSION)
-        return await _check(uri, path, bucket_name)
+        return await _check(uri, path, bucket_name, _watched_part(clip_by_uri.get(uri)))
 
     results = await asyncio.gather(*(_one(uri) for uri in uris))  # keeps the order
     skipped = tuple(r for r in results if isinstance(r, SkippedVideo))

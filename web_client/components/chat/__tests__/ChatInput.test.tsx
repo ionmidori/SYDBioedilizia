@@ -7,6 +7,7 @@ import type {
     UseVoiceDictationResult,
 } from '@/hooks/useVoiceDictation';
 import type { UploadItem } from '@/types/media';
+import type { VideoTrimmerProps } from '../VideoTrimmer';
 
 
 // Mock Lucide React (all icons used by ChatInput)
@@ -89,7 +90,15 @@ jest.mock('@/lib/haptics', () => ({
 
 // Mock VideoTrimmer
 jest.mock('@/components/chat/VideoTrimmer', () => ({
-    VideoTrimmer: () => null,
+    VideoTrimmer: ({ file, isOpen, onConfirm, onCancel }: VideoTrimmerProps) =>
+        isOpen && file ? (
+            <div>
+                <p>Ritaglio di {file.name}</p>
+                <button onClick={() => onConfirm(file, { startSeconds: 1, endSeconds: 5 })}>conferma</button>
+                <button onClick={() => onConfirm(file, undefined)}>conferma senza parte</button>
+                <button onClick={onCancel}>annulla</button>
+            </div>
+        ) : null,
 }));
 
 // Mock useUpload
@@ -284,7 +293,7 @@ describe('ChatInput', () => {
         const accepts = Array.from(fileInputs).map(el => el.getAttribute('accept'));
         expect(accepts).toContain('image/*');
         expect(accepts).toContain('application/pdf');
-        expect(accepts).toContain('application/pdf,image/jpeg,image/png,image/webp,video/mp4,video/quicktime');
+        expect(accepts).toContain('application/pdf,image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm');
     });
 
     it('should open attach dialog when paperclip button clicked', () => {
@@ -617,6 +626,70 @@ describe('ChatInput', () => {
 
         expect(screen.queryByText(/allega/i)).not.toBeInTheDocument();
         expect(mockVoiceState.start).toHaveBeenCalledTimes(1);
+    });
+
+    describe('videos', () => {
+        const video = (name: string, type = 'video/mp4') => new File(['x'], name, { type });
+        const photo = new File(['x'], 'foto.jpg', { type: 'image/jpeg' });
+        const clip = { startSeconds: 1, endSeconds: 5 };
+        const drop = (files: File[]) =>
+            act(async () => {
+                fireEvent.drop(screen.getByPlaceholderText(/descrivi cosa vuoi ristrutturare/i), {
+                    dataTransfer: { files, types: ['Files'] },
+                });
+            });
+
+        it('sends the chosen part with the file', async () => {
+            render(<ChatInput {...defaultProps} />);
+            const a = video('a.mp4');
+            await drop([a, photo]);
+            fireEvent.click(screen.getByText('conferma'));
+
+            expect(defaultProps.onFileSelect).toHaveBeenCalledTimes(1);
+            expect(defaultProps.onFileSelect).toHaveBeenCalledWith([photo, a], new Map([[a, clip]]));
+        });
+
+        it('asks the part of every video, one at a time', async () => {
+            render(<ChatInput {...defaultProps} />);
+            const [a, b] = [video('a.mp4'), video('b.mov', 'video/quicktime')];
+            await drop([a, b]);
+
+            expect(screen.getByText('Ritaglio di a.mp4')).toBeInTheDocument();
+            fireEvent.click(screen.getByText('conferma'));
+            expect(defaultProps.onFileSelect).not.toHaveBeenCalled();
+            expect(screen.getByText('Ritaglio di b.mov')).toBeInTheDocument();
+            fireEvent.click(screen.getByText('conferma senza parte'));
+
+            expect(defaultProps.onFileSelect).toHaveBeenCalledWith([a, b], new Map([[a, clip]]));
+            expect(screen.queryByText(/Ritaglio di/)).not.toBeInTheDocument();
+        });
+
+        it('leaves out only the video that is cancelled', async () => {
+            render(<ChatInput {...defaultProps} />);
+            const [a, b] = [video('a.mp4'), video('b.mp4')];
+            await drop([a, b]);
+            fireEvent.click(screen.getByText('annulla'));
+            fireEvent.click(screen.getByText('conferma'));
+
+            expect(defaultProps.onFileSelect).toHaveBeenCalledWith([b], new Map([[b, clip]]));
+        });
+
+        it('attaches nothing when the only video is cancelled', async () => {
+            render(<ChatInput {...defaultProps} />);
+            await drop([video('a.mp4')]);
+            fireEvent.click(screen.getByText('annulla'));
+
+            expect(defaultProps.onFileSelect).not.toHaveBeenCalled();
+        });
+
+        it('does not offer AVI and refuses one that is dropped', async () => {
+            const { container } = render(<ChatInput {...defaultProps} />);
+            expect(container.innerHTML).not.toContain('msvideo');
+            await drop([video('vecchio.avi', 'video/x-msvideo')]);
+
+            expect(screen.getByText(/Usa MP4 o MOV\./)).toBeInTheDocument();
+            expect(defaultProps.onFileSelect).not.toHaveBeenCalled();
+        });
     });
 
     describe('attachments per message', () => {

@@ -20,10 +20,6 @@ export interface Attachment {
     status: 'idle' | 'uploading' | 'compressing' | 'done' | 'error';
     progress: number;
     publicUrl?: string; // Firebase URL
-    trimRange?: {
-        start: number;
-        end: number;
-    };
     fileUri?: string; // gs:// Storage URI (for videos)
 }
 
