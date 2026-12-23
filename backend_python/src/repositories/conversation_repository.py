@@ -32,13 +32,15 @@ def _is_archived(data: dict[str, Any] | None) -> bool:
 
 def _is_same_user_message(saved: dict[str, Any], message: dict[str, Any]) -> bool:
     """True when `message` is the saved row sent again ("Riprova"): the client's own
-    message, still in the chat, with the same words. The retry carries no attachments;
-    other attachments make it another message."""
+    message, still in the chat, with the same words. The retry carries no attachments,
+    and may be saved before the message it repeats: only two different sets of
+    attachments make two messages."""
+    attachments = saved.get('attachments'), message.get('attachments')
     return (
         saved.get('role') == 'user'
         and not _is_archived(saved)
         and saved.get('content') == message['content']
-        and message.get('attachments') in (None, saved.get('attachments'))
+        and (None in attachments or attachments[0] == attachments[1])
     )
 
 

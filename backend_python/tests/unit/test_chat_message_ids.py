@@ -129,12 +129,17 @@ async def test_the_same_message_sent_again_is_one_row_with_the_new_room(db: Fake
     assert _message_count(db) == 2
 
 
-async def test_the_same_message_sent_again_keeps_its_photos(db: FakeDb) -> None:
-    """The client's retry carries the text, not the attachments."""
-    await _save_user(attachments=_PHOTOS)
-    await _save_user()
+@pytest.mark.parametrize("order", [(_PHOTOS, None), (None, _PHOTOS)], ids=["retry-last", "retry-first"])
+async def test_the_same_message_sent_again_keeps_its_photos(db: FakeDb, order: tuple[Any, Any]) -> None:
+    """The client's retry carries the text, not the attachments. Rows are written when a
+    stream ends, so the retry may be saved before the message it repeats."""
+    for attachments in order:
+        await _save_user(attachments=attachments)
 
-    assert _rows(db)[_ID]["attachments"] == _PHOTOS
+    rows = _rows(db)
+    assert list(rows) == [_ID]
+    assert rows[_ID]["attachments"] == _PHOTOS
+    assert _message_count(db) == 2
 
 
 async def test_an_assistant_row_is_written_under_its_id_as_before(db: FakeDb, txns: list[FakeTransaction]) -> None:
