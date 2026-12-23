@@ -42,11 +42,12 @@ from src.db.projects.constants import (
 from src.db.session_retention import EXPIRE_AT, is_soft_deleted
 from src.repositories.room_repository import FILES, MAX_ROOMS_PER_PROJECT, ROOMS
 from src.services.chat_merge.media import MediaStore
-from src.services.chat_merge.refs import media_prefixes, moved_path, rewrite_refs
+from src.services.chat_merge.refs import moved_path, rewrite_refs
 from src.services.chat_merge.rooms import RoomMap, map_rooms
 from src.services.quote_drafts import quote_doc_ref
 from src.services.quote_state import QuoteStatus
 from src.utils.datetime_utils import utc_now
+from src.utils.download import media_prefixes
 
 logger = logging.getLogger(__name__)
 

@@ -23,6 +23,7 @@ def _bucket():
         (BUCKET, "user-uploads/s2/a.jpg", "s1", False),  # another user's session
         (BUCKET, "projects/s10/uploads/a.jpg", "s1", False),  # prefix lookalike
         (BUCKET, "user-uploads/s1/../s2/a.jpg", "s1", False),
+        (BUCKET, "projects/s1/quotes/PRV-2026-0042_r2.pdf", "s1", False),  # maybe not sent yet
         ("other-bucket", "user-uploads/s1/a.jpg", "s1", False),
         (BUCKET, "user-uploads/s1/a.jpg", None, False),
     ],
@@ -90,6 +91,8 @@ from src.utils.download import MediaUnavailableError, download_session_media, se
         ("gs://other-bucket/user-uploads/s1/a.jpg", None),
         ("https://evil.example.com/user-uploads/s1/a.jpg", None),
         ("user-uploads/s1/../s2/a.jpg", None),
+        ("projects/s1/quotes/PRV-2026-0042_r2.pdf", None),  # quote PDFs only through quote_routes
+        (f"gs://{BUCKET}/projects/s1/quotes/PRV-2026-0042_r2.pdf", None),
         ("files/abc", None),
         ("", None),
         (None, None),
@@ -115,10 +118,23 @@ async def test_download_session_media_reads_by_path():
     storage.bucket.return_value.get_blob.assert_called_once_with("renders/s1/r.png")
 
 
+async def test_the_bytes_read_are_the_ones_measured():
+    """The size check is on the stored object: it is read as stored (never expanded
+    by its content encoding) and in the generation that was checked."""
+    blob = MagicMock(size=3, content_type="image/png", generation=7)
+    blob.download_as_bytes.side_effect = lambda *, raw_download=False, if_generation_match=None: (
+        b"png" if raw_download and if_generation_match == 7 else b"expanded or replaced"
+    )
+    with patch("src.utils.download.storage", _storage_with(blob)):
+        content, _ = await download_session_media("user-uploads/s1/a.png", "s1")
+    assert content == b"png"
+
+
 @_pytest.mark.parametrize(
     ("ref", "blob"),
     [
         ("user-uploads/s2/a.jpg", MagicMock(size=1)),  # outside the session
+        ("projects/s1/quotes/PRV-2026-0042_r2.pdf", MagicMock(size=1)),  # not a media
         ("user-uploads/s1/a.jpg", None),  # deleted
         ("user-uploads/s1/a.jpg", MagicMock(size=10)),  # larger than the cap
     ],

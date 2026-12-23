@@ -30,6 +30,7 @@ from src.core.config import settings
 from src.core.context import bind_session, set_request_id
 from src.core.exceptions import AppException, SessionUnavailable
 from src.core.logger import get_logger, setup_logging
+from src.core.media_policy import MAX_TURN_MEDIA
 from src.core.models import validate_configured_models
 from src.core.rate_limit import charge_extra, limiter
 from src.core.schemas import APIErrorResponse
@@ -585,12 +586,13 @@ class ChatRequest(BaseModel):
     messages: list[ChatMessage] = Field(..., max_length=100)
     session_id: str = Field(..., alias="sessionId", min_length=1, max_length=128, pattern=r'^[a-zA-Z0-9_-]+$')
     # ✅ Support both images and videos
-    media_urls: list[str] | None = Field(None, alias="mediaUrls")
-    image_urls: list[str] | None = Field(None, alias="imageUrls")  # Backward compatibility
+    media_urls: list[str] | None = Field(None, alias="mediaUrls", max_length=MAX_TURN_MEDIA)
+    image_urls: list[str] | None = Field(None, alias="imageUrls", max_length=MAX_TURN_MEDIA)  # Backward compatibility
     media_types: list[str] | None = Field(None, alias="mediaTypes")  # Optional MIME type hints
     media_metadata: dict[str, dict] | None = Field(None, alias="mediaMetadata") # New: Trim Ranges
     # 🎬 NEW: Native Video Support (File API URIs)
-    video_file_uris: list[str] | None = Field(None, alias="videoFileUris")  # File API URIs from /upload endpoint
+    # File API URIs from /upload endpoint
+    video_file_uris: list[str] | None = Field(None, alias="videoFileUris", max_length=MAX_TURN_MEDIA)
 
     # 🏠 Room of the project this turn is about (Phase 138). Checked against the
     # project before use; an unknown room is dropped, never trusted.

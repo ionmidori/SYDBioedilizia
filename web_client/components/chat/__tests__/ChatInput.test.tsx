@@ -6,6 +6,7 @@ import type {
     UseVoiceDictationOptions,
     UseVoiceDictationResult,
 } from '@/hooks/useVoiceDictation';
+import type { UploadItem } from '@/types/media';
 
 
 // Mock Lucide React (all icons used by ChatInput)
@@ -616,5 +617,59 @@ describe('ChatInput', () => {
 
         expect(screen.queryByText(/allega/i)).not.toBeInTheDocument();
         expect(mockVoiceState.start).toHaveBeenCalledTimes(1);
+    });
+
+    describe('attachments per message', () => {
+        const photo = (name: string) => new File(['x'], name, { type: 'image/jpeg' });
+        const attached = (count: number, extra: Partial<UploadItem> = {}): Record<string, UploadItem> =>
+            Object.fromEntries(
+                Array.from({ length: count }, (_, i): [string, UploadItem] => {
+                    const id = `${extra.status ?? 'ok'}-${i}`;
+                    return [id, {
+                        id, file: photo(`${id}.jpg`), previewUrl: 'blob:x', progress: 100, status: 'success', ...extra,
+                    }];
+                }),
+            );
+        const paste = async (files: File[]) => {
+            await act(async () => {
+                fireEvent.paste(screen.getByLabelText('Messaggio chat'), { clipboardData: { items: [], files } });
+            });
+        };
+
+        it('takes only the files that fit in the ten of a message, and says why', async () => {
+            render(<ChatInput {...defaultProps} uploads={attached(9)} />);
+            const first = photo('a.jpg');
+            await paste([first, photo('b.jpg')]);
+            expect(defaultProps.onFileSelect).toHaveBeenCalledWith([first]);
+            expect(screen.getByText(/al massimo 10 file per messaggio/i)).toBeInTheDocument();
+        });
+
+        it('takes no file when ten are attached', async () => {
+            render(<ChatInput {...defaultProps} uploads={attached(10)} />);
+            await paste([photo('a.jpg')]);
+            expect(defaultProps.onFileSelect).not.toHaveBeenCalled();
+            expect(screen.getByText(/al massimo 10 file per messaggio/i)).toBeInTheDocument();
+        });
+
+        it('takes the tenth file without a notice', async () => {
+            render(<ChatInput {...defaultProps} uploads={attached(9)} />);
+            await paste([photo('a.jpg')]);
+            expect(defaultProps.onFileSelect).toHaveBeenCalledTimes(1);
+            expect(screen.queryByText(/al massimo/i)).not.toBeInTheDocument();
+        });
+
+        it('counts a failed upload only while it can be retried', async () => {
+            const { rerender } = render(
+                <ChatInput {...defaultProps} uploads={{ ...attached(9), ...attached(1, { status: 'error', retryable: false }) }} />,
+            );
+            await paste([photo('a.jpg')]);
+            expect(defaultProps.onFileSelect).toHaveBeenCalledTimes(1);
+
+            rerender(
+                <ChatInput {...defaultProps} uploads={{ ...attached(9), ...attached(1, { status: 'error', retryable: true }) }} />,
+            );
+            await paste([photo('b.jpg')]);
+            expect(defaultProps.onFileSelect).toHaveBeenCalledTimes(1);
+        });
     });
 });

@@ -3,6 +3,7 @@ from typing import Any
 
 from src.tools.project_files_view import ProjectFilesView
 from src.tools.project_storage import ProjectAccessError, assert_project_owner, iter_project_blobs
+from src.utils.download import media_prefixes
 
 logger = logging.getLogger(__name__)
 
@@ -73,12 +74,15 @@ def list_project_files(
                 return "No files found for this room."
             return "\n".join(file_list)
 
-        # 2. LIST FILES from every storage prefix of the project (uploads, renders, PDFs)
+        # 2. LIST FILES from every storage prefix of the project (uploads, renders)
         file_list = []
         docs: dict[str, dict[str, Any]] = view.by_storage_path()
 
         count = 0
         for blob in iter_project_blobs(session_id):
+            # Only what the chat may read. A quote PDF is not: it may not be sent yet.
+            if not blob.name.startswith(media_prefixes(session_id)):
+                continue
             # Filter by category if requested
             content_type = blob.content_type or ""
             filename = blob.name.split("/")[-1]

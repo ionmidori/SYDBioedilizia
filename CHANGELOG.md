@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- **Chat attachments per message**: at most 10 files and 50 MB together, and each
+  file is read once.
+- **Quote PDFs** are no longer listed or read by the chat assistant.
+
 ## [4.6.6] — 2026-12-23
 
 First release cut with the rule in [CONTRIBUTING.md](CONTRIBUTING.md#versioning).
