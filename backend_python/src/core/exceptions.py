@@ -123,6 +123,14 @@ class RoomNotFoundError(ResourceNotFound):
         )
 
 
+class PasskeyNotFoundError(ResourceNotFound):
+    """The user has no passkey with this id (the same answer when it belongs to someone else)."""
+    error_code = "PASSKEY_NOT_FOUND"
+
+    def __init__(self) -> None:
+        super().__init__(message="Passkey non trovata.")
+
+
 class RoomLimitError(AppException):
     """The project already has the maximum number of rooms."""
     status_code = 409

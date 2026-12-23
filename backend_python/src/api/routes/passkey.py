@@ -13,7 +13,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fido2.server import Fido2Server
 from fido2.utils import websafe_decode, websafe_encode
 from fido2.webauthn import (
@@ -34,11 +34,12 @@ from google.cloud import firestore
 from pydantic import BaseModel, Field
 from src.auth.jwt_handler import get_current_user_id, verify_token
 from src.core.config import settings
-from src.core.exceptions import RecentLoginRequiredError
+from src.core.exceptions import PasskeyNotFoundError, RecentLoginRequiredError
 from src.core.rate_limit import limiter
 from src.core.trust_tiers import signed_in_recently
 from src.db.firebase_client import get_firestore_client
 from src.schemas.internal import UserSession
+from src.schemas.passkey import PasskeyListResponse, PasskeySummary
 from starlette.concurrency import run_in_threadpool
 
 logger = logging.getLogger(__name__)
@@ -198,8 +199,43 @@ async def _pop_challenge(key: str | None) -> dict | None:
     return await run_in_threadpool(_pop_challenge_sync, key)
 
 
+# Shown back only to its owner, to tell one passkey from another ("iPhone", "Windows · Chrome").
+_DEVICE_NAME_RE = re.compile(r"(?=.*\w)[\w ·.-]{1,40}")
+_CREDENTIAL_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,1400}")
+
+
+def _device_name(value: object) -> str | None:
+    return value if isinstance(value, str) and _DEVICE_NAME_RE.fullmatch(value) else None
+
+
+def _list_passkeys_sync(user_id: str) -> list[PasskeySummary]:
+    docs = get_firestore_client().collection("users").document(user_id).collection("passkeys").stream()
+    found = []
+    for doc in docs:
+        data = doc.to_dict() or {}
+        found.append(PasskeySummary(
+            id=doc.id,
+            device_name=data.get("device_name"),
+            created_at=data.get("created_at"),
+            last_used_at=data.get("last_used_at"),
+        ))
+    # Sorted here: an `order_by` would leave out the documents without the date.
+    return sorted(found, key=lambda p: p.created_at.timestamp() if p.created_at else 0, reverse=True)
+
+
+def _remove_passkey_sync(user_id: str, passkey_id: str) -> bool:
+    """Only among the passkeys of `user_id`; False when there is none with this id."""
+    if not _CREDENTIAL_ID_RE.fullmatch(passkey_id):
+        return False
+    ref = get_firestore_client().collection("users").document(user_id).collection("passkeys").document(passkey_id)
+    if not ref.get().exists:
+        return False
+    ref.delete()
+    return True
+
+
 def _recently_signed_in_user(user_session: UserSession = Depends(verify_token)) -> str:
-    """Adding a way to sign in needs a recent sign-in. Same window as the account
+    """Adding or removing a way to sign in needs a recent sign-in. Same window as the account
     erasure: a passkey sign-in is itself a recent one, so a wider window here
     would widen that one too."""
     if not signed_in_recently(user_session.claims, settings.ERASURE_MAX_AUTH_AGE_SECONDS):
@@ -278,6 +314,7 @@ async def verify_registration(
     user_id: str = Depends(_user_completing_registration)
 ):
     """Verify and store passkey credential using python-fido2."""
+    device_name = _device_name(credential.pop("device_name", None))  # ours, not part of WebAuthn
     try:
         client_data_json = base64.urlsafe_b64decode(credential["response"]["clientDataJSON"] + "==").decode('utf-8')
         import json
@@ -326,6 +363,7 @@ async def verify_registration(
         # The signature counter lives on the AuthenticatorData, not on the
         # credential data (which has no sign_count attribute).
         "sign_count": auth_data.counter,
+        "device_name": device_name,
         "created_at": firestore.SERVER_TIMESTAMP
     }
 
@@ -454,12 +492,18 @@ async def verify_authentication(
                 f"stored={stored_sign_count} received={new_sign_count} — possible cloned authenticator"
             )
             raise HTTPException(status_code=401, detail="Authentication rejected: counter anomaly")
-        try:
-            db.collection("users").document(user_id).collection("passkeys").document(
-                assertion["id"]
-            ).update({"sign_count": new_sign_count})
-        except Exception as e:  # noqa: BLE001
-            logger.warning(f"[Passkey] Failed to persist signature counter: {e}")
+
+    used: dict[str, object] = {"last_used_at": firestore.SERVER_TIMESTAMP}
+    if new_sign_count is not None:
+        used["sign_count"] = new_sign_count
+    try:
+        # `update`, never `set`: a passkey removed in the meantime must not come back.
+        stored_ref = db.collection("users").document(user_id).collection("passkeys").document(assertion["id"])
+        await run_in_threadpool(stored_ref.update, used)
+    except NotFound as e:  # removed after the read above: no session for it
+        raise HTTPException(status_code=404, detail="Passkey non riconosciuta") from e
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"[Passkey] Failed to persist counter and last use: {e}")
 
     try:
         custom_token_bytes = auth.create_custom_token(user_id)
@@ -487,3 +531,25 @@ async def check_has_passkeys(uid: str = Depends(get_current_user_id)):
     except Exception as e:  # noqa: BLE001
         logger.warning(f"[passkey/check] Firestore query failed for {uid}: {e}")
         return {"has_passkeys": False}
+
+
+@router.get("/credentials", response_model=PasskeyListResponse)
+@limiter.limit("30/minute")
+async def list_passkeys(request: Request, user_id: str = Depends(get_current_user_id)) -> PasskeyListResponse:
+    """The passkeys of the authenticated user, newest first."""
+    return PasskeyListResponse(passkeys=await run_in_threadpool(_list_passkeys_sync, user_id))
+
+
+@router.delete("/credentials/{passkey_id}", status_code=status.HTTP_204_NO_CONTENT)
+@limiter.limit("10/minute")
+async def remove_passkey(
+    request: Request,
+    passkey_id: str,
+    user_id: str = Depends(_recently_signed_in_user),
+) -> Response:
+    """Remove a passkey of the authenticated user. Sessions already open stay open:
+    the profile points to `POST /api/users/me/sessions/revoke` for those."""
+    if not await run_in_threadpool(_remove_passkey_sync, user_id, passkey_id):
+        raise PasskeyNotFoundError()
+    logger.info(f"Passkey removed for user {user_id}")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
