@@ -6,9 +6,10 @@ carries its `room_id`. Documents are stored as `RoomSchema.model_dump()`
 (snake_case, like the API), written only by the backend.
 
 **Golden Sync**: mirrored by the zod schemas in `web_client/types/room.ts`, except
-`intervention_spec` (Phase 140) and `photo_estimate`: excluded from every
-serialization of the room (the client's `roomSchema` is strict); the client
-reads the spec through the confirmation API (step 3).
+`intervention_spec` (Phase 140) and `photo_estimate`: backend-only, stored with the
+project's private data (`repositories/room_private.py`), filled in by `RoomRepository`
+and excluded from every serialization of the room (the client's `roomSchema` is
+strict); the client reads the spec through the confirmation API (step 3).
 """
 import re
 from datetime import UTC, datetime
@@ -94,7 +95,8 @@ class PhotoEstimate(BaseModel):
 
 
 class RoomSchema(BaseModel):
-    """A room of the project, as stored in Firestore and returned by the API."""
+    """A room of the project: the document stored in Firestore and returned by the API,
+    plus its backend-only data (`exclude=True`)."""
     model_config = ConfigDict(extra="forbid")
 
     room_id: RoomId
@@ -105,18 +107,18 @@ class RoomSchema(BaseModel):
     brief: RoomBrief = Field(default_factory=RoomBrief)
     reference_photo_id: str | None = Field(default=None, description="Id of the `files` document measured for this room")
     summary: str | None = Field(default=None, max_length=500, description="One-line summary for the room index")
-    # Written only by SpecStore.update (a partial update). exclude=True
-    # keeps it out of the API and of model_dump(): never write a whole RoomSchema dump
-    # over an existing room document, or the spec is lost.
+    # Written only by SpecStore.update, with the room's private data. exclude=True
+    # keeps it out of the API and of model_dump(), so out of the room document.
     intervention_spec: RoomInterventionSpec | None = Field(
         default=None, exclude=True, description="What the room's quote was computed from (backend-only)"
     )
-    # Written only by RoomRepository.update_photo_estimate (backend-only, like the spec).
+    # Written only by RoomRepository.update_photo_estimate (stored like the spec).
     photo_estimate: PhotoEstimate | None = Field(
         default=None, exclude=True, description="Measures estimated from the room's photos (backend-only)"
     )
     # Written by RoomRepository.reset_brief / reset_all_briefs (a chat clear); a spec write clears it
-    # (SpecStore.update: the room is quoted again). Backend-only, like the spec.
+    # (SpecStore.update: the room is quoted again). On the room document, out of the API:
+    # never write a whole RoomSchema dump over an existing one, or the mark is lost.
     cleared_at: datetime | None = Field(
         default=None, exclude=True, description="When the client cleared the room's chat (backend-only)"
     )

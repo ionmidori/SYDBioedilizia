@@ -1,6 +1,6 @@
 """Phase 140 step 3: one place for the intervention spec of every quote unit.
 
-A room keeps it on its document; "Generale" before its room exists and the whole
+A room keeps it in its private data; "Generale" before its room exists and the whole
 chat of a project without rooms keep it in the project's private specs. A write
 re-reads the stored spec in its transaction: a confirmation made meanwhile is
 never lost, and a spec that does not read is never overwritten.
@@ -54,7 +54,7 @@ async def _put(store: SpecStore, key: str, spec: RoomInterventionSpec) -> RoomIn
     return await store.update(PID, key, lambda _current: spec)
 
 
-async def test_room_spec_is_saved_on_the_room(db: FakeDb, store: SpecStore) -> None:
+async def test_room_spec_is_saved_for_the_room(db: FakeDb, store: SpecStore) -> None:
     bagno = await RoomRepository().create_room(PID, RoomCreate(label="Bagno", room_type="bagno"))
     assert await _put(store, bagno.room_id, _spec(8)) == _spec(8)
 
@@ -65,7 +65,7 @@ async def test_room_spec_is_saved_on_the_room(db: FakeDb, store: SpecStore) -> N
 
 async def test_the_room_write_touches_only_its_field(db: FakeDb, store: SpecStore) -> None:
     """The quote tool and the background brief refresh write the same document:
-    the spec write leaves brief and summary as they are."""
+    the spec write leaves everything the room says as it is."""
     repo = RoomRepository()
     with patch.object(room_repository, "utc_now", return_value=T0):
         bagno = await repo.create_room(PID, RoomCreate(label="Bagno", room_type="bagno"))
@@ -80,7 +80,7 @@ async def test_the_room_write_touches_only_its_field(db: FakeDb, store: SpecStor
 
     after = db.get_data("projects", PID, "rooms", bagno.room_id)
     assert after is not None and before is not None
-    assert {k for k in after if after.get(k) != before.get(k)} == {"intervention_spec", "updated_at"}
+    assert {k for k in after if after.get(k) != before.get(k)} == {"updated_at"}
     assert after["updated_at"] == later
 
 
@@ -242,7 +242,7 @@ async def test_load_all_reads_in_the_transaction(db: FakeDb, store: SpecStore) -
     specs = await store.load_all(PID, transaction=transaction)
 
     assert specs == {bagno.room_id: _spec(6), CHAT_SPEC_KEY: _spec(40)}
-    assert set(transaction.reads) == {PROJECT_SPECS, ("projects", PID, "rooms")}
+    assert set(transaction.reads) == {PROJECT_SPECS, ("projects", PID, "rooms"), ("projects", PID, "private_data")}
 
 
 def test_the_fingerprint_follows_the_specs_not_their_order() -> None:

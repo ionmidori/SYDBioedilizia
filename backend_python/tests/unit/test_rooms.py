@@ -6,19 +6,21 @@ from unittest.mock import patch
 import pytest
 from pydantic import ValidationError
 from src.core.exceptions import ProjectFileNotFoundError, RoomLimitError, RoomNotFoundError
+from src.db import transactions
 from src.repositories import room_repository
 from src.repositories.conversation_repository import ConversationRepository
 from src.repositories.room_repository import DEFAULT_ROOM_ID, MAX_ROOMS_PER_PROJECT, RoomRepository
 from src.schemas.room import RoomBrief, RoomCreate, RoomSchema, RoomUpdate
-from tests.unit.firestore_fakes import FakeDb
+from tests.unit.firestore_fakes import FakeDb, run_fake_transaction
 
 PID = "proj1"
 T0 = datetime(2026, 10, 1, tzinfo=UTC)
 
 
 @pytest.fixture()
-def db() -> FakeDb:
+def db(monkeypatch: pytest.MonkeyPatch) -> FakeDb:
     fake = FakeDb()
+    monkeypatch.setattr(transactions, "run_transaction", run_fake_transaction)
     with patch.object(room_repository, "get_async_firestore_client", return_value=fake):
         yield fake
 

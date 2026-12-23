@@ -3,7 +3,8 @@
 Used by the guest claim: a guest who signs in to an account that already has
 its chat brings the guest chat into it. The source is COPIED, never moved:
 1. its media objects to the destination's prefixes;
-2. its rooms the destination lacks (same name = same room, rooms.py);
+2. its rooms the destination lacks (same name = same room, rooms.py), each with its
+   backend-only data (repositories/room_private.py);
 3. its `files` documents, as `copied_file_id(...)`;
 4. its messages, as `m_<source>_<id>`, with their original timestamps;
 5. last, in one batch: the destination's message count and history revision
@@ -40,6 +41,7 @@ from src.db.projects.constants import (
     PROJECTS_COLLECTION,
 )
 from src.db.session_retention import EXPIRE_AT, is_soft_deleted
+from src.repositories import room_private
 from src.repositories.room_repository import FILES, MAX_ROOMS_PER_PROJECT, ROOMS
 from src.services.chat_merge.media import MediaStore
 from src.services.chat_merge.refs import moved_path, rewrite_refs
@@ -192,15 +194,22 @@ def _message_copy(
 
 
 async def _copy_rooms(
-    db: Any, dest_id: str, rooms: RoomMap, file_ids: dict[str, str]
+    db: Any, dest_id: str, rooms: RoomMap, private: dict[str, dict[str, Any]], file_ids: dict[str, str]
 ) -> None:
-    room_ref = _project_ref(db, dest_id).collection(ROOMS)
+    """`private`: the source rooms' backend-only data, by source room id. At most
+    `MAX_ROOMS_PER_PROJECT` rooms, so one batch: a room never lands without its data."""
+    rooms_ref = _project_ref(db, dest_id).collection(ROOMS)
     async with BatchWriter(db) as writer:
-        for room in rooms.new_rooms:
+        for source_room_id, room in rooms.new_rooms.items():
+            room_ref = rooms_ref.document(room["room_id"])
             reference = room.get("reference_photo_id")
-            await writer.set(room_ref.document(room["room_id"]), {
-                **room, "reference_photo_id": file_ids.get(reference) if reference else None,
+            await writer.set(room_ref, {
+                **{key: value for key, value in room.items() if key not in room_private.PRIVATE_FIELDS},
+                "reference_photo_id": file_ids.get(reference) if reference else None,
             })
+            fields = room_private.join(room, private.get(source_room_id, {}))
+            if fields:
+                await writer.set(room_private.private_ref(room_ref), room_private.document(fields))
 
 
 async def _copy_files(
@@ -259,6 +268,7 @@ async def merge_chat(
     _, dest = checked
 
     source_rooms = [data for _, data in await _docs(_project_ref(db, source_id).collection(ROOMS))]
+    source_private = await room_private.load_all(_project_ref(db, source_id))
     dest_rooms = [data for _, data in await _docs(_project_ref(db, dest_id).collection(ROOMS))]
     rooms = map_rooms(source_id, source_rooms, dest_rooms)
     if len(dest_rooms) + len(rooms.new_rooms) > MAX_ROOMS_PER_PROJECT:
@@ -268,7 +278,7 @@ async def merge_chat(
 
     sign = _memoized(media.signed_url)
     blobs = await _copy_blobs(media, source_id, dest_id)
-    await _copy_rooms(db, dest_id, rooms, file_ids)
+    await _copy_rooms(db, dest_id, rooms, source_private, file_ids)
     await _copy_files(db, source_id, dest_id, files, rooms, file_ids, sign)
     messages = await _copy_messages(db, source_id, dest_id, {**rooms.ids, **file_ids}, dest.get(EXPIRE_AT), sign)
     await _finish(db, source_id, dest_id, messages, now or utc_now())

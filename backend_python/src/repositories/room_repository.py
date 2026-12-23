@@ -1,6 +1,7 @@
 """Rooms of a project and the room each project file belongs to (Phase 138).
 
-Rooms live in `projects/{project_id}/rooms/{room_id}`; a file of
+Rooms live in `projects/{project_id}/rooms/{room_id}`, with their backend-only data
+apart (`repositories/room_private.py`); a file of
 `projects/{project_id}/files` belongs to a room through its top-level `roomId`
 field. Ownership is the caller's job (REST routes check the project owner,
 agent tools use the trusted session): this layer only reads and writes.
@@ -14,9 +15,11 @@ from google.cloud.firestore_v1 import FieldFilter
 
 from src.core.exceptions import ProjectFileNotFoundError, RoomLimitError, RoomNotFoundError
 from src.core.logger import get_logger
+from src.db import transactions
 from src.db.batching import BatchWriter
 from src.db.firebase_client import get_async_firestore_client
 from src.db.projects.constants import FILE_ROOM_FIELD
+from src.repositories import room_private
 from src.schemas.room import (
     DEFAULT_ROOM_ID,
     DEFAULT_ROOM_LABEL,
@@ -52,6 +55,10 @@ def _empty_brief_patch(now: datetime | None = None) -> dict[str, Any]:
     return {"brief": RoomBrief().model_dump(), "summary": None, "updated_at": at, "cleared_at": at}
 
 
+def _room(data: dict[str, Any], private: dict[str, Any]) -> RoomSchema:
+    return RoomSchema.model_validate({**data, **room_private.join(data, private)})
+
+
 class RoomRepository:
     """Async Firestore access to rooms and to the room of each project file."""
 
@@ -61,22 +68,28 @@ class RoomRepository:
     def _project(self, project_id: str) -> Any:
         return self._db().collection(PROJECTS).document(project_id)
 
+    def _room_ref(self, project_id: str, room_id: str) -> Any:
+        return self._project(project_id).collection(ROOMS).document(room_id)
+
     async def list_rooms(self, project_id: str) -> list[RoomSchema]:
         """Rooms in creation order (the order the client shows its chips in)."""
-        query = self._project(project_id).collection(ROOMS).order_by("created_at")
-        return [RoomSchema.model_validate(doc.to_dict()) async for doc in query.stream()]
+        project = self._project(project_id)
+        rooms = [(doc.id, doc.to_dict()) async for doc in project.collection(ROOMS).order_by("created_at").stream()]
+        private = await room_private.load_all(project) if rooms else {}
+        return [_room(data, private.get(room_id, {})) for room_id, data in rooms]
 
     async def get_room(self, project_id: str, room_id: str) -> RoomSchema | None:
-        snap = await self._project(project_id).collection(ROOMS).document(room_id).get()
-        return RoomSchema.model_validate(snap.to_dict()) if snap.exists else None
+        found = await self.get_room_versioned(project_id, room_id)
+        return found[0] if found is not None else None
 
     async def get_room_versioned(self, project_id: str, room_id: str) -> tuple[RoomSchema, datetime] | None:
         """The room and its document update time, for a write that must not
         overwrite a change made meanwhile (`update_brief`)."""
-        snap = await self._project(project_id).collection(ROOMS).document(room_id).get()
+        room_ref = self._room_ref(project_id, room_id)
+        snap = await room_ref.get()
         if not snap.exists:
             return None
-        return RoomSchema.model_validate(snap.to_dict()), snap.update_time
+        return _room(snap.to_dict(), await room_private.load(room_ref)), snap.update_time
 
     async def update_brief(
         self, project_id: str, room_id: str, *, brief: RoomBrief, summary: str | None, expected_update_time: datetime
@@ -149,9 +162,17 @@ class RoomRepository:
     async def update_photo_estimate(self, project_id: str, room_id: str, estimate: PhotoEstimate | None) -> None:
         """Store (None: clear) the measures estimated from the room's photos, leaving every
         other field alone; NotFound (a GoogleAPIError) if the room was deleted meanwhile."""
-        await self._project(project_id).collection(ROOMS).document(room_id).update(
-            {"photo_estimate": estimate.model_dump() if estimate is not None else None}
-        )
+        db = self._db()
+        room_ref = self._room_ref(project_id, room_id)
+        stored = estimate.model_dump() if estimate is not None else None
+
+        async def body(transaction: Any) -> None:
+            snap = await room_ref.get(transaction=transaction)
+            if not snap.exists:
+                raise NotFound(f"room {room_id}")
+            room_private.save(transaction, room_ref, snap.to_dict() or {}, {room_private.PHOTO_ESTIMATE_FIELD: stored})
+
+        await transactions.run_transaction(db, body)
 
     async def ensure_default_room(self, project_id: str) -> RoomSchema:
         """The "Generale" room, created on first access, holding every file without a room.

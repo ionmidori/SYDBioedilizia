@@ -1,10 +1,9 @@
 """The room sheet (card-recap flow, PR C): what the client sees of one room.
 
 `GET /api/projects/{id}/rooms/{room_id}/sheet`, registered owners only. Built by the
-backend from the rooms, the specs and the quote: the client never reads the room
-document (the Firestore rules would give it `intervention_spec` and
-`photo_estimate` too). No amount ever: the works carry no price, the estimate
-only its precision.
+backend from the rooms, the specs and the quote: the specs and the photo estimates
+are backend-only (`repositories/room_private.py`), the client sees what this sheet
+says of them. No amount ever: the works carry no price, the estimate only its precision.
 
 **Golden Sync**: mirrored by the zod schemas in `web_client/types/room-sheet.ts`.
 """

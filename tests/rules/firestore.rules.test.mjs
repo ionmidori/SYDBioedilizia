@@ -33,6 +33,8 @@ await env.withSecurityRulesDisabled(async (ctx) => {
   await setDoc(doc(db, 'app_config/company_info/history/1'), { version: 1 });
   await setDoc(doc(db, 'email_messages/m1'), { project_id: 'p1', delivery_id: 'd1' });
   await setDoc(doc(db, 'projects/p1/rooms/bagno'), { room_id: 'bagno', label: 'Bagno', room_type: 'bagno' });
+  // What the backend keeps about a room (intervention spec, photo estimate).
+  await setDoc(doc(db, 'projects/p1/private_data/room_bagno'), { doc_type: 'room', intervention_spec: {} });
   await setDoc(doc(db, 'projects/p1/files/f1'), {
     type: 'image', roomId: 'bagno', uploadedBy: 'owner', metadata: { storage_path: 'user-uploads/p1/a.jpg' },
   });
@@ -89,6 +91,9 @@ const cases = [
   ['signed-out lists rooms', false, () => getDocs(collection(guest, 'projects/p1/rooms'))],
   ['owner creates a room', false, () => setDoc(doc(owner, 'projects/p1/rooms/cucina'), { label: 'Cucina' })],
   ['owner renames a room', false, () => updateDoc(doc(owner, 'projects/p1/rooms/bagno'), { label: 'X' })],
+  ['owner reads the private data of a room', false, () => getDoc(doc(owner, 'projects/p1/private_data/room_bagno'))],
+  ['owner lists the private data of its rooms', false, () => getDocs(query(collection(owner, 'projects/p1/private_data'), where('doc_type', '==', 'room')))],
+  ['owner writes the private data of a room', false, () => updateDoc(doc(owner, 'projects/p1/private_data/room_bagno'), { intervention_spec: null })],
   ['owner reads a room of a missing project', false, () => getDoc(doc(owner, 'projects/p9/rooms/bagno'))],
   // file metadata (audit 2026-12-18, SYD-SEC-01): the owner reads it, only the backend
   // writes it — a client-written storage_path was signed by the gallery
