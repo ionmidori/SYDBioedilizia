@@ -126,7 +126,7 @@ class EnqueueResult:
 
 
 def _refuse_while_queued(project_id: str, quote: dict[str, Any]) -> None:
-    """A new send waits for the previous email: queued, it will still leave on its own."""
+    """A new send waits for the previous email: while queued it is still due to leave."""
     if quote.get("status") == QuoteStatus.SENT and quote.get("delivery_status") == "queued":
         raise QuoteDeliveryPendingError(project_id)
 

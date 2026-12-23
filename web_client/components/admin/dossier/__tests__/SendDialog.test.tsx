@@ -1,8 +1,9 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { parseCc, SendDialog } from '../SendDialog';
 import { useRegeneratePdf, useSendDefaults, useSendQuote } from '@/hooks/admin/use-admin';
+import { AdminApiError } from '@/lib/admin/admin-api';
 import type { SendDefaults } from '@/types/admin-quote';
 
 jest.mock('@/hooks/admin/use-admin');
@@ -32,8 +33,9 @@ function setup(defaults: Partial<SendDefaults> = {}) {
     typeof useRegeneratePdf
   >);
   const onSent = jest.fn();
-  render(<SendDialog projectId="p1" open onOpenChange={jest.fn()} onSent={onSent} />);
-  return { mutate, onSent };
+  const dialog = () => <SendDialog projectId="p1" open onOpenChange={jest.fn()} onSent={onSent} />;
+  const view = render(dialog());
+  return { mutate, onSent, rerender: () => view.rerender(dialog()) };
 }
 
 describe('parseCc', () => {
@@ -104,6 +106,38 @@ describe('SendDialog', () => {
     const keys = mutate.mock.calls.map(([vars]) => vars.idempotencyKey);
     expect(keys[0]).toBe(keys[1]);
     expect(keys[2]).not.toBe(keys[0]);
+  });
+
+  it('keeps the form and its key when the defaults cannot be read again after a send', async () => {
+    const { mutate, rerender } = setup();
+    fireEvent.change(screen.getByTestId('send-message'), { target: { value: 'Ci sentiamo lunedì' } });
+    fireEvent.click(screen.getByTestId('send-confirm'));
+    // The response was lost: the refetch answers 409, react-query keeps the previous data.
+    mockDefaults.mockReturnValue({
+      isPending: false,
+      isError: true,
+      error: new AdminApiError(409, 'DELIVERY_PENDING', 'pending'),
+      data: DEFAULTS,
+    } as unknown as ReturnType<typeof useSendDefaults>);
+    rerender();
+    expect(screen.getByTestId('send-message')).toHaveValue('Ci sentiamo lunedì');
+    fireEvent.click(screen.getByTestId('send-confirm'));
+    await waitFor(() => expect(mutate).toHaveBeenCalledTimes(2));
+    expect(mutate.mock.calls[1][0].idempotencyKey).toBe(mutate.mock.calls[0][0].idempotencyKey);
+  });
+
+  it('shows why the quote cannot be sent when the defaults are refused at the opening', () => {
+    setup();
+    cleanup();
+    mockDefaults.mockReturnValue({
+      isPending: false,
+      isError: true,
+      error: new AdminApiError(409, 'DELIVERY_PENDING', 'pending'),
+      data: undefined,
+    } as unknown as ReturnType<typeof useSendDefaults>);
+    render(<SendDialog projectId="p1" open onOpenChange={jest.fn()} onSent={jest.fn()} />);
+    expect(screen.getByText(/ancora in invio/)).toBeInTheDocument();
+    expect(screen.queryByTestId('send-confirm')).not.toBeInTheDocument();
   });
 
   it('does not read the defaults while closed, so each opening is fresh', () => {
