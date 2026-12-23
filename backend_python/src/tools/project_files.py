@@ -73,12 +73,15 @@ def list_project_files(
                 return "No files found for this room."
             return "\n".join(file_list)
 
-        # 2. LIST FILES from every storage prefix of the project (uploads, renders, PDFs)
+        # 2. LIST FILES from every storage prefix of the project (uploads, renders)
         file_list = []
         docs: dict[str, dict[str, Any]] = view.by_storage_path()
 
         count = 0
         for blob in iter_project_blobs(session_id):
+            # A quote PDF may be of a revision not sent yet: the chat never names it.
+            if blob.name.startswith(f"projects/{session_id}/quotes/"):
+                continue
             # Filter by category if requested
             content_type = blob.content_type or ""
             filename = blob.name.split("/")[-1]

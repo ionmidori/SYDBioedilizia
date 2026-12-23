@@ -60,6 +60,13 @@ def _reasons(prepared: PreparedVideos) -> list[VideoSkipReason]:
     return [s.reason for s in prepared.skipped]
 
 
+async def test_a_quote_pdf_is_refused_even_when_storage_cannot_be_checked():
+    prepared = await _prepare(
+        [_uri("projects/sess-1/quotes/PRV-2026-0042_r2.pdf")], storage=_storage(error=ServiceUnavailable("down")),
+    )
+    assert _reasons(prepared) == [VideoSkipReason.OUTSIDE_SESSION]
+
+
 # ── URI checks (security: unchanged from _video_parts) ───────────────────────
 
 async def test_accepts_own_session_files_with_the_mime_type_stored_in_storage():

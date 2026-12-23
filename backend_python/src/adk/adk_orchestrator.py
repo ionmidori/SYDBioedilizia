@@ -65,6 +65,7 @@ from src.core.exceptions import (
     DocumentRejectedError,
     DocumentScanUnavailableError,
 )
+from src.core.media_policy import MAX_TURN_MEDIA_BYTES
 from src.db.firebase_client import get_async_firestore_client
 from src.repositories.conversation_repository import get_conversation_repository
 from src.repositories.room_repository import get_room_repository
@@ -80,7 +81,7 @@ from src.services.room_mentions import room_named_by
 from src.tools.room_tools import brief_lines, media_label, room_of
 from src.utils.circuit_breaker import vertex_ai_breaker
 from src.utils.data_sanitizer import sanitize_input
-from src.utils.download import download_session_media, session_media_path
+from src.utils.download import MediaBudget, MediaBudgetExceededError, download_session_media, session_media_path
 from src.utils.security import detect_image_type
 from src.utils.stream_protocol import (
     redact_chunk,
@@ -470,6 +471,12 @@ def _document_not_read_note(reason: str) -> str:
     )
 
 
+_FILE_OVER_LIMIT_NOTE = (
+    "\n[File non letto: gli allegati di questo messaggio superano insieme il peso massimo. Non descriverne il "
+    "contenuto: di' al cliente che questo file non è stato letto e chiedigli di rimandarlo in un altro messaggio.]\n"
+)
+
+
 async def _media_label_part(ref: str, file_type: str, session_id: str, room_labels: dict[str, str]) -> types.Part:
     """`[Foto <file_id> · <stanza>]` before a media of the turn: the model knows
     which file and which room it is looking at, and passes the id to the room
@@ -750,6 +757,14 @@ class ADKOrchestrator(BaseOrchestrator):
         video_uris = getattr(request, "video_file_uris", []) or []
         media_types = getattr(request, "media_types", []) or []
 
+        # Every file is held in memory until the model call: each is read once
+        # (keyed by Storage path: two signed URLs of a file differ), and all
+        # together they stay under the turn's byte limit.
+        media_by_file: dict[str, tuple[int, str]] = {}
+        for i, url in enumerate(media_urls):
+            media_by_file.setdefault(session_media_path(url, session_id) or url, (i, url))
+        media_budget = MediaBudget(MAX_TURN_MEDIA_BYTES)
+
         # Optimized Media Fetching: Parallelize using asyncio.gather
         async def fetch_media(i, url, mime=None):
             try:
@@ -758,7 +773,7 @@ class ADKOrchestrator(BaseOrchestrator):
                 # Read by Storage path, only among this session's files (a URL
                 # of another project or bucket is refused).
                 (image_bytes, stored_mime), label_part = await asyncio.gather(
-                    download_session_media(url, session_id),
+                    download_session_media(url, session_id, budget=media_budget),
                     _media_label_part(url, default_kind, session_id, room_labels),
                 )
                 final_mime = _normalized_mime(hinted_mime or stored_mime)
@@ -794,6 +809,13 @@ class ADKOrchestrator(BaseOrchestrator):
                 # The label goes before the media: "[Foto f_123 · Bagno]" / "[Documento ...]".
                 media_part = types.Part(inline_data=types.Blob(mime_type=final_mime, data=image_bytes))
                 return [label_part, media_part]
+            except MediaBudgetExceededError as e:
+                logger.warning(f"[ADK] Media {i} not given to the model: {e}")
+                kind = "document" if hinted_mime == "application/pdf" else "image"
+                return [
+                    await _media_label_part(url, kind, session_id, room_labels),
+                    types.Part(text=_FILE_OVER_LIMIT_NOTE),
+                ]
             except Exception as e:  # noqa: BLE001
                 # Never log the URL: it is a signed URL (a bearer credential).
                 logger.error(f"Failed to fetch media {i}: {type(e).__name__}: {e}")
@@ -804,7 +826,7 @@ class ADKOrchestrator(BaseOrchestrator):
         #   one is dropped with a notice instead of failing the turn (video_attachments.py)
         # - images are downloaded and sent inline
         if media_urls:
-            logger.info(f"[ADK] Parallel fetching {len(media_urls)} media items...")
+            logger.info(f"[ADK] Parallel fetching {len(media_by_file)} media items...")
         async with asyncio.TaskGroup() as tg:
             videos_task = tg.create_task(prepare_video_parts(
                 video_uris,
@@ -812,7 +834,7 @@ class ADKOrchestrator(BaseOrchestrator):
                 bucket_name=settings.FIREBASE_STORAGE_BUCKET or "",
                 vertex=bool(settings.GOOGLE_GENAI_USE_VERTEXAI),
             ))
-            task_objs = [tg.create_task(fetch_media(i, url)) for i, url in enumerate(media_urls)]
+            task_objs = [tg.create_task(fetch_media(i, url)) for i, url in media_by_file.values()]
         videos = videos_task.result()
 
         # Each video gets its label too, right before it.

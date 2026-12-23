@@ -12,6 +12,10 @@ MIN_AUDIO_BYTES = 12                # Minimum bytes required to inspect containe
 MAX_DOCUMENT_SIZE = 15 * 1000 * 1000
 MAX_SCANNED_DOCUMENT_SIZE = 4 * 1000 * 1000
 MAX_SCANNED_IMAGES = 5
+# Media of one chat turn. Images and PDFs stay in memory until the model call, so
+# their number and their total size are bounded.
+MAX_TURN_MEDIA = 10
+MAX_TURN_MEDIA_BYTES = 50 * 1024 * 1024  # 50MB
 
 # Video MIME type (as detected from magic bytes and stored on the object) -> file extension
 VIDEO_MIME_EXTENSIONS = {"video/mp4": "mp4", "video/quicktime": "mov", "video/webm": "webm"}

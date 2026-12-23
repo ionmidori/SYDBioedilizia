@@ -23,6 +23,7 @@ def _bucket():
         (BUCKET, "user-uploads/s2/a.jpg", "s1", False),  # another user's session
         (BUCKET, "projects/s10/uploads/a.jpg", "s1", False),  # prefix lookalike
         (BUCKET, "user-uploads/s1/../s2/a.jpg", "s1", False),
+        (BUCKET, "projects/s1/quotes/PRV-2026-0042_r2.pdf", "s1", False),  # maybe not sent yet
         ("other-bucket", "user-uploads/s1/a.jpg", "s1", False),
         (BUCKET, "user-uploads/s1/a.jpg", None, False),
     ],
@@ -90,6 +91,8 @@ from src.utils.download import MediaUnavailableError, download_session_media, se
         ("gs://other-bucket/user-uploads/s1/a.jpg", None),
         ("https://evil.example.com/user-uploads/s1/a.jpg", None),
         ("user-uploads/s1/../s2/a.jpg", None),
+        ("projects/s1/quotes/PRV-2026-0042_r2.pdf", None),  # quote PDFs only through quote_routes
+        (f"gs://{BUCKET}/projects/s1/quotes/PRV-2026-0042_r2.pdf", None),
         ("files/abc", None),
         ("", None),
         (None, None),
@@ -119,6 +122,7 @@ async def test_download_session_media_reads_by_path():
     ("ref", "blob"),
     [
         ("user-uploads/s2/a.jpg", MagicMock(size=1)),  # outside the session
+        ("projects/s1/quotes/PRV-2026-0042_r2.pdf", MagicMock(size=1)),  # not a media
         ("user-uploads/s1/a.jpg", None),  # deleted
         ("user-uploads/s1/a.jpg", MagicMock(size=10)),  # larger than the cap
     ],

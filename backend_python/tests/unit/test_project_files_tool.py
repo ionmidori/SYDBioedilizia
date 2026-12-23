@@ -153,3 +153,18 @@ def test_files_of_one_room(mock_context_user, mock_firebase):
     assert list_project_files(MOCK_SESSION_ID, MOCK_USER_ID, view=ProjectFilesView(room_only=True)) == (
         "No files found for this room."
     )
+
+
+def test_quote_pdfs_are_not_listed(mock_context_user, mock_firebase):
+    """A revision approved but not sent yet has its PDF in Storage: the chat must
+    not reveal it (the client gets quote PDFs only through quote_routes)."""
+    mock_db, mock_bucket = mock_firebase
+    _authorize(mock_db)
+    blobs = []
+    for name in ("quotes/PRV-2026-0042_r2.pdf", "uploads/planimetria.pdf"):
+        blob = MagicMock(content_type="application/pdf", metadata={})
+        blob.name = f"projects/{MOCK_SESSION_ID}/{name}"
+        blobs.append(blob)
+    mock_bucket.return_value.list_blobs.return_value = blobs
+    result = list_project_files(MOCK_SESSION_ID, MOCK_USER_ID, category="document")
+    assert result == "- planimetria.pdf (application/pdf)"

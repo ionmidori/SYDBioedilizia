@@ -2,6 +2,7 @@
 import ipaddress
 import logging
 import mimetypes
+import threading
 from urllib.parse import unquote, urljoin, urlparse, urlunparse
 
 import httpx
@@ -169,19 +170,47 @@ def session_storage_prefixes(session_id: str) -> tuple[str, ...]:
     return (f"user-uploads/{session_id}/", f"projects/{session_id}/", f"renders/{session_id}/")
 
 
+def media_prefixes(chat_id: str) -> tuple[str, ...]:
+    """Prefixes of a chat's media: chat uploads, renders, dashboard uploads. The
+    only objects the chat may read and a merge copies. Quote PDFs
+    (`projects/{id}/quotes/`) are not media: they stay with their chat and its
+    quote, and the client gets them only through quote_routes, once sent."""
+    return (f"user-uploads/{chat_id}/", f"renders/{chat_id}/", f"projects/{chat_id}/uploads/")
+
+
 def _admin_read_allowed(bucket_name: str, blob_path: str, owner_session_id: str | None) -> bool:
     """🛡️ The Admin SDK bypasses Storage rules, so it may only read this session's
-    files in the app bucket (security audit 2026-10-03, M4). Anything else goes
+    media in the app bucket (security audit 2026-10-03, M4). Anything else goes
     through plain HTTP, with no more access than the URL itself grants."""
     if not owner_session_id or bucket_name != settings.FIREBASE_STORAGE_BUCKET:
         return False
     if ".." in blob_path.split("/"):
         return False
-    return blob_path.startswith(session_storage_prefixes(owner_session_id))
+    return blob_path.startswith(media_prefixes(owner_session_id))
 
 
 class MediaUnavailableError(Exception):
     """A project media file cannot be read: outside the session, missing or too large."""
+
+
+class MediaBudgetExceededError(MediaUnavailableError):
+    """The file does not fit in what is left of the budget shared by its group."""
+
+
+class MediaBudget:
+    """Bytes a group of downloads may hold in memory all together. Each file is
+    charged before it is downloaded; one that does not fit charges nothing.
+    Shared by threads (the downloads run in the threadpool)."""
+
+    def __init__(self, max_bytes: int) -> None:
+        self._left = max_bytes
+        self._lock = threading.Lock()
+
+    def charge(self, size: int) -> None:
+        with self._lock:
+            if size > self._left:
+                raise MediaBudgetExceededError(f"media over the shared byte limit ({size} bytes, {self._left} left)")
+            self._left -= size
 
 
 def parse_storage_ref(ref: str) -> tuple[str | None, str] | None:
@@ -208,10 +237,10 @@ def parse_storage_ref(ref: str) -> tuple[str | None, str] | None:
 
 
 def session_media_path(ref: str | None, session_id: str) -> str | None:
-    """Object path of a media reference if it is a file of this session in the app bucket.
+    """Object path of a media reference if it is a media of this session in the app bucket.
 
     Persist and read media by this path: signed URLs expire after an hour, the
-    path does not. None for anything else (another session, another bucket).
+    path does not. None for anything else (another session, another bucket, a quote PDF).
     """
     if not ref:
         return None
@@ -223,18 +252,21 @@ def session_media_path(ref: str | None, session_id: str) -> str | None:
     return path if _admin_read_allowed(bucket, path, session_id) else None
 
 
-def _read_blob_sync(bucket_name: str, path: str, max_bytes: int) -> tuple[bytes, str]:
+def _read_blob_sync(bucket_name: str, path: str, max_bytes: int, budget: MediaBudget | None) -> tuple[bytes, str]:
     blob = storage.bucket(bucket_name).get_blob(path)
     if blob is None:
         raise MediaUnavailableError("media file not found")
     if blob.size is not None and blob.size > max_bytes:
         raise MediaUnavailableError(f"media file too large ({blob.size} bytes)")
+    if budget is not None:
+        # Unknown size: charged as the largest file allowed.
+        budget.charge(max_bytes if blob.size is None else blob.size)
     data = blob.download_as_bytes()
     return data, blob.content_type or mimetypes.guess_type(path)[0] or "application/octet-stream"
 
 
 async def download_session_media(
-    ref: str, session_id: str, *, max_bytes: int = _MAX_DOWNLOAD_BYTES
+    ref: str, session_id: str, *, max_bytes: int = _MAX_DOWNLOAD_BYTES, budget: MediaBudget | None = None
 ) -> tuple[bytes, str]:
     """Read a project media file by its Storage path (Admin SDK), never through its URL.
 
@@ -242,13 +274,16 @@ async def download_session_media(
     signed URL expired, and only for the session's own files (`_admin_read_allowed`),
     so a reference planted in the chat cannot reach another project.
 
+    `budget` is shared by files held in memory together: the one that would pass
+    it is not downloaded (MediaBudgetExceededError).
+
     Returns (bytes, mime type); raises MediaUnavailableError.
     """
     path = session_media_path(ref, session_id)
     if path is None:
         raise MediaUnavailableError("media reference outside the session's files")
     bucket_name = settings.FIREBASE_STORAGE_BUCKET or ""
-    return await run_in_threadpool(_read_blob_sync, bucket_name, path, max_bytes)
+    return await run_in_threadpool(_read_blob_sync, bucket_name, path, max_bytes, budget)
 
 
 async def download_image_smart(

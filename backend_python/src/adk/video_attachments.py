@@ -28,7 +28,7 @@ from google.genai import errors as genai_errors
 from google.genai import types
 
 from src.core.media_policy import MAX_VIDEO_SIZE, VIDEO_EXTENSION_MIMES, VIDEO_MIME_EXTENSIONS
-from src.utils.download import session_storage_prefixes
+from src.utils.download import media_prefixes
 
 logger = logging.getLogger(__name__)
 
@@ -99,7 +99,7 @@ def _session_path(uri: str, *, session_id: str, bucket_name: str) -> str | None:
         or not bucket_name
         or parsed.netloc != bucket_name
         or ".." in path.split("/")
-        or not path.startswith(session_storage_prefixes(session_id))
+        or not path.startswith(media_prefixes(session_id))
     ):
         return None
     return path

@@ -13,7 +13,7 @@ from typing import Any
 from urllib.parse import quote, urlparse
 
 from src.core.config import settings
-from src.utils.download import parse_storage_ref
+from src.utils.download import media_prefixes, parse_storage_ref
 
 # URLs and URIs inside free text (assistant replies, tool results as JSON).
 # A backslash ends one (an escape in JSON text), and so does trailing sentence
@@ -21,13 +21,6 @@ from src.utils.download import parse_storage_ref
 _REF_IN_TEXT = re.compile(r"(?:https?|gs)://[^\s\"'<>()\[\]\\]+")
 _TRAILING_PUNCTUATION = ".,;:!?"
 _FIREBASE_HOST = "firebasestorage.googleapis.com"
-
-
-def media_prefixes(chat_id: str) -> tuple[str, ...]:
-    """Prefixes of a chat's media, the objects a merge copies: chat uploads,
-    renders, dashboard uploads. Quote PDFs (`projects/{id}/quotes/`) stay with
-    their chat and its quote."""
-    return (f"user-uploads/{chat_id}/", f"renders/{chat_id}/", f"projects/{chat_id}/uploads/")
 
 
 def moved_path(path: str, source_id: str, dest_id: str) -> str | None:

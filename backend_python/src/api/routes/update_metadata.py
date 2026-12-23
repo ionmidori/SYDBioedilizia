@@ -14,8 +14,8 @@ from src.core.exceptions import PermissionDenied, ResourceNotFound, ServiceError
 from src.core.logger import get_logger
 from src.db.firebase_client import get_storage_client
 from src.schemas.room import RoomType
-from src.services.chat_merge.refs import media_prefixes
 from src.tools.project_storage import ProjectNotFoundError, project_owner
+from src.utils.download import media_prefixes
 from starlette.concurrency import run_in_threadpool
 
 logger = get_logger(__name__)
