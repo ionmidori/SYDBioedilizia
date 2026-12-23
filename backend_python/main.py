@@ -3,6 +3,7 @@ from dotenv import load_dotenv
 load_dotenv(".env")  # Load .env into os.environ before any other imports (required by google-adk, google-genai)
 
 import asyncio
+import re
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -575,6 +576,11 @@ from src.api.routes.transcribe import router as transcribe_router
 app.include_router(transcribe_router)
 
 
+# A message id that can name a Firestore document: the ids of the AI SDK, of the backend
+# and of a merged chat ("m_<chat>_<id>"). Firestore keeps `__name__` for itself.
+_MESSAGE_ID = re.compile(r"(?!__.*__$)[A-Za-z0-9_-]{1,128}")
+
+
 class ChatMessage(BaseModel):
     # Client-supplied AI SDK message id. Persisted as the Firestore document id
     # for the user message so the streamed (optimistic) bubble and its stored row
@@ -626,6 +632,16 @@ class ChatRequest(BaseModel):
 
     model_config = {"populate_by_name": True, "arbitrary_types_allowed": True}
     user_session: UserSession | None = Field(None, exclude=True) # Injected by Depends(verify_token)
+
+    @field_validator("messages")
+    @classmethod
+    def _check_saved_message_id(cls, v: list[ChatMessage]) -> list[ChatMessage]:
+        """Only the last message is saved, under its id. The others are context: an old
+        id in another format must not block the chat."""
+        message_id = v[-1].id if v else None
+        if message_id is not None and not _MESSAGE_ID.fullmatch(message_id):
+            raise ValueError("Invalid message id")
+        return v
 
     @field_validator("media_metadata", mode="before")
     @classmethod

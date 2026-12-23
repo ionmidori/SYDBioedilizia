@@ -7,6 +7,7 @@ from google.cloud.firestore_v1 import FieldFilter
 from pydantic import BaseModel
 
 from src.core.exceptions import ChatMerged, PermissionDenied, ResourceNotFound, SessionUnavailable
+from src.db import transactions
 from src.db.batching import BatchWriter
 from src.db.firebase_client import get_async_firestore_client, get_firestore_client
 from src.db.projects import sync_project_cover
@@ -27,6 +28,44 @@ _ARCHIVE_SCAN_FLOOR = 250
 def _is_archived(data: dict[str, Any] | None) -> bool:
     """True only when explicitly soft-archived; legacy docs omit the field."""
     return (data or {}).get(ARCHIVED_FIELD) is True
+
+
+def _is_same_user_message(saved: dict[str, Any], message: dict[str, Any]) -> bool:
+    """True when `message` is the saved row sent again ("Riprova"): the client's own
+    message, still in the chat, with the same words. The retry carries no attachments,
+    and may be saved before the message it repeats: only two different sets of
+    attachments make two messages."""
+    attachments = saved.get('attachments'), message.get('attachments')
+    return (
+        saved.get('role') == 'user'
+        and not _is_archived(saved)
+        and saved.get('content') == message['content']
+        and (None in attachments or attachments[0] == attachments[1])
+    )
+
+
+async def _save_user_message(db: Any, messages_ref: Any, message_id: str, message: dict[str, Any]) -> bool:
+    """Save the client's message under the id the client gave it; True when it is a new row.
+
+    The same message sent again updates its own row (room, time) and keeps the saved
+    attachments. An id that already names any other row is not reused: the message gets
+    an id of its own. One transaction, so concurrent requests cannot both find it free.
+    """
+    async def body(transaction: Any) -> bool:
+        row = messages_ref.document(message_id)
+        snap = await row.get(transaction=transaction)
+        saved = (snap.to_dict() or {}) if snap.exists else None
+        if saved is None:
+            transaction.set(row, message)
+            return True
+        if _is_same_user_message(saved, message):
+            kept = {'attachments': saved['attachments']} if 'attachments' in saved else {}
+            transaction.set(row, {**message, **kept})
+            return False
+        transaction.set(messages_ref.document(), message)
+        return True
+
+    return await transactions.run_transaction(db, body)
 
 
 def _check_session_owner(session_id: str, current_owner: str, user_id: str | None) -> None:
@@ -92,10 +131,11 @@ class ConversationRepository:
         Never raises: errors are logged and reported as False.
 
         When ``message_id`` is provided it is used as the Firestore document id
-        (via ``document(id).set(...)``) instead of an auto-generated id. This
-        lets the streamed message and its persisted row share one identity, so
-        the client never has to swap a temporary SDK id for a Firestore id after
-        the turn — the swap is what re-mounts the bubble and causes flicker.
+        instead of an auto-generated id (a user message never replaces another
+        row: see ``_save_user_message``). This lets the streamed message and its
+        persisted row share one identity, so the client never has to swap a
+        temporary SDK id for a Firestore id after the turn — the swap is what
+        re-mounts the bubble and causes flicker.
 
         ``is_guest`` (required) decides retention: only guest sessions and their
         messages carry ``expireAt`` (Firestore TTL).
@@ -139,10 +179,13 @@ class ConversationRepository:
                 message_data['attachments'] = attachments
 
             # Add to messages subcollection.
-            # Stable id → document(id).set() so the row keeps the same identity
-            # as the streamed message; otherwise let Firestore auto-generate one.
+            # Stable id → the row keeps the same identity as the streamed
+            # message; otherwise let Firestore auto-generate one.
             messages_ref = db.collection('sessions').document(session_id).collection('messages')
-            if message_id:
+            is_new_row = True
+            if message_id and role == "user":
+                is_new_row = await _save_user_message(db, messages_ref, message_id, message_data)
+            elif message_id:
                 await messages_ref.document(message_id).set(message_data)
             else:
                 await messages_ref.add(message_data)
@@ -155,9 +198,10 @@ class ConversationRepository:
             session_update = {
                 'updatedAt': async_firestore.SERVER_TIMESTAMP,
                 'sessionId': session_id,
-                'messageCount': async_firestore.Increment(1),
                 **expiry_fields(is_guest=is_guest),
             }
+            if is_new_row:
+                session_update['messageCount'] = async_firestore.Increment(1)
 
             if not session_doc.exists:
                 session_update['createdAt'] = async_firestore.SERVER_TIMESTAMP
