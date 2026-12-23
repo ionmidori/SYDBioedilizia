@@ -10,11 +10,41 @@ from src.core.config import settings
 from src.core.context import get_request_id, get_session_ref, get_user_id
 
 # PII redaction patterns
-_EMAIL_RE = re.compile(r'[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}')
+# Email: possessive repetitions, and a match starts only where a run of email characters starts,
+# so the time stays proportional to the text. Same care for any pattern added here. The last group
+# takes what is joined to the address (another address: "a@b.it+c@d.it"), not a final full stop.
+_EMAIL_RE = re.compile(r'(?<![\w.+-])[\w.+-]++@[\w-]++(?:\.[\w-]++)++(?:[.+]++[\w-][\w.+-]*+)?')
 _PHONE_RE = re.compile(r'\+?[\d\s\-()]{7,20}')
 _JWT_RE = re.compile(r'Bearer\s+[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+')
 # Project and session ids are UUIDs (for a guest, a bearer token).
 _UUID_RE = re.compile(r'\b[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}\b')
+
+# Longest text written for a message or a traceback: its first and its last half are kept.
+MAX_LOG_TEXT = 32_000
+# What a cut can leave of an email, a token (with its "Bearer") or a phone number.
+_CUT_EDGE_RE = re.compile(r'[\w.+@-]*[\d\s()+-]*(?:Bearer\s+)?[\w.+@-]*')
+
+
+def _drop_cut_start(text: str) -> str:
+    match = _CUT_EDGE_RE.match(text)
+    return text[match.end():] if match else text
+
+
+def clip_start(text: str, limit: int) -> str:
+    """The first `limit` characters, without the word the cut would leave in half: a piece of
+    an email or of a token would no longer be recognised, and redacted."""
+    if len(text) <= limit:
+        return text
+    return _drop_cut_start(text[:limit][::-1])[::-1] + '…'
+
+
+def _clip_middle(text: str) -> str:
+    """Start and end of a long text: a traceback says what failed on its last lines."""
+    if len(text) <= MAX_LOG_TEXT:
+        return text
+    half = MAX_LOG_TEXT // 2
+    return f"{clip_start(text, half)}[{len(text)} chars, cut]…{_drop_cut_start(text[-half:])}"
+
 
 def _mask_ids(text: str) -> str:
     """Replace project/session ids with a placeholder (before the phone pattern can split them)."""
@@ -22,11 +52,11 @@ def _mask_ids(text: str) -> str:
 
 
 def _redact(text: str) -> str:
-    """Replace PII patterns with safe placeholders."""
-    text = _mask_ids(text)
+    """Replace PII patterns with safe placeholders, in a text of bounded length."""
+    text = _mask_ids(_clip_middle(text))
     text = _EMAIL_RE.sub('[EMAIL]', text)
+    text = _JWT_RE.sub('Bearer [TOKEN]', text)  # before the phone pattern can split it
     text = _PHONE_RE.sub('[PHONE]', text)
-    text = _JWT_RE.sub('Bearer [TOKEN]', text)
     return text
 
 

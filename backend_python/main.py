@@ -7,7 +7,7 @@ import time
 import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from typing import Any, cast
+from typing import Annotated, Any, cast
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -20,7 +20,7 @@ from google.api_core.exceptions import (
     RetryError,
     ServiceUnavailable,
 )
-from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, Field, StringConstraints, ValidationError, field_validator, model_validator
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from src.auth.jwt_handler import verify_token
@@ -29,7 +29,7 @@ from src.core.client_ip import request_guest_network_key
 from src.core.config import settings
 from src.core.context import bind_session, set_request_id
 from src.core.exceptions import AppException, SessionUnavailable
-from src.core.logger import get_logger, setup_logging
+from src.core.logger import clip_start, get_logger, setup_logging
 from src.core.media_policy import MAX_TURN_MEDIA
 from src.core.models import validate_configured_models
 from src.core.rate_limit import charge_extra, limiter
@@ -240,6 +240,10 @@ async def app_exception_handler(request: Request, exc: AppException):
         headers=headers or None,
     )
 
+# A location can hold a key chosen by the client (a dict of the body): cut in the log and the response.
+MAX_VALIDATION_LOC_LENGTH = 100
+
+
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
     """Handles Pydantic 422 validation errors, normalizing them to our APIErrorResponse format.
@@ -249,7 +253,14 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     """
     # Sanitize: remove 'input' and 'ctx' fields that may contain user PII
     sanitized_errors = [
-        {"loc": e.get("loc"), "type": e.get("type"), "msg": e.get("msg")}
+        {
+            "loc": [
+                clip_start(part, MAX_VALIDATION_LOC_LENGTH) if isinstance(part, str) else part
+                for part in e.get("loc", ())
+            ],
+            "type": e.get("type"),
+            "msg": e.get("msg"),
+        }
         for e in exc.errors()[:5]  # Cap at 5 errors to prevent payload inflation
     ]
     logger.warning(f"[Validation] Request validation failed: {sanitized_errors}")
@@ -582,6 +593,12 @@ class ChatMessage(BaseModel):
         return v
 
 
+# Keys of mediaMetadata: the signed URLs of the turn's files (images and PDFs, plus videos).
+# A signed URL is about 950 characters, 1300 with the longest chat id and extension.
+MAX_MEDIA_METADATA_KEY_LENGTH = 2048
+MAX_MEDIA_METADATA_ENTRIES = 2 * MAX_TURN_MEDIA
+
+
 class ChatRequest(BaseModel):
     messages: list[ChatMessage] = Field(..., max_length=100)
     session_id: str = Field(..., alias="sessionId", min_length=1, max_length=128, pattern=r'^[a-zA-Z0-9_-]+$')
@@ -589,7 +606,9 @@ class ChatRequest(BaseModel):
     media_urls: list[str] | None = Field(None, alias="mediaUrls", max_length=MAX_TURN_MEDIA)
     image_urls: list[str] | None = Field(None, alias="imageUrls", max_length=MAX_TURN_MEDIA)  # Backward compatibility
     media_types: list[str] | None = Field(None, alias="mediaTypes")  # Optional MIME type hints
-    media_metadata: dict[str, dict] | None = Field(None, alias="mediaMetadata") # New: Trim Ranges
+    media_metadata: (
+        dict[Annotated[str, StringConstraints(max_length=MAX_MEDIA_METADATA_KEY_LENGTH)], dict] | None
+    ) = Field(None, alias="mediaMetadata")  # New: Trim Ranges
     # 🎬 NEW: Native Video Support (File API URIs)
     # File API URIs from /upload endpoint
     video_file_uris: list[str] | None = Field(None, alias="videoFileUris", max_length=MAX_TURN_MEDIA)
@@ -607,6 +626,14 @@ class ChatRequest(BaseModel):
 
     model_config = {"populate_by_name": True, "arbitrary_types_allowed": True}
     user_session: UserSession | None = Field(None, exclude=True) # Injected by Depends(verify_token)
+
+    @field_validator("media_metadata", mode="before")
+    @classmethod
+    def _limit_media_metadata(cls, v: object) -> object:
+        """Counted before the entries are validated: one error, not one for each entry."""
+        if isinstance(v, dict) and len(v) > MAX_MEDIA_METADATA_ENTRIES:
+            raise ValueError(f"mediaMetadata exceeds maximum entries ({MAX_MEDIA_METADATA_ENTRIES})")
+        return v
 
     @model_validator(mode="before")
     @classmethod
