@@ -65,6 +65,8 @@ interface ChatInputProps {
 }
 
 const MAX_FILES_PER_SELECTION = 3;
+/** Same as MAX_TURN_MEDIA in the backend (media_policy.py), which refuses the whole message beyond it. */
+const MAX_FILES_PER_MESSAGE = 10;
 
 /**
  * Chat input component with unified composer card, auto-growing textarea,
@@ -166,6 +168,11 @@ export function ChatInput({
         () => uploadItems.some((i) => i.status === 'success'),
         [uploadItems],
     );
+    // A failed upload still counts while it can be retried: it may yet join the message.
+    const freeSlots = useMemo(
+        () => MAX_FILES_PER_MESSAGE - uploadItems.filter((i) => i.status !== 'error' || i.retryable !== false).length,
+        [uploadItems],
+    );
     const isGlobalUploading = hasActiveUploads;
     const hasText = inputValue.trim().length > 0;
     const isAttachmentDisabled =
@@ -205,15 +212,19 @@ export function ChatInput({
         async (selected: File[]) => {
             if (selected.length === 0 || isAttachmentDisabled) return;
 
+            const accepted = selected.slice(0, Math.max(0, Math.min(MAX_FILES_PER_SELECTION, freeSlots)));
+
             setFileError(null);
-            if (selected.length > MAX_FILES_PER_SELECTION) {
+            if (freeSlots < Math.min(selected.length, MAX_FILES_PER_SELECTION)) {
+                setFileError(`Puoi allegare al massimo ${MAX_FILES_PER_MESSAGE} file per messaggio.`);
+            } else if (selected.length > MAX_FILES_PER_SELECTION) {
                 setFileError(`Puoi selezionare al massimo ${MAX_FILES_PER_SELECTION} file alla volta.`);
             }
 
             const filesToUpload: File[] = [];
             let foundVideoToTrim: File | null = null;
 
-            for (const file of selected.slice(0, MAX_FILES_PER_SELECTION)) {
+            for (const file of accepted) {
                 if (file.type.startsWith('video/')) {
                     const videoValidation = await validateVideo(file);
                     if (!videoValidation.valid) {
@@ -237,7 +248,7 @@ export function ChatInput({
                 onFileSelect(filesToUpload);
             }
         },
-        [isAttachmentDisabled, onFileSelect],
+        [freeSlots, isAttachmentDisabled, onFileSelect],
     );
 
     const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
