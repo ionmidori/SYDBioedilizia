@@ -18,7 +18,9 @@ How:
 4. SCHEDULE — no recurring job: Cloud Tasks runs a dispatch only when there is
    something to send — one delayed safety check right after enqueue, one task
    at each retry time (`scheduling.py`). /internal/email/sweep remains for a
-   manual recovery of anything left `pending`.
+   manual recovery of anything left `pending`. A quote email still there
+   ABANDONED_AFTER its attempt was due (the task was never created) no longer
+   blocks the admin: a new send or a revision cancels it.
 5. EVENTS — provider webhooks (Brevo) update the delivery: delivered,
    bounced, complained…, found through `email_messages/{hash(message id)}`.
 
@@ -66,6 +68,9 @@ DELIVERIES = "deliveries"
 LEASE = timedelta(minutes=3)
 # Safety task after enqueue: once the lease of an interrupted inline dispatch has expired.
 SAFETY_DELAY = LEASE + timedelta(minutes=1)
+# An attempt this late is not coming: its task runs on time or does not exist.
+# Longer than SAFETY_DELAY, which covers an inline dispatch that was interrupted.
+ABANDONED_AFTER = timedelta(minutes=10)
 _BACKOFF_BASE = timedelta(minutes=1)
 _BACKOFF_MAX = timedelta(minutes=60)
 UNSUBSCRIBE_MAILBOX = "privacy@sydbioedilizia.com"
@@ -125,10 +130,32 @@ class EnqueueResult:
     duplicate: bool
 
 
-def _refuse_while_queued(project_id: str, quote: dict[str, Any]) -> None:
-    """A new send waits for the previous email: while queued it is still due to leave."""
-    if quote.get("status") == QuoteStatus.SENT and quote.get("delivery_status") == "queued":
-        raise QuoteDeliveryPendingError(project_id)
+async def abandoned_delivery(
+    db: Any, project_id: str, quote: dict[str, Any], now: datetime, transaction: Any = None
+) -> str | None:
+    """A new send or a revision waits for the previous email while it is due to leave
+    (QuoteDeliveryPendingError). Returns the id of a queued email that will not leave
+    by itself, for `cancel_delivery_tx`; None if nothing is queued."""
+    if quote.get("status") != QuoteStatus.SENT or quote.get("delivery_status") != "queued":
+        return None
+    delivery_id = quote.get("last_delivery_id")
+    if delivery_id:
+        snap = await db.collection(OUTBOX).document(delivery_id).get(transaction=transaction)
+        entry = (snap.to_dict() or {}) if snap.exists else {}
+        due = {"pending": entry.get("next_attempt_at"), "leased": entry.get("lease_until")}.get(
+            str(entry.get("status"))
+        )
+        if isinstance(due, datetime) and due + ABANDONED_AFTER <= now:
+            return delivery_id
+    raise QuoteDeliveryPendingError(project_id)
+
+
+def cancel_delivery_tx(transaction: Any, db: Any, project_id: str, delivery_id: str, now: datetime) -> None:
+    """Close an abandoned delivery: no late task or sweep can send it any more."""
+    logger.warning("[Email/Outbox] Abandoned delivery cancelled.", extra={"outbox_id": delivery_id})
+    closed = {"last_error": "abandoned", "updated_at": now}
+    transaction.update(delivery_ref(db, project_id, delivery_id), {"status": "failed", **closed})
+    transaction.update(db.collection(OUTBOX).document(delivery_id), {"status": "dead", "lease_until": None, **closed})
 
 
 async def enqueue_quote_delivery_tx(
@@ -155,7 +182,7 @@ async def enqueue_quote_delivery_tx(
         raise QuoteNotFoundError(project_id)
     if existing.exists:  # same Idempotency-Key: answer with the first send
         return EnqueueResult(delivery_id, str(quote.get("status")), quote.get("quote_number"), duplicate=True)
-    _refuse_while_queued(project_id, quote)
+    abandoned = await abandoned_delivery(db, project_id, quote, now, transaction)
 
     status = str(quote.get("status") or "")
     event = QuoteEvent.RESEND if status == QuoteStatus.SENT else QuoteEvent.SEND
@@ -171,6 +198,8 @@ async def enqueue_quote_delivery_tx(
         raise PdfNotReadyError()
     revision = int(approved_revision or pdf_revision or quote.get("version") or 1)
 
+    if abandoned:
+        cancel_delivery_tx(transaction, db, project_id, abandoned, now)
     transaction.set(
         d_ref,
         {
@@ -511,10 +540,10 @@ async def apply_events(db: Any, events: list[DeliveryEvent]) -> int:
     return applied
 
 
-def assert_sendable(project_id: str, quote: dict[str, Any]) -> None:
+async def assert_sendable(db: Any, project_id: str, quote: dict[str, Any], now: datetime) -> None:
     """Pre-check used by send-defaults (the transaction re-checks everything):
     raises InvalidQuoteTransitionError if the quote cannot be sent now,
-    QuoteDeliveryPendingError if its previous email is still queued."""
-    _refuse_while_queued(project_id, quote)
+    QuoteDeliveryPendingError if its previous email is still due to leave."""
+    await abandoned_delivery(db, project_id, quote, now)
     status = str(quote.get("status") or "")
     transition(status, QuoteEvent.RESEND if status == QuoteStatus.SENT else QuoteEvent.SEND)

@@ -15,7 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Several photos in one message**: SYD now files them in their rooms and
   describes each in one line in the same reply.
 - **Sending a quote again (admin)** waits until the previous email has left; a message
-  says to try again later.
+  says to try again later. An email more than 10 minutes late no longer blocks the
+  quote: a new send or a revision cancels it.
 
 ### Security
 - **Activating Face ID / fingerprint sign-in** asks for a recent sign-in, like
