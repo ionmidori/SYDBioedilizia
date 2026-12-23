@@ -31,8 +31,8 @@ jest.mock('@/hooks/usePasskey', () => ({
     usePasskey: () => ({ checkHasPasskeys: mockCheckHasPasskeys, hasPasskeys: false }),
 }));
 
-jest.mock('@/components/auth/PasskeyButton', () => ({
-    PasskeyButton: () => <div data-testid="passkey-button-stub" />,
+jest.mock('@/components/profile/PasskeyManager', () => ({
+    PasskeyManager: () => <div data-testid="passkey-manager-stub" />,
 }));
 
 jest.mock('@/lib/auth/profile-client', () => ({

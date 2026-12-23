@@ -7,6 +7,7 @@ import {
     markDevicePasskey,
     PASSKEY_NOT_ENROLLED_MESSAGE,
 } from '@/lib/auth/passkey-device';
+import { deviceName } from '@/lib/auth/device-name';
 
 /**
  * WebAuthn Passkeys Hook
@@ -158,7 +159,8 @@ export function usePasskey() {
                         ),
                         clientDataJSON: bufferToBase64url(credential.response.clientDataJSON)
                     },
-                    type: credential.type
+                    type: credential.type,
+                    device_name: deviceName(navigator)
                 })
             });
 
