@@ -118,9 +118,53 @@ async def test_a_new_send_is_refused_while_the_previous_email_is_queued(db):
 @pytest.mark.parametrize("delivery_status", ["failed", "sent", "delivered", "bounced", "complained"])
 async def test_a_quote_whose_email_is_no_longer_queued_can_be_sent_again(db, delivery_status):
     _seed(db, status="sent", delivery_status=delivery_status)
-    outbox.assert_sendable(PID, db.get_data(*QUOTE))
+    await outbox.assert_sendable(db, PID, db.get_data(*QUOTE), NOW)
     result = await _enqueue(db, key="key-0002")
     assert not result.duplicate and _delivery(db, result.delivery_id)["status"] == "queued"
+
+
+async def test_a_new_send_replaces_an_email_that_never_left(db):
+    _seed(db)
+    first = await _enqueue(db, key="key-0001")
+    late = NOW + outbox.ABANDONED_AFTER
+
+    just_before = late - timedelta(seconds=1)
+    with pytest.raises(QuoteDeliveryPendingError):
+        await outbox.assert_sendable(db, PID, db.get_data(*QUOTE), just_before)
+    with pytest.raises(QuoteDeliveryPendingError):
+        await _enqueue(db, key="key-0002", now=just_before)
+
+    await outbox.assert_sendable(db, PID, db.get_data(*QUOTE), late)
+    second = await _enqueue(db, key="key-0002", to="altro@example.it", now=late)
+
+    assert _delivery(db, first.delivery_id)["status"] == "failed"
+    assert db.get_data(*QUOTE)["last_delivery_id"] == second.delivery_id
+    assert db.get_data(*QUOTE)["delivery_status"] == "queued"
+    # A late task or a sweep cannot send the first email any more: one email only.
+    provider = ConsoleProvider()
+    assert await outbox.dispatch_one(db, first.delivery_id, provider, late) == "skipped"
+    assert await outbox.sweep(db, provider, late) == {"sent": 1, "retry": 0, "dead": 0, "skipped": 0}
+    assert [email.to for email in provider.sent] == ["altro@example.it"]
+
+
+async def test_an_email_waiting_for_its_retry_is_not_abandoned(db):
+    """The clock starts at the next attempt, not at the send."""
+    _seed(db)
+    queued = await _enqueue(db)
+    after = NOW + outbox.ABANDONED_AFTER
+    await outbox.dispatch_one(db, queued.delivery_id, FailingProvider(), after)
+    with pytest.raises(QuoteDeliveryPendingError):
+        await _enqueue(db, key="key-0002", now=after + timedelta(minutes=2))
+
+
+async def test_a_send_that_started_is_never_abandoned(db):
+    """Interrupted after the lease, the email may have left: it cannot be closed as failed."""
+    _seed(db)
+    queued = await _enqueue(db)
+    await outbox.lease_tx(FakeTransaction(db), db, queued.delivery_id, NOW)
+    with pytest.raises(QuoteDeliveryPendingError):
+        await _enqueue(db, key="key-0002", now=NOW + timedelta(days=1))
+    assert _outbox(db, queued.delivery_id)["status"] == "leased"
 
 
 @pytest.mark.parametrize("status", ["draft", "pending_review", "in_review", "rejected"])

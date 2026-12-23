@@ -34,7 +34,6 @@ from src.core.exceptions import (
     PreconditionRequiredError,
     ProposalNotFoundError,
     ProposalOutdatedError,
-    QuoteDeliveryPendingError,
     QuoteLockedError,
     QuoteNotFoundError,
     QuoteVersionConflictError,
@@ -45,6 +44,7 @@ from src.core.money import line_total, to_cents
 from src.schemas.admin_quote import ArchivedRoom
 from src.schemas.quote import QuoteFinancials, QuoteItem, QuoteRevision, QuoteRoom
 from src.services import learning_ledger
+from src.services.email import outbox
 from src.services.pdf_service import quote_pdf_blob_path
 from src.services.pricing_service import PricingService
 from src.services.quote_diff import diff_items
@@ -446,12 +446,12 @@ async def reopen_tx(
 
     A send that is still queued (retrying) blocks the revision: the email is built
     from the live quote and would mix the old PDF with the new, unapproved content.
+    If its attempt is long overdue, the revision cancels it instead (delivery `failed`).
     """
     ref, quote = await _read(transaction, db, project_id)
     _check_lock(project_id, quote, admin_uid, now)
     was_sent = quote.get("status") == QuoteStatus.SENT
-    if was_sent and quote.get("delivery_status") == "queued":
-        raise QuoteDeliveryPendingError(project_id)
+    abandoned = await outbox.abandoned_delivery(db, project_id, quote, now, transaction)
     event = QuoteEvent.REVISE if was_sent else QuoteEvent.REOPEN
     status = transition(quote.get("status", ""), event)
     version = _version(quote)
@@ -483,6 +483,9 @@ async def reopen_tx(
         )
         revision["diff"] = []
         transaction.set(revision_ref(ref, version), revision)
+    if abandoned:
+        outbox.cancel_delivery_tx(transaction, db, project_id, abandoned, now)
+        updates["delivery_status"] = "failed"
     transaction.update(ref, updates)
     return _result(project_id, quote, status.value, version)
 
