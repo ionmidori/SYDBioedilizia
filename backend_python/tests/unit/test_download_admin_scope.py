@@ -118,6 +118,18 @@ async def test_download_session_media_reads_by_path():
     storage.bucket.return_value.get_blob.assert_called_once_with("renders/s1/r.png")
 
 
+async def test_the_bytes_read_are_the_ones_measured():
+    """The size check is on the stored object: it is read as stored (never expanded
+    by its content encoding) and in the generation that was checked."""
+    blob = MagicMock(size=3, content_type="image/png", generation=7)
+    blob.download_as_bytes.side_effect = lambda *, raw_download=False, if_generation_match=None: (
+        b"png" if raw_download and if_generation_match == 7 else b"expanded or replaced"
+    )
+    with patch("src.utils.download.storage", _storage_with(blob)):
+        content, _ = await download_session_media("user-uploads/s1/a.png", "s1")
+    assert content == b"png"
+
+
 @_pytest.mark.parametrize(
     ("ref", "blob"),
     [

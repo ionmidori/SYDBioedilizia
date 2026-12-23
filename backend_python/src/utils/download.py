@@ -261,7 +261,9 @@ def _read_blob_sync(bucket_name: str, path: str, max_bytes: int, budget: MediaBu
     if budget is not None:
         # Unknown size: charged as the largest file allowed.
         budget.charge(max_bytes if blob.size is None else blob.size)
-    data = blob.download_as_bytes()
+    # As stored, in the generation just checked: a content encoding would be expanded
+    # in memory past `blob.size`, and a replaced object may be larger.
+    data = blob.download_as_bytes(raw_download=True, if_generation_match=blob.generation)
     return data, blob.content_type or mimetypes.guess_type(path)[0] or "application/octet-stream"
 
 

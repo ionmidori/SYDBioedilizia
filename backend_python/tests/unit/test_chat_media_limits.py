@@ -53,7 +53,7 @@ class _Bucket:
             return None
         blob = MagicMock(size=self._sizes[path], content_type="image/jpeg")
 
-        def _download() -> bytes:
+        def _download(**_options: object) -> bytes:
             self.read.append(path)
             return b"\xff\xd8\xff".ljust(self._sizes[path], b"0")
 
