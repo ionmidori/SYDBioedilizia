@@ -14,6 +14,7 @@ exercised end to end — the fixture requested to validate the fix.
 """
 import json
 import os
+import time
 from unittest.mock import patch
 
 import pytest
@@ -25,6 +26,10 @@ from fido2 import cbor
 from fido2.cose import ES256
 from fido2.utils import sha256, websafe_encode
 from fido2.webauthn import AttestedCredentialData, AuthenticatorData
+from main import app_exception_handler
+from src.auth.jwt_handler import verify_token
+from src.core.exceptions import AppException
+from src.schemas.internal import UserSession
 
 RP_ID = "localhost"
 ORIGIN = "https://localhost"
@@ -197,16 +202,65 @@ class _FakeFirestore:
 @pytest.fixture
 def passkey_client():
     from src.api.routes import passkey as pk_mod
-    from src.auth.jwt_handler import get_current_user_id
 
     app = FastAPI()
     app.include_router(pk_mod.router)
-
-    async def _override_uid():
-        return UID
-
-    app.dependency_overrides[get_current_user_id] = _override_uid
+    app.add_exception_handler(AppException, app_exception_handler)  # type: ignore[arg-type]
+    _sign_in(app, auth_time=time.time() - 60)
     return app, pk_mod
+
+
+def _sign_in(app: FastAPI, **claims: float) -> None:
+    app.dependency_overrides[verify_token] = lambda: UserSession(uid=UID, is_authenticated=True, claims=claims)
+
+
+@pytest.mark.parametrize("old_claims", [{"auth_time": time.time() - 86_400}, {}])
+def test_registration_needs_a_recent_sign_in(passkey_client, old_claims):
+    """Both steps ask for it, and the refusal is the one the client already knows."""
+    app, pk_mod = passkey_client
+    fake_db = _FakeFirestore()
+    client = TestClient(app)
+
+    with patch.object(pk_mod, "get_firestore_client", return_value=fake_db), patch.object(
+        pk_mod.settings, "RP_ID", "localhost"
+    ):
+        r = client.post("/api/passkey/register/options", json={"user_id": UID}, headers={"origin": ORIGIN})
+        assert r.status_code == 200, r.text
+        reg = SoftwareAuthenticator().make_registration(r.json()["publicKey"]["challenge"])
+
+        _sign_in(app, **old_claims)
+        options = client.post("/api/passkey/register/options", json={"user_id": UID}, headers={"origin": ORIGIN})
+        verify = client.post("/api/passkey/register/verify", json=reg, headers={"origin": ORIGIN})
+
+    for refused in (options, verify):
+        assert refused.status_code == 403
+        assert refused.json()["error_code"] == "RECENT_LOGIN_REQUIRED"
+    assert fake_db.store == {}
+
+
+def test_a_registration_started_in_time_can_be_completed(passkey_client):
+    """The window may end while the person confirms on the device: the passkey is
+    already there, so the second step accepts it for as long as its challenge lives."""
+    app, pk_mod = passkey_client
+    fake_db = _FakeFirestore()
+    client = TestClient(app)
+    window = pk_mod.settings.ERASURE_MAX_AUTH_AGE_SECONDS
+
+    with patch.object(pk_mod, "get_firestore_client", return_value=fake_db), patch.object(
+        pk_mod.settings, "RP_ID", "localhost"
+    ):
+        _sign_in(app, auth_time=time.time() - window + 20)
+        r = client.post("/api/passkey/register/options", json={"user_id": UID}, headers={"origin": ORIGIN})
+        assert r.status_code == 200, r.text
+        reg = SoftwareAuthenticator().make_registration(r.json()["publicKey"]["challenge"])
+
+        _sign_in(app, auth_time=time.time() - window - 20)
+        late = client.post("/api/passkey/register/options", json={"user_id": UID}, headers={"origin": ORIGIN})
+        verify = client.post("/api/passkey/register/verify", json=reg, headers={"origin": ORIGIN})
+
+    assert late.status_code == 403  # a new registration still needs a recent sign-in
+    assert verify.status_code == 200, verify.text
+    assert len(fake_db.store) == 1
 
 
 def test_passkey_full_ceremony_round_trip(passkey_client):
@@ -360,18 +414,25 @@ def test_challenge_is_single_use_and_shared_across_instances(passkey_client):
         assert r.status_code == 400
 
 
-def test_options_for_user_without_passkey_does_not_reveal_it(passkey_client):
-    """Security audit 2026-10-03, L7: no 404 that tells who has a passkey."""
+def test_sign_in_options_have_the_same_shape_for_everyone(passkey_client):
+    """With a passkey, without one, no user in the body: only the challenge changes."""
     app, pk_mod = passkey_client
     fake_db = _FakeFirestore()
-    with patch.object(pk_mod, "get_firestore_client", return_value=fake_db), patch.object(
-        pk_mod.settings, "RP_ID", "localhost"
-    ):
-        r = TestClient(app).post(
-            "/api/passkey/authenticate/options", json={"user_id": "nobody"}, headers={"origin": ORIGIN}
-        )
-    assert r.status_code == 200
-    assert not r.json()["publicKey"].get("allowCredentials")
+    fake_db.store["AAAA"] = {"credential_data": "x"}  # returned for any uid by this fake
+    empty_db = _FakeFirestore()
+    client = TestClient(app)
+    answers = []
+    with patch.object(pk_mod.settings, "RP_ID", "localhost"):
+        for db, body in ((fake_db, {"user_id": UID}), (empty_db, {"user_id": "nobody"}), (fake_db, {"user_id": None}), (fake_db, {})):
+            with patch.object(pk_mod, "get_firestore_client", return_value=db):
+                r = client.post("/api/passkey/authenticate/options", json=body, headers={"origin": ORIGIN})
+            assert r.status_code == 200
+            options = r.json()["publicKey"]
+            assert options.pop("challenge")
+            answers.append(options)
+            assert not options.get("allowCredentials")
+            assert [doc["user_id"] for doc, _ in db.challenges.values()] == [None] * len(db.challenges)
+    assert all(answer == answers[0] for answer in answers)
 
 
 def test_expired_or_malformed_challenge_is_rejected():

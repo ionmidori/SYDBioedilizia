@@ -37,6 +37,7 @@ from src.schemas.room import ROOM_ID_PATTERN
 from src.services.model_armor.document_scan import ensure_pdf_is_safe
 from src.services.support_contact import with_contact
 from src.tools.quota import release_quota, reserve_quota
+from src.utils.image_limits import ensure_image_within_limit
 from src.utils.security import (
     sanitize_filename,
     validate_document_magic_bytes,
@@ -253,6 +254,8 @@ async def _validate_and_store(
     # refused before it is stored (the caller gives the quota use back).
     if media_kind == "document":
         await ensure_pdf_is_safe(content)
+    else:
+        await run_in_threadpool(ensure_image_within_limit, content)
 
     # Unique storage path
     asset_id = uuid.uuid4().hex

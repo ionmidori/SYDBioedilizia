@@ -11,6 +11,7 @@ from google.genai import types as genai_types
 from PIL import Image, ImageOps
 from pydantic import BaseModel
 from src.core.models import ModelRole, build_thinking_config, get_genai_client, get_model_id
+from src.utils.image_limits import open_image
 
 logger = logging.getLogger(__name__)
 
@@ -23,9 +24,11 @@ def _downscale_for_architect_sync(
     mime_type: str,
     max_dim: int = _ARCHITECT_MAX_IMAGE_DIM,
 ) -> tuple[bytes, str]:
-    """Resize large uploads to <=1024px JPEG so Vision prompt-building stays fast."""
+    """Resize large uploads to <=1024px JPEG so Vision prompt-building stays fast.
+
+    Raises ImageTooLargeError over MAX_IMAGE_PIXELS, before decoding."""
     try:
-        with Image.open(io.BytesIO(image_bytes)) as raw:
+        with open_image(image_bytes) as raw:
             if max(raw.size) <= max_dim and mime_type == "image/jpeg":
                 return image_bytes, mime_type
             ImageOps.exif_transpose(raw, in_place=True)
@@ -55,7 +58,7 @@ def _downscale_for_architect_sync(
             finally:
                 if converted is not None:
                     converted.close()
-    except (OSError, ValueError, SyntaxError, EOFError, Image.DecompressionBombError):
+    except (OSError, ValueError, SyntaxError, EOFError):
         return image_bytes, mime_type
 
 class ArchitectOutput(BaseModel):

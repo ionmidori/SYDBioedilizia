@@ -89,6 +89,12 @@ describe('parseUploadError', () => {
         });
     });
 
+    it('shows the backend reason of a photo with too many pixels', () => {
+        const message = 'La foto è troppo grande: supera i 50 megapixel.';
+        const failure = parseUploadError(413, body({ error_code: 'IMAGE_TOO_LARGE', message }));
+        expect(failure).toEqual({ message, code: 'IMAGE_TOO_LARGE', retryable: false });
+    });
+
     describe('other statuses', () => {
         it('429 without a quota code is a rate limit, retryable', () => {
             const failure = parseUploadError(429, body({ error: 'Rate limit exceeded: 20 per 1 minute' }));

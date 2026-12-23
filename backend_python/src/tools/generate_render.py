@@ -3,6 +3,7 @@ import logging
 from typing import Any
 
 from src.api.gemini_imagen import generate_image_i2i, generate_image_t2i
+from src.core.exceptions import ImageTooLargeError
 from src.db.projects.constants import FILE_ROOM_FIELD
 from src.repositories.conversation_repository import get_conversation_repository
 from src.repositories.room_repository import get_room_repository
@@ -173,6 +174,10 @@ async def generate_render_wrapper(
             "mode": mode_label,
             "sourceImageId": source_image_url, # Using URL as ID mapping for now
         }
+
+    except ImageTooLargeError as e:
+        logger.warning("[Render] Source photo over the size limit: render stopped")
+        return {"status": "error", "error": e.message}
 
     except Exception as e:
         logger.error(f"[Render] ❌ generate_render_wrapper EXCEPTION: {e}", exc_info=True)

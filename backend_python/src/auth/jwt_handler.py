@@ -85,6 +85,7 @@ async def verify_token(req: Request) -> UserSession:
         uid = "dev-user"
         email = "dev@local"
         is_anonymous = True
+        claims: dict[str, Any] = {"bypass": True}
         try:
             import base64
             import json as _json
@@ -101,6 +102,8 @@ async def verify_token(req: Request) -> UserSession:
             email = payload.get("email") or "dev@local"
             provider = payload.get("firebase", {}).get("sign_in_provider", "anonymous")
             is_anonymous = (provider == "anonymous")
+            if "auth_time" in payload:  # read by the routes that need a recent sign-in
+                claims["auth_time"] = payload["auth_time"]
         except Exception:  # noqa: BLE001
             pass  # Non-standard token format (DUMMY_TOKEN etc.) — use defaults
 
@@ -116,7 +119,7 @@ async def verify_token(req: Request) -> UserSession:
             is_authenticated=True,
             is_anonymous=is_anonymous,
             is_debug_user=True,
-            claims={"bypass": True, "uid": uid}
+            claims={**claims, "uid": uid}
         )
 
     # ─────────────────────────────────────────────────────────────────

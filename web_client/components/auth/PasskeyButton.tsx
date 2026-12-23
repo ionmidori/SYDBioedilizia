@@ -12,7 +12,6 @@ import { hasDevicePasskey, subscribeDevicePasskey } from '@/lib/auth/passkey-dev
 
 interface PasskeyButtonProps {
     mode: 'register' | 'login';
-    userId?: string;  // Required for login mode
     onSuccess?: () => void;
     className?: string; // 🔥 NEW PROP
 }
@@ -56,7 +55,7 @@ function toReadableMessage(err: unknown): string {
  * - register: For authenticated users to add biometric login
  * - login: For unauthenticated users to sign in with biometrics
  */
-export function PasskeyButton({ mode, userId, onSuccess, className }: PasskeyButtonProps) {
+export function PasskeyButton({ mode, onSuccess, className }: PasskeyButtonProps) {
     const { checkSupport, registerPasskey, authenticateWithPasskey, isRegistering, isAuthenticating } = usePasskey();
     const { user } = useAuth();
     const [isSupported, setIsSupported] = useState(false);
@@ -106,7 +105,7 @@ export function PasskeyButton({ mode, userId, onSuccess, className }: PasskeyBut
                 await registerPasskey();
                 onSuccess?.();
             } else {
-                await authenticateWithPasskey(userId);
+                await authenticateWithPasskey();
                 onSuccess?.();
             }
         } catch (err) {

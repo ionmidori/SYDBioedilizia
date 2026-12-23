@@ -296,8 +296,8 @@ class Settings(BaseSettings):
     )
     ERASURE_MAX_AUTH_AGE_SECONDS: int = Field(
         default=900, ge=60, le=3600,
-        description="DELETE /api/users/me (irreversible) needs a sign-in at most this old, with or "
-                    "without App Check (step-up, SYD-SEC-05). Separate from the admin window: "
+        description="DELETE /api/users/me (irreversible) and the registration of a passkey need a "
+                    "sign-in at most this old, with or without App Check (step-up, SYD-SEC-05). Separate from the admin window: "
                     "relaxing that one for iPhone admins must not weaken the erasure.",
     )
     APP_CHECK_FALLBACK_CHAT_EXTRA_COST: int = Field(
