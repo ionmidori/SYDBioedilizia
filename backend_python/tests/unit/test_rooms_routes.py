@@ -8,6 +8,7 @@ from httpx import ASGITransport, AsyncClient
 from main import app
 from src.auth.jwt_handler import verify_token
 from src.core.config import settings
+from src.db import transactions
 from src.db.projects import media
 from src.repositories import room_repository
 from src.repositories.conversation_repository import ConversationRepository
@@ -20,7 +21,7 @@ from src.services.quote_dossier import _render_sources
 from src.tools import generate_render
 from src.tools.quota import QuotaDecision, QuotaReservation
 from src.utils.datetime_utils import utc_now
-from tests.unit.firestore_fakes import FakeDb
+from tests.unit.firestore_fakes import FakeDb, run_fake_transaction
 
 PID = "proj1"
 T0 = datetime(2026, 10, 1, tzinfo=UTC)
@@ -31,6 +32,7 @@ _MP4 = b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 256
 @pytest.fixture()
 def db(monkeypatch: pytest.MonkeyPatch) -> FakeDb:
     monkeypatch.setattr("src.middleware.app_check.ENABLE_APP_CHECK", False)
+    monkeypatch.setattr(transactions, "run_transaction", run_fake_transaction)
     app.dependency_overrides[verify_token] = lambda: UserSession(uid="owner", is_authenticated=True)
     fake = FakeDb()
     fake.put("projects", PID, {"userId": "owner"})

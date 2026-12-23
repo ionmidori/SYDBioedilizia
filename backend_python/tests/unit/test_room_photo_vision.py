@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from pydantic import ValidationError
 from src.adk import tools
+from src.db import transactions
 from src.repositories import room_repository
 from src.repositories.room_repository import RoomRepository
 from src.schemas.room import DEFAULT_ROOM_ID, PhotoEstimate, RoomCreate, RoomSchema
@@ -23,7 +24,7 @@ from src.tools.room_tools import brief_lines
 from src.utils.datetime_utils import utc_now
 from src.utils.download import MediaUnavailableError
 from src.vision.measure_room import MeasurementError, RoomMeasurements
-from tests.unit.firestore_fakes import FakeDb
+from tests.unit.firestore_fakes import FakeDb, run_fake_transaction
 
 PROJECT = "proj-1"
 ROOM = "r_sogg"
@@ -360,7 +361,8 @@ def test_the_estimate_rejects_a_bad_hash():
         PhotoEstimate(source_hash="x", reference_hash="0" * 64, measurements=MEASURES, at=utc_now())
 
 
-async def test_the_estimate_is_stored_on_the_room_and_read_back():
+async def test_the_estimate_is_stored_for_the_room_and_read_back(monkeypatch):
+    monkeypatch.setattr(transactions, "run_transaction", run_fake_transaction)
     with patch.object(room_repository, "get_async_firestore_client", return_value=FakeDb()):
         repo = RoomRepository()
         room = await repo.create_room(PROJECT, RoomCreate(label="Soggiorno", room_type="soggiorno"))
@@ -378,7 +380,8 @@ async def test_a_room_left_without_photos_loses_its_estimate(env):
     calls.repo.update_photo_estimate.assert_awaited_once_with(PROJECT, ROOM, None)
 
 
-async def test_moving_a_photo_clears_the_estimate_of_both_rooms():
+async def test_moving_a_photo_clears_the_estimate_of_both_rooms(monkeypatch):
+    monkeypatch.setattr(transactions, "run_transaction", run_fake_transaction)
     db = FakeDb()
     with patch.object(room_repository, "get_async_firestore_client", return_value=db):
         repo = RoomRepository()

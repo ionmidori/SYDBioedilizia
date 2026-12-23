@@ -43,7 +43,11 @@ async def purge_projection(db: Any, project_id: str, held: Sequence[HeldQuote]) 
     def keep(ref: Any) -> bool:
         return ref.parent.id == "private_data" and ref.id in held_ids
 
-    return await delete_document_tree(db, db.collection("projects").document(project_id), keep=keep)
+    project = db.collection("projects").document(project_id)
+    deleted = await delete_document_tree(db, project, keep=keep)
+    # A write under way (a room's photo measured in the background) may add a document
+    # after the listing; it needs its room, so once the rooms are gone none follows.
+    return deleted + await delete_document_tree(db, project, keep=keep)
 
 
 async def purge_session(db: Any, project_id: str) -> int:

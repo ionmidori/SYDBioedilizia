@@ -402,6 +402,11 @@ class FakeTransaction:
         self._db._touch(ref.path)
 
 
+async def run_fake_transaction(db: FakeDb, body: Any) -> Any:
+    """Stands in for `src.db.transactions.run_transaction` on a FakeDb."""
+    return await body(FakeTransaction(db))
+
+
 class FakeBlob:
     def __init__(self, name: str, updated: datetime = LONG_AGO, bucket: FakeBucket | None = None) -> None:
         self.name = name

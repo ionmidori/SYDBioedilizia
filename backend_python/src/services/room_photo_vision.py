@@ -5,8 +5,8 @@ Several photos sent at once are filed in their rooms with one line each (prompt 
 the room the client starts from is measured here, in the background, when
 `select_room` makes it active. The reference photo (`reference_photo_id`, else
 the newest) is measured; each other photo is then compared with it, one call at
-a time, for what it adds (a wall, a window, damage). The result is stored on
-the room (`PhotoEstimate`), so it survives a restart: the quote reuses it for
+a time, for what it adds (a wall, a window, damage). The result is stored with
+the room's private data (`PhotoEstimate`), so it survives a restart: the quote reuses it for
 the same reference photo, and the brief shows it as an estimate, never as the
 client's value.
 

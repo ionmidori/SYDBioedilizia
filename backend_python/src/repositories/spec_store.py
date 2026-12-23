@@ -1,6 +1,6 @@
 """Where the intervention spec of each quote unit is stored (Phase 140, step 3).
 
-A room keeps its spec on its document (`projects/{pid}/rooms/{rid}.intervention_spec`).
+A room keeps its spec in its private data (`repositories/room_private.py`).
 Two units have no room document of their own: "Generale" before its room exists,
 and the whole chat of a project without rooms (`CHAT_SPEC_KEY`). Their specs live in
 `projects/{pid}/private_data/intervention_specs`, one field per key; once the
@@ -34,6 +34,7 @@ from pydantic import ValidationError
 from src.core.logger import get_logger
 from src.db import transactions
 from src.db.firebase_client import get_async_firestore_client
+from src.repositories import room_private
 from src.repositories.room_repository import PROJECTS, ROOMS
 from src.schemas.intervention_spec import RoomInterventionSpec
 from src.schemas.room import DEFAULT_ROOM_ID
@@ -45,7 +46,6 @@ logger = get_logger(__name__)
 CHAT_SPEC_KEY = "chat"
 _PRIVATE = "private_data"
 _PROJECT_SPECS = "intervention_specs"
-_ROOM_FIELD = "intervention_spec"
 # A room the client cleared (RoomSchema.cleared_at), and the project units archived.
 _CLEARED_FIELD = "cleared_at"
 _ARCHIVED = "archived"
@@ -102,17 +102,17 @@ class SpecStore:
     async def _stored_on_rooms(
         self, db: Any, project_id: str, transaction: Any | None
     ) -> tuple[dict[str, object], set[str]]:
-        """The rooms' specs by room id, and the rooms the client cleared (same read)."""
-        query = self._project(db, project_id).collection(ROOMS).select([_ROOM_FIELD, _CLEARED_FIELD])
+        """The rooms' specs by room id, and the rooms the client cleared."""
+        project = self._project(db, project_id)
+        query = project.collection(ROOMS).select([room_private.SPEC_FIELD, _CLEARED_FIELD])
+        rooms = {doc.id: doc.to_dict() or {} async for doc in query.stream(transaction=transaction)}
+        private = await room_private.load_all(project, transaction=transaction)
+        cleared = {room_id for room_id, room in rooms.items() if room.get(_CLEARED_FIELD) is not None}
         stored: dict[str, object] = {}
-        cleared: set[str] = set()
-        async for doc in query.stream(transaction=transaction):
-            fields = doc.to_dict() or {}
-            if fields.get(_CLEARED_FIELD) is not None:
-                cleared.add(doc.id)
-            data = fields.get(_ROOM_FIELD)
+        for room_id, room in rooms.items():
+            data = room_private.join(room, private.get(room_id, {})).get(room_private.SPEC_FIELD)
             if data is not None:
-                stored[doc.id] = data
+                stored[room_id] = data
         return stored, cleared
 
     async def load_all(
@@ -121,7 +121,7 @@ class SpecStore:
         """Every readable stored spec by section key; a room's wins over the project copy.
         The units the client cleared are left out unless `include_archived` (the team).
 
-        With `transaction`, both reads are the transaction's: the card checks there that
+        With `transaction`, every read is the transaction's: the card checks there that
         the specs are still the ones its draft was computed from (`spec_fingerprint`)."""
         db = get_async_firestore_client()
         (in_project, archived), (on_rooms, cleared) = await asyncio.gather(
@@ -169,12 +169,14 @@ class SpecStore:
             # Every read before the first write (Firestore transactions).
             room_snap = await room.get(transaction=transaction) if room is not None else None
             room_data = (room_snap.to_dict() or {}) if room_snap is not None and room_snap.exists else None
-            on_room = room_data is not None
-            if room is not None and not on_room and section_key != DEFAULT_ROOM_ID:
+            if room is not None and room_data is None and section_key != DEFAULT_ROOM_ID:
                 raise NotFound(f"room {section_key}")
             # A room the client cleared starts again from nothing: its old spec is not read.
             room_cleared = room_data is not None and room_data.get(_CLEARED_FIELD) is not None
-            stored = room_data.get(_ROOM_FIELD) if room_data is not None and not room_cleared else None
+            stored = None
+            if room_data is not None and not room_cleared:
+                private = await room_private.load(room, transaction=transaction)
+                stored = room_private.join(room_data, private).get(room_private.SPEC_FIELD)
             project_archived = False
             # "Generale" reads its project copy until its room has a spec of its own.
             if stored is None and not room_cleared and section_key in (CHAT_SPEC_KEY, DEFAULT_ROOM_ID):
@@ -187,10 +189,11 @@ class SpecStore:
             if stored is not None and current is None:
                 return None
             spec = change(current)
-            if on_room:
+            if room_data is not None:
                 # Written for the room again: the room is active again (no longer archived).
-                transaction.update(
-                    room, {_ROOM_FIELD: spec.model_dump(), "updated_at": utc_now(), _CLEARED_FIELD: None}
+                room_private.save(
+                    transaction, room, room_data, {room_private.SPEC_FIELD: spec.model_dump()},
+                    room_changes={"updated_at": utc_now(), _CLEARED_FIELD: None},
                 )
             elif project_archived:
                 # The archive mark goes with the new spec (the document exists: it holds the mark).

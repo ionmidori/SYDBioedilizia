@@ -297,6 +297,65 @@ class TestMerge:
         assert photo["roomId"] == kitchens[0]
 
 
+class TestRoomPrivateData:
+    """The backend-only data of a room follows it to the destination, under its id there."""
+
+    SPEC = {"library_version": "2.1.0"}
+    ESTIMATE = {"source_hash": "a" * 64}
+
+    def _private(self, db, chat_id: str) -> dict:
+        return {
+            path[3]: data for path, data in db.docs.items()
+            if path[:3] == ("projects", chat_id, "private_data") and path[3].startswith("room_")
+        }
+
+    @pytest.mark.parametrize("on_room", [False, True])
+    async def test_a_new_room_brings_its_data(self, db, media, on_room):
+        data = {"intervention_spec": self.SPEC, "photo_estimate": self.ESTIMATE}
+        if on_room:  # not moved yet in the source
+            db.docs[("projects", SRC, "rooms", "r-src-kitchen")].update(data)
+        else:
+            db.put("projects", SRC, "private_data", "room_r-src-kitchen", {"doc_type": "room", **data})
+
+        await merge_chat(db, media, SRC, DST, now=NOW)
+
+        assert self._private(db, DST) == {"room_r-src-kitchen": {"doc_type": "room", **data}}
+        assert not data.keys() & db.get_data("projects", DST, "rooms", "r-src-kitchen").keys()
+
+    async def test_the_data_follows_a_room_whose_id_changes(self, db, media):
+        db.put("projects", DST, "rooms", "r-src-kitchen", _room("r-src-kitchen", "Studio"))
+        db.put("projects", SRC, "private_data", "room_r-src-kitchen",
+               {"doc_type": "room", "intervention_spec": self.SPEC})
+
+        await merge_chat(db, media, SRC, DST, now=NOW)
+
+        [new_id] = _ids(db, "projects", DST, "rooms") - {"generale", "r-dst-bath", "r-src-kitchen"}
+        assert self._private(db, DST) == {f"room_{new_id}": {"doc_type": "room", "intervention_spec": self.SPEC}}
+
+    async def test_two_source_rooms_with_one_name_bring_the_data_of_the_one_created(self, db, media):
+        db.put("projects", SRC, "rooms", "r-src-kitchen2", _room("r-src-kitchen2", "la cucina", "cucina"))
+        db.put("projects", SRC, "private_data", "room_r-src-kitchen",
+               {"doc_type": "room", "intervention_spec": self.SPEC})
+        db.put("projects", SRC, "private_data", "room_r-src-kitchen2",
+               {"doc_type": "room", "intervention_spec": {"library_version": "other"}})
+
+        await merge_chat(db, media, SRC, DST, now=NOW)
+
+        assert self._private(db, DST) == {
+            "room_r-src-kitchen": {"doc_type": "room", "intervention_spec": self.SPEC}
+        }
+
+    async def test_a_room_the_destination_has_keeps_its_own_data(self, db, media):
+        own = {"doc_type": "room", "intervention_spec": {"library_version": "mine"}}
+        db.put("projects", DST, "private_data", "room_r-dst-bath", own)
+        db.put("projects", SRC, "private_data", "room_r-src-bath",
+               {"doc_type": "room", "intervention_spec": self.SPEC})
+
+        await merge_chat(db, media, SRC, DST, now=NOW)
+
+        assert self._private(db, DST) == {"room_r-dst-bath": own}
+
+
 class TestPreconditions:
     async def _refused(self, db, media, source=SRC, dest=DST) -> None:
         before = dict(db.docs)
