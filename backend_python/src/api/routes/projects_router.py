@@ -21,7 +21,7 @@ from src.db.firebase_client import get_async_firestore_client
 from src.db.ownership import is_owner
 from src.db.projects.mutations import is_dashboard_upload_path
 from src.models.project import (
-    ProjectDetails,
+    ProjectDetailsUpdate,
     ProjectDocument,
     ProjectFileMetadata,
 )
@@ -89,7 +89,7 @@ async def get_project(
 @router.patch("/{session_id}/details", response_model=dict)
 async def update_project_details(
     session_id: str,
-    details: ProjectDetails,
+    details: ProjectDetailsUpdate,
     user_session: UserSession = Depends(verify_token)
 ) -> dict:
     """

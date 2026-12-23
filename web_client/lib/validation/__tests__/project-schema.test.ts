@@ -28,6 +28,18 @@ describe('projectSchema', () => {
         }
     });
 
+    it('reads saved details whatever their size, and without notes', () => {
+        const construction_details = {
+            id: 'sess-1', footage_sqm: 85, property_type: 'apartment', budget_cap: 250_000_000,
+            address: { street: 'Via Roma 1', city: 'Roma', zip: '00100' },
+            technical_notes: null, renovation_constraints: Array(60).fill('v'.repeat(500)),
+        };
+        const result = projectSchema.safeParse({ ...project, construction_details });
+        expect(result.success).toBe(true);
+        expect(result.data?.construction_details?.renovation_constraints).toHaveLength(60);
+        expect(result.data?.construction_details?.technical_notes).toBeUndefined();
+    });
+
     it('defaults message_count when the backend omits it', () => {
         const { message_count, ...partial } = project;
         void message_count;

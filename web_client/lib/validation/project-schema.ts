@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { projectDetailsSchema } from './project-details-schema';
+import { savedProjectDetailsSchema } from './project-details-schema';
 
 /**
  * Zod schema for API response validation of GET /api/projects/{id}.
@@ -38,5 +38,5 @@ export const projectSchema = z.object({
     message_count: z.number().int().min(0).default(0),
     created_at: z.string().datetime({ offset: true }),
     updated_at: z.string().datetime({ offset: true }),
-    construction_details: projectDetailsSchema.nullish().transform((val) => val ?? undefined),
+    construction_details: savedProjectDetailsSchema.nullish().transform((val) => val ?? undefined),
 });
