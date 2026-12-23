@@ -157,15 +157,14 @@ async def test_an_email_waiting_for_its_retry_is_not_abandoned(db):
         await _enqueue(db, key="key-0002", now=after + timedelta(minutes=2))
 
 
-async def test_a_send_in_progress_is_not_abandoned_until_its_lease_is_long_over(db):
+async def test_a_send_that_started_is_never_abandoned(db):
+    """Interrupted after the lease, the email may have left: it cannot be closed as failed."""
     _seed(db)
     queued = await _enqueue(db)
-    leased_at = NOW + outbox.ABANDONED_AFTER
-    await outbox.lease_tx(FakeTransaction(db), db, queued.delivery_id, leased_at)
+    await outbox.lease_tx(FakeTransaction(db), db, queued.delivery_id, NOW)
     with pytest.raises(QuoteDeliveryPendingError):
-        await _enqueue(db, key="key-0002", now=leased_at + outbox.LEASE)
-    result = await _enqueue(db, key="key-0002", now=leased_at + outbox.LEASE + outbox.ABANDONED_AFTER)
-    assert not result.duplicate
+        await _enqueue(db, key="key-0002", now=NOW + timedelta(days=1))
+    assert _outbox(db, queued.delivery_id)["status"] == "leased"
 
 
 @pytest.mark.parametrize("status", ["draft", "pending_review", "in_review", "rejected"])

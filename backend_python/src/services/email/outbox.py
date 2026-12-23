@@ -135,17 +135,16 @@ async def abandoned_delivery(
 ) -> str | None:
     """A new send or a revision waits for the previous email while it is due to leave
     (QuoteDeliveryPendingError). Returns the id of a queued email that will not leave
-    by itself, for `cancel_delivery_tx`; None if nothing is queued."""
+    by itself, for `cancel_delivery_tx`; None if nothing is queued. Only `pending`:
+    a leased one may have left even if its result was never recorded."""
     if quote.get("status") != QuoteStatus.SENT or quote.get("delivery_status") != "queued":
         return None
     delivery_id = quote.get("last_delivery_id")
     if delivery_id:
         snap = await db.collection(OUTBOX).document(delivery_id).get(transaction=transaction)
         entry = (snap.to_dict() or {}) if snap.exists else {}
-        due = {"pending": entry.get("next_attempt_at"), "leased": entry.get("lease_until")}.get(
-            str(entry.get("status"))
-        )
-        if isinstance(due, datetime) and due + ABANDONED_AFTER <= now:
+        due = entry.get("next_attempt_at")
+        if entry.get("status") == "pending" and isinstance(due, datetime) and due + ABANDONED_AFTER <= now:
             return delivery_id
     raise QuoteDeliveryPendingError(project_id)
 
@@ -155,7 +154,7 @@ def cancel_delivery_tx(transaction: Any, db: Any, project_id: str, delivery_id: 
     logger.warning("[Email/Outbox] Abandoned delivery cancelled.", extra={"outbox_id": delivery_id})
     closed = {"last_error": "abandoned", "updated_at": now}
     transaction.update(delivery_ref(db, project_id, delivery_id), {"status": "failed", **closed})
-    transaction.update(db.collection(OUTBOX).document(delivery_id), {"status": "dead", "lease_until": None, **closed})
+    transaction.update(db.collection(OUTBOX).document(delivery_id), {"status": "dead", **closed})
 
 
 async def enqueue_quote_delivery_tx(
