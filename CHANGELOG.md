@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   says to try again later. An email more than 10 minutes late no longer blocks the
   quote: a new send or a revision cancels it.
 
+### Fixed
+- **"Riprova" in the chat**: a message sent again keeps its photos and stays one message.
+
 ### Security
 - **Activating Face ID / fingerprint sign-in** asks for a recent sign-in, like
   deleting the account; the sign-in options no longer depend on the account.

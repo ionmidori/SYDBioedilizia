@@ -97,6 +97,18 @@ async def test_registered_user_outside_their_chat_gets_409(_overrides, db, point
 
 
 @pytest.mark.asyncio
+async def test_a_message_id_out_of_format_gets_422(_overrides, db):
+    db.put("users", REGISTERED.uid, {"chat_id": "my-chat"})
+    repo = _repo()
+
+    resp = await _post(repo, {"sessionId": "my-chat", "messages": [{"id": "a/b", "role": "user", "content": "ciao"}]})
+
+    assert resp.status_code == 422
+    repo.save_message.assert_not_called()
+    _overrides.stream_chat.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_unreadable_pointer_fails_the_turn(_overrides, monkeypatch):
     """Fail closed: a failed read must not let an unchecked id through."""
     broken = MagicMock()
