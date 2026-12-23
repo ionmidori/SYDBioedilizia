@@ -228,7 +228,7 @@ export function AccountSecurityCard() {
                 <SetPasswordForm onFeedback={handleFeedback} />
             )}
 
-            <div className="pt-4 border-t border-line flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div id="sessioni" className="scroll-mt-24 pt-4 border-t border-line flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div className="space-y-0.5">
                     <p className="text-sm font-medium text-ink">Sessioni attive</p>
                     <p className="text-xs text-ink-muted">

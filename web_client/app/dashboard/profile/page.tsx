@@ -7,8 +7,8 @@ import { User, Lock, Bell, Camera, Save, AlertTriangle, CheckCircle2 } from "luc
 import NextImage from "next/image";
 import { updateProfileDisplayName, uploadProfileAvatar } from "@/lib/auth/profile-client";
 import { compressImage } from "@/lib/media-utils";
-import { PasskeyButton } from "@/components/auth/PasskeyButton";
 import { AccountSecurityCard } from "@/components/profile/AccountSecurityCard";
+import { PasskeyManager } from "@/components/profile/PasskeyManager";
 import { SydLoader } from "@/components/ui/SydLoader";
 import { usePasskey } from "@/hooks/usePasskey";
 import { cn } from "@/lib/utils";
@@ -349,7 +349,7 @@ export default function ProfilePage() {
                         </p>
 
                         <div className="pt-2">
-                            <PasskeyButton mode="register" />
+                            <PasskeyManager onChange={checkHasPasskeys} />
                         </div>
                     </div>
                 </div>

@@ -98,6 +98,8 @@ describe('usePasskey — response shape regression', () => {
         expect(passedPublicKey.user.id).toBeInstanceOf(ArrayBuffer);
         expect(Buffer.from(passedPublicKey.challenge).toString()).toBe('challenge-bytes');
         expect(Buffer.from(passedPublicKey.user.id).toString()).toBe('user-1');
+        // The name of the device, for the list in the profile (none for an unknown one, like jsdom).
+        expect(JSON.parse(mockFetchWithAuth.mock.calls[1][1].body)).toHaveProperty('device_name', null);
     });
 
     it('converts excludeCredentials[].id to ArrayBuffer when the user already has a passkey', async () => {
