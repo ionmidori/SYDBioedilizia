@@ -608,7 +608,7 @@ class ChatRequest(BaseModel):
     media_types: list[str] | None = Field(None, alias="mediaTypes")  # Optional MIME type hints
     media_metadata: (
         dict[Annotated[str, StringConstraints(max_length=MAX_MEDIA_METADATA_KEY_LENGTH)], dict] | None
-    ) = Field(None, alias="mediaMetadata", max_length=MAX_MEDIA_METADATA_ENTRIES)  # New: Trim Ranges
+    ) = Field(None, alias="mediaMetadata")  # New: Trim Ranges
     # 🎬 NEW: Native Video Support (File API URIs)
     # File API URIs from /upload endpoint
     video_file_uris: list[str] | None = Field(None, alias="videoFileUris", max_length=MAX_TURN_MEDIA)
@@ -626,6 +626,14 @@ class ChatRequest(BaseModel):
 
     model_config = {"populate_by_name": True, "arbitrary_types_allowed": True}
     user_session: UserSession | None = Field(None, exclude=True) # Injected by Depends(verify_token)
+
+    @field_validator("media_metadata", mode="before")
+    @classmethod
+    def _limit_media_metadata(cls, v: object) -> object:
+        """Counted before the entries are validated: one error, not one for each entry."""
+        if isinstance(v, dict) and len(v) > MAX_MEDIA_METADATA_ENTRIES:
+            raise ValueError(f"mediaMetadata exceeds maximum entries ({MAX_MEDIA_METADATA_ENTRIES})")
+        return v
 
     @model_validator(mode="before")
     @classmethod

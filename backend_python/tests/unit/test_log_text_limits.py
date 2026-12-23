@@ -33,10 +33,25 @@ def test_redaction_patterns_are_fast_on_long_text(pattern: str, unit: str) -> No
 
 @pytest.mark.parametrize(
     "email",
-    ["a@b.com", "mario.rossi+casa@mail.example.co.uk", "m_r-1@sub-domain.example.it", "x" * 80 + "_mario@example.com"],
+    ["a@b.com", "mario.rossi+casa@mail.example.co.uk", "m_r-1@sub-domain.example.it", "x" * 300 + "_mario@example.com",
+     "mario@" + "d" * 70 + ".it"],
 )
 def test_emails_are_redacted(email: str) -> None:
     assert _redact(f"da <{email}>, ok") == "da <[EMAIL]>, ok"
+
+
+@pytest.mark.parametrize("joint", ["+", "-", ".", "_", "..", ",", " "])
+def test_emails_joined_to_each_other_are_both_redacted(joint: str) -> None:
+    out = _redact(f"a@example.com{joint}mario@example.org")
+    assert "mario" not in out and "a@" not in out
+
+
+def test_the_full_stop_after_an_email_stays() -> None:
+    assert _redact("Scrivi a mario@example.com. Grazie") == "Scrivi a [EMAIL]. Grazie"
+
+
+def test_a_token_with_many_digits_is_redacted_whole() -> None:
+    assert _redact("Bearer aaa.b1234567c.sig ok") == "Bearer [TOKEN] ok"
 
 
 def test_long_text_keeps_its_start_and_its_end() -> None:
@@ -56,10 +71,10 @@ def test_long_traceback_keeps_the_exception_line() -> None:
     assert body["exception"].endswith("causa finale")
 
 
-@pytest.mark.parametrize("shift", range(0, 30))
+@pytest.mark.parametrize("shift", range(0, 45))
 def test_personal_data_across_the_cut_is_not_left_in_part(shift: int) -> None:
     """Whatever point of the email, phone or token the cut falls on, no piece is written."""
-    for secret in ("mariorossi@example.com", "Bearer tokenaaa.tokenbbb.tokenccc", "+39 333 444 5556"):
+    for secret in ("mariorossi@example.com", "header Bearer tokenaaa.tokenbbb.tokenccc", "+39 333 444 5556"):
         head = "; " * _EDGE
         cut_at_head = head[: _EDGE - shift] + secret + " ;" * MAX_LOG_TEXT
         cut_at_tail = "; " * MAX_LOG_TEXT + secret + (" ;" * _EDGE)[: _EDGE - shift]
@@ -102,6 +117,11 @@ async def test_a_metadata_key_too_long_is_refused_with_a_short_location() -> Non
 async def test_a_short_location_is_unchanged() -> None:
     body, _ = await _handle({**_BODY, "messages": [{"role": "nobody", "content": "x"}]})
     assert body["detail"]["errors"][0]["loc"] == ["body", "messages", 0, "role"]
+
+
+async def test_too_many_metadata_entries_are_one_error() -> None:
+    body, _ = await _handle({**_BODY, "mediaMetadata": dict.fromkeys(map(str, range(1000)), 1)})
+    assert [e["loc"] for e in body["detail"]["errors"]] == [["body", "mediaMetadata"]]
 
 
 def test_metadata_accepts_every_file_of_a_turn_and_no_more() -> None:

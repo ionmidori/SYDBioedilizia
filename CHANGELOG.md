@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Quote PDFs** are no longer listed or read by the chat assistant.
 - **Photos and PDFs of past messages** kept in memory by the chat are now bounded;
   the oldest leave first.
-- **Logs and validation errors** have a bounded length; emails, phone numbers and
+- **Log messages and validation errors** have a bounded length; emails, phone numbers and
   tokens are still masked.
 
 ## [4.6.6] — 2026-12-23
