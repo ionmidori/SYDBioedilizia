@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   quote: a new send or a revision cancels it.
 
 ### Fixed
+- **Voice dictation in the chat**: transcribed text now lands in the compact single-row
+  input at the same height as typed text, instead of stretching the box tall.
 - **Videos in the chat**: in its replies SYD watches only the part chosen in the trimming
   window, at most 60 seconds, for each video attached. AVI files, which it cannot read, are no longer offered.
 - **House details**: once saved, they are shown and can be edited again. The budget can be
