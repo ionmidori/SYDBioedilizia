@@ -304,7 +304,7 @@ class FakeDb:
                 _set_dotted(target, key, copy.deepcopy(value))
         else:
             # A plain set() cannot carry DELETE_FIELD (the real client rejects it).
-            if any(isinstance(v, type(DELETE_FIELD)) for v in data.values()):
+            if any(v is DELETE_FIELD for v in data.values()):
                 raise AssertionError(f"DELETE_FIELD in a non-merge set() on {path}")
             # Keys are whole field names here (no dotted paths); an Increment
             # starts from zero on the new document.
