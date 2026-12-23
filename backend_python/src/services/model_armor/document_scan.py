@@ -13,9 +13,9 @@ RAI ones (building documents trip them for nothing).
 
 No verdict, no document, whatever MODEL_ARMOR_FAIL_CLOSED (which keeps applying
 to chat text): a file Model Armor does not scan (more than 5 embedded images, or
-one it refuses as input) and an error or timeout both refuse it, since a crafted
-PDF could cause either on purpose. Only PDF attachments wait for an outage to
-end; the chat goes on.
+one it refuses as input), an error, a timeout and an incomplete scan that missed one
+of those filters all refuse it, since a crafted PDF could cause any of them on
+purpose. Only PDF attachments wait for an outage to end; the chat goes on.
 
 Large PDFs (up to MAX_DOCUMENT_SIZE): Model Armor scans at most 4 MB and 5
 embedded images, so a PDF over either is split by page (`pdf_splitter`) and
@@ -101,6 +101,13 @@ def _scan_sync(service: ModelArmorService, content: bytes) -> _Outcome:
     if skipped_threats:
         logger.info("document_scan_skipped", extra={"filters": skipped_threats})
         return _Outcome.SKIPPED
+    missing_threats = verdict.not_run(THREAT_FILTERS)
+    if missing_threats:
+        logger.warning(
+            "document_scan_incomplete",
+            extra={"filters": missing_threats, "invocation": verdict.invocation_result},
+        )
+        return _Outcome.ERROR
     return _Outcome.CLEAN
 
 
