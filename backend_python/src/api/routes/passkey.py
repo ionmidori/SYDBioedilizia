@@ -207,6 +207,15 @@ def _recently_signed_in_user(user_session: UserSession = Depends(verify_token)) 
     return user_session.uid
 
 
+def _user_completing_registration(user_session: UserSession = Depends(verify_token)) -> str:
+    """The second step, when the device already holds the passkey: the same window plus the
+    life of the challenge, which was given to this user after the check above."""
+    max_age = settings.ERASURE_MAX_AUTH_AGE_SECONDS + int(_CHALLENGE_TTL.total_seconds())
+    if not signed_in_recently(user_session.claims, max_age):
+        raise RecentLoginRequiredError()
+    return user_session.uid
+
+
 @router.post("/register/options")
 @limiter.limit("10/minute")
 async def get_registration_options(
@@ -266,7 +275,7 @@ async def get_registration_options(
 async def verify_registration(
     request: Request,
     credential: dict,  # Receive generic dict to pass to fido2
-    user_id: str = Depends(_recently_signed_in_user)
+    user_id: str = Depends(_user_completing_registration)
 ):
     """Verify and store passkey credential using python-fido2."""
     try:

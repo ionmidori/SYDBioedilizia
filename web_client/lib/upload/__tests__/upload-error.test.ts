@@ -90,7 +90,7 @@ describe('parseUploadError', () => {
     });
 
     it('shows the backend reason of a photo with too many pixels', () => {
-        const message = 'La foto è troppo grande: supera i 40 megapixel.';
+        const message = 'La foto è troppo grande: supera i 50 megapixel.';
         const failure = parseUploadError(413, body({ error_code: 'IMAGE_TOO_LARGE', message }));
         expect(failure).toEqual({ message, code: 'IMAGE_TOO_LARGE', retryable: false });
     });

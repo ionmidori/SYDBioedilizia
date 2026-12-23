@@ -107,15 +107,15 @@ async def test_upload_over_the_limit_is_refused_and_gives_the_quota_back(size: t
 
     assert status == 413
     assert body["error_code"] == "IMAGE_TOO_LARGE"
-    assert "40 megapixel" in body["message"]
+    assert "50 megapixel" in body["message"]
     release.assert_awaited_once()
     store.assert_not_called()
 
 
 @pytest.mark.usefixtures("_auth")
-@pytest.mark.parametrize("size", [(4032, 3024), (5712, 4284), (2048, 1536)])
+@pytest.mark.parametrize("size", [(4032, 3024), (5712, 4284), (8064, 6048), (8192, 6144), (2048, 1536)])
 async def test_phone_photos_are_stored(size: tuple[int, int]) -> None:
-    """12 and 24 megapixels, and the size the chat reduces a photo to before sending it."""
+    """12, 24, 48 and 50 megapixels, and the size the chat reduces a photo to before sending it."""
     status, _, release, store = await _upload(_png(*size))
 
     assert status == 200

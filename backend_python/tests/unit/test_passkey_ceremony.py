@@ -238,6 +238,31 @@ def test_registration_needs_a_recent_sign_in(passkey_client, old_claims):
     assert fake_db.store == {}
 
 
+def test_a_registration_started_in_time_can_be_completed(passkey_client):
+    """The window may end while the person confirms on the device: the passkey is
+    already there, so the second step accepts it for as long as its challenge lives."""
+    app, pk_mod = passkey_client
+    fake_db = _FakeFirestore()
+    client = TestClient(app)
+    window = pk_mod.settings.ERASURE_MAX_AUTH_AGE_SECONDS
+
+    with patch.object(pk_mod, "get_firestore_client", return_value=fake_db), patch.object(
+        pk_mod.settings, "RP_ID", "localhost"
+    ):
+        _sign_in(app, auth_time=time.time() - window + 20)
+        r = client.post("/api/passkey/register/options", json={"user_id": UID}, headers={"origin": ORIGIN})
+        assert r.status_code == 200, r.text
+        reg = SoftwareAuthenticator().make_registration(r.json()["publicKey"]["challenge"])
+
+        _sign_in(app, auth_time=time.time() - window - 20)
+        late = client.post("/api/passkey/register/options", json={"user_id": UID}, headers={"origin": ORIGIN})
+        verify = client.post("/api/passkey/register/verify", json=reg, headers={"origin": ORIGIN})
+
+    assert late.status_code == 403  # a new registration still needs a recent sign-in
+    assert verify.status_code == 200, verify.text
+    assert len(fake_db.store) == 1
+
+
 def test_passkey_full_ceremony_round_trip(passkey_client):
     app, pk_mod = passkey_client
     fake_db = _FakeFirestore()

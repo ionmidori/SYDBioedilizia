@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 - **Activating Face ID / fingerprint sign-in** asks for a recent sign-in, like
   deleting the account; the sign-in options no longer depend on the account.
-- **Photos** over 40 megapixels are refused at the upload and before a render, with a
+- **Photos** over 50 megapixels are refused at the upload and before a render, with a
   message that says what to do; the daily allowance is given back.
 - **Chat attachments per message**: at most 10 files and 50 MB together, and each
   file is read once.
