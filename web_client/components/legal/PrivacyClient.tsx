@@ -50,7 +50,7 @@ export function PrivacyClient() {
                             Privacy <span className="text-primary-ink italic">Policy</span>
                         </h1>
                         <p className="mt-6 text-ink-subtle font-medium tracking-[0.2em] uppercase text-xs">
-                            Ultimo aggiornamento: 20 Dicembre 2026
+                            Ultimo aggiornamento: 23 Dicembre 2026
                         </p>
                     </header>
 
@@ -87,7 +87,7 @@ export function PrivacyClient() {
                                 </p>
                                 <h3 className={`${H3} mt-8`}>b) Account utente</h3>
                                 <p>
-                                    Se crei un account: indirizzo e-mail, nome, eventuale foto profilo e, se scegli l&apos;accesso biometrico, la chiave pubblica della passkey. I dati biometrici restano sul tuo dispositivo e non ci vengono mai trasmessi.
+                                    Se crei un account: indirizzo e-mail, nome, eventuale foto profilo e, se scegli l&apos;accesso biometrico, la chiave pubblica della passkey, il tipo di dispositivo (ad esempio «iPhone») e le date di attivazione e di ultimo uso. I dati biometrici restano sul tuo dispositivo e non ci vengono mai trasmessi.
                                 </p>
                                 <h3 className={`${H3} mt-8`}>c) Assistente virtuale, foto e preventivi</h3>
                                 <p>
