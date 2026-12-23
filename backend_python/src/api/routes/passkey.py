@@ -32,10 +32,13 @@ from google.api_core.exceptions import FailedPrecondition, NotFound
 # (firebase_admin's re-export is a dynamic runtime loop pyright can't resolve).
 from google.cloud import firestore
 from pydantic import BaseModel, Field
-from src.auth.jwt_handler import get_current_user_id
+from src.auth.jwt_handler import get_current_user_id, verify_token
 from src.core.config import settings
+from src.core.exceptions import RecentLoginRequiredError
 from src.core.rate_limit import limiter
+from src.core.trust_tiers import signed_in_recently
 from src.db.firebase_client import get_firestore_client
+from src.schemas.internal import UserSession
 from starlette.concurrency import run_in_threadpool
 
 logger = logging.getLogger(__name__)
@@ -199,12 +202,21 @@ async def _pop_challenge(key: str | None) -> dict | None:
     return await run_in_threadpool(_pop_challenge_sync, key)
 
 
+def _recently_signed_in_user(user_session: UserSession = Depends(verify_token)) -> str:
+    """Adding a way to sign in needs a recent sign-in. Same window as the account
+    erasure: a passkey sign-in is itself a recent one, so a wider window here
+    would widen that one too."""
+    if not signed_in_recently(user_session.claims, settings.ERASURE_MAX_AUTH_AGE_SECONDS):
+        raise RecentLoginRequiredError()
+    return user_session.uid
+
+
 @router.post("/register/options")
 @limiter.limit("10/minute")
 async def get_registration_options(
     request: Request,
     body: PasskeyRegistrationRequest,
-    user_id: str = Depends(get_current_user_id)
+    user_id: str = Depends(_recently_signed_in_user)
 ):
     """Generate WebAuthn registration options using python-fido2."""
     if user_id != body.user_id:
@@ -258,7 +270,7 @@ async def get_registration_options(
 async def verify_registration(
     request: Request,
     credential: dict,  # Receive generic dict to pass to fido2
-    user_id: str = Depends(get_current_user_id)
+    user_id: str = Depends(_recently_signed_in_user)
 ):
     """Verify and store passkey credential using python-fido2."""
     try:

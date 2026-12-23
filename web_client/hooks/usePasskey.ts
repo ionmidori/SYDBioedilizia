@@ -24,6 +24,14 @@ interface PasskeySupport {
     isPlatformAuthenticator: boolean;
 }
 
+/** Why the backend refused a registration step; the step-up has its own text (sign in again). */
+async function registrationError(res: Response, fallback: string): Promise<Error> {
+    const { describeApiError, isRecentLoginRequired } = await import('@/lib/api-client');
+    const body = await res.json().catch(() => ({}));
+    if (isRecentLoginRequired(body.error_code, body.detail)) return new Error(describeApiError(body));
+    return new Error(typeof body.detail === 'string' && body.detail ? body.detail : fallback);
+}
+
 export function usePasskey() {
     const { user, idToken } = useAuth();
     const [isRegistering, setIsRegistering] = useState(false);
@@ -97,8 +105,7 @@ export function usePasskey() {
             });
 
             if (!optionsRes.ok) {
-                const errData = await optionsRes.json().catch(() => ({}));
-                throw new Error(errData.detail || 'Failed to get registration options');
+                throw await registrationError(optionsRes, 'Failed to get registration options');
             }
 
             const json = await optionsRes.json();
@@ -156,8 +163,7 @@ export function usePasskey() {
             });
 
             if (!verifyRes.ok) {
-                const errData = await verifyRes.json().catch(() => ({}));
-                throw new Error(errData.detail || 'Failed to verify credential');
+                throw await registrationError(verifyRes, 'Failed to verify credential');
             }
 
             const result = await verifyRes.json();

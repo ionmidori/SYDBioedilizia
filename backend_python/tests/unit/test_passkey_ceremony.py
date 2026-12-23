@@ -14,6 +14,7 @@ exercised end to end — the fixture requested to validate the fix.
 """
 import json
 import os
+import time
 from unittest.mock import patch
 
 import pytest
@@ -25,6 +26,10 @@ from fido2 import cbor
 from fido2.cose import ES256
 from fido2.utils import sha256, websafe_encode
 from fido2.webauthn import AttestedCredentialData, AuthenticatorData
+from main import app_exception_handler
+from src.auth.jwt_handler import verify_token
+from src.core.exceptions import AppException
+from src.schemas.internal import UserSession
 
 RP_ID = "localhost"
 ORIGIN = "https://localhost"
@@ -197,16 +202,40 @@ class _FakeFirestore:
 @pytest.fixture
 def passkey_client():
     from src.api.routes import passkey as pk_mod
-    from src.auth.jwt_handler import get_current_user_id
 
     app = FastAPI()
     app.include_router(pk_mod.router)
-
-    async def _override_uid():
-        return UID
-
-    app.dependency_overrides[get_current_user_id] = _override_uid
+    app.add_exception_handler(AppException, app_exception_handler)  # type: ignore[arg-type]
+    _sign_in(app, auth_time=time.time() - 60)
     return app, pk_mod
+
+
+def _sign_in(app: FastAPI, **claims: float) -> None:
+    app.dependency_overrides[verify_token] = lambda: UserSession(uid=UID, is_authenticated=True, claims=claims)
+
+
+@pytest.mark.parametrize("old_claims", [{"auth_time": time.time() - 86_400}, {}])
+def test_registration_needs_a_recent_sign_in(passkey_client, old_claims):
+    """Both steps ask for it, and the refusal is the one the client already knows."""
+    app, pk_mod = passkey_client
+    fake_db = _FakeFirestore()
+    client = TestClient(app)
+
+    with patch.object(pk_mod, "get_firestore_client", return_value=fake_db), patch.object(
+        pk_mod.settings, "RP_ID", "localhost"
+    ):
+        r = client.post("/api/passkey/register/options", json={"user_id": UID}, headers={"origin": ORIGIN})
+        assert r.status_code == 200, r.text
+        reg = SoftwareAuthenticator().make_registration(r.json()["publicKey"]["challenge"])
+
+        _sign_in(app, **old_claims)
+        options = client.post("/api/passkey/register/options", json={"user_id": UID}, headers={"origin": ORIGIN})
+        verify = client.post("/api/passkey/register/verify", json=reg, headers={"origin": ORIGIN})
+
+    for refused in (options, verify):
+        assert refused.status_code == 403
+        assert refused.json()["error_code"] == "RECENT_LOGIN_REQUIRED"
+    assert fake_db.store == {}
 
 
 def test_passkey_full_ceremony_round_trip(passkey_client):

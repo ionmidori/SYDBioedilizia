@@ -25,6 +25,7 @@ jest.mock('@/hooks/useAuth', () => ({
 
 const mockFetchWithAuth = jest.fn();
 jest.mock('@/lib/api-client', () => ({
+    ...jest.requireActual('@/lib/api-client'),
     fetchWithAuth: (...args: unknown[]) => mockFetchWithAuth(...args),
 }));
 
@@ -304,6 +305,41 @@ describe('usePasskey — per-device enrolment gate', () => {
         const err = await rejectionOf(() => result.current.registerPasskey());
         expect(err?.message).toMatch(/già attiva/);
         expect(hasDevicePasskey()).toBe(true);
+    });
+
+    it.each(['options', 'verify'])('asks to sign in again when %s needs a recent sign-in', async (step) => {
+        const refused = jsonResponse({
+            error_code: 'RECENT_LOGIN_REQUIRED',
+            message: 'Recent sign-in required',
+            detail: { reason: 'recent_login_required' },
+        }, false);
+        if (step === 'verify') {
+            mockFetchWithAuth.mockResolvedValueOnce(jsonResponse({ publicKey: {
+                challenge: b64url('c'),
+                user: { id: b64url('user-1'), name: 'u', displayName: 'U' },
+            } }));
+        }
+        mockFetchWithAuth.mockResolvedValueOnce(refused);
+        Object.defineProperty(global.navigator, 'credentials', {
+            value: {
+                create: jest.fn().mockResolvedValue({
+                    id: 'x',
+                    rawId: new Uint8Array([1]).buffer,
+                    type: 'public-key',
+                    response: {
+                        attestationObject: new Uint8Array([1]).buffer,
+                        clientDataJSON: new Uint8Array([1]).buffer,
+                    },
+                }),
+                get: jest.fn(),
+            },
+            configurable: true,
+        });
+        const { result } = renderHook(() => usePasskey());
+
+        const err = await rejectionOf(() => result.current.registerPasskey());
+        expect(err?.message).toBe('Per sicurezza serve un accesso recente. Esci e accedi di nuovo.');
+        expect(hasDevicePasskey()).toBe(false);
     });
 
     it('clears the device marker when the backend no longer recognises the credential (404)', async () => {
