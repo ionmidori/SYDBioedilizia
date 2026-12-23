@@ -3,7 +3,7 @@ the whole instance, the oldest leave first (src/adk/bounded_sessions.py)."""
 import pytest
 from google.adk.events import Event
 from google.genai import types
-from src.adk.bounded_sessions import BoundedInMemorySessionService
+from src.adk.bounded_sessions import RELEASED_MEDIA_NOTE, BoundedInMemorySessionService
 from src.adk.session import get_session_service
 from src.core.media_policy import MAX_HELD_MEDIA_BYTES, MAX_TURN_MEDIA_BYTES
 
@@ -54,14 +54,14 @@ async def test_media_within_the_limit_stay_in_the_session(service):
     assert _sizes(await _get(service, "a")) == [[60], [40]]
 
 
-async def test_beyond_the_limit_the_oldest_media_leave_and_their_label_stays(service):
+async def test_beyond_the_limit_the_oldest_media_leave_and_the_model_is_told(service):
     chat = await _open(service, "a")
     await _send(service, chat, 30, 30, text="prima")
     await _send(service, chat, 30)
     await _send(service, chat, 30)
     stored = await _get(service, "a")
     assert _sizes(stored) == [[], [30], [30]]
-    assert [p.text for p in stored.events[0].content.parts] == ["prima", LABEL, LABEL]
+    assert [p.text for p in stored.events[0].content.parts] == ["prima", LABEL, LABEL, RELEASED_MEDIA_NOTE]
 
 
 async def test_the_limit_is_shared_by_all_chats(service):

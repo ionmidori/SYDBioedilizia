@@ -4,7 +4,7 @@ In-memory ADK sessions that bound the photos and PDFs they keep.
 ADK stores a message with the bytes of its photos and PDFs, and a session stays
 in memory after its last turn. All the sessions of an instance together keep at
 most `max_media_bytes` of them: past it the oldest leave, and the model reads
-only their label (`[Foto id · Stanza]`), as in a session restored from Firestore.
+their label (`[Foto id · Stanza]`) and a note that they are gone.
 
 - `HeldMedia` knows which stored messages still carry media and empties the oldest.
 - `BoundedInMemorySessionService` tells it what ADK stores and deletes.
@@ -16,8 +16,16 @@ from typing import NamedTuple, override
 
 from google.adk.events import Event
 from google.adk.sessions import InMemorySessionService, Session
+from google.genai import types
 
 logger = logging.getLogger(__name__)
+
+# The prompts say a photo follows its label: without this the model could describe
+# one it no longer receives.
+RELEASED_MEDIA_NOTE = (
+    "\n[Le foto e i documenti di questo messaggio non sono più visibili. Non descriverne il contenuto oltre a "
+    "quanto già scritto in chat: se serve rivederli, chiedi al cliente di rimandarli.]\n"
+)
 
 
 class ChatKey(NamedTuple):
@@ -41,7 +49,8 @@ def _media_size(event: Event) -> int:
 def _drop_media(event: Event) -> None:
     """Text and labels stay; videos too, being references without bytes."""
     if event.content and event.content.parts:
-        event.content.parts = [part for part in event.content.parts if not part.inline_data]
+        kept = [part for part in event.content.parts if not part.inline_data]
+        event.content.parts = [*kept, types.Part(text=RELEASED_MEDIA_NOTE)]
 
 
 class HeldMedia:
@@ -84,7 +93,8 @@ class BoundedInMemorySessionService(InMemorySessionService):
     """`InMemorySessionService` with a limit on the media of all its sessions.
 
     The limit is applied when a message is stored, so it holds however the turn
-    ends. A turn in progress works on its own copy of the session and keeps its media.
+    ends. A running turn works on its own copy of the session and keeps its media;
+    only a run started again (refused video, lost session) reads the stored one.
     """
 
     def __init__(self, max_media_bytes: int) -> None:
