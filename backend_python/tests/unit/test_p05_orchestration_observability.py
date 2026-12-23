@@ -1,4 +1,4 @@
-"""Deterministic orchestration, telemetry, video triage & cleanup tests for PR P0.5."""
+"""Deterministic orchestration, telemetry & cleanup tests for PR P0.5."""
 from __future__ import annotations
 
 import importlib
@@ -17,7 +17,6 @@ from src.core import tracing
 from src.core.chat_timing import start_turn
 from src.core.config import settings
 from src.services.insight_engine import _usage_counts
-from src.vision import video_triage
 
 # ── F-10 / F-18: Compaction, RunConfig, status_msg, adaptive holdback ────────
 
@@ -230,49 +229,19 @@ async def test_measure_room_records_internal_llm_usage():
     assert any(c.agent == "measure_room" for c in turn.internal_llm_calls)
 
 
-# ── F-09: video_triage uses response_text() + timeout ────────────────────────
-
-
-async def test_video_triage_reads_code_execution_output_when_response_text_empty():
-    payload = json.dumps({
-        "roomType": "bathroom",
-        "currentStyle": "modern",
-        "keyFeatures": ["shower", "tile floor"],
-        "condition": "good",
-        "renovationNotes": "Replace tiles",
-        "audioTranscript": "Voglio rifare il bagno",
-    })
-    part = SimpleNamespace(text=None, code_execution_result=SimpleNamespace(output=payload))
-    fake_resp = SimpleNamespace(
-        text="",
-        candidates=[SimpleNamespace(content=SimpleNamespace(parts=[part]))],
-    )
-    fake_file = SimpleNamespace(
-        name="files/v1",
-        uri="https://example.com/v1",
-        mime_type="video/mp4",
-        state=SimpleNamespace(name="ACTIVE"),
-    )
-    fake_client = MagicMock()
-    fake_client.aio.files.upload = AsyncMock(return_value=fake_file)
-    fake_client.aio.files.delete = AsyncMock()
-    fake_client.aio.models.generate_content = AsyncMock(return_value=fake_resp)
-
-    with (
-        patch.object(video_triage, "get_genai_client", return_value=fake_client),
-        patch.object(video_triage.asyncio, "wait_for", wraps=video_triage.asyncio.wait_for) as wait_spy,
-    ):
-        result = await video_triage.analyze_video_with_gemini("fake-video.mp4")
-
-    assert result["success"] is True
-    assert result["roomType"] == "bathroom"
-    assert wait_spy.called
-
-
 # ── F-19: dead vision modules removed ────────────────────────────────────────
 
 
-@pytest.mark.parametrize("dead_module", ["src.vision.analyze", "src.vision.web_architect", "src.vision.triage"])
+@pytest.mark.parametrize(
+    "dead_module",
+    [
+        "src.models.video_types",
+        "src.vision.analyze",
+        "src.vision.triage",
+        "src.vision.video_triage",
+        "src.vision.web_architect",
+    ],
+)
 def test_orphan_vision_modules_are_removed(dead_module: str):
     with pytest.raises(ModuleNotFoundError):
         importlib.import_module(dead_module)
