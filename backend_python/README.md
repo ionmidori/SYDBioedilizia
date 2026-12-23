@@ -33,7 +33,7 @@ services directly.
   seeded from `src/data/company_info.seed.json`) for company contacts, hours, 121 served municipalities,
   supported works, FAQ and policies — injected into the agents' dynamic instructions and served via
   `/api/content/company-info` and `/api/admin/company-info`.
-- **Vision**: room, floor plan and video analysis with Gemini (`src/vision/`).
+- **Vision**: room and floor plan analysis with Gemini (`src/vision/`).
 - **Renders**: photorealistic renders with per-user quotas and latency fallback guards.
 - **Transactional email outbox**: notifications and quote delivery are written
   together with the business change and dispatched through Brevo or SMTP, with
