@@ -48,24 +48,37 @@ def test_the_sensitive_data_filter_reports_when_it_did_not_run(member, state, sk
     assert verdict.skipped_filters == skipped and verdict.is_blocked is False
 
 
+REQUIRED = frozenset({"pi_and_jailbreak", "sdp"})
+RAN, SKIPPED = "EXECUTION_SUCCESS", "EXECUTION_SKIPPED"
+
+
 @pytest.mark.parametrize(
-    "invocation, sdp_skipped, incomplete",
+    "invocation, states, not_run",
     [
-        ("SUCCESS", False, False),
-        ("INVOCATION_RESULT_UNSPECIFIED", False, False),
-        ("PARTIAL", False, True),  # something did not run and no filter says so
-        ("PARTIAL", True, False),  # the filter that did not run is in skipped_filters
-        ("FAILURE", False, True),
-        ("FAILURE", True, True),  # every filter, whatever the single results say
+        ("SUCCESS", {"pi_and_jailbreak": RAN, "sdp": RAN}, []),
+        ("SUCCESS", {"pi_and_jailbreak": RAN, "sdp": SKIPPED}, ["sdp"]),
+        ("SUCCESS", {"pi_and_jailbreak": RAN}, []),  # a filter the template does not have
+        ("INVOCATION_RESULT_UNSPECIFIED", {}, []),
+        # Incomplete scan: a required filter counts as run only if its result says so.
+        ("PARTIAL", {}, ["pi_and_jailbreak", "sdp"]),
+        ("PARTIAL", {"pi_and_jailbreak": RAN, "sdp": SKIPPED}, ["sdp"]),
+        ("PARTIAL", {"rai": SKIPPED, "sdp": RAN}, ["pi_and_jailbreak"]),
+        ("PARTIAL", {"rai": SKIPPED, "pi_and_jailbreak": RAN, "sdp": RAN}, []),
+        ("PARTIAL", {"virus_scan": SKIPPED, "pi_and_jailbreak": RAN, "sdp": RAN}, []),
+        ("FAILURE", {}, ["pi_and_jailbreak", "sdp"]),
     ],
 )
-def test_an_incomplete_scan_is_carried_on_the_verdict(invocation, sdp_skipped, incomplete):
-    state = "EXECUTION_SKIPPED" if sdp_skipped else "EXECUTION_SUCCESS"
-    result = modelarmor_v1.SanitizationResult(
+def test_required_filters_that_did_not_run(invocation, states, not_run):
+    def filter_result(name, state):
+        if name == "sdp":
+            return {"sdp_filter_result": {"inspect_result": {"execution_state": state}}}
+        attribute = {"virus_scan": "virus_scan_filter_result"}.get(name, f"{name}_filter_result")
+        return {attribute: {"execution_state": state}}
+
+    verdict = ModelArmorService._parse_result(modelarmor_v1.SanitizationResult(
         filter_match_state=NO_MATCH,
         invocation_result=invocation,
-        filter_results={"sdp": {"sdp_filter_result": {"inspect_result": {"execution_state": state}}}},
-    )
-    verdict = ModelArmorService._parse_result(result)
-    assert verdict.unnamed_skip is incomplete
+        filter_results={name: filter_result(name, state) for name, state in states.items()},
+    ))
+    assert verdict.not_run(REQUIRED) == not_run
     assert verdict.is_blocked is False  # unchanged: the callers decide

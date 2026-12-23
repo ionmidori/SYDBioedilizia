@@ -56,15 +56,17 @@ class SanitizationVerdict:
     raw_response: object  # Original API response for debugging
     # Filters that did not run (e.g. a file over Model Armor's size limit).
     skipped_filters: tuple[str, ...] = ()
+    # Filters whose result says they ran.
+    executed_filters: tuple[str, ...] = ()
     # "SUCCESS" | "PARTIAL" (some filters did not run) | "FAILURE" (none did); "" without an answer.
     invocation_result: str = ""
 
-    @property
-    def unnamed_skip(self) -> bool:
-        """The scan is incomplete beyond what `skipped_filters` tells."""
-        return self.invocation_result == "FAILURE" or (
-            self.invocation_result == "PARTIAL" and not self.skipped_filters
-        )
+    def not_run(self, required: frozenset[str]) -> list[str]:
+        """Which of these filters did not run. In an incomplete scan one that failed can
+        be missing from the results: there, only a filter that says it ran counts."""
+        if self.invocation_result in ("PARTIAL", "FAILURE"):
+            return sorted(required.difference(self.executed_filters))
+        return sorted(required.intersection(self.skipped_filters))
 
     def matched_any(self, filters: frozenset[str]) -> bool:
         """True if one of these filters found a match."""
@@ -301,26 +303,22 @@ class ModelArmorService:
             "sdp": "sdp_filter_result",
         }
         matched_filters: dict[str, str] = {}
-        skipped_filters: list[str] = []
+        execution_states: dict[str, set[str]] = {}
         for filter_key, filter_value in sanitization_result.filter_results.items():
             attr_name = _KEY_TO_ATTR.get(filter_key)
             sub_result = getattr(filter_value, attr_name, None) if attr_name else None
             if sub_result is not None and hasattr(sub_result, "match_state"):
                 matched_filters[filter_key] = _enum_name(sub_result.match_state)
-                if _enum_name(getattr(sub_result, "execution_state", "")) == "EXECUTION_SKIPPED":
-                    skipped_filters.append(filter_key)
-            elif filter_key == "sdp" and any(
-                _enum_name(getattr(getattr(sub_result, name, None), "execution_state", "")) == "EXECUTION_SKIPPED"
-                for name in _SDP_RESULTS
-            ):
-                skipped_filters.append(filter_key)
+            results = [getattr(sub_result, name, None) for name in _SDP_RESULTS] if filter_key == "sdp" else [sub_result]
+            execution_states[filter_key] = {_enum_name(getattr(result, "execution_state", "")) for result in results}
 
         return SanitizationVerdict(
             is_blocked=is_blocked,
             filter_match_state=filter_match_state,
             matched_filters=matched_filters,
             raw_response=sanitization_result,
-            skipped_filters=tuple(sorted(skipped_filters)),
+            skipped_filters=tuple(sorted(k for k, states in execution_states.items() if "EXECUTION_SKIPPED" in states)),
+            executed_filters=tuple(sorted(k for k, states in execution_states.items() if "EXECUTION_SUCCESS" in states)),
             invocation_result=_enum_name(sanitization_result.invocation_result),
         )
 

@@ -109,16 +109,15 @@ def _refused_for_skipped_filters(
     """True if a required filter did not run and MODEL_ARMOR_FAIL_CLOSED is on.
 
     A filter that did not run is not a clean verdict: it is always logged (never
-    the text), then treated like a scan that failed. The same for a scan that
-    reports itself incomplete without naming the filters."""
-    skipped = sorted(required.intersection(verdict.skipped_filters))
-    if not skipped and not verdict.unnamed_skip:
+    the text), then treated like a scan that failed."""
+    not_run = verdict.not_run(required)
+    if not not_run:
         return False
     logger.warning(
         "[ModelArmor] Filters did not run for agent=%s phase=%s filters=%s invocation=%s",
         agent_name,
         phase,
-        skipped,
+        not_run,
         verdict.invocation_result,
     )
     return settings.MODEL_ARMOR_FAIL_CLOSED
