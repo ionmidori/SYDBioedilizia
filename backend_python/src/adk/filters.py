@@ -9,6 +9,7 @@ Security boundaries:
 """
 import logging
 import re
+from collections.abc import Iterator
 
 from src.services.company_info_service import CompanyInfoService
 from src.utils.data_sanitizer import sanitize_input
@@ -41,9 +42,15 @@ _LEAK_RULES: list[tuple[str, re.Pattern]] = [(reason, re.compile(p, re.IGNORECAS
     ("card_number", r"\b(?:4[0-9]{12}(?:[0-9]{3})?|5[1-5][0-9]{14})\b"),   # Visa/MC credit card
 ]]
 # Email addresses are PII too, except the company's own ones (see _leak_reason).
-_EMAIL_PATTERN = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE | re.DOTALL)
+# The domain is optional, so a run of characters without one is read once and not again
+# from each of its characters: a match is an email only when it has group 1 (_find_emails).
+_EMAIL_PATTERN = re.compile(r"\b[A-Za-z0-9._%+-]++(@[A-Za-z0-9.-]+\.[A-Z]{2,}\b)?", re.IGNORECASE)
 
 _MASKED_REPLY = "Mi dispiace, ho incontrato un problema interno. Come posso aiutarti ulteriormente?"
+
+
+def _find_emails(text: str) -> Iterator[re.Match[str]]:
+    return (m for m in _EMAIL_PATTERN.finditer(text) if m[1])
 
 
 def _company_emails() -> frozenset[str]:
@@ -61,7 +68,7 @@ def _company_emails() -> frozenset[str]:
     # The texts themselves, not the JSON dump: there a newline is the two
     # characters "\n", and "\namministrazione@..." would read as "namministrazione@...".
     text = "\n".join(_strings(info.model_dump()))
-    found = {m.group(0).lower() for m in _EMAIL_PATTERN.finditer(text)}
+    found = {m.group(0).lower() for m in _find_emails(text)}
     return frozenset(found | {info.identity.email.lower()})
 
 
@@ -85,7 +92,7 @@ def _leak_reason(text: str, allowed_emails: frozenset[str], *, final: bool) -> s
     for reason, pattern in _LEAK_RULES:
         if pattern.search(text):
             return reason
-    for match in _EMAIL_PATTERN.finditer(text):
+    for match in _find_emails(text):
         email = match.group(0).lower()
         if email in allowed_emails:
             continue

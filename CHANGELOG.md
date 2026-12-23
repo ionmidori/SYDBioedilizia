@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the oldest leave first.
 - **Log messages and validation errors** have a bounded length; emails, phone numbers and
   tokens are still masked.
+- **Extra fields of the logs** are masked and bounded like the messages; the request id is
+  readable again. The email searches take a time proportional to the text.
 
 ## [4.6.6] — 2026-12-23
 

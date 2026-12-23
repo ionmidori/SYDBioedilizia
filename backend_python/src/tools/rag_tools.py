@@ -18,19 +18,18 @@ logger = get_logger(__name__)
 # handed to the LLM, so any custom-ingested document (e.g. a project spec) can't
 # leak personal data through the RAG context. Only high-precision patterns are
 # used (email, Italian codice fiscale) to avoid false positives on the corpus.
-_PII_PATTERNS = [
-    (re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"), "[EMAIL_REDACTED]"),
-    (re.compile(r"\b[A-Z]{6}\d{2}[A-Z]\d{2}[A-Z]\d{3}[A-Z]\b", re.IGNORECASE), "[CF_REDACTED]"),
-]
+# The email domain is optional, so a run of characters without one is read once and
+# not again from each of its characters: a match is an email only when it has group 1.
+_EMAIL_PATTERN = re.compile(r"[A-Za-z0-9._%+-]++(@[A-Za-z0-9.-]+\.[A-Za-z]{2,})?")
+_FISCAL_CODE_PATTERN = re.compile(r"\b[A-Z]{6}\d{2}[A-Z]\d{2}[A-Z]\d{3}[A-Z]\b", re.IGNORECASE)
 
 
 def _redact_pii(text: str) -> str:
     """Redact high-precision PII (email, codice fiscale) from RAG content."""
     if not text:
         return text
-    for pattern, replacement in _PII_PATTERNS:
-        text = pattern.sub(replacement, text)
-    return text
+    text = _EMAIL_PATTERN.sub(lambda m: "[EMAIL_REDACTED]" if m[1] else m[0], text)
+    return _FISCAL_CODE_PATTERN.sub("[CF_REDACTED]", text)
 
 
 # Returned to the agent when the knowledge base is unreachable. Phrased as an
