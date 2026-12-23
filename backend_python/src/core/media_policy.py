@@ -16,6 +16,8 @@ MAX_SCANNED_IMAGES = 5
 # their total size are bounded.
 MAX_TURN_MEDIA = 10
 MAX_TURN_MEDIA_BYTES = 50 * 1024 * 1024  # 50MB
+# Images and PDFs the chat sessions of an instance keep after their turn, all together.
+MAX_HELD_MEDIA_BYTES = 2 * MAX_TURN_MEDIA_BYTES
 
 # Video MIME type (as detected from magic bytes and stored on the object) -> file extension
 VIDEO_MIME_EXTENSIONS = {"video/mp4": "mp4", "video/quicktime": "mov", "video/webm": "webm"}
