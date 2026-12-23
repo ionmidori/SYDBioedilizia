@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Chat attachments per message**: at most 10 files and 50 MB together, and each
   file is read once.
 - **Quote PDFs** are no longer listed or read by the chat assistant.
+- **Photos and PDFs of past messages** kept in memory by the chat are now bounded;
+  the oldest leave first.
 
 ## [4.6.6] — 2026-12-23
 
