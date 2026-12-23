@@ -83,7 +83,7 @@ def _id_pattern(ids: dict[str, str]) -> re.Pattern[str] | None:
     changed = sorted((old for old, new in ids.items() if old != new), key=len, reverse=True)
     if not changed:
         return None
-    return re.compile(r"(?<![\\w/.-])(?:" + "|".join(map(re.escape, changed)) + r")(?![\\w/.-])")
+    return re.compile(r"(?<![\w/.-])(?:" + "|".join(map(re.escape, changed)) + r")(?![\w/.-])")
 
 
 def _remap_ids(value: Any, pattern: re.Pattern[str] | None, ids: dict[str, str]) -> Any:
