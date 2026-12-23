@@ -679,6 +679,7 @@ export function ChatInput({
             </p>
 
             <VideoTrimmer
+                key={trimSession?.queue.length ?? 0}
                 file={trimSession?.queue[0] ?? null}
                 isOpen={trimSession !== null}
                 onConfirm={handleTrimConfirm}

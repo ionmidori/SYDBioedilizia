@@ -19,8 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   quote: a new send or a revision cancels it.
 
 ### Fixed
-- **Videos in the chat**: SYD watches only the part chosen in the trimming window, at most
-  60 seconds, for each video attached. AVI files, which it cannot read, are no longer offered.
+- **Videos in the chat**: in its replies SYD watches only the part chosen in the trimming
+  window, at most 60 seconds, for each video attached. AVI files, which it cannot read, are no longer offered.
 - **House details**: once saved, they are shown and can be edited again. The budget can be
   up to 100 million euros.
 - **"Riprova" in the chat**: a message sent again keeps its photos and stays one message.

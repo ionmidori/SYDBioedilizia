@@ -329,3 +329,11 @@ async def test_a_choice_about_another_video_changes_nothing():
     )
 
     assert _watched(prepared) == [("0.000s", f"{MAX_VIDEO_SECONDS}.000s")]
+
+
+@pytest.mark.asyncio
+async def test_the_model_gets_at_least_one_second():
+    uri = _uri("user-uploads/sess-1/a.mp4")
+    prepared = await _prepare([uri], clips=(_clip(uri, 0, 0.0001),))
+
+    assert _watched(prepared) == [("0.000s", "1.000s")]

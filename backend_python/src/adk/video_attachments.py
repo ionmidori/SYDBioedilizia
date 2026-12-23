@@ -29,7 +29,13 @@ from google.cloud.storage.retry import DEFAULT_RETRY
 from google.genai import errors as genai_errors
 from google.genai import types
 
-from src.core.media_policy import MAX_VIDEO_SECONDS, MAX_VIDEO_SIZE, VIDEO_EXTENSION_MIMES, VIDEO_MIME_EXTENSIONS
+from src.core.media_policy import (
+    MAX_VIDEO_SECONDS,
+    MAX_VIDEO_SIZE,
+    MIN_VIDEO_SECONDS,
+    VIDEO_EXTENSION_MIMES,
+    VIDEO_MIME_EXTENSIONS,
+)
 from src.schemas.video_clip import VideoClip
 from src.utils.download import media_prefixes
 
@@ -123,11 +129,11 @@ def _object_metadata(bucket_name: str, path: str) -> tuple[int | None, str | Non
 
 
 def _watched_part(clip: VideoClip | None) -> types.VideoMetadata:
-    """The chosen part, or the start of the video, never more than MAX_VIDEO_SECONDS.
+    """The chosen part, or the start of the video: from MIN_VIDEO_SECONDS to MAX_VIDEO_SECONDS.
     An end past the end of the video is fine: Gemini stops there."""
     start = clip.start_seconds if clip else 0.0
     limit = start + MAX_VIDEO_SECONDS
-    end = min(clip.end_seconds, limit) if clip else limit
+    end = max(min(clip.end_seconds, limit), start + MIN_VIDEO_SECONDS) if clip else limit
     return types.VideoMetadata(start_offset=f"{start:.3f}s", end_offset=f"{end:.3f}s")
 
 

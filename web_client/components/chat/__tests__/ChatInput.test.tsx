@@ -687,7 +687,7 @@ describe('ChatInput', () => {
             expect(container.innerHTML).not.toContain('msvideo');
             await drop([video('vecchio.avi', 'video/x-msvideo')]);
 
-            expect(screen.getByText(/Usa MP4, MOV o WebM/)).toBeInTheDocument();
+            expect(screen.getByText(/Usa MP4 o MOV\./)).toBeInTheDocument();
             expect(defaultProps.onFileSelect).not.toHaveBeenCalled();
         });
     });

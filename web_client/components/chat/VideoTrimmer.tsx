@@ -19,6 +19,8 @@ import type { VideoRange } from '@/types/media';
 const THUMB_LABELS = ['Inizio della parte da guardare', 'Fine della parte da guardare'] as const;
 const SLIDER_STEP_SECONDS = 0.1;
 const MIN_SELECTION_STEPS = 10; // one second
+/** After this wait the video can be attached without a preview. */
+const READ_TIMEOUT_MS = 5_000;
 
 export interface VideoTrimmerProps {
     /** The video file to be trimmed */
@@ -49,6 +51,10 @@ export function VideoTrimmer({ file, isOpen, onConfirm, onCancel }: VideoTrimmer
         unreadable: false
     });
 
+    /** Without a known duration there is no part to choose; with one, the selection stays valid. */
+    const handleUnreadable = () =>
+        setVideoState(prev => (prev.duration > 0 ? prev : { ...prev, unreadable: true }));
+
     useEffect(() => {
         let url: string | null = null;
         if (file && isOpen) {
@@ -64,8 +70,10 @@ export function VideoTrimmer({ file, isOpen, onConfirm, onCancel }: VideoTrimmer
                     unreadable: false
                 }));
             }, 0);
+            const giveUp = setTimeout(handleUnreadable, READ_TIMEOUT_MS);
             return () => {
                 clearTimeout(timer);
+                clearTimeout(giveUp);
                 URL.revokeObjectURL(currentUrl);
             };
         } else {
@@ -89,11 +97,9 @@ export function VideoTrimmer({ file, isOpen, onConfirm, onCancel }: VideoTrimmer
                 handleUnreadable();
                 return;
             }
-            setVideoState(prev => ({ ...prev, duration, range: firstSelection(duration) }));
+            setVideoState(prev => ({ ...prev, duration, range: firstSelection(duration), unreadable: false }));
         }
     };
-
-    const handleUnreadable = () => setVideoState(prev => ({ ...prev, unreadable: true }));
 
     const handleTimeUpdate = () => {
         if (videoRef.current) {
@@ -228,9 +234,9 @@ export function VideoTrimmer({ file, isOpen, onConfirm, onCancel }: VideoTrimmer
 
                     <p className="text-sm text-ink-muted">
                         {videoState.unreadable
-                            ? `Non riusciamo a mostrare l’anteprima: SYD guarderà i primi ${MAX_VIDEO_SECONDS} secondi.`
-                            : `SYD guarda solo la parte scelta, al massimo ${MAX_VIDEO_SECONDS} secondi.`}{' '}
-                        Il video intero resta tra i file del progetto.
+                            ? `Non riusciamo a mostrare l’anteprima: nella chat SYD guarderà i primi ${MAX_VIDEO_SECONDS} secondi.`
+                            : `Nella chat SYD guarda solo la parte scelta, al massimo ${MAX_VIDEO_SECONDS} secondi.`}{' '}
+                        Per il preventivo può usare il video intero, che resta tra i file del progetto.
                     </p>
 
                     {/* Action Buttons */}
@@ -242,7 +248,11 @@ export function VideoTrimmer({ file, isOpen, onConfirm, onCancel }: VideoTrimmer
                             <Button variant="ghost" onClick={onCancel} className="text-ink hover:bg-on-scrim/5 rounded-xl">
                                 Annulla
                             </Button>
-                            <Button onClick={handleConfirm} className="bg-primary hover:bg-primary-hover text-on-primary rounded-xl shadow-lg">
+                            <Button
+                                onClick={handleConfirm}
+                                disabled={!videoState.unreadable && videoState.duration === 0}
+                                className="bg-primary hover:bg-primary-hover text-on-primary rounded-xl shadow-lg"
+                            >
                                 Allega video
                             </Button>
                         </div>

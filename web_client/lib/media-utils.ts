@@ -147,7 +147,7 @@ export async function validateVideo(file: File): Promise<{ valid: boolean; error
 
     // The backend cannot read AVI: say it before the upload.
     if (AVI_TYPES.has(file.type)) {
-        return { valid: false, error: 'Formato video non supportato. Usa MP4, MOV o WebM.' };
+        return { valid: false, error: 'Formato video non supportato. Usa MP4 o MOV.' };
     }
 
     // Limit to 50MB for mobile uploads to avoid timeout/cost issues

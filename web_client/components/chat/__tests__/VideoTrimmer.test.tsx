@@ -56,9 +56,36 @@ describe('VideoTrimmer', () => {
         expect(screen.getByRole('slider', { name: 'Fine della parte da guardare' })).toBeInTheDocument();
     });
 
-    it('says that the whole video stays in the project', () => {
+    it('says what the chosen part is for, and that the whole video stays in the project', () => {
         open(20);
-        expect(screen.getByText(/il video intero resta tra i file del progetto/i)).toBeInTheDocument();
+        expect(screen.getByText(/nella chat SYD guarda solo la parte scelta/i)).toBeInTheDocument();
+        expect(screen.getByText(/per il preventivo può usare il video intero, che resta tra i file/i)).toBeInTheDocument();
+    });
+
+    it('cannot be confirmed until the video is read', () => {
+        render(<VideoTrimmer file={file} isOpen onConfirm={jest.fn()} onCancel={jest.fn()} />);
+        act(() => {
+            jest.advanceTimersByTime(100);
+        });
+        expect(screen.getByRole('button', { name: 'Allega video' })).toBeDisabled();
+    });
+
+    it('stops waiting for a video the browser never reads', () => {
+        const onConfirm = jest.fn();
+        render(<VideoTrimmer file={file} isOpen onConfirm={onConfirm} onCancel={jest.fn()} />);
+        act(() => {
+            jest.advanceTimersByTime(10_000);
+        });
+        attach();
+        expect(onConfirm).toHaveBeenCalledWith(file, undefined);
+    });
+
+    it('keeps the selection when the playback fails later', () => {
+        const onConfirm = open(20);
+        fireEvent.error(document.querySelector('video') as HTMLVideoElement);
+        expect(screen.queryByText(/i primi 60 secondi/i)).not.toBeInTheDocument();
+        attach();
+        expect(onConfirm).toHaveBeenCalledWith(file, { startSeconds: 0, endSeconds: 20 });
     });
 
     it.each([null, Infinity])('attaches a video it cannot measure without a part, and says so (%s)', (duration) => {
