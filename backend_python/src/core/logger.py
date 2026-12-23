@@ -1,9 +1,13 @@
 import io
 import json
 import logging
+import math
 import os
 import re
 import sys
+from collections.abc import Mapping
+from datetime import date
+from decimal import Decimal
 from logging.handlers import RotatingFileHandler
 
 from src.core.config import settings
@@ -51,13 +55,50 @@ def _mask_ids(text: str) -> str:
     return _UUID_RE.sub('[ID]', text)
 
 
-def _redact(text: str) -> str:
+def _redact(text: str, *, phones: bool = True) -> str:
     """Replace PII patterns with safe placeholders, in a text of bounded length."""
     text = _mask_ids(_clip_middle(text))
     text = _EMAIL_RE.sub('[EMAIL]', text)
     text = _JWT_RE.sub('Bearer [TOKEN]', text)  # before the phone pattern can split it
-    text = _PHONE_RE.sub('[PHONE]', text)
-    return text
+    return _PHONE_RE.sub('[PHONE]', text) if phones else text
+
+
+# Extra fields that hold ids (trace_id, quote_number, actor_uid, skus, file_path, ...): the phone
+# pattern would take their digits for a phone number. The other patterns still apply.
+_ID_FIELD_RE = re.compile(
+    r'(?:^|_)(?:ids?|uid|skus?|path)$'
+    r'|^(?:quote_number|reference|claimed_by|section_key|sections|header_hex)$'
+)
+_MAX_EXTRA_DEPTH = 6
+
+
+def _clean(value: object, field: str, depth: int = 0) -> object:
+    """An extra value ready for JSON: texts redacted at any depth, numbers as they are."""
+    if value is None or isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else str(value)  # NaN and Infinity are not JSON
+    if isinstance(value, str):
+        return _redact(value, phones=not _ID_FIELD_RE.search(field))
+    if isinstance(value, (Decimal, date)):
+        return str(value)
+    if depth >= _MAX_EXTRA_DEPTH:
+        return '…'
+    if isinstance(value, Mapping):
+        return {_redact(str(k)): _clean(v, str(k), depth + 1) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [_clean(v, field, depth + 1) for v in value]
+    return _redact(str(value))
+
+
+def _clean_extra(value: object, field: str) -> object:
+    """`_clean`, with a bound on the whole value: a large container becomes the start of its JSON."""
+    cleaned = _clean(value, field)
+    if isinstance(cleaned, (dict, list)):
+        text = json.dumps(cleaned, ensure_ascii=False)
+        if len(text) > MAX_LOG_TEXT:
+            return clip_start(text, MAX_LOG_TEXT)
+    return cleaned
 
 
 class JsonFormatter(logging.Formatter):
@@ -80,7 +121,7 @@ class JsonFormatter(logging.Formatter):
 
     def format(self, record):
         message = _redact(record.getMessage())
-        log_record = {
+        log_record: dict[str, object] = {
             "timestamp": self.formatTime(record, self.datefmt),
             "level": record.levelname,
             # Cloud Logging reads `severity` (not `level`): alerts and Error Reporting need it.
@@ -88,7 +129,7 @@ class JsonFormatter(logging.Formatter):
             "logger": record.name,
             "message": message,
             "request_id": get_request_id(),
-            "user_id": get_user_id() or "anonymous",
+            "user_id": _mask_ids(get_user_id() or "anonymous"),
         }
         # One conversation across requests: a hash of the session id, never the id.
         if session := get_session_ref():
@@ -97,14 +138,15 @@ class JsonFormatter(logging.Formatter):
         # Merge ALL extra fields (method, path, status_code, duration_ms, span, etc.)
         for key, value in record.__dict__.items():
             if key not in self._STDLIB_ATTRS and key not in self._ID_ATTRS and key not in log_record:
-                log_record[key] = value
+                log_record[key] = _clean_extra(value, key)
 
         # Handle Exception info (redact tracebacks too)
         if record.exc_info:
             log_record["exception"] = _redact(self.formatException(record.exc_info))
 
-        # The whole line: context fields and nested extra values included.
-        return _mask_ids(json.dumps(log_record, default=str))
+        # Every value is already clean. Never redact the line itself: the patterns would change
+        # numbers, dates and the request id (a UUID, needed to follow a request).
+        return json.dumps(log_record)
 
 class MaskedFormatter(logging.Formatter):
     """Human-readable console formatter (dev) that masks ids like the JSON one."""
