@@ -11,6 +11,12 @@ describe('buildBackendPayload', () => {
         expect(buildBackendPayload({ ...base, videoFileUris: [uri] }).videoFileUris).toEqual([uri]);
     });
 
+    test('forwards the part of each video to watch', () => {
+        const clip = { fileUri: 'gs://bucket/user-uploads/s1/clip.mp4', startSeconds: 2, endSeconds: 9 };
+        expect(buildBackendPayload({ ...base, videoClips: [clip] }).videoClips).toEqual([clip]);
+        expect(buildBackendPayload(base).videoClips).toEqual([]);
+    });
+
     test('defaults every media field when absent', () => {
         const payload = buildBackendPayload(base);
         expect(payload).toMatchObject({

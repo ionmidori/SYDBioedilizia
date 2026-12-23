@@ -24,7 +24,7 @@ import { useState, useCallback, useRef, useEffect } from 'react';
 import { getToken } from 'firebase/app-check';
 import { appCheck } from '@/lib/firebase';
 import { useAuth } from './useAuth';
-import type { UploadItem, UploadStatus, MediaAsset } from '@/types/media';
+import type { UploadItem, UploadStatus, MediaAsset, VideoRange } from '@/types/media';
 import {
     CONTACT_SYD,
     networkUploadFailure,
@@ -320,7 +320,7 @@ export function useUpload(options: UseUploadOptions = {}) {
     // ==========================================================================
 
     const addFiles = useCallback(
-        async (files: File[]) => {
+        async (files: File[], clips?: ReadonlyMap<File, VideoRange>) => {
             const validFiles: UploadItem[] = [];
             const rejectedFiles: UploadItem[] = [];
 
@@ -360,6 +360,7 @@ export function useUpload(options: UseUploadOptions = {}) {
                     previewUrl: URL.createObjectURL(file),
                     progress: 0,
                     status: 'idle',
+                    clip: clips?.get(file),
                 };
 
                 validFiles.push(item);

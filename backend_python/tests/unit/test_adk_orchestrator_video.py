@@ -10,14 +10,17 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from google.adk.events import Event
 from google.genai import errors as genai_errors
 from google.genai import types
+from src.adk.bounded_sessions import BoundedInMemorySessionService
 from src.adk.video_attachments import (
     UNREADABLE_VIDEOS_STATE_KEY,
     PreparedVideos,
     SkippedVideo,
     VideoSkipReason,
 )
+from src.schemas.video_clip import VideoClip
 from src.utils.circuit_breaker import vertex_ai_breaker
 from tests.unit.test_adk_orchestrator import (
     _async_iter,
@@ -78,18 +81,21 @@ def _session(state: dict | None = None, history: list[types.Content] | None = No
 
 
 class _Turn:
-    def __init__(self, parsed: list, run_async: MagicMock, session_service: AsyncMock) -> None:
+    def __init__(self, parsed: list, run_async: MagicMock, session_service: AsyncMock, prepare: AsyncMock) -> None:
         self.parsed, self.run_async, self.session_service = parsed, run_async, session_service
+        self.prepare = prepare
 
 
-async def _run(prepared: PreparedVideos, runs: list, *, session: SimpleNamespace | None = None) -> _Turn:
+async def _run(
+    prepared: PreparedVideos, runs: list, *, session: SimpleNamespace | None = None, clips: list[VideoClip] | None = None
+) -> _Turn:
     """Run one turn; `runs` are the successive results of runner.run_async."""
     from src.adk.adk_orchestrator import ADKOrchestrator
 
     with patch("src.adk.adk_orchestrator.get_session_service") as get_session, \
          patch("src.adk.adk_orchestrator.get_conversation_repository") as get_repo, \
          patch("src.core.config.settings") as settings, \
-         patch("src.adk.adk_orchestrator.prepare_video_parts", new=AsyncMock(return_value=prepared)):
+         patch("src.adk.adk_orchestrator.prepare_video_parts", new=AsyncMock(return_value=prepared)) as prepare:
         _setup_mocks(get_session, get_repo, settings)
         session_service = get_session.return_value
         session_service.get_session = AsyncMock(return_value=session or _session())
@@ -100,8 +106,10 @@ async def _run(prepared: PreparedVideos, runs: list, *, session: SimpleNamespace
         req, user = _make_request_and_user()
         req.video_file_uris = [*(p.file_data.file_uri for p in prepared.parts), *(s.uri for s in prepared.skipped)]
 
+        req.video_clips = clips
+
         parsed = _parse_sse(await _collect_chunks(orch.stream_chat(req, user)))
-    return _Turn(parsed, orch.runner.run_async, session_service)
+    return _Turn(parsed, orch.runner.run_async, session_service, prepare)
 
 
 def _state_restores(session_service: AsyncMock) -> list[dict]:
@@ -277,3 +285,30 @@ async def test_a_retry_that_fails_after_answering_keeps_the_recording():
 
     assert "error" in _types(turn.parsed)
     assert _state_restores(turn.session_service) == []
+
+
+# ── Part of the video to watch ───────────────────────────────────────────────
+
+async def test_the_chosen_part_reaches_the_video_check():
+    clip = VideoClip(file_uri=GOOD, start_seconds=3, end_seconds=8)
+
+    turn = await _run(_prepared(ok=(GOOD,)), [_async_iter([_make_text_event("ok")])], clips=[clip])
+
+    assert list(turn.prepare.await_args.kwargs["clips"]) == [clip]
+
+
+async def test_later_turns_watch_the_same_part():
+    """The video stays in the chat's history: its part must stay with it."""
+    service = BoundedInMemorySessionService(max_media_bytes=1024)
+    session = await service.create_session(app_name="syd", user_id="u1", session_id="s1")
+    part = types.Part(
+        file_data=types.FileData(file_uri=GOOD, mime_type="video/mp4"),
+        video_metadata=types.VideoMetadata(start_offset="3.000s", end_offset="8.000s"),
+    )
+    await service.append_event(session, Event(author="user", content=types.Content(role="user", parts=[part])))
+
+    stored = await service.get_session(app_name="syd", user_id="u1", session_id="s1")
+
+    assert stored is not None and stored.events[0].content is not None
+    [kept] = stored.events[0].content.parts or []
+    assert kept.video_metadata == part.video_metadata

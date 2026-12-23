@@ -79,6 +79,17 @@ describe('buildMediaPayload', () => {
         });
     });
 
+    it('sends the chosen part of a video with its URI', () => {
+        const upload = { ...makeVideoUpload(), clip: { startSeconds: 4, endSeconds: 20 } };
+        expect(buildMediaPayload([upload, makeImageUpload()]).videoClips).toEqual([
+            { fileUri: 'files/vid-1-file-uri', startSeconds: 4, endSeconds: 20 },
+        ]);
+    });
+
+    it('sends no part for a video without one', () => {
+        expect(buildMediaPayload([makeVideoUpload()])).not.toHaveProperty('videoClips');
+    });
+
     it('handles a mix of images and videos', () => {
         const image = makeImageUpload({ url: 'https://cdn.example.com/a.jpg' });
         const video = makeVideoUpload({ url: 'https://cdn.example.com/b.mp4', file_uri: 'files/b' });

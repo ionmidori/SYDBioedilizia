@@ -17,7 +17,8 @@ from src.adk.video_attachments import (
     skipped_notice_text,
     video_uris_in,
 )
-from src.core.media_policy import MAX_VIDEO_SIZE
+from src.core.media_policy import MAX_VIDEO_SECONDS, MAX_VIDEO_SIZE
+from src.schemas.video_clip import VideoClip
 
 _BUCKET = "app-bucket"
 
@@ -47,9 +48,11 @@ def _storage(blobs: dict[str, MagicMock | None] | None = None, error: Exception 
     return MagicMock(return_value=bucket)
 
 
-async def _prepare(uris: list[str], *, storage: MagicMock | None = None, vertex: bool = True) -> PreparedVideos:
+async def _prepare(
+    uris: list[str], *, storage: MagicMock | None = None, vertex: bool = True, clips: tuple[VideoClip, ...] = ()
+) -> PreparedVideos:
     with patch.object(video_attachments.fb_storage, "bucket", storage or _storage()):
-        return await prepare_video_parts(uris, session_id="sess-1", bucket_name=_BUCKET, vertex=vertex)
+        return await prepare_video_parts(uris, session_id="sess-1", bucket_name=_BUCKET, vertex=vertex, clips=clips)
 
 
 def _accepted(prepared: PreparedVideos) -> list[tuple[str, str]]:
@@ -280,3 +283,49 @@ def test_other_failures_are_not_media_rejections(error):
     elif error == "500":
         error = genai_errors.ServerError(500, {"error": {"code": 500, "message": "x", "status": "INTERNAL"}})
     assert is_media_rejection(error) is False
+
+
+# ── Which part of a video the model watches ──────────────────────────────────
+
+def _watched(prepared: PreparedVideos) -> list[tuple[str | None, str | None]]:
+    return [(p.video_metadata.start_offset, p.video_metadata.end_offset) for p in prepared.parts]
+
+
+def _clip(uri: str, start: float, end: float) -> VideoClip:
+    return VideoClip(file_uri=uri, start_seconds=start, end_seconds=end)
+
+
+async def test_the_model_watches_only_the_chosen_part():
+    first, second = _uri("user-uploads/sess-1/a.mp4"), _uri("user-uploads/sess-1/b.mp4")
+
+    prepared = await _prepare([first, second], clips=(_clip(second, 0, 9), _clip(first, 12.5, 40)))
+
+    assert _watched(prepared) == [("12.500s", "40.000s"), ("0.000s", "9.000s")]
+
+
+async def test_a_part_longer_than_the_limit_is_cut_at_the_limit():
+    uri = _uri("user-uploads/sess-1/a.mp4")
+
+    prepared = await _prepare([uri], clips=(_clip(uri, 30, 600),))
+
+    assert _watched(prepared) == [("30.000s", f"{30 + MAX_VIDEO_SECONDS}.000s")]
+
+
+async def test_without_a_choice_the_model_watches_the_first_seconds():
+    prepared = await _prepare([_uri("user-uploads/sess-1/a.mp4")])
+
+    assert _watched(prepared) == [("0.000s", f"{MAX_VIDEO_SECONDS}.000s")]
+
+
+async def test_the_limit_holds_when_storage_cannot_be_checked():
+    prepared = await _prepare([_uri("user-uploads/sess-1/a.mp4")], storage=_storage(error=ServiceUnavailable("down")))
+
+    assert _watched(prepared) == [("0.000s", f"{MAX_VIDEO_SECONDS}.000s")]
+
+
+async def test_a_choice_about_another_video_changes_nothing():
+    prepared = await _prepare(
+        [_uri("user-uploads/sess-1/a.mp4")], clips=(_clip(_uri("user-uploads/sess-1/other.mp4"), 5, 8),),
+    )
+
+    assert _watched(prepared) == [("0.000s", f"{MAX_VIDEO_SECONDS}.000s")]

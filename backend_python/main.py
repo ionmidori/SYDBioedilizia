@@ -41,6 +41,7 @@ from src.db.firebase_client import get_async_firestore_client, init_firebase
 from src.repositories.room_repository import get_room_repository
 from src.schemas.internal import UserSession
 from src.schemas.room import ROOM_ID_PATTERN
+from src.schemas.video_clip import VideoClip
 from src.services.base_orchestrator import BaseOrchestrator
 from src.services.card_event import CardEvent
 from src.services.company_info_service import CompanyInfoService
@@ -618,10 +619,12 @@ class ChatRequest(BaseModel):
     media_types: list[str] | None = Field(None, alias="mediaTypes")  # Optional MIME type hints
     media_metadata: (
         dict[Annotated[str, StringConstraints(max_length=MAX_MEDIA_METADATA_KEY_LENGTH)], dict] | None
-    ) = Field(None, alias="mediaMetadata")  # New: Trim Ranges
+    ) = Field(None, alias="mediaMetadata")
     # 🎬 NEW: Native Video Support (File API URIs)
     # File API URIs from /upload endpoint
     video_file_uris: list[str] | None = Field(None, alias="videoFileUris", max_length=MAX_TURN_MEDIA)
+    # Part of each video to watch; a video without one is watched from its start (MAX_VIDEO_SECONDS).
+    video_clips: list[VideoClip] | None = Field(None, alias="videoClips", max_length=MAX_TURN_MEDIA)
 
     # 🏠 Room of the project this turn is about (Phase 138). Checked against the
     # project before use; an unknown room is dropped, never trusted.

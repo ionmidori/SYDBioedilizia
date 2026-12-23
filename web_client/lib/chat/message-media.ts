@@ -1,4 +1,4 @@
-import type { UploadItem } from '@/types/media';
+import type { UploadItem, VideoClip } from '@/types/media';
 
 /**
  * Media payload assembled from completed uploads, shaped for the chat
@@ -18,6 +18,8 @@ export type ChatMediaPayload = {
     mediaTypes?: string[];
     mediaMetadata: Record<string, { mimeType: string; fileSize: number; originalFileName: string }>;
     videoFileUris?: string[];
+    /** Part of each video to watch, for those with a chosen one. */
+    videoClips?: VideoClip[];
     /** Room of the project the turn (and its uploads) is about (Phase 138). */
     roomId?: string;
 };
@@ -33,9 +35,11 @@ export function buildMediaPayload(completedUploads: UploadItem[], roomId?: strin
     const mediaUrls = urlUploads.map(u => u.serverData!.url);
     const mediaTypes = urlUploads.map(u => u.serverData!.mime_type);
 
-    const videoFileUris = completedUploads
-        .filter(u => u.serverData?.asset_type === 'video')
-        .map(u => (u.serverData as { file_uri: string }).file_uri);
+    const videos = completedUploads.flatMap(({ serverData, clip }) =>
+        serverData?.asset_type === 'video' ? [{ fileUri: serverData.file_uri, clip }] : []
+    );
+    const videoFileUris = videos.map(v => v.fileUri);
+    const videoClips = videos.flatMap(({ fileUri, clip }) => (clip ? [{ fileUri, ...clip }] : []));
 
     const mediaMetadata: ChatMediaPayload['mediaMetadata'] = {};
     completedUploads.forEach(u => {
@@ -53,6 +57,7 @@ export function buildMediaPayload(completedUploads: UploadItem[], roomId?: strin
         ...(mediaTypes.length > 0 ? { mediaTypes } : {}),
         mediaMetadata,
         videoFileUris: videoFileUris.length > 0 ? videoFileUris : undefined,
+        ...(videoClips.length > 0 ? { videoClips } : {}),
         roomId: completedUploads.find((u) => u.serverData && u.roomId)?.roomId ?? roomId ?? undefined,
     };
 }

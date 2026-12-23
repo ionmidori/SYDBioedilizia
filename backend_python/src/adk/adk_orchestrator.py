@@ -833,6 +833,7 @@ class ADKOrchestrator(BaseOrchestrator):
                 session_id=session_id,
                 bucket_name=settings.FIREBASE_STORAGE_BUCKET or "",
                 vertex=bool(settings.GOOGLE_GENAI_USE_VERTEXAI),
+                clips=getattr(request, "video_clips", None) or (),
             ))
             task_objs = [tg.create_task(fetch_media(i, url)) for i, url in media_by_file.values()]
         videos = videos_task.result()

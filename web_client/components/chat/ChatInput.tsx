@@ -20,7 +20,7 @@ import { Button } from '@/components/ui/button';
 import { Send, Paperclip, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { M3Spring } from '@/lib/m3-motion';
-import type { UploadItem } from '@/types/media';
+import type { UploadItem, VideoRange } from '@/types/media';
 import { FilePreviewItem } from '@/components/chat/FilePreviewItem';
 import { UploadErrorNotice } from '@/components/chat/UploadErrorNotice';
 import { ComposerAlert } from '@/components/chat/ComposerAlert';
@@ -37,7 +37,6 @@ import { triggerHaptic } from '@/lib/haptics';
 import { validateVideo } from "@/lib/media-utils";
 import { AttachmentMenu } from '@/components/chat/AttachmentMenu';
 import { VideoTrimmer } from '@/components/chat/VideoTrimmer';
-import { logger } from '@/lib/logger';
 
 interface ChatInputProps {
     /** Current text input value */
@@ -51,7 +50,8 @@ interface ChatInputProps {
     /** Upload state from useUpload hook */
     uploads: Record<string, UploadItem>;
     /** Callback when files are selected */
-    onFileSelect: (files: File[]) => void;
+    /** `clips`: the part of each video the user chose. */
+    onFileSelect: (files: File[], clips?: ReadonlyMap<File, VideoRange>) => void;
     /** Callback to remove/cancel an upload */
     onRemoveUpload: (id: string) => void;
     /** Callback to retry a failed upload */
@@ -72,6 +72,15 @@ const MAX_FILES_PER_MESSAGE = 10;
  * Chat input component with unified composer card, auto-growing textarea,
  * file upload, voice dictation, and send button.
  */
+/** The videos of a selection, whose part is asked one at a time. */
+interface TrimSession {
+    /** The first one is on screen. */
+    queue: readonly File[];
+    /** Files to attach after the last video. */
+    ready: File[];
+    clips: ReadonlyMap<File, VideoRange>;
+}
+
 export function ChatInput({
     inputValue,
     setInputValue,
@@ -89,8 +98,7 @@ export function ChatInput({
     const [isAttachMenuOpen, setIsAttachMenuOpen] = useState(false);
     const [isDraggingOver, setIsDraggingOver] = useState(false);
     const [fileError, setFileError] = useState<string | null>(null);
-    const [videoToTrim, setVideoToTrim] = useState<File | null>(null);
-    const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+    const [trimSession, setTrimSession] = useState<TrimSession | null>(null);
     const reduceMotion = useReducedMotion() ?? false;
 
     const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -222,7 +230,7 @@ export function ChatInput({
             }
 
             const filesToUpload: File[] = [];
-            let foundVideoToTrim: File | null = null;
+            const videosToTrim: File[] = [];
 
             for (const file of accepted) {
                 if (file.type.startsWith('video/')) {
@@ -231,19 +239,14 @@ export function ChatInput({
                         setFileError(videoValidation.error ?? 'Video non valido.');
                         continue;
                     }
-                    if (!foundVideoToTrim) {
-                        foundVideoToTrim = file;
-                    } else {
-                        filesToUpload.push(file);
-                    }
+                    videosToTrim.push(file);
                 } else {
                     filesToUpload.push(file);
                 }
             }
 
-            if (foundVideoToTrim) {
-                setVideoToTrim(foundVideoToTrim);
-                setPendingFiles(filesToUpload);
+            if (videosToTrim.length > 0) {
+                setTrimSession({ queue: videosToTrim, ready: filesToUpload, clips: new Map() });
             } else if (filesToUpload.length > 0) {
                 onFileSelect(filesToUpload);
             }
@@ -304,19 +307,25 @@ export function ChatInput({
         }
     };
 
-    const handleTrimConfirm = (file: File, start: number, end: number) => {
-        logger.debug(`[ChatInput] Video trimmed from ${start.toFixed(2)}s to ${end.toFixed(2)}s`);
-        onFileSelect([file, ...pendingFiles]);
-        setVideoToTrim(null);
-        setPendingFiles([]);
+    /** To the next video, or attach everything after the last one. */
+    const continueTrimming = (session: TrimSession) => {
+        const queue = session.queue.slice(1);
+        if (queue.length > 0) {
+            setTrimSession({ ...session, queue });
+            return;
+        }
+        setTrimSession(null);
+        if (session.ready.length > 0) onFileSelect(session.ready, session.clips);
+    };
+
+    const handleTrimConfirm = (file: File, range?: VideoRange) => {
+        if (!trimSession) return;
+        const clips = range ? new Map(trimSession.clips).set(file, range) : trimSession.clips;
+        continueTrimming({ ...trimSession, ready: [...trimSession.ready, file], clips });
     };
 
     const handleTrimCancel = () => {
-        if (pendingFiles.length > 0) {
-            onFileSelect(pendingFiles);
-        }
-        setVideoToTrim(null);
-        setPendingFiles([]);
+        if (trimSession) continueTrimming(trimSession);
     };
 
     const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -423,7 +432,7 @@ export function ChatInput({
                 type="file"
                 ref={videoInputRef}
                 className="hidden"
-                accept="video/mp4,video/quicktime,video/x-msvideo"
+                accept="video/mp4,video/quicktime,video/webm"
                 capture="environment"
                 onChange={handleFileChange}
                 aria-hidden="true"
@@ -442,7 +451,7 @@ export function ChatInput({
                 type="file"
                 ref={cloudInputRef}
                 className="hidden"
-                accept="application/pdf,image/jpeg,image/png,image/webp,video/mp4,video/quicktime"
+                accept="application/pdf,image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm"
                 onChange={handleFileChange}
                 multiple
                 aria-hidden="true"
@@ -670,8 +679,8 @@ export function ChatInput({
             </p>
 
             <VideoTrimmer
-                file={videoToTrim}
-                isOpen={!!videoToTrim}
+                file={trimSession?.queue[0] ?? null}
+                isOpen={trimSession !== null}
                 onConfirm={handleTrimConfirm}
                 onCancel={handleTrimCancel}
             />

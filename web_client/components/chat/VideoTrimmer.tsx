@@ -6,14 +6,27 @@ import { Button } from '@/components/ui/button';
 import { Play, Scissors, X } from 'lucide-react';
 import { Slider } from '@/components/ui/slider';
 import { triggerHaptic } from '@/lib/haptics';
+import {
+    MAX_VIDEO_SECONDS,
+    firstSelection,
+    isKnownDuration,
+    moveSelection,
+    selectedRange,
+    type Selection,
+} from '@/lib/chat/video-clip';
+import type { VideoRange } from '@/types/media';
 
-interface VideoTrimmerProps {
+const THUMB_LABELS = ['Inizio della parte da guardare', 'Fine della parte da guardare'] as const;
+const SLIDER_STEP_SECONDS = 0.1;
+const MIN_SELECTION_STEPS = 10; // one second
+
+export interface VideoTrimmerProps {
     /** The video file to be trimmed */
     file: File | null;
     /** Open state of the dialog */
     isOpen: boolean;
-    /** Triggered when the user confirms the trim selection */
-    onConfirm: (file: File, startTime: number, endTime: number) => void;
+    /** Triggered when the user confirms. No `range` when the browser cannot read the video. */
+    onConfirm: (file: File, range?: VideoRange) => void;
     /** Triggered when the dialog is closed or cancelled */
     onCancel: () => void;
 }
@@ -26,12 +39,14 @@ export function VideoTrimmer({ file, isOpen, onConfirm, onCancel }: VideoTrimmer
         url: string | null;
         duration: number;
         isPlaying: boolean;
-        range: [number, number];
+        range: Selection;
+        unreadable: boolean;
     }>({
         url: null,
         duration: 0,
         isPlaying: false,
-        range: [0, 100]
+        range: [0, 0],
+        unreadable: false
     });
 
     useEffect(() => {
@@ -45,7 +60,8 @@ export function VideoTrimmer({ file, isOpen, onConfirm, onCancel }: VideoTrimmer
                     url: currentUrl,
                     duration: 0,
                     isPlaying: false,
-                    range: [0, 100]
+                    range: [0, 0],
+                    unreadable: false
                 }));
             }, 0);
             return () => {
@@ -58,7 +74,8 @@ export function VideoTrimmer({ file, isOpen, onConfirm, onCancel }: VideoTrimmer
                     url: null,
                     duration: 0,
                     isPlaying: false,
-                    range: [0, 100]
+                    range: [0, 0],
+                    unreadable: false
                 });
             }, 0);
             return () => clearTimeout(timer);
@@ -68,13 +85,15 @@ export function VideoTrimmer({ file, isOpen, onConfirm, onCancel }: VideoTrimmer
     const handleLoadedMetadata = () => {
         if (videoRef.current) {
             const duration = videoRef.current.duration;
-            setVideoState(prev => ({
-                ...prev,
-                duration,
-                range: [0, duration]
-            }));
+            if (!isKnownDuration(duration)) {
+                handleUnreadable();
+                return;
+            }
+            setVideoState(prev => ({ ...prev, duration, range: firstSelection(duration) }));
         }
     };
+
+    const handleUnreadable = () => setVideoState(prev => ({ ...prev, unreadable: true }));
 
     const handleTimeUpdate = () => {
         if (videoRef.current) {
@@ -107,7 +126,7 @@ export function VideoTrimmer({ file, isOpen, onConfirm, onCancel }: VideoTrimmer
 
     const handleRangeChange = (value: number[]) => {
         if (value.length === 2 && videoRef.current) {
-            const [start, end] = value;
+            const [start, end] = moveSelection(videoState.range, [value[0], value[1]]);
             setVideoState(prev => ({ ...prev, range: [start, end] }));
             
             // Only seek if paused to let user preview the trim
@@ -119,7 +138,7 @@ export function VideoTrimmer({ file, isOpen, onConfirm, onCancel }: VideoTrimmer
 
     const handleConfirm = () => {
         if (file) {
-            onConfirm(file, videoState.range[0], videoState.range[1]);
+            onConfirm(file, selectedRange(videoState.range, videoState.duration));
         }
     };
 
@@ -155,6 +174,7 @@ export function VideoTrimmer({ file, isOpen, onConfirm, onCancel }: VideoTrimmer
                             src={videoState.url}
                             className="w-full h-full object-contain"
                             onLoadedMetadata={handleLoadedMetadata}
+                            onError={handleUnreadable}
                             onTimeUpdate={handleTimeUpdate}
                             onEnded={() => setVideoState(prev => ({ ...prev, isPlaying: false }))}
                             playsInline
@@ -197,12 +217,21 @@ export function VideoTrimmer({ file, isOpen, onConfirm, onCancel }: VideoTrimmer
                                 value={videoState.range}
                                 min={0}
                                 max={videoState.duration}
-                                step={0.1}
+                                step={SLIDER_STEP_SECONDS}
+                                minStepsBetweenThumbs={MIN_SELECTION_STEPS}
+                                thumbLabels={THUMB_LABELS}
                                 onValueChange={handleRangeChange}
                                 className="z-10"
                             />
                         </div>
                     )}
+
+                    <p className="text-sm text-ink-muted">
+                        {videoState.unreadable
+                            ? `Non riusciamo a mostrare l’anteprima: SYD guarderà i primi ${MAX_VIDEO_SECONDS} secondi.`
+                            : `SYD guarda solo la parte scelta, al massimo ${MAX_VIDEO_SECONDS} secondi.`}{' '}
+                        Il video intero resta tra i file del progetto.
+                    </p>
 
                     {/* Action Buttons */}
                     <div className="flex justify-between items-center mt-2">
