@@ -33,6 +33,7 @@ const USER_FACING_CODES = new Set([
     'DOCUMENT_NOT_SCANNABLE',
     'DOCUMENT_SCAN_UNAVAILABLE',
     'DOCUMENT_TOO_LARGE',
+    'IMAGE_TOO_LARGE',
 ]);
 
 /** Every refusal of a file says how to get help (owner, 20 Dec 2026). */

@@ -24,11 +24,12 @@ from firebase_admin import storage
 from PIL import Image, ImageCms, ImageOps, UnidentifiedImageError
 
 from src.core.exceptions import AppException
+from src.core.media_policy import MAX_IMAGE_PIXELS
 
 logger = logging.getLogger(__name__)
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
-MAX_PIXELS = 40_000_000
+MAX_PIXELS = MAX_IMAGE_PIXELS
 MAX_SIDE = 1920
 WEBP_QUALITY = 85
 FOLDER = "portfolio"

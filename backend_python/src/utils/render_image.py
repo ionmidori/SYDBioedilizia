@@ -9,7 +9,8 @@ import logging
 import math
 from dataclasses import dataclass
 
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import ImageOps, UnidentifiedImageError
+from src.utils.image_limits import open_image
 
 logger = logging.getLogger(__name__)
 
@@ -52,10 +53,11 @@ def prepare_render_source(data: bytes, mime_type: str) -> RenderSource:
 
     Ricodifica in JPEG solo se la foto va ruotata o ridotta; altrimenti tiene
     byte e mime originali. Se Pillow non apre la foto, il render parte lo
-    stesso con i byte originali e ``FALLBACK_ASPECT_RATIO``.
+    stesso con i byte originali e ``FALLBACK_ASPECT_RATIO``. Una foto oltre
+    ``MAX_IMAGE_PIXELS`` ferma invece il render (``ImageTooLargeError``).
     """
     try:
-        with Image.open(io.BytesIO(data)) as opened:
+        with open_image(data) as opened:
             orientation = opened.getexif().get(_EXIF_ORIENTATION, 1)
             image = ImageOps.exif_transpose(opened)
             aspect_ratio = nearest_aspect_ratio(image.width, image.height)
@@ -65,7 +67,7 @@ def prepare_render_source(data: bytes, mime_type: str) -> RenderSource:
             image.thumbnail((MAX_RENDER_SOURCE_SIDE, MAX_RENDER_SOURCE_SIDE))
             buf = io.BytesIO()
             image.save(buf, format="JPEG", quality=_JPEG_QUALITY)
-    except (UnidentifiedImageError, OSError, ValueError, SyntaxError, EOFError, Image.DecompressionBombError) as exc:
+    except (UnidentifiedImageError, OSError, ValueError, SyntaxError, EOFError) as exc:
         logger.warning(
             "Foto del render non leggibile, uso i byte originali",
             extra={"mime_type": mime_type, "error": type(exc).__name__},

@@ -499,6 +499,16 @@ class DocumentTooLargeError(AppException):
     message = f"Il PDF supera i 15 MB. Dividilo in più file più piccoli. {_CONTACT_SYD}"
 
 
+class ImageTooLargeError(AppException):
+    """A photo over MAX_IMAGE_PIXELS (src/core/media_policy.py)."""
+    status_code = 413
+    error_code = "IMAGE_TOO_LARGE"
+    message = (
+        "La foto è troppo grande: supera i 40 megapixel. Riducila o scattala con una risoluzione "
+        f"più bassa e riprova. {_CONTACT_SYD}"
+    )
+
+
 # ─── Voice dictation (Speech-to-Text) ─────────────────────────────────────────
 
 class AudioValidationError(AppException):

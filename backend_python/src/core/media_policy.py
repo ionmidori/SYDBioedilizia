@@ -2,6 +2,9 @@
 (what may be stored) and the chat orchestrator (what may be sent to the model)."""
 
 MAX_IMAGE_SIZE = 10 * 1024 * 1024   # 10MB
+# Largest photo decoded in memory (width x height, read from its header). Phones take 12-24
+# million pixels; the web client reduces every photo to about 2000 px before the upload.
+MAX_IMAGE_PIXELS = 40_000_000
 MAX_VIDEO_SIZE = 100 * 1024 * 1024  # 100MB
 MAX_AUDIO_SIZE = 5 * 1024 * 1024    # 5MB (voice dictation, max 60s Opus/AAC)
 MIN_AUDIO_BYTES = 12                # Minimum bytes required to inspect container headers

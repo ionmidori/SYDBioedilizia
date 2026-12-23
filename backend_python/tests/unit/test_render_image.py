@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import pytest
 from PIL import Image
+from src.core.exceptions import ImageTooLargeError
 from src.utils.render_image import (
     FALLBACK_ASPECT_RATIO,
     MAX_RENDER_SOURCE_SIDE,
@@ -77,12 +78,8 @@ def test_unreadable_bytes_fall_back() -> None:
     assert source.aspect_ratio == FALLBACK_ASPECT_RATIO
 
 
-def test_decompression_bomb_falls_back() -> None:
-    """A photo declaring a huge size (Pillow's DecompressionBombError) still renders
-    from the original bytes, like any photo Pillow cannot read."""
+def test_photo_over_pillow_limit_stops_the_render() -> None:
+    """Not the fallback of an unreadable photo: its original bytes go nowhere."""
     data = _image_bytes(200, 200, fmt="PNG")
-    with patch.object(Image, "MAX_IMAGE_PIXELS", 100):
-        source = prepare_render_source(data, "image/png")
-
-    assert source.data == data
-    assert source.aspect_ratio == FALLBACK_ASPECT_RATIO
+    with patch.object(Image, "MAX_IMAGE_PIXELS", 100), pytest.raises(ImageTooLargeError):
+        prepare_render_source(data, "image/png")
