@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Several photos in one message**: SYD now files them in their rooms and
+  describes each in one line in the same reply.
+
 ### Security
 - **Chat attachments per message**: at most 10 files and 50 MB together, and each
   file is read once.

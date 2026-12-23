@@ -1,5 +1,5 @@
 """
-The room a client message talks about.
+The room a message of the chat talks about.
 
 A client may correct a room from another chip ("il bagno è 8 metri quadri" typed
 in Generale or in the kitchen): the message is saved with the chip it was typed
@@ -26,6 +26,9 @@ _WHOLE_HOME = re.compile(
     r"(?<!\w)(?:tutta la casa|casa intera|intera casa|tutto l'appartamento|intero appartamento"
     r"|appartamento intero|tutta l'abitazione|intera abitazione)(?!\w)"
 )
+
+# "- Foto 1: parquet rovinato", with or without the list mark.
+_PHOTO_LINE = re.compile(r"\W*(?:foto|video)\s+\d", re.IGNORECASE)
 
 
 def _pattern(names: set[str]) -> re.Pattern[str]:
@@ -84,6 +87,19 @@ def message_rooms(
 def _chip(message: Mapping[str, object]) -> str | None:
     room_id = message.get("room_id")
     return room_id if isinstance(room_id, str) else None
+
+
+def lists_photos_of_several_rooms(reply: str) -> bool:
+    """The reply to several photos (prompt rule 2bis): room headings, each followed by
+    its photos. It is no one room's talk: a room's brief and quote must not read the
+    defects of the others."""
+    rooms = 0
+    after_heading = False
+    for line in filter(None, map(str.strip, reply.splitlines())):
+        is_photo = _PHOTO_LINE.match(line) is not None
+        rooms += is_photo and after_heading
+        after_heading = not is_photo
+    return rooms > 1
 
 
 def room_named_by(text: str, rooms: Sequence[RoomSchema]) -> str | None:

@@ -1,7 +1,7 @@
 """
 Measures of a room estimated from its photos when the client picks it.
 
-Several photos sent at once are first only sorted into rooms (prompt rule 2bis);
+Several photos sent at once are filed in their rooms with one line each (prompt rule 2bis);
 the room the client starts from is measured here, in the background, when
 `select_room` makes it active. The reference photo (`reference_photo_id`, else
 the newest) is measured; each other photo is then compared with it, one call at

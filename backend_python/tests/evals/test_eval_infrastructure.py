@@ -31,9 +31,12 @@ from tests.evals.multi_room.fakes import (
     GUEST_SETS,
     PREZZARIO_WORK,
     QUOTE_HISTORIES,
+    FakeRoomRepository,
     PrezzarioRecorder,
     ResponseRecorder,
+    several_photos_files,
 )
+from tests.evals.multi_room.photos import with_photo
 
 EVALS_DIR = Path(__file__).parent
 
@@ -197,7 +200,7 @@ class TestMultiRoomEval:
 
         assert isinstance(agent.app, App)
         production = [p.name for p in build_app().plugins]
-        recorders = ["eval_response_recorder", "eval_tool_call_recorder", "eval_instruction_recorder"]
+        recorders = ["eval_attached_photos", "eval_response_recorder", "eval_tool_call_recorder", "eval_instruction_recorder"]
         assert [p.name for p in agent.app.plugins] == [*production, *recorders]
         assert agent.root_agent is agent.app.root_agent
         assert agent.root_agent.instruction is orchestrator_instruction
@@ -389,6 +392,59 @@ class TestCardConfirmedEval:
         reply = self.POINTS + " Richiesta inviata a SYD Bioedilizia." if set_name == "quote_sent.test.json" else self.POINTS
         problems = BACKEND_CHECKS[set_name](self._run([reply], [["transfer_to_agent"]]))
         assert not any("tools called" in p for p in problems)
+
+
+class TestSeveralPhotosEval:
+    """Three photos in one message: filed together, one line each, one question."""
+
+    SET = EVALS_DIR / "multi_room" / "several_photos.test.json"
+    CHECK = staticmethod(BACKEND_CHECKS["several_photos.test.json"])
+    REPLY = (
+        "**Soggiorno**\n- Foto 1: divano grigio, tavolino in legno e finestra a nastro\n\n"
+        "**Bagno**\n- Foto 2: vasca freestanding e parete in intonaco grezzo\n\n"
+        "**Camera**\n- Foto 3: letto con base in legno e pareti chiare\n\nÈ giusto? Da quale stanza partiamo?"
+    )
+    TOGETHER = [["select_room"] * 2, ["assign_media_to_room"] * 3]
+
+    @staticmethod
+    def _run(reply: str, batches: list[list[str]], rooms: tuple[str | None, ...] = ("soggiorno", "bagno", "camera")):
+        responses = ResponseRecorder()
+        responses.texts = {"inv1": [reply], "inv2": ["Partiamo dal bagno."]}
+        repo = FakeRoomRepository(files=several_photos_files())
+        for photo, room_type in zip(repo.files, rooms, strict=True):
+            if room_type:
+                room_id = f"r_{room_type}"
+                repo.rooms[room_id] = repo.rooms["r_bagno"].model_copy(update={"room_id": room_id, "room_type": room_type})
+                photo["roomId"] = room_id
+        return SimpleNamespace(
+            responses=responses, rooms=repo, tool_calls=SimpleNamespace(batches={"inv1": batches, "inv2": [["select_room"]]}),
+        )
+
+    def test_every_photo_of_the_set_gets_its_image(self) -> None:
+        case = EvalSet.model_validate_json(self.SET.read_text(encoding="utf-8")).eval_cases[0]
+        parts = case.conversation[0].user_content.parts
+        sent = [p for part in parts for p in with_photo(part)]
+        assert [p.inline_data.mime_type for p in sent if p.inline_data] == ["image/webp"] * 3
+        assert len(sent) == len(parts) + 3
+
+    def test_check_passes_on_photos_filed_and_described(self) -> None:
+        assert self.CHECK(self._run(self.REPLY, self.TOGETHER)) == []
+
+    @pytest.mark.parametrize(("change", "problem"), [
+        ({"rooms": ("soggiorno", "bagno", None)}, "f_eval_camera"),
+        ({"rooms": ("soggiorno", "soggiorno", "camera")}, "f_eval_bagno"),
+        ({"batches": [["assign_media_to_room"]] * 3}, "3 steps"),
+        ({"reply": REPLY.replace("- Foto 3:", "- Altra:")}, "photo 3"),
+        ({"reply": REPLY.replace("vasca freestanding", "vasca " + "molto " * 30)}, "photo 2"),
+        ({"reply": REPLY.replace("pareti chiare", "circa 14 mq")}, "measure"),
+        ({"reply": REPLY.replace("È giusto? Da quale stanza partiamo?", "")}, "which room"),
+        ({"reply": REPLY.replace("\n\n**Bagno**", "\n**Bagno**")}, "heading"),
+        ({"reply": REPLY + "\n1. Rendering\n2. Preventivo"}, "1/2/3"),
+    ])
+    def test_check_reports_each_broken_rule(self, change: dict, problem: str) -> None:
+        run = self._run(**{"reply": self.REPLY, "batches": self.TOGETHER, **change})
+        problems = self.CHECK(run)
+        assert len(problems) == 1 and problem in problems[0], problems
 
 
 class TestSingleFlowEvals:

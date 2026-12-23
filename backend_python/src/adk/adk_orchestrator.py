@@ -77,7 +77,7 @@ from src.services.model_armor.document_scan import ensure_pdf_is_safe
 from src.services.quote_drafts import read_quote_status
 from src.services.quote_state import QuoteStatus
 from src.services.room_brief import BriefTurn, schedule_room_brief_refresh
-from src.services.room_mentions import room_named_by
+from src.services.room_mentions import lists_photos_of_several_rooms, room_named_by
 from src.tools.room_tools import brief_lines, media_label, room_of
 from src.utils.circuit_breaker import vertex_ai_breaker
 from src.utils.data_sanitizer import sanitize_input
@@ -1304,7 +1304,7 @@ class ADKOrchestrator(BaseOrchestrator):
                             content=full_response,
                             tool_calls=accumulated_tool_calls if accumulated_tool_calls else None,
                             timestamp=assistant_timestamp,
-                            room_id=room_id,
+                            room_id=None if lists_photos_of_several_rooms(full_response) else room_id,
                             message_id=assistant_msg_id,
                             user_id=user_id,
                             is_guest=is_guest,

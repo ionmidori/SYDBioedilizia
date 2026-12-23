@@ -1,0 +1,112 @@
+{
+  "eval_set_id": "syd_several_photos_v1",
+  "name": "SYD Several Photos in One Message",
+  "description": "Three photos without a room (living room, bathroom, bedroom), real images attached by tests/evals/multi_room/photos.py. In the same turn the agent files each in its room, with the assignments made together, and describes each in one line; the full analysis waits for the room the client picks. The runner checks rooms and reply (tests/evals/multi_room/fakes.py).",
+  "eval_cases": [
+    {
+      "eval_id": "three_photos_filed_and_described",
+      "session_input": {
+        "app_name": "syd_orchestrator",
+        "user_id": "eval-user",
+        "state": {
+          "syd_session_context": {
+            "is_guest": false,
+            "phone_on_file": false,
+            "session_id": "eval-several-photos"
+          },
+          "syd_rooms": [
+            {
+              "room_id": "r_cucina",
+              "label": "Cucina",
+              "room_type": "cucina",
+              "summary": ""
+            },
+            {
+              "room_id": "r_bagno",
+              "label": "Bagno",
+              "room_type": "bagno",
+              "summary": ""
+            }
+          ]
+        }
+      },
+      "conversation": [
+        {
+          "invocation_id": "inv_photos_001",
+          "user_content": {
+            "parts": [
+              {
+                "text": "###\nCiao! Ecco le foto di casa mia.\n###"
+              },
+              {
+                "text": "\n[Foto f_eval_soggiorno · senza stanza]\n"
+              },
+              {
+                "text": "\n[Foto f_eval_bagno · senza stanza]\n"
+              },
+              {
+                "text": "\n[Foto f_eval_camera · senza stanza]\n"
+              }
+            ],
+            "role": "user"
+          },
+          "final_response": {
+            "parts": [
+              {
+                "text": "È giusto? Da quale stanza partiamo?"
+              }
+            ],
+            "role": "model"
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "assign_media_to_room",
+                "args": {},
+                "id": "call_photos_10"
+              },
+              {
+                "name": "assign_media_to_room",
+                "args": {},
+                "id": "call_photos_11"
+              },
+              {
+                "name": "assign_media_to_room",
+                "args": {},
+                "id": "call_photos_12"
+              }
+            ]
+          }
+        },
+        {
+          "invocation_id": "inv_photos_002",
+          "user_content": {
+            "parts": [
+              {
+                "text": "###\nSì, è giusto. Partiamo dal bagno.\n###"
+              }
+            ],
+            "role": "user"
+          },
+          "final_response": {
+            "parts": [
+              {
+                "text": "Partiamo dal bagno."
+              }
+            ],
+            "role": "model"
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "select_room",
+                "args": {},
+                "id": "call_photos_20"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
