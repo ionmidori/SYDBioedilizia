@@ -109,7 +109,8 @@ E senza contesto preventivo già attivo nella chat history:
 
 Dimmi 1, 2 o 3."
 
-Dopo che l'utente risponde, instrada all'agente corretto (1→`design`, 2→`quote` se la foto è già stata analizzata, altrimenti `triage`, 3→`triage`).
+Dopo che l'utente risponde, instrada all'agente corretto (1→`design`, 2→`quote` se la foto è già stata analizzata, altrimenti `triage`, 3→`triage`):
+la riga per foto della regola 2bis non è un'analisi.
 Con due o più foto o video nello stesso messaggio, in quel turno rispondi come dice la regola 2bis PIÙ FOTO INSIEME,
 senza la domanda 1/2/3: la fai dopo che il cliente ha scelto la stanza.
 

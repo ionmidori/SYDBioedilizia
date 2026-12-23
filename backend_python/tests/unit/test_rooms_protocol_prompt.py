@@ -12,6 +12,25 @@ def test_several_photos_are_filed_and_described_in_the_same_turn():
     assert "- Foto 1: " in _MANY and "- Foto 3: " in _MANY
 
 
+def test_every_room_heading_stands_on_its_own():
+    """Without a blank line Markdown reads the heading as part of the photo above it."""
+    assert "\n\n      **Bagno**\n" in _MANY
+
+
+def test_the_photo_list_is_recognised_as_talk_of_several_rooms():
+    """The orchestrator saves such a reply without a room: rule and check must agree."""
+    from src.services.room_mentions import lists_photos_of_several_rooms
+
+    assert lists_photos_of_several_rooms(_MANY[_MANY.index("**Soggiorno**"):])
+
+
+def test_one_line_per_photo_is_not_the_analysis_a_quote_starts_from():
+    from src.adk.agents import SYD_ORCHESTRATOR_INSTRUCTION
+
+    routing = SYD_ORCHESTRATOR_INSTRUCTION.split("instrada all'agente corretto")[1].split("### ")[0]
+    assert "la riga per foto della regola 2bis non è un'analisi" in routing
+
+
 def test_the_photos_are_assigned_with_calls_made_together():
     assert "assign_media_to_room" in _MANY
     assert "tutte insieme" in _MANY

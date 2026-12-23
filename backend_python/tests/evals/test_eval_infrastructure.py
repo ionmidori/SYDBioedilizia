@@ -400,8 +400,8 @@ class TestSeveralPhotosEval:
     SET = EVALS_DIR / "multi_room" / "several_photos.test.json"
     CHECK = staticmethod(BACKEND_CHECKS["several_photos.test.json"])
     REPLY = (
-        "**Soggiorno**\n- Foto 1: divano grigio, tavolino in legno e finestra a nastro\n"
-        "**Bagno**\n- Foto 2: vasca freestanding e parete in intonaco grezzo\n"
+        "**Soggiorno**\n- Foto 1: divano grigio, tavolino in legno e finestra a nastro\n\n"
+        "**Bagno**\n- Foto 2: vasca freestanding e parete in intonaco grezzo\n\n"
         "**Camera**\n- Foto 3: letto con base in legno e pareti chiare\n\nÈ giusto? Da quale stanza partiamo?"
     )
     TOGETHER = [["select_room"] * 2, ["assign_media_to_room"] * 3]
@@ -438,6 +438,7 @@ class TestSeveralPhotosEval:
         ({"reply": REPLY.replace("vasca freestanding", "vasca " + "molto " * 30)}, "photo 2"),
         ({"reply": REPLY.replace("pareti chiare", "circa 14 mq")}, "measure"),
         ({"reply": REPLY.replace("È giusto? Da quale stanza partiamo?", "")}, "which room"),
+        ({"reply": REPLY.replace("\n\n**Bagno**", "\n**Bagno**")}, "heading"),
         ({"reply": REPLY + "\n1. Rendering\n2. Preventivo"}, "1/2/3"),
     ])
     def test_check_reports_each_broken_rule(self, change: dict, problem: str) -> None:

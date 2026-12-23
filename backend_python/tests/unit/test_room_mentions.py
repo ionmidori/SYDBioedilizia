@@ -1,7 +1,12 @@
 """The room an untagged user message talks about (src/services/room_mentions.py)."""
 import pytest
 from src.schemas.room import DEFAULT_ROOM_ID, RoomSchema
-from src.services.room_mentions import message_rooms, messages_naming_one_room, room_named_by
+from src.services.room_mentions import (
+    lists_photos_of_several_rooms,
+    message_rooms,
+    messages_naming_one_room,
+    room_named_by,
+)
 from src.utils.datetime_utils import utc_now
 
 
@@ -102,3 +107,14 @@ def test_a_message_naming_no_single_room_keeps_the_room_it_was_sent_from():
         {"role": "user", "content": "ok"},
     ]
     assert list(message_rooms(messages, ROOMS).values()) == ["s1", DEFAULT_ROOM_ID, "c1", None]
+
+
+@pytest.mark.parametrize(("reply", "several"), [
+    ("**Soggiorno**\n- Foto 1: parquet\n- Foto 2: finestra\n\n**Bagno**\n- Foto 3: vasca\n\nÈ giusto?", True),
+    ("Ecco le foto:\n\nSoggiorno:\nFoto 1: parquet\n\nBagno:\nVideo 2: vasca", True),
+    ("**Bagno**\n- Foto 1: vasca\n- Foto 2: lavabo\n\nÈ giusto?", False),
+    ("Passiamo al Bagno.\n\nDalla foto 1 vedo una vasca, in cucina il top.", False),
+    ("", False),
+])
+def test_a_reply_that_lists_photos_of_several_rooms(reply, several):
+    assert lists_photos_of_several_rooms(reply) is several

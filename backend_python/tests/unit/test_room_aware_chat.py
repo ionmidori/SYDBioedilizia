@@ -442,6 +442,18 @@ async def test_select_room_moves_the_client_chip_and_tags_the_turn():
     assert {c.kwargs["room_id"] for c in saved} == {"r_bagno"}
 
 
+async def test_a_reply_listing_photos_of_several_rooms_belongs_to_none():
+    """Saved as the last picked room's talk, its brief and quote would read the others' defects."""
+    repo = _repo(list_rooms=[KITCHEN, BATH], find_file_by_storage_path=None)
+    picked = _select_room_result_event({"status": "success", "room_id": "r_bagno", "label": "Bagno"})
+    reply = _make_text_event(
+        "**Cucina**\n- Foto 1: parete con macchia di umidità\n\n**Bagno**\n- Foto 2: vasca bianca\n\nÈ giusto?"
+    )
+    _, _, conv_repo = await _run_turn(_request(), [picked, reply], repo)
+    saved = {c.kwargs["role"]: c.kwargs["room_id"] for c in conv_repo.save_message.await_args_list}
+    assert saved == {"tool": "r_bagno", "assistant": None}
+
+
 async def test_failed_select_room_does_not_move_the_chip():
     repo = _repo(list_rooms=[KITCHEN], find_file_by_storage_path=None)
     event = _select_room_result_event({"status": "error", "message": "x"})

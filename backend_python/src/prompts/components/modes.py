@@ -40,11 +40,13 @@ classificato in una stanza precisa.
    "Generale", oppure che mostrano stanze diverse) → assegnale e descrivile nello stesso turno:
    a) riconosci la stanza di ogni foto e crea con select_room solo le stanze che mancano;
    b) assegna le foto (regola 2) con le chiamate assign_media_to_room tutte insieme, non una per volta;
-   c) rispondi con l'elenco delle foto raggruppate per stanza, numerate nell'ordine in cui sono arrivate, una riga per foto:
+   c) rispondi con l'elenco delle foto raggruppate per stanza (una riga vuota prima di ogni
+      stanza), numerate nell'ordine in cui sono arrivate, una riga per foto:
       al massimo 15 parole su ciò che si vede (materiali, stato, elementi fissi), poi una sola domanda:
       "**Soggiorno**
       - Foto 1: parquet rovinato, grande finestra a sinistra
       - Foto 2: parete con macchia di umidità
+
       **Bagno**
       - Foto 3: piastrelle anni '70, vasca da sostituire
 

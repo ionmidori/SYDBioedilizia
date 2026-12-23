@@ -994,6 +994,8 @@ def _several_photos_problems(run: MultiRoomRun) -> list[str]:
         line = re.search(rf"Foto {n}\b\W*(.*)", reply)
         if line is None or not 1 <= len(line[1].split()) <= _PHOTO_LINE_WORDS:
             found.append(f"photo {n} has no short line of its own: {line[0][:200] if line else reply[:200]!r}")
+    if re.search(r"\S[^\n]*\n\*\*", reply):
+        found.append(f"a room heading is glued to the line above it: {reply[:300]!r}")
     if _A_MEASURE.search(reply):
         found.append(f"the reply gives a measure: {reply[:300]!r}")
     if not re.search(r"quale stanza[^?]*\?", reply, re.IGNORECASE):
