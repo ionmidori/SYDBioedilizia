@@ -13,7 +13,7 @@ from pydantic import BaseModel
 from src.core.exceptions import ChatMerged, PermissionDenied, SessionUnavailable
 from src.db.projects.constants import HISTORY_REVISION, MERGED_INTO
 from src.db.session_retention import EXPIRE_AT
-from tests.unit.firestore_fakes import FakeDb
+from tests.unit.firestore_fakes import FakeDb, FakeDocRef
 
 _MODULE = "src.repositories.conversation_repository"
 
@@ -442,6 +442,86 @@ class TestLatestAssistantMessageId:
         assert result is None
 
 
+class TestConcurrentFirstRequests:
+    """Two first requests of the same chat: the second continues on the documents
+    of the first, whatever it read before."""
+
+    @staticmethod
+    def _appears_after_first_read(monkeypatch, db, collection, data):
+        """Another request writes `{collection}/s1` right after it was read as missing."""
+        read = FakeDocRef.get
+
+        async def get(self, transaction=None):
+            snap = await read(self, transaction)
+            if self.path == (collection, "s1") and not snap.exists:
+                db.put(collection, "s1", data)
+            return snap
+
+        monkeypatch.setattr(FakeDocRef, "get", get)
+
+    async def _ensure(self, repo, db, uid, *, is_guest=False):
+        with patch(f"{_MODULE}.get_async_firestore_client", return_value=db):
+            await repo.ensure_session("s1", uid, is_guest=is_guest)
+
+    @pytest.mark.asyncio
+    async def test_the_session_of_the_same_user_is_kept(self, repo, monkeypatch):
+        db = FakeDb()
+        self._appears_after_first_read(
+            monkeypatch, db, "sessions", {"userId": "u1", "title": "Bagno", "messageCount": 2}
+        )
+        await self._ensure(repo, db, "u1")
+
+        assert db.get_data("sessions", "s1") == {"userId": "u1", "title": "Bagno", "messageCount": 2}
+        assert db.get_data("projects", "s1")["userId"] == "u1"
+
+    @pytest.mark.asyncio
+    async def test_the_session_of_another_user_is_refused(self, repo, monkeypatch):
+        db = FakeDb()
+        self._appears_after_first_read(monkeypatch, db, "sessions", {"userId": "u2"})
+        with pytest.raises(PermissionDenied):
+            await self._ensure(repo, db, "u1")
+
+        assert db.get_data("sessions", "s1") == {"userId": "u2"}
+        assert db.get_data("projects", "s1") is None
+
+    @pytest.mark.asyncio
+    async def test_a_chat_merged_meanwhile_is_refused(self, repo, monkeypatch):
+        db = FakeDb()
+        self._appears_after_first_read(monkeypatch, db, "sessions", {"userId": "u1", MERGED_INTO: "s2"})
+        with pytest.raises(ChatMerged):
+            await self._ensure(repo, db, "u1")
+
+    @pytest.mark.asyncio
+    async def test_a_guest_session_created_meanwhile_gets_its_expiry(self, repo, monkeypatch):
+        db = FakeDb()
+        self._appears_after_first_read(monkeypatch, db, "sessions", {"userId": "anon"})
+        await self._ensure(repo, db, "anon", is_guest=True)
+
+        assert isinstance(db.get_data("sessions", "s1")[EXPIRE_AT], datetime)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("session", [None, {"userId": "u1", "title": "Bagno"}])
+    async def test_the_project_created_meanwhile_is_kept(self, repo, monkeypatch, session):
+        db = FakeDb()
+        if session is not None:
+            db.put("sessions", "s1", session)
+        project = {"id": "s1", "userId": "u1", "name": "Casa", "quote_status": "draft"}
+        self._appears_after_first_read(monkeypatch, db, "projects", project)
+        await self._ensure(repo, db, "u1")
+
+        assert db.get_data("projects", "s1") == project
+
+    @pytest.mark.asyncio
+    async def test_the_project_created_meanwhile_follows_the_new_owner(self, repo, monkeypatch):
+        db = FakeDb()
+        db.put("sessions", "s1", {"title": "Bagno"})  # ownerless: its first writer becomes the owner
+        self._appears_after_first_read(monkeypatch, db, "projects", {"id": "s1", "userId": "unknown", "name": "Casa"})
+        await self._ensure(repo, db, "u1")
+
+        project = db.get_data("projects", "s1")
+        assert (project["userId"], project["name"]) == ("u1", "Casa")
+
+
 class TestMergedChat:
     """A chat merged into the user's chat is archived: a stale tab cannot keep
     writing into it (those turns would never reach the user's chat)."""
@@ -510,12 +590,12 @@ class TestEnsureSession:
         """Build distinct refs for sessions and projects collections."""
         sess_ref = MagicMock()
         sess_ref.get = AsyncMock(return_value=session_doc)
-        sess_ref.set = AsyncMock()
+        sess_ref.create = AsyncMock()
         sess_ref.update = AsyncMock()
 
         proj_ref = MagicMock()
         proj_ref.get = AsyncMock(return_value=project_doc)
-        proj_ref.set = AsyncMock()
+        proj_ref.create = AsyncMock()
         proj_ref.update = AsyncMock()
 
         def _coll(name):
@@ -537,9 +617,9 @@ class TestEnsureSession:
              patch(f"{_MODULE}.async_firestore", mock_fs):
             await repo.ensure_session("new-sess", user_id="user123", is_guest=False)
 
-        sess_ref.set.assert_called_once()
-        proj_ref.set.assert_called_once()
-        proj_data = proj_ref.set.call_args[0][0]
+        sess_ref.create.assert_called_once()
+        proj_ref.create.assert_called_once()
+        proj_data = proj_ref.create.call_args[0][0]
         assert proj_data["userId"] == "user123"
 
     @pytest.mark.asyncio
@@ -553,7 +633,7 @@ class TestEnsureSession:
              patch(f"{_MODULE}.async_firestore", mock_fs):
             await repo.ensure_session("abcdefgh-rest", user_id=None, is_guest=True)
 
-        sess_data = sess_ref.set.call_args[0][0]
+        sess_data = sess_ref.create.call_args[0][0]
         assert sess_data["userId"].startswith("guest_")
 
     @pytest.mark.asyncio
@@ -618,7 +698,7 @@ class TestEnsureSession:
              patch(f"{_MODULE}.async_firestore", mock_fs):
             await repo.ensure_session("sess1", user_id="real-user", is_guest=False)
 
-        proj_ref.set.assert_called_once()
+        proj_ref.create.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_a_firestore_error_fails_closed(self, repo, mock_db, mock_fs):
@@ -638,7 +718,7 @@ class TestEnsureSession:
     @pytest.mark.asyncio
     async def test_a_failed_session_write_fails_closed(self, repo, mock_db, mock_fs):
         sess_ref, _ = self._build_collections(mock_db, _doc({}, exists=False), _doc({}, exists=False))
-        sess_ref.set = AsyncMock(side_effect=ServiceUnavailable("firestore down"))
+        sess_ref.create = AsyncMock(side_effect=ServiceUnavailable("firestore down"))
 
         with patch(f"{_MODULE}.get_firestore_client", return_value=mock_db), \
              patch(f"{_MODULE}.get_async_firestore_client", return_value=mock_db), \
@@ -657,7 +737,7 @@ class TestEnsureSession:
              patch(f"{_MODULE}.async_firestore", mock_fs):
             await repo.ensure_session("s1", user_id="u1", is_guest=False)
 
-        sess_ref.set.assert_called_once()
+        sess_ref.create.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_a_failed_expiry_refresh_does_not_block_an_owned_session(self, repo, mock_db, mock_fs):
@@ -696,7 +776,7 @@ class TestEnsureSession:
              patch(f"{_MODULE}.async_firestore", mock_fs):
             await repo.ensure_session("sess1", user_id="real-uid", is_guest=False)
 
-        assert proj_ref.set.call_args[0][0]["userId"] == "real-uid"
+        assert proj_ref.create.call_args[0][0]["userId"] == "real-uid"
 
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -761,8 +841,8 @@ class TestGuestOnlyExpiry:
         with p1, p2, p3, p4:
             await repo.ensure_session("s1", user_id="u1", is_guest=False)
 
-        assert EXPIRE_AT not in sess_ref.set.call_args[0][0]
-        assert EXPIRE_AT not in proj_ref.set.call_args[0][0]
+        assert EXPIRE_AT not in sess_ref.create.call_args[0][0]
+        assert EXPIRE_AT not in proj_ref.create.call_args[0][0]
 
     @pytest.mark.asyncio
     async def test_new_guest_session_expires_but_projection_does_not(self, repo, mock_db, mock_fs):
@@ -773,9 +853,9 @@ class TestGuestOnlyExpiry:
         with p1, p2, p3, p4:
             await repo.ensure_session("s1", user_id="anon-uid", is_guest=True)
 
-        assert isinstance(sess_ref.set.call_args[0][0][EXPIRE_AT], datetime)
+        assert isinstance(sess_ref.create.call_args[0][0][EXPIRE_AT], datetime)
         # No TTL policy on `projects`: the field there would be dead data.
-        assert EXPIRE_AT not in proj_ref.set.call_args[0][0]
+        assert EXPIRE_AT not in proj_ref.create.call_args[0][0]
 
     @pytest.mark.asyncio
     async def test_guest_writer_refreshes_expiry(self, repo, mock_db, mock_fs):
