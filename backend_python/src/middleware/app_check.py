@@ -46,13 +46,14 @@ ENABLE_APP_CHECK = settings.ENABLE_APP_CHECK
 #             only after a recent sign-in (src/auth/admin.py, step-up).
 #   weak      any other account (password only — a verified throwaway mailbox
 #             is cheap —, passkey on such an account): its own dashboard reads
-#             only (_WEAK_ACCOUNT_ROUTES).
+#             and the removal of its own passkeys (_WEAK_ACCOUNT_ROUTES).
 #   guest     anonymous: only the claim ticket that lets its login start.
 #
 # A PRESENT but invalid App Check token is never rescued: that is a forged or
 # tampered client, not a device that could not attest.
-# Read-only routes an unverified (but non-anonymous) account may use without App
-# Check: the user's own data, each route still checks ownership.
+# Routes an unverified (but non-anonymous) account may use without App Check: reads of
+# the user's own data, each route still checks ownership. The one deletion is a passkey
+# of its own, so the one of a lost phone can be removed; it needs a recent sign-in.
 _WEAK_ACCOUNT_ROUTES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("GET", re.compile(r"/api/projects/[^/]+")),
     ("GET", re.compile(r"/api/quote/user/[^/]+")),
@@ -61,6 +62,8 @@ _WEAK_ACCOUNT_ROUTES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("GET", re.compile(r"/api/quote/[^/]+/history")),
     ("POST", re.compile(r"/api/guest-claim")),
     ("GET", re.compile(r"/api/me/chat")),
+    ("GET", re.compile(r"/api/passkey/credentials")),
+    ("DELETE", re.compile(r"/api/passkey/credentials/[^/]+")),
 )
 
 # The guest asks for its claim ticket before signing in (a proof for its own

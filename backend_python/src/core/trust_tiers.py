@@ -18,7 +18,7 @@ TIER_ATTESTED = "attested"
 TIER_ACCOUNT = "account"
 """No token, strong identity (verified email + linked Google/Apple): every route, reduced rates."""
 TIER_WEAK_ACCOUNT = "weak_account"
-"""No token, other signed-in account: its own dashboard reads only."""
+"""No token, other signed-in account: its own dashboard reads and the removal of its own passkeys."""
 TIER_GUEST = "guest"
 """No token, anonymous: only the claim ticket."""
 
