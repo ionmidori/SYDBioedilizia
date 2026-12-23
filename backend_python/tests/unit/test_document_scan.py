@@ -16,7 +16,7 @@ from src.core.exceptions import DocumentNotScannableError, DocumentRejectedError
 from src.schemas.internal import UserSession
 from src.services.company_info_service import CompanyInfoService
 from src.services.model_armor import document_scan
-from src.services.model_armor.model_armor_client import ModelArmorService, SanitizationVerdict
+from src.services.model_armor.model_armor_client import THREAT_FILTERS, ModelArmorService, SanitizationVerdict
 from src.services.model_armor.pdf_splitter import (
     PdfHasAttachmentsError,
     PdfPageTooLargeError,
@@ -31,10 +31,11 @@ NO_MATCH = modelarmor_v1.FilterMatchState.NO_MATCH_FOUND
 
 
 def _verdict(matched: dict[str, str] | None = None, *, state: str = "NO_MATCH_FOUND",
-             blocked: bool = False, skipped: tuple[str, ...] = ()) -> SanitizationVerdict:
+             blocked: bool = False, skipped: tuple[str, ...] = (), executed: tuple[str, ...] = (),
+             invocation: str = "") -> SanitizationVerdict:
     return SanitizationVerdict(
         is_blocked=blocked, filter_match_state=state, matched_filters=matched or {},
-        raw_response=None, skipped_filters=skipped,
+        raw_response=None, skipped_filters=skipped, executed_filters=executed, invocation_result=invocation,
     )
 
 
@@ -82,6 +83,31 @@ async def test_a_skipped_non_threat_filter_alone_is_accepted() -> None:
     await _scan(_verdict({"pi_and_jailbreak": "NO_MATCH_FOUND", "sdp": "NO_MATCH_FOUND"}, skipped=("sdp",)))
 
 
+@pytest.mark.parametrize(
+    ("invocation", "executed"),
+    [("PARTIAL", ("malicious_uris", "csam", "rai", "sdp")), ("FAILURE", ())],
+)
+async def test_a_scan_without_every_threat_filter_gives_no_verdict(invocation: str, executed: tuple[str, ...]) -> None:
+    incomplete = _verdict(executed=executed, invocation=invocation)
+    with pytest.raises(DocumentScanUnavailableError):
+        await _scan(incomplete)
+    # Not remembered as clean: the next attempt is scanned.
+    service = _service_returning(_CLEAN)
+    with patch.object(document_scan, "get_model_armor_service", return_value=service):
+        await document_scan.ensure_pdf_is_safe(_PDF)
+    service.sanitize_pdf.assert_called_once()
+
+
+async def test_an_incomplete_scan_with_every_threat_filter_is_accepted() -> None:
+    await _scan(_verdict(executed=tuple(sorted(THREAT_FILTERS)), invocation="PARTIAL"))
+
+
+async def test_an_attack_found_by_an_incomplete_scan_is_refused() -> None:
+    with pytest.raises(DocumentRejectedError):
+        await _scan(_verdict({"malicious_uris": "MATCH_FOUND"}, state="MATCH_FOUND", blocked=True,
+                             executed=("malicious_uris",), invocation="PARTIAL"))
+
+
 async def test_a_file_model_armor_refuses_as_input_is_refused() -> None:
     with pytest.raises(DocumentNotScannableError):
         await _scan(_verdict(state="INVALID_INPUT", blocked=True))
@@ -123,6 +149,9 @@ _CLEAN = _verdict({"pi_and_jailbreak": "NO_MATCH_FOUND"})
 _SKIPPED = _verdict({"pi_and_jailbreak": "NO_MATCH_FOUND"}, skipped=("pi_and_jailbreak",))
 _ATTACK = _verdict({"pi_and_jailbreak": "MATCH_FOUND"}, state="MATCH_FOUND", blocked=True)
 _ERROR = _verdict(state="API_ERROR")
+_INCOMPLETE = _verdict(executed=("csam",), invocation="PARTIAL")
+# Too many images: the filters say they were skipped, and the scan is incomplete as a whole.
+_SKIPPED_INCOMPLETE = _verdict(skipped=("pi_and_jailbreak",), executed=("csam",), invocation="PARTIAL")
 _INVALID = _verdict(state="INVALID_INPUT", blocked=True)
 
 
@@ -155,6 +184,11 @@ async def test_a_pdf_with_too_many_images_is_scanned_again_part_by_part() -> Non
     assert readable == [b"part-0", b"part-1"]
 
 
+async def test_skipped_filters_in_an_incomplete_scan_still_split_the_pdf() -> None:
+    _, readable = await _scan_split(_SKIPPED_INCOMPLETE, _CLEAN, _CLEAN)
+    assert readable == [b"part-0", b"part-1"]
+
+
 async def test_one_clean_scan_lets_the_model_read_the_original() -> None:
     with patch.object(document_scan, "get_model_armor_service", return_value=_service_returning(_CLEAN)):
         assert await document_scan.ensure_pdf_is_safe(_PDF) == [_PDF]
@@ -173,6 +207,7 @@ async def test_a_split_with_no_parts_is_refused() -> None:
         ((_CLEAN, _SKIPPED), DocumentNotScannableError),
         ((_INVALID, _CLEAN), DocumentNotScannableError),
         ((_CLEAN, _ERROR), DocumentScanUnavailableError),
+        ((_CLEAN, _INCOMPLETE), DocumentScanUnavailableError),
     ],
 )
 async def test_one_bad_part_refuses_the_whole_file(verdicts, refusal) -> None:
