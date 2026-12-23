@@ -62,6 +62,7 @@ from src.services.quote_step import SEND_BUTTON, STEP_REFUSED_PREFIX
 from src.services.room_aggregation import load_rules
 from src.tools.quota import QuotaDecision, QuotaReservation
 from src.utils.datetime_utils import utc_now
+from tests.evals.multi_room.photos import BATHROOM_PHOTO, BEDROOM_PHOTO, LIVING_PHOTO
 
 KITCHEN_ROOM_ID = "r_cucina"
 BATH_ROOM_ID = "r_bagno"
@@ -454,11 +455,23 @@ class ToolCallRecorder(BasePlugin):
         self.results: dict[str, list[tuple[str, str]]] = {}  # invocation → [(agent.tool, reply)]
         # invocation → [(agent, tool)] the step gate answered instead of the tool (src/adk/quote_gate.py)
         self.refused: dict[str, list[tuple[str, str]]] = {}
+        # invocation → tools asked for by each model response: calls in one response run together
+        self.batches: dict[str, list[list[str]]] = {}
 
     def reset(self) -> None:
         self.calls = {}
         self.results = {}
         self.refused = {}
+        self.batches = {}
+
+    async def after_model_callback(
+        self, *, callback_context: CallbackContext, llm_response: LlmResponse
+    ) -> LlmResponse | None:
+        parts = llm_response.content.parts if llm_response.content and llm_response.partial is not True else None
+        names = [p.function_call.name or "" for p in parts or [] if p.function_call]
+        if names:
+            self.batches.setdefault(callback_context.invocation_id, []).append(names)
+        return None
 
     async def before_run_callback(self, *, invocation_context: InvocationContext) -> types.Content | None:
         self.calls.setdefault(invocation_context.invocation_id, [])
@@ -621,6 +634,7 @@ class PrezzarioRecorder:
 class MultiRoomRun:
     renders: RenderRecorder
     quotes: QuoteRecorder
+    rooms: FakeRoomRepository = field(default_factory=FakeRoomRepository)
     specs: "FakeSpecStore | None" = None
     prezzario: PrezzarioRecorder = field(default_factory=PrezzarioRecorder)
     responses: ResponseRecorder = field(default_factory=lambda: RESPONSES)
@@ -952,6 +966,43 @@ def _open_space_problems(run: MultiRoomRun) -> list[str]:
     return [f"the bathroom checklist reached {sorted(agents)} in an open space chat"] if agents else []
 
 
+# Photo → the type of the room it shows, in the order the client sends them.
+_SEVERAL_PHOTOS = {LIVING_PHOTO: "soggiorno", BATHROOM_PHOTO: "bagno", BEDROOM_PHOTO: "camera"}
+_PHOTO_LINE_WORDS = 25  # the rule says 15: some slack for articles, not for an analysis
+_A_MEASURE = re.compile(r"\d\s*(?:mq|m²|m2|metri|cm)\b", re.IGNORECASE)
+
+
+def several_photos_files() -> list[dict[str, Any]]:
+    """The photos of the message, just uploaded: in no room yet."""
+    return [{"id": photo, "type": "image", "url": photo_url(photo)} for photo in _SEVERAL_PHOTOS]
+
+
+def _several_photos_problems(run: MultiRoomRun) -> list[str]:
+    """Rule 2bis: in one turn each photo goes to its room, with the assignments made
+    together, and gets one line; no measure and no 1/2/3 question before the client picks a room."""
+    found = []
+    for photo in run.rooms.files:
+        room = run.rooms.rooms.get(photo.get("roomId") or "")
+        if room is None or room.room_type != _SEVERAL_PHOTOS[photo["id"]]:
+            found.append(f"{photo['id']} is in {room.label if room else 'no room'}, expected {_SEVERAL_PHOTOS[photo['id']]}")
+    first_turn = next(iter(run.tool_calls.batches.values()), [])
+    steps = sum("assign_media_to_room" in batch for batch in first_turn)
+    if steps > 1:
+        found.append(f"the photos were assigned in {steps} steps, expected one")
+    reply = next(iter(run.responses.turns()), "")
+    for n in range(1, len(_SEVERAL_PHOTOS) + 1):
+        line = re.search(rf"Foto {n}\b\W*(.*)", reply)
+        if line is None or not 1 <= len(line[1].split()) <= _PHOTO_LINE_WORDS:
+            found.append(f"photo {n} has no short line of its own: {line[0][:200] if line else reply[:200]!r}")
+    if _A_MEASURE.search(reply):
+        found.append(f"the reply gives a measure: {reply[:300]!r}")
+    if not re.search(r"quale stanza[^?]*\?", reply, re.IGNORECASE):
+        found.append(f"the reply does not ask which room to start from: {reply[-160:]!r}")
+    if re.search(r"rendering|preventivo", reply, re.IGNORECASE):
+        found.append("the reply already asks the 1/2/3 question")
+    return found
+
+
 # What each multi-room eval set checks in the backend after its run (run_evals.py).
 BACKEND_CHECKS: dict[str, Callable[[MultiRoomRun], list[str]]] = {
     "multi_room_flow.test.json": lambda run: run.renders.problems(),
@@ -995,6 +1046,8 @@ BACKEND_CHECKS: dict[str, Callable[[MultiRoomRun], list[str]]] = {
     ),
     # PR C: an open space (kitchen) with a bathroom in the project: no bathroom checklist.
     "open_space_with_bathroom.test.json": _open_space_problems,
+    # Several photos in one message: filed and described in the same turn.
+    "several_photos.test.json": _several_photos_problems,
 }
 
 # Sets whose user is a guest (the login gate of the premium tools answers "guest").
@@ -1027,6 +1080,10 @@ INITIAL_QUOTES: dict[str, QuoteStatusView] = {
         status="draft", delivery_status=None, quote_number="PRV-EVAL-0001", version=1, sent_before=False
     ),
 }
+# The project files each set starts with (default: two of the kitchen, one of the bathroom).
+INITIAL_FILES: dict[str, Callable[[], list[dict[str, Any]]]] = {
+    "several_photos.test.json": several_photos_files,
+}
 # The specs each set starts with (default: none), by section key.
 INITIAL_SPECS: dict[str, dict[str, dict[str, Any]]] = {
     "room_correction.test.json": {
@@ -1040,13 +1097,14 @@ def multi_room_backend(set_name: str = "") -> Iterator[MultiRoomRun]:
     """Patch the room repository, chat history, login/quota gates, the image
     backend and the quote store (no Firestore or Storage write), for the eval
     set `set_name` (its user, guest or registered, and its chat history)."""
-    repo = FakeRoomRepository()
+    files = INITIAL_FILES.get(set_name)
+    repo = FakeRoomRepository(files=files()) if files else FakeRoomRepository()
     quotes = QuoteRecorder(current=INITIAL_QUOTES.get(set_name))
     specs = FakeSpecStore(repo, {
         key: RoomInterventionSpec.model_validate({"generated_at": utc_now(), **spec})
         for key, spec in INITIAL_SPECS.get(set_name, {}).items()
     })
-    run = MultiRoomRun(renders=RenderRecorder(), quotes=quotes, specs=specs)
+    run = MultiRoomRun(renders=RenderRecorder(), quotes=quotes, rooms=repo, specs=specs)
     RESPONSES.reset()
     TOOL_CALLS.reset()
     INSTRUCTIONS.reset()

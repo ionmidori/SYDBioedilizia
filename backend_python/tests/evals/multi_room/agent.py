@@ -17,13 +17,14 @@ from src.adk.agents import syd_orchestrator
 from src.adk.app_factory import build_app
 from src.adk.compaction import build_events_compaction_config
 from tests.evals.multi_room.fakes import INSTRUCTIONS, RESPONSES, TOOL_CALLS
+from tests.evals.multi_room.photos import AttachedPhotos
 
 EVAL_COMPACTION_TOKEN_THRESHOLD = 10_000
 EVAL_COMPACTION_EVENT_RETENTION = 4
 
 root_agent = syd_orchestrator
 app = build_app(
-    extra_plugins=[RESPONSES, TOOL_CALLS, INSTRUCTIONS],
+    extra_plugins=[AttachedPhotos(), RESPONSES, TOOL_CALLS, INSTRUCTIONS],
     compaction=build_events_compaction_config(
         token_threshold=EVAL_COMPACTION_TOKEN_THRESHOLD,
         event_retention_size=EVAL_COMPACTION_EVENT_RETENTION,
