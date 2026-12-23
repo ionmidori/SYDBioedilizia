@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Passkeys in the profile**: the list with device, activation and last use, and a button
+  to remove one (it asks for a recent sign-in).
+
 ### Changed
 - **Several photos in one message**: SYD now files them in their rooms and
   describes each in one line in the same reply.
