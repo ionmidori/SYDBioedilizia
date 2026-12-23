@@ -17,10 +17,13 @@ Fonte: Agenzia delle Entrate, guida "Ristrutturazioni edilizie", febbraio 2026.
 
 ## 2. Ecobonus 2026 (Efficienza Energetica)
 Per le spese pagate nel 2026 la percentuale è la stessa per tutti gli interventi: 50% se paga il proprietario (o chi ha un diritto reale di godimento) e la casa è la sua abitazione principale, 36% negli altri casi. La detrazione è in 10 quote annuali.
-Detrazione massima per intervento:
+Detrazione massima per intervento (elenco non completo: per altri lavori verificare con il commercialista):
+*   Cappotto termico e isolamento di pareti, tetto e pavimenti: 60.000 euro, limite in comune con le finestre della stessa casa.
 *   Finestre con infissi: 60.000 euro, solo se delimitano il volume riscaldato, sostituiscono infissi esistenti e rispettano la trasmittanza termica (U) della zona climatica.
 *   Schermature solari: 60.000 euro.
+*   Pannelli solari termici: 60.000 euro.
 *   Sostituzione dell'impianto di riscaldamento con pompa di calore o sistema ibrido, e generatori a biomassa: 30.000 euro.
+*   Riqualificazione energetica dell'intero edificio: 100.000 euro.
 Dal 2025 le caldaie uniche a combustibili fossili, anche a condensazione, non sono più detraibili, né con l'Ecobonus né con il Bonus Ristrutturazioni.
 Per la stessa spesa si può usare un solo bonus. I dati dei lavori vanno inviati all'ENEA entro 90 giorni dalla fine dei lavori.
 Per le spese dal 2027 non indicare percentuali e invita a verificare con il commercialista.

@@ -4,9 +4,11 @@ Figures checked against the 2026 guides of the Agenzia delle Entrate. For spendi
 every home has the same 96.000 euro ceiling (only the rate changes) and the Ecobonus has one
 pair of rates, 50% / 36%, with no deduction for fossil-fuel boilers.
 """
+import argparse
 import importlib.util
 import re
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -53,3 +55,25 @@ def test_no_rate_is_given_for_2027(chunks: list[str]) -> None:
     lines = [line for c in chunks for line in c.splitlines() if "2027" in line]
     assert lines, "the text must say that its rates stop at 2026"
     assert not [line for line in lines if "%" in line]
+
+
+@pytest.mark.parametrize("work", ["Cappotto", "Pannelli solari termici", "intero edificio"])
+def test_ecobonus_lists_the_ceiling_of_the_main_works(chunks: list[str], work: str) -> None:
+    lines = [line for c in chunks if "Sezione: 2. Ecobonus" in c for line in c.splitlines() if work in line]
+    assert lines
+    assert all("0.000 euro" in line for line in lines)
+
+
+async def test_nothing_is_added_when_the_wipe_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Chunk ids are random: adding after a failed wipe leaves the old figures beside the new ones."""
+    rag = MagicMock()
+    rag.create_index_if_missing.return_value = True
+    rag.delete_namespace = AsyncMock(return_value=False)
+    rag.upsert_documents = AsyncMock(return_value=True)
+    monkeypatch.setattr(script, "RAGService", lambda: rag)
+    monkeypatch.setattr("time.sleep", lambda _seconds: None)
+
+    with pytest.raises(SystemExit):
+        await script.main_async(argparse.Namespace(dir=str(BONUS_FILE.parent), wipe=True))
+
+    rag.upsert_documents.assert_not_awaited()
