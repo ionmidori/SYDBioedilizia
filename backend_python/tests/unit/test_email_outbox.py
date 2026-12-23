@@ -329,7 +329,21 @@ async def test_an_interrupted_email_is_closed_after_max_attempts(db, monkeypatch
     assert _delivery(db, queued.delivery_id)["status"] == "failed"
     assert db.get_data(*QUOTE)["delivery_status"] == "failed"
     [record] = _dead_letter_records(caplog)
-    assert record.last_error == "permanent:Interrupted" and record.attempts == 2
+    assert record.last_error == "permanent:ResultUnknown" and record.attempts == 2
+
+
+async def test_an_email_of_a_deleted_project_is_closed(db):
+    _seed(db)
+    queued = await _enqueue(db)
+    for path in [path for path in db.docs if path[0] == "projects"]:
+        del db.docs[path]
+    provider = ConsoleProvider()
+
+    assert await outbox.dispatch_one(db, queued.delivery_id, provider, NOW) == "dead"
+
+    assert provider.sent == []
+    assert _outbox(db, queued.delivery_id)["status"] == "dead"
+    assert _delivery(db, queued.delivery_id) is None  # nothing of the project is written back
 
 
 async def test_render_errors_are_retried_like_transient_ones(db, monkeypatch):

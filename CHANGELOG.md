@@ -23,7 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   up to 100 million euros.
 - **"Riprova" in the chat**: a message sent again keeps its photos and stays one message.
 - **Quote emails (admin)**: a send that was interrupted is tried again on its own; after
-  the last attempt it shows as failed, and the quote can be sent again.
+  the last attempt it shows as failed, and the quote can be sent again. `ResultUnknown`
+  means that the client may have received it: ask before sending again.
 
 ### Security
 - **Activating Face ID / fingerprint sign-in** asks for a recent sign-in, like

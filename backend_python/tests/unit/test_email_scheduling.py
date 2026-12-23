@@ -149,6 +149,22 @@ async def test_a_held_email_is_checked_once_more_after_its_lease(db, scheduled):
     assert await outbox.dispatch_one(db, queued.delivery_id, ConsoleProvider(), check) == "sent"
 
 
+async def test_checks_after_a_lease_end_with_the_attempts(db, scheduled, monkeypatch):
+    """The attempt over the limit only closes the email: no check follows it."""
+    monkeypatch.setattr(outbox.settings, "EMAIL_MAX_ATTEMPTS", 1)
+    _seed(db)
+    queued = await _enqueue(db)
+    scheduled.reset_mock()
+
+    when = NOW
+    for _ in range(2):  # the only attempt allowed, then the closing one: both interrupted
+        await outbox.lease_tx(FakeTransaction(db), db, queued.delivery_id, when)
+        assert await outbox.dispatch_one(db, queued.delivery_id, ConsoleProvider(), when) == "skipped"
+        when += outbox.LEASE
+
+    assert [call.args[2] for call in scheduled.await_args_list] == ["l1"]
+
+
 @pytest.mark.parametrize("state", ["done", "dead", "not_due", "missing"])
 async def test_an_email_nobody_holds_schedules_no_check(db, scheduled, state):
     outbox_id = await outbox.enqueue_message(db, kind="admin_notification", to="a@x.it", subject="s",

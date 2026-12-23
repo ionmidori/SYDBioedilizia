@@ -26,9 +26,11 @@ How:
 5. EVENTS — provider webhooks (Brevo) update the delivery: delivered,
    bounced, complained…, found through `email_messages/{hash(message id)}`.
 
-Delivery is at-least-once: a crash after the provider accepted the email but
-before the success commit can cause one duplicate on retry. Idempotency keys
-prevent duplicates caused by the admin double-clicking "Invia".
+Delivery is at-least-once: each attempt interrupted after the provider accepted
+the email but before the success commit can cause one duplicate, never more than
+EMAIL_MAX_ATTEMPTS sends in all. When the last attempt left no result, the
+delivery closes as `failed` with `ResultUnknown`: the client may have received it.
+Idempotency keys prevent duplicates caused by the admin double-clicking "Invia".
 
 Logs carry delivery ids and quote numbers only — never recipients or bodies.
 """
@@ -412,14 +414,17 @@ async def _record_failure(db: Any, entry: dict[str, Any], error: ProviderError, 
         quote_update: tuple[Any, dict[str, Any]] | None = None
         if entry.get("kind") == "quote_delivery":
             q_ref = quote_doc_ref(db, entry["project_id"])
+            d_ref = delivery_ref(db, entry["project_id"], entry["delivery_id"])
             q_snap = await q_ref.get(transaction=transaction)
+            d_snap = await d_ref.get(transaction=transaction)
             if dead and q_snap.exists and (q_snap.to_dict() or {}).get("last_delivery_id") == entry["delivery_id"]:
                 quote_update = (q_ref, {"delivery_status": "failed"})
-            transaction.update(
-                delivery_ref(db, entry["project_id"], entry["delivery_id"]),
-                {"status": "failed" if dead else "queued", "attempts": entry["attempts"],
-                 "last_error": error_type, "updated_at": now},
-            )
+            if d_snap.exists:  # deleted with its project: only the outbox entry is left to close
+                transaction.update(
+                    d_ref,
+                    {"status": "failed" if dead else "queued", "attempts": entry["attempts"],
+                     "last_error": error_type, "updated_at": now},
+                )
         if quote_update:
             transaction.update(*quote_update)
         transaction.update(
@@ -447,7 +452,8 @@ async def dispatch_one(db: Any, outbox_id: str, provider: EmailProvider, now: da
     """Lease → render → send → record. Returns sent | retry | dead | skipped.
 
     An entry still leased is skipped and checked once more after its lease, in
-    case the worker that holds it was interrupted.
+    case the worker that holds it was interrupted. No check follows the attempt
+    over the limit, which only closes the entry: the checks always end.
 
     `now` pins the clock (tests); otherwise each step reads the real time, so the
     backoff starts when the attempt actually ended."""
@@ -459,13 +465,14 @@ async def dispatch_one(db: Any, outbox_id: str, provider: EmailProvider, now: da
     try:
         entry = await _transact(db, lambda tx: lease_tx(tx, db, outbox_id, when))
     except LeaseHeld as held:
-        await schedule_dispatch(outbox_id, held.until + LEASE_MARGIN, f"l{held.attempt}")
+        if held.attempt <= settings.EMAIL_MAX_ATTEMPTS:
+            await schedule_dispatch(outbox_id, held.until + LEASE_MARGIN, f"l{held.attempt}")
         return "skipped"
     if entry is None:
         return "skipped"
     if entry["attempts"] > settings.EMAIL_MAX_ATTEMPTS:
         # The last attempt allowed never recorded its result: closed without another send.
-        interrupted = ProviderError("Dispatch interrupted.", permanent=True, extra={"type": "Interrupted"})
+        interrupted = ProviderError("Dispatch interrupted.", permanent=True, extra={"type": "ResultUnknown"})
         return await _record_failure(db, {**entry, "attempts": entry["attempts"] - 1}, interrupted, finished())
     try:
         if entry.get("kind") == "quote_delivery":
