@@ -11,14 +11,14 @@ from unittest.mock import patch
 
 import pytest
 from google.api_core.exceptions import NotFound
-from src.db import transactions
-from src.db.purge import delete_document_tree
+from src.db import purge, transactions
 from src.repositories import room_repository, spec_store
 from src.repositories.room_repository import RoomRepository
 from src.repositories.spec_store import SpecStore
 from src.schemas.intervention_spec import RoomInterventionSpec
 from src.schemas.room import DEFAULT_ROOM_ID, PhotoEstimate
 from src.services.erasure.legal_hold import find_held_quotes
+from src.services.erasure.project_purge import purge_projection
 from src.vision.measure_room import RoomMeasurements
 from tests.unit.firestore_fakes import FakeDb, run_fake_transaction
 
@@ -239,5 +239,21 @@ async def test_the_private_data_of_a_room_goes_with_the_project_and_is_never_hel
     await RoomRepository().update_photo_estimate(PID, "bagno1", _estimate())
 
     assert await find_held_quotes(db, PID, now=T0) == []
-    await delete_document_tree(db, db.collection("projects").document(PID))
+    await purge_projection(db, PID, [])
+    assert db.docs == {}
+
+
+async def test_an_estimate_that_ends_during_the_erasure_goes_too(db: FakeDb, monkeypatch: pytest.MonkeyPatch) -> None:
+    db.put("projects", PID, {"userId": "u1"})
+    _seed(db)
+    delete_refs = purge.delete_refs
+
+    async def measured_meanwhile(*args: Any) -> int:
+        if ROOM in db.docs:  # listed, not deleted yet
+            await RoomRepository().update_photo_estimate(PID, "bagno1", _estimate())
+        return await delete_refs(*args)
+
+    monkeypatch.setattr(purge, "delete_refs", measured_meanwhile)
+
+    await purge_projection(db, PID, [])
     assert db.docs == {}
