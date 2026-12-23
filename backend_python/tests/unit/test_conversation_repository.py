@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from src.core.exceptions import ChatMerged, PermissionDenied, SessionUnavailable
 from src.db.projects.constants import HISTORY_REVISION, MERGED_INTO
 from src.db.session_retention import EXPIRE_AT
+from src.models.project import DEFAULT_CHAT_TITLE
 from tests.unit.firestore_fakes import FakeDb, FakeDocRef
 
 _MODULE = "src.repositories.conversation_repository"
@@ -510,6 +511,26 @@ class TestConcurrentFirstRequests:
         await self._ensure(repo, db, "u1")
 
         assert db.get_data("projects", "s1") == project
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("session", [None, {"userId": "u1", "title": "Bagno"}])
+    @pytest.mark.parametrize("before_the_read", [True, False])
+    async def test_a_project_holding_only_its_cover_is_completed(self, repo, monkeypatch, session, before_the_read):
+        """A photo saved while the chat opens writes the cover on a project not created yet."""
+        db = FakeDb()
+        if session is not None:
+            db.put("sessions", "s1", session)
+        cover = {"thumbnailUrl": "https://x/foto.jpg", "originalImageUrl": None, "updatedAt": "t"}
+        if before_the_read:
+            db.put("projects", "s1", cover)
+        else:
+            self._appears_after_first_read(monkeypatch, db, "projects", cover)
+        await self._ensure(repo, db, "u1")
+
+        project = db.get_data("projects", "s1")
+        assert {k: project[k] for k in cover} == cover
+        assert (project["id"], project["userId"], project["status"]) == ("s1", "u1", "active")
+        assert project["name"] == (session["title"] if session else DEFAULT_CHAT_TITLE)
 
     @pytest.mark.asyncio
     async def test_the_project_created_meanwhile_follows_the_new_owner(self, repo, monkeypatch):

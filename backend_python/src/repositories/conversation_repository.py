@@ -519,32 +519,34 @@ class ConversationRepository:
         self, db: Any, session_id: str, session_data: dict[str, Any] | None, user_id: str | None
     ) -> None:
         """Keep `projects/{id}` alongside its session: created with a new session,
-        given the session's new owner, or backfilled when it is missing."""
-        project_ref = db.collection('projects').document(session_id)
-        project_snap = await project_ref.get()
+        given the session's new owner, or backfilled when it is missing. A project
+        without an owner (a photo's cover can be written first) gets what it misses."""
         if session_data is None:
-            if not project_snap.exists and await _create_if_absent(project_ref, {
-                'id': session_id,
-                'name': DEFAULT_CHAT_TITLE,
-                'userId': user_id if user_id else f"guest_{session_id[:8]}",
-                'createdAt': async_firestore.SERVER_TIMESTAMP,
-                'updatedAt': async_firestore.SERVER_TIMESTAMP,
-                'status': 'active'
-            }):
-                logger.info("[Repo] 🚀 Sync: Created project from session")
-            return
-        if not project_snap.exists and await _create_if_absent(project_ref, {
+            title, owner = DEFAULT_CHAT_TITLE, user_id or f"guest_{session_id[:8]}"
+        else:
+            title = session_data.get('title', 'Progetto Recuperato')
+            owner = session_data.get('userId') or user_id or 'unknown'
+        project = {
             'id': session_id,
-            'name': session_data.get('title', 'Progetto Recuperato'),
-            'userId': session_data.get('userId') or user_id or 'unknown',
-            'createdAt': session_data.get('createdAt', async_firestore.SERVER_TIMESTAMP),
+            'name': title,
+            'userId': owner,
+            'createdAt': (session_data or {}).get('createdAt', async_firestore.SERVER_TIMESTAMP),
             'updatedAt': async_firestore.SERVER_TIMESTAMP,
             'status': 'active'
-        }):
-            logger.info("[Repo] 🚀 Sync: Backfilled missing project")
-            return
-        transferred = bool(user_id and not session_data.get('userId'))
-        if transferred:
+        }
+        project_ref = db.collection('projects').document(session_id)
+        project_snap = await project_ref.get()
+        if not project_snap.exists:
+            if await _create_if_absent(project_ref, project):
+                logger.info("[Repo] 🚀 Sync: Created the session's project")
+                return
+            project_snap = await project_ref.get()
+
+        saved = project_snap.to_dict() or {}
+        if not saved.get('userId'):
+            await project_ref.update({key: value for key, value in project.items() if not saved.get(key)})
+            logger.info("[Repo] 🚀 Sync: Completed the session's project")
+        elif session_data is not None and user_id and not session_data.get('userId'):
             await project_ref.update({'userId': user_id, 'updatedAt': async_firestore.SERVER_TIMESTAMP})
 
     async def save_file_metadata(
