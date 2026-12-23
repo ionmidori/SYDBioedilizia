@@ -21,7 +21,7 @@ export type Project = z.infer<typeof projectSchema>;
 export interface ProjectFileMetadata {
     /** 1-300 characters, no "/"; not ".", ".." or "__…__" (it names a document). */
     file_id: string;
-    /** At most 2048 characters. */
+    /** At most 4096 characters. */
     url: string;
     /** At most 255 characters. */
     name: string;
