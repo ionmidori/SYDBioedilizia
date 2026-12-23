@@ -334,13 +334,13 @@ class QuoteLockedError(AppException):
 
 
 class QuoteDeliveryPendingError(AppException):
-    """The quote's email is still being delivered: it cannot be reopened for revision yet."""
+    """The quote's email is still being delivered: it cannot be revised or sent again yet."""
     status_code = 409
     error_code = "DELIVERY_PENDING"
 
     def __init__(self, project_id: str) -> None:
         super().__init__(
-            message="The quote email is still being delivered; wait for it to go out before revising.",
+            message="The quote email is still being delivered; wait for it to go out, then try again.",
             detail={"project_id": project_id},
         )
 

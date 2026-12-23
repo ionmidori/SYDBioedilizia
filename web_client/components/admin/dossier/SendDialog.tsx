@@ -65,7 +65,9 @@ function SendDialogBody({
       </div>
     );
   }
-  if (defaults.isError) return <ErrorBanner error={defaults.error} onReload={rest.onReload} />;
+  // Only without data: a failed re-read after a send must not discard what the
+  // admin typed, nor the Idempotency-Key that makes the retry safe.
+  if (!defaults.data) return <ErrorBanner error={defaults.error} onReload={rest.onReload} />;
   return <SendForm projectId={projectId} defaults={defaults.data} onCancel={onCancel} {...rest} />;
 }
 

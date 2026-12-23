@@ -372,6 +372,16 @@ def test_a_sent_quote_whose_email_is_still_queued_cannot_be_revised(db):
     assert db.get_data(*QUOTE)["status"] == "sent"
 
 
+def test_a_sent_quote_whose_email_is_still_queued_cannot_be_sent_again(db, mail):
+    _seed(db, **{**SENT, "delivery_status": "queued"})
+    client = _client()
+    defaults = client.get(f"/api/admin/quotes/{PID}/send-defaults")
+    send = client.post(f"/api/admin/quotes/{PID}/send", json={"to": "m@x.it"}, headers={"Idempotency-Key": "click-0006"})
+    for resp in (defaults, send):
+        assert resp.status_code == 409 and resp.json()["error_code"] == "DELIVERY_PENDING"
+    assert mail.sent == [] and db.get_data(*QUOTE)["last_delivery_id"] == "d-first"
+
+
 def test_revision_api_leaves_out_specs(db):
     _seed(db)
     spec = {"measures": [], "packages": [{"assembly_id": "ASM-BAGNO-FULL", "conditions": []}],
