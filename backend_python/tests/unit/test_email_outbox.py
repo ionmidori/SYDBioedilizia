@@ -4,7 +4,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from src.core.exceptions import InvalidQuoteTransitionError
+from src.core.exceptions import InvalidQuoteTransitionError, QuoteDeliveryPendingError
 from src.services.email import outbox
 from src.services.email.console import ConsoleProvider
 from src.services.email.types import DeliveryEvent, OutboundEmail, ProviderError, ProviderResult
@@ -98,12 +98,29 @@ async def test_same_idempotency_key_never_sends_twice(db):
 
 
 async def test_resend_creates_a_new_delivery_and_points_the_quote_to_it(db):
-    _seed(db)
-    first = await _enqueue(db, key="key-0001")
+    first_id, _ = await _sent(db)
     second = await _enqueue(db, key="key-0002", to="altro@example.it")
-    assert second.delivery_id != first.delivery_id and second.status == "sent"
+    assert second.delivery_id != first_id and second.status == "sent"
     assert db.get_data(*QUOTE)["last_delivery_id"] == second.delivery_id
     assert _delivery(db, second.delivery_id)["to"] == "altro@example.it"
+
+
+async def test_a_new_send_is_refused_while_the_previous_email_is_queued(db):
+    _seed(db)
+    await _enqueue(db, key="key-0001")
+    docs_before = dict(db.docs)
+    with pytest.raises(QuoteDeliveryPendingError):
+        await _enqueue(db, key="key-0002")
+    assert db.docs == docs_before  # no new delivery, no outbox entry, same quote
+    assert (await _enqueue(db, key="key-0001")).duplicate  # the same send still gets its answer
+
+
+@pytest.mark.parametrize("delivery_status", ["failed", "sent", "delivered", "bounced", "complained"])
+async def test_a_quote_whose_email_is_no_longer_queued_can_be_sent_again(db, delivery_status):
+    _seed(db, status="sent", delivery_status=delivery_status)
+    outbox.assert_sendable(PID, db.get_data(*QUOTE))
+    result = await _enqueue(db, key="key-0002")
+    assert not result.duplicate and _delivery(db, result.delivery_id)["status"] == "queued"
 
 
 @pytest.mark.parametrize("status", ["draft", "pending_review", "in_review", "rejected"])

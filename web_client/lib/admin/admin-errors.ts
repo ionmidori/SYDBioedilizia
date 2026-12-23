@@ -41,7 +41,7 @@ export function describeAdminError(error: unknown): AdminErrorInfo {
     case 'DELIVERY_PENDING':
       return {
         kind: 'transition',
-        message: "L'email del preventivo è ancora in invio. Attendi che parta, poi potrai rivederlo.",
+        message: "L'email del preventivo è ancora in invio. Attendi che parta, poi riprova.",
         stale: true,
       };
     case 'PROPOSAL_OUTDATED':

@@ -411,7 +411,7 @@ async def send_defaults(
 ) -> SendDefaults:
     """What the Send dialog pre-fills. The admin may change the recipient."""
     quote = await svc.read_quote(get_async_firestore_client(), project_id)
-    outbox.assert_sendable(quote)
+    outbox.assert_sendable(project_id, quote)
     snapshot = quote.get("client_snapshot") or {}
     to, source = snapshot.get("email"), "snapshot"
     if not to and quote.get("user_id"):

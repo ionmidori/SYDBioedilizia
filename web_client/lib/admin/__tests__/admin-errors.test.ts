@@ -45,6 +45,13 @@ describe('describeAdminError', () => {
     expect(info.stale).toBe(false);
   });
 
+  it('an email still queued asks to wait, for a revision as for a new send', () => {
+    const info = describeAdminError(new AdminApiError(409, 'DELIVERY_PENDING', 'pending'));
+    expect(info).toMatchObject({ kind: 'transition', stale: true });
+    expect(info.message).toMatch(/Attendi che parta, poi riprova/);
+    expect(info.message).not.toMatch(/rivederlo/);
+  });
+
   it('maps the other known failures', () => {
     expect(describeAdminError(new AdminApiError(409, 'QUOTE_LOCKED', 'x')).kind).toBe('locked');
     expect(describeAdminError(new AdminApiError(409, 'INVALID_TRANSITION', 'x')).kind).toBe('transition');

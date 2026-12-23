@@ -41,7 +41,7 @@ from firebase_admin import storage
 from google.cloud.firestore_v1 import FieldFilter, async_transactional
 
 from src.core.config import settings
-from src.core.exceptions import AppException, QuoteNotFoundError
+from src.core.exceptions import AppException, QuoteDeliveryPendingError, QuoteNotFoundError
 from src.core.money import to_cents
 from src.services.email import get_email_provider
 from src.services.email.scheduling import schedule_dispatch
@@ -125,6 +125,12 @@ class EnqueueResult:
     duplicate: bool
 
 
+def _refuse_while_queued(project_id: str, quote: dict[str, Any]) -> None:
+    """A new send waits for the previous email: queued, it will still leave on its own."""
+    if quote.get("status") == QuoteStatus.SENT and quote.get("delivery_status") == "queued":
+        raise QuoteDeliveryPendingError(project_id)
+
+
 async def enqueue_quote_delivery_tx(
     transaction: Any,
     db: Any,
@@ -149,6 +155,7 @@ async def enqueue_quote_delivery_tx(
         raise QuoteNotFoundError(project_id)
     if existing.exists:  # same Idempotency-Key: answer with the first send
         return EnqueueResult(delivery_id, str(quote.get("status")), quote.get("quote_number"), duplicate=True)
+    _refuse_while_queued(project_id, quote)
 
     status = str(quote.get("status") or "")
     event = QuoteEvent.RESEND if status == QuoteStatus.SENT else QuoteEvent.SEND
@@ -504,8 +511,10 @@ async def apply_events(db: Any, events: list[DeliveryEvent]) -> int:
     return applied
 
 
-def assert_sendable(quote: dict[str, Any]) -> None:
+def assert_sendable(project_id: str, quote: dict[str, Any]) -> None:
     """Pre-check used by send-defaults (the transaction re-checks everything):
-    raises InvalidQuoteTransitionError if the quote cannot be sent now."""
+    raises InvalidQuoteTransitionError if the quote cannot be sent now,
+    QuoteDeliveryPendingError if its previous email is still queued."""
+    _refuse_while_queued(project_id, quote)
     status = str(quote.get("status") or "")
     transition(status, QuoteEvent.RESEND if status == QuoteStatus.SENT else QuoteEvent.SEND)
