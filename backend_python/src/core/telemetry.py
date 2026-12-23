@@ -10,7 +10,7 @@ from opentelemetry.trace import StatusCode
 
 from .chat_timing import current_turn
 from .context import get_request_id, get_user_id
-from .logger import _redact
+from .logger import _redact, clip_start
 from .tracing import get_tracer
 
 logger = logging.getLogger(__name__)
@@ -162,7 +162,7 @@ def instrumented_tool(tool_name: str | None = None):
                             "duration_ms": duration_ms,
                             "request_id": req_id,
                             "status": "error",
-                            "error": str(exc)[:500],
+                            "error": clip_start(str(exc), 500),
                         },
                     )
                     raise
@@ -217,7 +217,7 @@ def instrumented_tool(tool_name: str | None = None):
                             "duration_ms": duration_ms,
                             "request_id": req_id,
                             "status": "error",
-                            "error": str(exc)[:500],
+                            "error": clip_start(str(exc), 500),
                         },
                     )
                     raise
