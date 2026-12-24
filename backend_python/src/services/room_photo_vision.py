@@ -27,6 +27,7 @@ from src.core.config import settings
 from src.core.exceptions import RoomNotFoundError
 from src.repositories.room_repository import get_room_repository
 from src.schemas.room import DEFAULT_ROOM_ID, PhotoEstimate
+from src.utils.data_sanitizer import sanitize_input
 from src.utils.datetime_utils import utc_now
 from src.utils.download import MediaUnavailableError, download_session_media
 from src.vision.measure_room import MeasurementError, format_measurements_for_insight, measure_room_from_photo
@@ -145,7 +146,7 @@ async def _difference(reference: bytes, mime: str, other: _Photo) -> str:
 
 def photo_estimate_block(estimate: PhotoEstimate) -> str:
     """The estimate as the quote reads it: the measures, then what the other photos add."""
-    notes = "".join(f"\n- {note}" for note in estimate.notes)
+    notes = "".join(f"\n- {sanitize_input(note)}" for note in estimate.notes)
     return format_measurements_for_insight(estimate.measurements) + (
         f"\n\n**Dalle altre foto della stanza**:{notes}" if notes else ""
     )

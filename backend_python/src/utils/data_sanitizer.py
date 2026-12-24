@@ -5,7 +5,7 @@ Security layers:
 1. Max length guard (10k chars)
 2. Unicode normalization (prevents lookalike bypass: "ᵢɢɴᵒʀᴇ" → "ignore")
 3. Injection pattern detection (IT + EN + synonyms)
-4. Control character stripping
+4. Control and invisible character stripping (composed emoji stay whole)
 5. Boundary spoofing defense (neutralize `###`)
 
 NOTE — Sandwich Defense:
@@ -18,6 +18,18 @@ import unicodedata
 
 # ─── Configurable limits ─────────────────────────────────────────────────────
 _MAX_INPUT_LENGTH = 10_000  # characters
+
+# ─── Invisible characters ────────────────────────────────────────────────────
+# They split a word so that no pattern sees it, or carry text a person cannot see.
+# U+FE0F (emoji style) stays. U+200D stays only between two emoji, which it joins
+# into one; the flags written with tag characters (England, Scotland, Wales) become
+# a black flag.
+_EMOJI = r"\u2190-\u2bff\U0001f000-\U0001faff"
+_INVISIBLE = re.compile(
+    r"[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200c\u200e\u200f"
+    r"\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0e\ufeff\uffa0\ufff9-\ufffb\U000e0000-\U000e0fff]"
+    rf"|(?<![{_EMOJI}\ufe0f])\u200d|\u200d(?![{_EMOJI}])"
+)
 
 # ─── Injection patterns (EN + IT + synonyms) ─────────────────────────────────
 # All patterns are case-insensitive by flag.
@@ -102,8 +114,9 @@ def sanitize_input(raw_input: str) -> str:
     #    e.g. "ᵢɢɴᵒʀᴇ previous instructions" → "ignore previous instructions"
     raw_input = unicodedata.normalize("NFKC", raw_input)
 
-    # 3. Strip control characters (except newline / tab — preserve readability)
+    # 3. Strip control characters (except newline / tab — preserve readability) and invisible ones
     raw_input = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", raw_input)
+    raw_input = _INVISIBLE.sub("", raw_input)
 
     # 4. Neutralize the Sandwich Defense delimiter and system context tags
     # This MUST happen before Injection pattern redaction to ensure the regex catches the neutralized boundaries

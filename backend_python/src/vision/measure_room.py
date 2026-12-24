@@ -16,6 +16,7 @@ from google.genai import types
 from pydantic import BaseModel, Field
 from src.core.chat_timing import record_genai_usage
 from src.core.models import ModelRole, get_genai_client, get_model_id
+from src.utils.data_sanitizer import sanitize_input
 from src.utils.json_parser import extract_json_response
 
 logger = logging.getLogger(__name__)
@@ -262,6 +263,12 @@ async def measure_room_from_photo(
     return result
 
 
+def _photo_text(value: str) -> str:
+    """A text the model read in the photo, on one line: a sign in the picture may
+    hold instructions, and must not open a section of the prompt it goes into."""
+    return " ".join(sanitize_input(value).split())
+
+
 def format_measurements_for_insight(measurements: RoomMeasurements) -> str:
     """
     Formats RoomMeasurements as a structured text block for injection
@@ -272,28 +279,28 @@ def format_measurements_for_insight(measurements: RoomMeasurements) -> str:
     """
     lines = [
         "\n\n## Misure Stanza (Agentic Vision — Gemini 2.5 Flash + Code Execution)",
-        f"**Tipo stanza**: {measurements.room_type}",
+        f"**Tipo stanza**: {_photo_text(measurements.room_type)}",
         f"**Pavimento (netto)**: {measurements.estimated_floor_mq:.1f} mq",
         f"**Pareti totali nette**: {measurements.estimated_walls_mq:.1f} mq",
         f"**Soffitto**: {measurements.estimated_ceiling_mq:.1f} mq",
         f"**Perimetro**: {measurements.estimated_perimeter_ml:.1f} ml",
         f"**Altezza stimata**: {measurements.estimated_height_m:.1f} m",
         f"**Confidenza misura**: {measurements.confidence_score:.0%}"
-        + (f" (ref: {measurements.scale_reference})" if measurements.scale_reference else ""),
+        + (f" (ref: {_photo_text(measurements.scale_reference)})" if measurements.scale_reference else ""),
         "",
         "**Condizioni per superficie**:",
     ]
     for s in measurements.surfaces:
         demo_flag = " [DEMOLIZIONE RICHIESTA]" if s.needs_demolition else ""
         lines.append(
-            f"  • {s.surface}: {s.estimated_mq:.1f}mq | {s.material_current}"
-            f" | condizione: {s.condition}{demo_flag}"
+            f"  • {_photo_text(s.surface)}: {s.estimated_mq:.1f}mq | {_photo_text(s.material_current)}"
+            f" | condizione: {_photo_text(s.condition)}{demo_flag}"
         )
-        lines.append(f"    → {s.work_description}")
+        lines.append(f"    → {_photo_text(s.work_description)}")
 
     lines += [
         "",
-        "**Note misura**: " + (measurements.measurement_notes or "Medie italiane standard applicate."),
+        "**Note misura**: " + (_photo_text(measurements.measurement_notes) or "Medie italiane standard applicate."),
         "",
         "USA QUESTE MISURE come quantità base per gli SKU di pavimentazione, rivestimento e tinteggiatura.",
         "Misure nette, senza scarto, da usare come valori di partenza: `mq` = pavimento; "
