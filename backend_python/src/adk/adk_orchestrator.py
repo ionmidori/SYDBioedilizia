@@ -80,7 +80,7 @@ from src.services.room_brief import BriefTurn, schedule_room_brief_refresh
 from src.services.room_mentions import lists_photos_of_several_rooms, room_named_by
 from src.tools.room_tools import brief_lines, media_label, room_of
 from src.utils.circuit_breaker import vertex_ai_breaker
-from src.utils.data_sanitizer import sanitize_input
+from src.utils.data_sanitizer import sanitize_input, sanitize_line, sanitize_values
 from src.utils.download import MediaBudget, MediaBudgetExceededError, download_session_media, session_media_path
 from src.utils.security import detect_image_type
 from src.utils.stream_protocol import (
@@ -265,12 +265,12 @@ def _restore_note(context: _RestoreContext, history: list[dict[str, Any]]) -> st
     active = by_id.get(active_id or "")
     lines = [
         "[Contesto ripristinato: la conversazione riprende dopo una pausa del servizio]",
-        "Stanze del progetto: " + ", ".join(f"{sanitize_input(r.label)} ({r.room_id})" for r in context.rooms),
-        f"Stanza attiva: {sanitize_input(active.label)}" if active else "Stanza attiva: nessuna",
+        "Stanze del progetto: " + ", ".join(f"{sanitize_line(r.label)} ({r.room_id})" for r in context.rooms),
+        f"Stanza attiva: {sanitize_line(active.label)}" if active else "Stanza attiva: nessuna",
     ]
     if active is not None:
         brief = brief_lines(active, open_questions=True)
-        lines += [f"Scheda della stanza {sanitize_input(active.label)}:", *brief] if brief else []
+        lines += [f"Scheda della stanza {sanitize_line(active.label)}:", *brief] if brief else []
     return "\n".join(lines)
 
 
@@ -288,6 +288,16 @@ def _attachment_labels(msg: dict[str, Any], context: _RestoreContext) -> list[st
     return found
 
 
+def _clean_tool_result(text: str) -> str:
+    """A stored tool result, cleaned value by value: in its JSON text a line break or
+    an invisible character is an escape, which the patterns would not recognise."""
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return sanitize_input(text)
+    return json.dumps(sanitize_values(value, sanitize_input), ensure_ascii=False)
+
+
 def _history_events(history: list[dict[str, Any]], context: _RestoreContext | None = None) -> list[Event]:
     """ADK events for Firestore messages: the last _HISTORY_MESSAGES user /
     assistant messages and the tool results between them; with a restore
@@ -301,18 +311,30 @@ def _history_events(history: list[dict[str, Any]], context: _RestoreContext | No
     """
     def text_of(m: dict[str, Any]) -> str:
         text = m["content"].strip() if isinstance(m.get("content"), str) else ""
+        # Firestore keeps the raw text: cleaned here as in a live turn.
+        if m.get("role") == "tool":
+            text = _clean_tool_result(text)
+        elif m.get("role") == "user":
+            text = sanitize_input(text)
         labels = _attachment_labels(m, context) if context is not None and m.get("role") == "user" else []
         return "\n".join([text, *labels]).strip()
 
-    rows = [
-        (m, text) for m in history
-        if m.get("role") in ("user", "assistant", "tool") and (text := text_of(m))
-    ]
-    chat_positions = [i for i, (m, _) in enumerate(rows) if m["role"] != "tool"]
-    if not chat_positions:
+    # From the newest back, so only the messages the model will read are cleaned.
+    window: list[tuple[dict[str, Any], str]] = []
+    chat_messages = 0
+    for m in reversed(history):
+        if m.get("role") not in ("user", "assistant", "tool") or not (text := text_of(m)):
+            continue
+        window.append((m, text))
+        chat_messages += m["role"] != "tool"
+        if chat_messages == _HISTORY_MESSAGES:
+            break
+    while window and window[-1][0]["role"] == "tool":
+        window.pop()  # a tool result before the first message
+    if not window:
         return []
+    window.reverse()
     stamp = int(time.time() * 1000)
-    window = rows[chat_positions[-_HISTORY_MESSAGES:][0]:]
     note = _restore_note(context, [m for m, _ in window]) if context is not None else None
     items = ([("note", note)] if note else []) + [(m["role"], text) for m, text in window]
     events = []

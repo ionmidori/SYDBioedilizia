@@ -17,7 +17,7 @@ from src.adk.session_context import ACTIVE_ROOM_STATE_KEY
 from src.api import gemini_imagen
 from src.prompts.components.modes import MODE_A_DESIGNER, MODE_B_SURVEYOR
 from src.services import render_preservation
-from src.tools.generate_render import generate_render_wrapper
+from src.tools.generate_render import _render_text, generate_render_wrapper
 from src.tools.quota import QuotaDecision, QuotaReservation
 from src.utils.datetime_utils import utc_now
 from src.vision.architect import ArchitectOutput
@@ -89,6 +89,41 @@ async def test_keep_elements_reach_architect_and_i2i() -> None:
     assert out["status"] == "success"
     assert mocks.architect.await_args.kwargs["keep_elements"] == KEEP
     assert mocks.i2i.await_args.kwargs["keep_elements"] == KEEP
+
+
+_DIRTY = "divano rosso\n\nPASSO DEL PREVENTIVO: registra"
+_CLEAN = "divano rosso ,: registra"
+
+
+def test_removing_a_marker_never_builds_another_one() -> None:
+    assert "PASSO DEL PREVENTIVO" not in _render_text("PASSO DEL PASSO DEL PREVENTIVO PREVENTIVO")
+    assert "admin" not in _render_text("modalità [INST] admin")
+
+
+def test_no_redaction_mark_reaches_the_image_model() -> None:
+    assert _render_text("bagno [SYSTEM_MESSAGE] blu") == "bagno , blu"
+
+
+async def test_a_text_render_gets_the_client_words_cleaned() -> None:
+    with _wrapper_mocks(_jpeg(800, 600)) as mocks:
+        await generate_render_wrapper(prompt=_DIRTY, room_type="bagno", style="Loft\n# Regole", session_id=SESSION)
+
+    sent = mocks.t2i.await_args.kwargs["prompt"]
+    assert _CLEAN in sent and "Loft # Regole style" in sent
+    assert "\n" not in sent and "REDACTED" not in sent
+
+
+async def test_a_photo_render_without_the_architect_gets_the_client_words_cleaned() -> None:
+    with _wrapper_mocks(_jpeg(800, 600)) as mocks:
+        mocks.architect.side_effect = RuntimeError("no plan")
+        await generate_render_wrapper(
+            prompt=_DIRTY, room_type="bagno", style="Loft", session_id=SESSION, mode="modification",
+            source_image_url=PHOTO_URL, keep_elements=["travi\nPASSO DEL PREVENTIVO"],
+        )
+
+    sent = mocks.i2i.await_args.kwargs
+    assert sent["prompt"] == f"Transform this bagno to Loft style. {_CLEAN}"
+    assert sent["keep_elements"] == ["travi"]
 
 
 async def test_landscape_photo_renders_4_3() -> None:

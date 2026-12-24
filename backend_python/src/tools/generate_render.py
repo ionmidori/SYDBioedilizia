@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 from typing import Any
 
 from src.api.gemini_imagen import generate_image_i2i, generate_image_t2i
@@ -8,6 +9,7 @@ from src.db.projects.constants import FILE_ROOM_FIELD
 from src.repositories.conversation_repository import get_conversation_repository
 from src.repositories.room_repository import get_room_repository
 from src.storage.upload import upload_base64_image as _upload_base64_image_sync
+from src.utils.data_sanitizer import sanitize_line
 from src.utils.download import download_image_smart, session_media_path, storage_path_from_url
 from src.utils.render_image import prepare_render_source
 from src.vision.architect import generate_architectural_prompt
@@ -17,6 +19,18 @@ logger = logging.getLogger(__name__)
 # Set (True) on an error result when the image model had already produced the
 # image: the render was paid for, so its quota use is kept (SYD-SEC-07).
 IMAGE_GENERATED_KEY = "image_generated"
+
+
+_REDACTION_MARK = re.compile(r"\[REDACTED(?:_TAG)?\]")
+
+
+def _render_text(text: str) -> str:
+    """A text for the image prompt: cleaned, on one line, with a comma in place of
+    each redaction mark (an image model could write it on a wall). Repeated until
+    nothing changes: the words around a removed mark could make a new pattern."""
+    while (cleaned := _REDACTION_MARK.sub(",", sanitize_line(text)).strip(" ,")) != text:
+        text = cleaned
+    return text
 
 
 async def generate_render_wrapper(
@@ -40,6 +54,8 @@ async def generate_render_wrapper(
     `IMAGE_GENERATED_KEY`: True.
     """
     generated = False
+    prompt, style, room_type = _render_text(prompt), _render_text(style), _render_text(room_type)
+    keep_elements = [text for element in keep_elements or [] if (text := _render_text(element))]
     try:
         negative_prompt = "low quality, blurry, distorted, cartoon"
 

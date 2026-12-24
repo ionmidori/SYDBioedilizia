@@ -84,7 +84,7 @@ from src.tools.quota import (
 )
 from src.tools.quote_rounds import LastRound, gate_line, last_quote_call_index, last_round
 from src.tools.room_tools import brief_lines, room_of, select_room
-from src.utils.data_sanitizer import sanitize_block
+from src.utils.data_sanitizer import sanitize_block, sanitize_line
 from src.utils.datetime_utils import utc_now
 from src.utils.download import MediaUnavailableError, download_session_media, session_media_path
 from src.vision.measure_room import (
@@ -115,12 +115,13 @@ class SuggestQuoteItemsInput(BaseModel):
 def build_chat_summary(history: list[dict[str, Any]], limit_chars: int = 500) -> str:
     """
     Extracts a readable summary from chat history, truncating long messages.
+    One line per message: a message cannot hold a line that looks like another role's.
     Pattern: QUANTITY_SURVEYOR.md
     """
     lines = []
     for msg in history:
         role = msg.get("role", "user")
-        content = sanitize_block(str(msg.get("content", "")))
+        content = sanitize_line(str(msg.get("content", "")))
         if len(content) > limit_chars:
             content = content[:limit_chars] + "..."
         lines.append(f"{role.upper()}: {content}")
@@ -742,9 +743,9 @@ def _domain_note(room_type: str) -> str:
 
 def _room_scope(room: RoomSchema, others: list[str]) -> str:
     rules = load_rules()
-    other_rooms = f" ({', '.join(others)})" if others else ""
+    other_rooms = f" ({', '.join(sanitize_line(label) for label in others)})" if others else ""
     return (
-        f"## Stanza da quotare: {room.label} ({room.room_type})\n"
+        f"## Stanza da quotare: {sanitize_line(room.label)} ({room.room_type})\n"
         "Quota SOLO i lavori di questa stanza: quelli dei suoi messaggi, delle sue foto e, nel contesto "
         "generale, quelli che la riguardano chiaramente. NON quotare i lavori delle altre stanze"
         f"{other_rooms}: hanno un'analisi propria. Un lavoro chiesto per questa stanza insieme ad altre "
@@ -852,7 +853,7 @@ async def _room_unit(
         + measurement_context
         + _brief_block(room)
         + _extract_vision_context(room_messages)
-        + f"\n\n## Conversazione della stanza {room.label}\n"
+        + f"\n\n## Conversazione della stanza {sanitize_line(room.label)}\n"
         + (build_chat_summary(room_messages) or "(nessun messaggio dedicato a questa stanza)")
         + ("\n\n## Contesto generale del progetto (solo per capire il progetto)\n" + general_text if general_text else "")
     )

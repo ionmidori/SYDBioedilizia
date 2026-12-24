@@ -29,7 +29,7 @@ from pydantic import (
 )
 
 from src.schemas.intervention_spec import RoomInterventionSpec, net_stored_spec
-from src.utils.data_sanitizer import sanitize_input
+from src.utils.data_sanitizer import sanitize_line
 from src.vision.measure_room import RoomMeasurements
 
 # Same values as the room picker in the chat gallery (`ROOM_TYPES` in web_client/types/room.ts).
@@ -148,7 +148,7 @@ class RoomSchema(BaseModel):
 
 def _sanitize_room_label(value: object) -> object:
     if isinstance(value, str):
-        return sanitize_input(value).strip()
+        return sanitize_line(value)
     return value
 
 

@@ -47,7 +47,7 @@ from src.repositories.conversation_repository import get_conversation_repository
 from src.repositories.room_repository import get_room_repository
 from src.schemas.room import DEFAULT_ROOM_ID, RoomBrief, RoomSchema
 from src.services.room_mentions import message_rooms
-from src.utils.data_sanitizer import sanitize_input
+from src.utils.data_sanitizer import sanitize_line, sanitize_values
 
 logger = logging.getLogger(__name__)
 
@@ -179,8 +179,7 @@ def _remember(key: _Key, message_id: str) -> None:
 
 
 def _fit_text(value: str | None, limit: int) -> str | None:
-    text = " ".join((value or "").split())
-    return text[:limit] or None
+    return sanitize_line(value or "")[:limit] or None
 
 
 def _fit_items(items: list[str]) -> list[str]:
@@ -250,7 +249,7 @@ def _format_messages(messages: list[dict[str, Any]]) -> str:
     lines = []
     for m in messages:
         who = {"user": "Cliente", "assistant": "SYD"}.get(m.get("role", ""), "Strumento")
-        text = " ".join(str(m.get("content") or "").split())[:_MESSAGE_MAX_CHARS]
+        text = sanitize_line(str(m.get("content") or ""))[:_MESSAGE_MAX_CHARS]
         attached = " [con allegati]" if m.get("attachments") else ""
         lines.append(f"{who}{attached}: {text}")
     return "\n".join(lines)
@@ -293,12 +292,15 @@ async def _room_history(project_id: str, session_id: str, room_id: str) -> _Talk
 
 
 async def _ask_model(room: RoomSchema, messages: list[dict[str, Any]]) -> _BriefUpdate:
-    scope = GENERAL_SCOPE if room.room_id == DEFAULT_ROOM_ID else ROOM_SCOPE.format(room_label=room.label)
+    label = sanitize_line(room.label)
+    scope = GENERAL_SCOPE if room.room_id == DEFAULT_ROOM_ID else ROOM_SCOPE.format(room_label=label)
     prompt = ROOM_BRIEF_PROMPT.format(
-        room_label=room.label,
+        room_label=label,
         room_type=room.room_type,
         scope=scope,
-        current_brief=json.dumps(room.brief.model_dump(exclude_none=True), ensure_ascii=False),
+        current_brief=json.dumps(
+            sanitize_values(room.brief.model_dump(exclude_none=True), sanitize_line), ensure_ascii=False
+        ),
         messages=_format_messages(messages),
     )
     model = get_model_id(ModelRole.SUMMARIZER)
@@ -359,7 +361,7 @@ async def _refresh_room(project_id: str, session_id: str, room_id: str, key: _Ke
     newest_id = new[-1].get("id")
     update = await _ask_model(room, new)
     brief = _fit_brief(update.brief)
-    summary = sanitize_input((update.summary or "").strip())[:200] or room.summary
+    summary = sanitize_line(update.summary or "")[:200] or room.summary
     if update.changed and (brief != room.brief or summary != room.summary):
         await rooms.update_brief(project_id, room_id, brief=brief, summary=summary, expected_update_time=version)
         outcome = "ok"

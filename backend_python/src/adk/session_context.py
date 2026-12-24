@@ -48,7 +48,7 @@ from src.schemas.room import DEFAULT_ROOM_ID
 from src.services.company_info_service import CompanyInfoService
 from src.services.quote_drafts import QuoteStatusView
 from src.services.quote_state import client_status_label_it
-from src.utils.data_sanitizer import sanitize_input
+from src.utils.data_sanitizer import sanitize_line
 
 SESSION_CONTEXT_STATE_KEY = "syd_session_context"
 # Compact index of the project's rooms: [{room_id, label, room_type, summary}].
@@ -177,7 +177,7 @@ def _sections_text(entry: dict[str, Any]) -> str:
 
 
 def _one_line(text: Any) -> str:
-    return " ".join(sanitize_input(str(text or "")).split())[:_ROOM_TEXT_MAX]
+    return sanitize_line(str(text or ""))[:_ROOM_TEXT_MAX]
 
 
 def rooms_block(rooms: list[dict[str, Any]], active_room_id: str | None) -> str:

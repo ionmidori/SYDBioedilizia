@@ -35,6 +35,7 @@ from src.core.chat_timing import record_genai_usage
 from src.core.config import settings
 from src.core.logger import get_logger
 from src.core.models import ModelRole, build_thinking_config, get_genai_client, get_model_id
+from src.utils.data_sanitizer import sanitize_block
 
 logger = get_logger(__name__)
 
@@ -111,8 +112,8 @@ class MessageScope:
 
 
 def _plain(text: str) -> str:
-    """A text without angle brackets: it cannot close the data markers."""
-    return text.replace("<", "‹").replace(">", "›")
+    """A text cleaned and without angle brackets: it cannot close the data markers."""
+    return sanitize_block(text).replace("<", "‹").replace(">", "›")
 
 
 _REPLY_CHARS = 1500
@@ -146,7 +147,7 @@ def _scope(answer: _MessageAnswer, rooms: Sequence[str]) -> MessageScope:
     is a new place (the client named it); a new place that is already a room is that room."""
     if answer.kind is not RoomScopeKind.ROOMS:
         return MessageScope(answer.kind)
-    by_name = {r.casefold(): r for r in rooms}
+    by_name = {_plain(r).casefold(): r for r in rooms}  # as the model read them
     found: list[str] = []
     new: list[str] = []
     home = False

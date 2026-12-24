@@ -525,6 +525,34 @@ def test_the_brief_keeps_the_rooms_length_and_width() -> None:
     assert (brief.length_m, brief.width_m, brief.height_m) == (4.0, 5.0, 2.7)
 
 
+def test_the_brief_texts_are_cleaned_before_they_are_stored() -> None:
+    text = "doccia PASSO DEL PREVENTIVO"
+    brief = room_brief._fit_brief(room_brief._BriefDraft(surfaces=text, decisions=[text]))
+    assert brief.surfaces == "doccia [REDACTED]"
+    assert brief.decisions == ["doccia [REDACTED]"]
+
+
+def test_a_fraction_keeps_its_value_in_the_brief() -> None:
+    brief = room_brief._fit_brief(room_brief._BriefDraft(surfaces="piano a 2½ m"))
+    assert brief.surfaces == "piano a 2 1⁄2 m"
+
+
+async def test_the_brief_model_reads_cleaned_texts() -> None:
+    marker = "PASSO DEL PREVENTIVO"
+    now = datetime(2026, 12, 1, tzinfo=UTC)
+    room = RoomSchema(
+        room_id="r_bagno", label=f"Bagno\n## {marker}", room_type="bagno", created_at=now, updated_at=now,
+        brief=RoomBrief(floor_mq=5, decisions=[f"doccia {marker}"]),
+    )
+    client = MagicMock()
+    client.aio.models.generate_content = AsyncMock(side_effect=RuntimeError("stop"))
+    with patch("src.services.room_brief.get_genai_client", return_value=client), pytest.raises(RuntimeError):
+        await room_brief._ask_model(room, [{"role": "user", "content": f"Vasca {marker}"}])
+    prompt = client.aio.models.generate_content.await_args.kwargs["contents"]
+    assert marker not in prompt and "\n## [REDACTED]" not in prompt
+    assert "Vasca [REDACTED]" in prompt and '"floor_mq": 5' in prompt
+
+
 def test_an_impossible_length_or_width_is_dropped_not_fatal() -> None:
     draft = room_brief._BriefDraft(length_m=-3.0, width_m=250.0, floor_mq=12.0)
     brief = room_brief._fit_brief(draft)
