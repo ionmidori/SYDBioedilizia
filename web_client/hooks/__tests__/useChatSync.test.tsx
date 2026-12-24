@@ -1,5 +1,5 @@
 import { renderHook } from '@testing-library/react';
-import { act } from 'react';
+import { act, useState } from 'react';
 import type { ChatStatus, UIMessage as Message } from 'ai';
 import type { Message as FirestoreMessage } from '@/types/chat';
 import { useChatSync } from '../useChatSync';
@@ -250,5 +250,61 @@ describe('useChatSync', () => {
         );
         act(() => { jest.runAllTimers(); });
         expect(setMessages).not.toHaveBeenCalled();
+    });
+
+    /** `useChat` as the hook sees it: what it sets is what it reads back. */
+    function renderWithSdkState(initial: { historyMessages: FirestoreMessage[]; status?: ChatStatus }) {
+        const view = renderHook(
+            (p: { historyMessages: FirestoreMessage[]; status?: ChatStatus }) => {
+                const [messages, setMessages] = useState<Message[]>([]);
+                useChatSync(props({ ...p, messages, setMessages }));
+                return { ids: messages.map((m) => m.id), setMessages };
+            },
+            { initialProps: initial },
+        );
+        act(() => { jest.runAllTimers(); });
+        return {
+            ids: () => view.result.current.ids,
+            send: (id: string) => act(() => { view.result.current.setMessages((m) => [...m, sdkMsg(id)]); }),
+            update: (next: { historyMessages: FirestoreMessage[]; status?: ChatStatus }) => {
+                view.rerender(next);
+                act(() => { jest.runAllTimers(); });
+            },
+        };
+    }
+
+    // 24 Dec 2026: chat cleared on the phone; the PC showed its cached copy first
+    // (Firestore's IndexedDB) and then refused the shorter history of the server.
+    it('drops the messages of the cached history that the server history no longer has', () => {
+        const chat = renderWithSdkState({ historyMessages: [histMsg('old1'), histMsg('old2'), histMsg('old3')] });
+        expect(chat.ids()).toEqual([WELCOME_MESSAGE.id, 'old1', 'old2', 'old3']);
+
+        chat.update({ historyMessages: [histMsg('new1')] });
+
+        expect(chat.ids()).toEqual([WELCOME_MESSAGE.id, 'new1']);
+    });
+
+    it('empties an open chat when it is cleared on another device, then protects the next message', () => {
+        const chat = renderWithSdkState({ historyMessages: [histMsg('old1'), histMsg('old2')] });
+
+        const cleared: FirestoreMessage[] = [];
+        chat.update({ historyMessages: cleared });
+        expect(chat.ids()).toEqual([WELCOME_MESSAGE.id]);
+
+        chat.send('mine');
+        chat.update({ historyMessages: cleared });
+        expect(chat.ids()).toEqual([WELCOME_MESSAGE.id, 'mine']);
+    });
+
+    it('applies a clear made on another device during a reply once the reply ends', () => {
+        const history = [histMsg('old1'), histMsg('old2')];
+        const chat = renderWithSdkState({ historyMessages: history });
+
+        const cleared: FirestoreMessage[] = [];
+        chat.update({ historyMessages: cleared, status: 'streaming' });
+        expect(chat.ids()).toEqual([WELCOME_MESSAGE.id, 'old1', 'old2']);
+
+        chat.update({ historyMessages: cleared, status: 'ready' });
+        expect(chat.ids()).toEqual([WELCOME_MESSAGE.id]);
     });
 });

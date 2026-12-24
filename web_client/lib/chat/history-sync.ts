@@ -38,7 +38,7 @@ export interface HistorySyncInput {
     sessionMatches: boolean;
     isFirstSync: boolean;
     welcomeInjected: boolean;
-    /** Allow Firestore history shorter than current SDK state (armed right after a chat clear). */
+    /** Allow Firestore history shorter than current SDK state (armed after a chat clear, here or on another device). */
     allowShrink?: boolean;
 }
 

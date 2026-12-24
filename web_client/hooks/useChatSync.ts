@@ -44,6 +44,7 @@ export function useChatSync({
     const allowShrinkRef = useRef(false);
     const lastClearGenRef = useRef(clearGeneration ?? 0);
     const staleHistoryAtClearRef = useRef<readonly FirestoreMessage[] | null>(null);
+    const lastHistoryLengthRef = useRef(0);
 
     // Reset per-session refs when sessionId changes.
     useEffect(() => {
@@ -51,6 +52,7 @@ export function useChatSync({
         isFirstSyncRef.current = true;
         allowShrinkRef.current = false;
         staleHistoryAtClearRef.current = null;
+        lastHistoryLengthRef.current = 0;
     }, [sessionId]);
 
     useEffect(() => {
@@ -58,6 +60,14 @@ export function useChatSync({
             lastClearGenRef.current = clearGeneration;
             allowShrinkRef.current = true;
             staleHistoryAtClearRef.current = historyMessages;
+        }
+
+        // Cleared on another device: the history itself got shorter. It also happens on opening
+        // the chat, when Firestore gives this browser's cached copy before the server's. A
+        // history that is only behind the SDK (a turn still being saved) never gets shorter.
+        if (historyLoaded && loadedForSessionId === sessionId) {
+            if (historyMessages.length < lastHistoryLengthRef.current) allowShrinkRef.current = true;
+            lastHistoryLengthRef.current = historyMessages.length;
         }
 
         // ALWAYS prepend the welcome message to the history so it persists.
