@@ -12,6 +12,7 @@ import { useChatTransport } from '@/hooks/useChatTransport';
 import { useAdkStreamEvents } from '@/hooks/useAdkStreamEvents';
 import { useProjectRooms } from '@/hooks/useProjectRooms';
 import { useActiveRoom } from '@/hooks/useActiveRoom';
+import { useFollowChatRoom } from '@/hooks/useFollowChatRoom';
 import { useChatMoveRecovery, type SentTurn } from '@/hooks/useChatMoveRecovery';
 import { useRefreshConfirmations } from '@/hooks/use-confirmations';
 import { useRefreshHouseQuote } from '@/hooks/use-house-quote';
@@ -163,6 +164,15 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         sessionId,
         status,
         clearGeneration,
+    });
+
+    // The chat went on in another room on another device: the chip follows.
+    useFollowChatRoom({
+        projectId: loadedForSessionId === userChatId ? userChatId : null,
+        rooms,
+        history: historyMessages,
+        messages,
+        status,
     });
 
     // -- HANDLERS --

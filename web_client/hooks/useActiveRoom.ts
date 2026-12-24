@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { RoomChip } from '@/hooks/useProjectRooms';
 
-/** DOM event dispatched by useAdkStreamEvents when the agent picks a room (`select_room`). */
+/** DOM event: the agent picked a room (`select_room`, useAdkStreamEvents) or the chat went on in
+ *  another room on another device (useFollowChatRoom). */
 export const ACTIVE_ROOM_EVENT = 'adk-active-room';
 
 const storageKey = (projectId: string) => `active_room:${projectId}`;

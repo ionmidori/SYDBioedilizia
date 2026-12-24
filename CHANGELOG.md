@@ -30,6 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   old messages kept showing them.
 - **Quote change after clearing the chat**: "La modifica è pronta" goes away with the chat (or
   the room) it was asked in, instead of staying on the card with its button.
+- **Quote changes**: a room already in the quote stays as it is when the change is about other
+  rooms; it leaves only when the client asks to remove it.
+- **Chat on several devices**: the selected room is the last one used in the chat, instead of the
+  one each device remembered.
 - **New rooms in a quote**: works asked in a room the quote does not have yet are prepared,
   instead of being answered with "dimmi cosa vuoi cambiare".
 - **Client messages**: measures written with a fraction ("2½ m") keep their value, and
