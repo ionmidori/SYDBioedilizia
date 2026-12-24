@@ -307,4 +307,16 @@ describe('useChatSync', () => {
         chat.update({ historyMessages: cleared, status: 'ready' });
         expect(chat.ids()).toEqual([WELCOME_MESSAGE.id]);
     });
+
+    it('keeps the turn just ended, not saved yet, when the older messages were cleared elsewhere meanwhile', () => {
+        const chat = renderWithSdkState({ historyMessages: [histMsg('old1'), histMsg('old2'), histMsg('old3')] });
+
+        const cleared: FirestoreMessage[] = [];
+        chat.send('mine');
+        chat.update({ historyMessages: cleared, status: 'submitted' });
+        chat.send('reply');
+        chat.update({ historyMessages: cleared, status: 'ready' });
+
+        expect(chat.ids()).toEqual([WELCOME_MESSAGE.id, 'mine', 'reply']);
+    });
 });

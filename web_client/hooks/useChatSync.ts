@@ -44,7 +44,8 @@ export function useChatSync({
     const allowShrinkRef = useRef(false);
     const lastClearGenRef = useRef(clearGeneration ?? 0);
     const staleHistoryAtClearRef = useRef<readonly FirestoreMessage[] | null>(null);
-    const lastHistoryLengthRef = useRef(0);
+    const lastHistoryRef = useRef<readonly FirestoreMessage[]>([]);
+    const deletedElsewhereRef = useRef(new Set<string>());
 
     // Reset per-session refs when sessionId changes.
     useEffect(() => {
@@ -52,7 +53,8 @@ export function useChatSync({
         isFirstSyncRef.current = true;
         allowShrinkRef.current = false;
         staleHistoryAtClearRef.current = null;
-        lastHistoryLengthRef.current = 0;
+        lastHistoryRef.current = [];
+        deletedElsewhereRef.current = new Set();
     }, [sessionId]);
 
     useEffect(() => {
@@ -63,12 +65,19 @@ export function useChatSync({
         }
 
         // Cleared on another device: the history itself got shorter. It also happens on opening
-        // the chat, when Firestore gives this browser's cached copy before the server's. A
-        // history that is only behind the SDK (a turn still being saved) never gets shorter.
-        if (historyLoaded && loadedForSessionId === sessionId) {
-            if (historyMessages.length < lastHistoryLengthRef.current) allowShrinkRef.current = true;
-            lastHistoryLengthRef.current = historyMessages.length;
+        // the chat, when Firestore gives this browser's cached copy before the server's. Only
+        // the messages that left the history go: a turn still being saved was never in it.
+        const deletedElsewhere = deletedElsewhereRef.current;
+        const historySettled = historyLoaded && loadedForSessionId === sessionId;
+        if (historySettled && historyMessages !== lastHistoryRef.current) {
+            if (historyMessages.length < lastHistoryRef.current.length) {
+                lastHistoryRef.current.forEach((m) => { if (m.id) deletedElsewhere.add(m.id); });
+            }
+            historyMessages.forEach((m) => { if (m.id) deletedElsewhere.delete(m.id); });
+            lastHistoryRef.current = historyMessages;
         }
+        const inTurn = status === 'submitted' || status === 'streaming';
+        const current = historySettled && !inTurn ? messages.filter((m) => !deletedElsewhere.has(m.id)) : messages;
 
         // ALWAYS prepend the welcome message to the history so it persists.
         const fullHistory = buildFullHistory(historyMessages);
@@ -79,13 +88,13 @@ export function useChatSync({
             allowShrinkRef.current &&
             staleHistoryAtClearRef.current !== null &&
             historyMessages === staleHistoryAtClearRef.current &&
-            fullHistory.length > messages.length
+            fullHistory.length > current.length
         ) {
             return;
         }
 
         const decision = planHistorySync({
-            sdkMessages: messages,
+            sdkMessages: current,
             fullHistory,
             historyLength: historyMessages.length,
             status,
@@ -103,7 +112,9 @@ export function useChatSync({
                 allowShrinkRef.current = false;
                 staleHistoryAtClearRef.current = null;
             }
-            return;
+            if (current.length === messages.length) return;
+            const timerId = setTimeout(() => setMessages(current), 0);
+            return () => clearTimeout(timerId);
         }
 
         switch (decision.reason) {

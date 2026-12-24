@@ -285,7 +285,8 @@ export function useChatHistory(
                         // listener is closed for good).
                         if (err.code === 'permission-denied') {
                             if (!isMounted) return;
-                            setHistoryMessages([]);
+                            // The history stays as it is: empty since the setup, or what a
+                            // snapshot gave before the refusal (nothing was deleted).
                             setLoadedForSessionId(sessionId as string);
                             setIsLoading(false);
                             retryTimer = setTimeout(() => {
