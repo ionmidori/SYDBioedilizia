@@ -1,5 +1,5 @@
 import { renderHook } from '@testing-library/react';
-import { act } from 'react';
+import { act, useState } from 'react';
 import type { ChatStatus, UIMessage as Message } from 'ai';
 import type { Message as FirestoreMessage } from '@/types/chat';
 import { useChatSync } from '../useChatSync';
@@ -250,5 +250,98 @@ describe('useChatSync', () => {
         );
         act(() => { jest.runAllTimers(); });
         expect(setMessages).not.toHaveBeenCalled();
+    });
+
+    /** `useChat` as the hook sees it: what it sets is what it reads back. */
+    function renderWithSdkState(initial: { historyMessages: FirestoreMessage[]; status?: ChatStatus }) {
+        const view = renderHook(
+            (p: { historyMessages: FirestoreMessage[]; status?: ChatStatus }) => {
+                const [messages, setMessages] = useState<Message[]>([]);
+                useChatSync(props({ ...p, messages, setMessages }));
+                return { ids: messages.map((m) => m.id), setMessages };
+            },
+            { initialProps: initial },
+        );
+        act(() => { jest.runAllTimers(); });
+        return {
+            ids: () => view.result.current.ids,
+            send: (id: string) => act(() => { view.result.current.setMessages((m) => [...m, sdkMsg(id)]); }),
+            update: (next: { historyMessages: FirestoreMessage[]; status?: ChatStatus }) => {
+                view.rerender(next);
+                act(() => { jest.runAllTimers(); });
+            },
+        };
+    }
+
+    // 24 Dec 2026: chat cleared on the phone; the PC showed its cached copy first
+    // (Firestore's IndexedDB) and then refused the shorter history of the server.
+    it('drops the messages of the cached history that the server history no longer has', () => {
+        const chat = renderWithSdkState({ historyMessages: [histMsg('old1'), histMsg('old2'), histMsg('old3')] });
+        expect(chat.ids()).toEqual([WELCOME_MESSAGE.id, 'old1', 'old2', 'old3']);
+
+        chat.update({ historyMessages: [histMsg('new1')] });
+
+        expect(chat.ids()).toEqual([WELCOME_MESSAGE.id, 'new1']);
+    });
+
+    it('empties an open chat when it is cleared on another device, then protects the next message', () => {
+        const chat = renderWithSdkState({ historyMessages: [histMsg('old1'), histMsg('old2')] });
+
+        const cleared: FirestoreMessage[] = [];
+        chat.update({ historyMessages: cleared });
+        expect(chat.ids()).toEqual([WELCOME_MESSAGE.id]);
+
+        chat.send('mine');
+        chat.update({ historyMessages: cleared });
+        expect(chat.ids()).toEqual([WELCOME_MESSAGE.id, 'mine']);
+    });
+
+    it('applies a clear made on another device during a reply once the reply ends', () => {
+        const history = [histMsg('old1'), histMsg('old2')];
+        const chat = renderWithSdkState({ historyMessages: history });
+
+        const cleared: FirestoreMessage[] = [];
+        chat.update({ historyMessages: cleared, status: 'streaming' });
+        expect(chat.ids()).toEqual([WELCOME_MESSAGE.id, 'old1', 'old2']);
+
+        chat.update({ historyMessages: cleared, status: 'ready' });
+        expect(chat.ids()).toEqual([WELCOME_MESSAGE.id]);
+    });
+
+    it('keeps the turn just ended, not saved yet, when the older messages were cleared elsewhere meanwhile', () => {
+        const chat = renderWithSdkState({ historyMessages: [histMsg('old1'), histMsg('old2'), histMsg('old3')] });
+
+        const cleared: FirestoreMessage[] = [];
+        chat.send('mine');
+        chat.update({ historyMessages: cleared, status: 'submitted' });
+        chat.send('reply');
+        chat.update({ historyMessages: cleared, status: 'ready' });
+
+        expect(chat.ids()).toEqual([WELCOME_MESSAGE.id, 'mine', 'reply']);
+    });
+
+    /** A saved message, one minute after the other. */
+    const at = (minute: number, id = `m${minute}`): FirestoreMessage => ({
+        ...histMsg(id), timestamp: new Date(Date.UTC(2026, 11, 24, 10, minute)).toISOString(),
+    });
+
+    // The history holds the newest 50 messages: the older ones leave it, but not the screen.
+    it('keeps on screen what only slid out of the history, until the chat is cleared elsewhere', () => {
+        const chat = renderWithSdkState({ historyMessages: [at(1), at(2), at(3)] });
+
+        chat.send('m4');
+        chat.update({ historyMessages: [at(2), at(3), at(4)] });
+        expect(chat.ids()).toEqual([WELCOME_MESSAGE.id, 'm1', 'm2', 'm3', 'm4']);
+
+        chat.update({ historyMessages: [] });
+        expect(chat.ids()).toEqual([WELCOME_MESSAGE.id]);
+    });
+
+    it('drops a room cleared elsewhere when older messages take its place in the history', () => {
+        const chat = renderWithSdkState({ historyMessages: [at(3), at(4, 'bath'), at(5)] });
+
+        chat.update({ historyMessages: [at(2), at(3), at(5)] });
+
+        expect(chat.ids()).toEqual([WELCOME_MESSAGE.id, 'm2', 'm3', 'm5']);
     });
 });

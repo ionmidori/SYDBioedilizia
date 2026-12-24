@@ -44,6 +44,10 @@ export function useChatSync({
     const allowShrinkRef = useRef(false);
     const lastClearGenRef = useRef(clearGeneration ?? 0);
     const staleHistoryAtClearRef = useRef<readonly FirestoreMessage[] | null>(null);
+    const lastHistoryRef = useRef<readonly FirestoreMessage[]>([]);
+    /** Every message the history of this session ever had, with its timestamp (ISO). */
+    const seenRef = useRef(new Map<string, string>());
+    const deletedElsewhereRef = useRef(new Set<string>());
 
     // Reset per-session refs when sessionId changes.
     useEffect(() => {
@@ -51,6 +55,9 @@ export function useChatSync({
         isFirstSyncRef.current = true;
         allowShrinkRef.current = false;
         staleHistoryAtClearRef.current = null;
+        lastHistoryRef.current = [];
+        seenRef.current = new Map();
+        deletedElsewhereRef.current = new Set();
     }, [sessionId]);
 
     useEffect(() => {
@@ -59,6 +66,29 @@ export function useChatSync({
             allowShrinkRef.current = true;
             staleHistoryAtClearRef.current = historyMessages;
         }
+
+        // Cleared on another device: messages left the history. It also happens on opening the
+        // chat, when Firestore gives this browser's cached copy before the server's. Only those
+        // messages go: a turn still being saved was never in the history. The history is the
+        // newest messages only, so one that slid out (older than all of it) was not deleted,
+        // unless the history got shorter: then it has room for every message left.
+        const deletedElsewhere = deletedElsewhereRef.current;
+        const historySettled = historyLoaded && loadedForSessionId === sessionId;
+        if (historySettled && historyMessages !== lastHistoryRef.current) {
+            const shorter = historyMessages.length < lastHistoryRef.current.length;
+            const oldest = historyMessages[0]?.timestamp ?? '';
+            seenRef.current.forEach((timestamp, id) => {
+                if (shorter || timestamp > oldest) deletedElsewhere.add(id);
+            });
+            historyMessages.forEach((m) => {
+                if (!m.id) return;
+                seenRef.current.set(m.id, m.timestamp ?? '');
+                deletedElsewhere.delete(m.id);
+            });
+            lastHistoryRef.current = historyMessages;
+        }
+        const inTurn = status === 'submitted' || status === 'streaming';
+        const current = historySettled && !inTurn ? messages.filter((m) => !deletedElsewhere.has(m.id)) : messages;
 
         // ALWAYS prepend the welcome message to the history so it persists.
         const fullHistory = buildFullHistory(historyMessages);
@@ -69,13 +99,13 @@ export function useChatSync({
             allowShrinkRef.current &&
             staleHistoryAtClearRef.current !== null &&
             historyMessages === staleHistoryAtClearRef.current &&
-            fullHistory.length > messages.length
+            fullHistory.length > current.length
         ) {
             return;
         }
 
         const decision = planHistorySync({
-            sdkMessages: messages,
+            sdkMessages: current,
             fullHistory,
             historyLength: historyMessages.length,
             status,
@@ -93,7 +123,9 @@ export function useChatSync({
                 allowShrinkRef.current = false;
                 staleHistoryAtClearRef.current = null;
             }
-            return;
+            if (current.length === messages.length) return;
+            const timerId = setTimeout(() => setMessages(current), 0);
+            return () => clearTimeout(timerId);
         }
 
         switch (decision.reason) {

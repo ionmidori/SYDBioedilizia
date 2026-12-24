@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { onSnapshot } from 'firebase/firestore';
 import { useChatHistory } from '../useChatHistory';
 
@@ -75,6 +75,24 @@ describe('useChatHistory (anonymous user, session not saved yet)', () => {
         } finally {
             jest.useRealTimers();
         }
+    });
+
+    it('keeps the messages it had when the listener is refused later: nothing was deleted', async () => {
+        const row = { id: 'm1', data: () => ({ role: 'user', content: 'Ciao', timestamp: { toDate: () => new Date() } }) };
+        let refuse: (e: unknown) => void = () => {};
+        mockOnSnapshot.mockImplementation((_q, _opts, next: (s: unknown) => void, onError: (e: unknown) => void) => {
+            refuse = onError;
+            next({ docs: [row] });
+            return jest.fn();
+        });
+        const { result, unmount } = renderHook(() => useChatHistory(sessionId));
+        await waitFor(() => expect(result.current.historyMessages).toHaveLength(1));
+
+        act(() => refuse(Object.assign(new Error('denied'), { code: 'permission-denied' })));
+
+        expect(result.current.historyMessages.map((m) => m.id)).toEqual(['m1']);
+        expect(result.current.error).toBeUndefined();
+        unmount();
     });
 
     it('still reports other listener errors', async () => {
