@@ -5,7 +5,7 @@ export function AiImageLabel({ className }: { className?: string }) {
     return (
         <span
             className={cn(
-                'pointer-events-none inline-block w-fit rounded-full bg-shade/80 px-2 py-1 text-[11px] font-medium leading-tight text-on-scrim',
+                'pointer-events-none inline-block w-fit rounded-xl bg-shade/80 px-2 py-1 text-[11px] font-medium leading-tight text-on-scrim',
                 className,
             )}
         >

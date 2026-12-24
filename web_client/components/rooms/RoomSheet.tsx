@@ -139,7 +139,7 @@ function RoomMedia({ label, assets }: { label: string; assets: readonly MediaAss
                   setShown(asset);
                 }}
                 className={cn(
-                  'group block aspect-square w-full overflow-hidden rounded-xl border border-line bg-surface-muted',
+                  'group relative block aspect-square w-full overflow-hidden rounded-xl border border-line bg-surface-muted',
                   'transition-transform active:scale-95',
                   'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
                 )}
@@ -151,6 +151,7 @@ function RoomMedia({ label, assets }: { label: string; assets: readonly MediaAss
                   loading="lazy"
                   className="size-full object-cover transition-transform duration-300 group-hover:scale-105"
                 />
+                {asset.type === 'render' && <AiImageLabel className="absolute bottom-1.5 left-1.5 max-w-[calc(100%-0.75rem)]" />}
               </button>
             </li>
           ))}

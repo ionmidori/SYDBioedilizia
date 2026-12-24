@@ -9,6 +9,7 @@ describe('isRenderUrl', () => {
   it.each([
     'https://storage.googleapis.com/chatbotluca-a8a73.firebasestorage.app/renders/s1/r.png?X-Goog-Signature=abc',
     'https://firebasestorage.googleapis.com/v0/b/chatbotluca-a8a73.firebasestorage.app/o/renders%2Fs1%2Fr.png?alt=media',
+    'https://chatbotluca-a8a73.firebasestorage.app/renders/s1/r.png',
   ])('recognises a render: %s', (url) => {
     expect(isRenderUrl(url)).toBe(true);
   });
@@ -16,6 +17,7 @@ describe('isRenderUrl', () => {
   it.each([
     ['a photo of the client', 'https://storage.googleapis.com/chatbotluca-a8a73.firebasestorage.app/user-uploads/s1/a.jpg'],
     ['a photo named "renders"', 'https://storage.googleapis.com/chatbotluca-a8a73.firebasestorage.app/projects/p1/uploads/renders/a.jpg'],
+    ['another folder on the bucket domain', 'https://chatbotluca-a8a73.firebasestorage.app/x/renders/a.jpg'],
     ['another bucket', 'https://storage.googleapis.com/attacker-bucket/renders/s1/r.png'],
     ['a malformed escape', 'https://storage.googleapis.com/chatbotluca-a8a73.firebasestorage.app/%E0%A4%A'],
     ['a local preview', 'blob:https://example.test/renders/1'],

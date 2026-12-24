@@ -47,8 +47,10 @@ export const PROJECT_MEDIA_CSP_SOURCES: readonly string[] = [
 export function isRenderUrl(rawUrl: string): boolean {
   if (!isProjectMediaUrl(rawUrl)) return false;
   try {
-    const path = decodeURIComponent(new URL(rawUrl).pathname);
-    return /^\/(?:v0\/b\/[^/]+\/o\/|[^/]+\/)renders\//.test(path);
+    const { hostname, pathname } = new URL(rawUrl);
+    // The default bucket's own domain has no bucket segment in the path.
+    const path = hostname === PROJECT_BUCKET_HOST ? `/bucket${pathname}` : pathname;
+    return /^\/(?:v0\/b\/[^/]+\/o\/|[^/]+\/)renders\//.test(decodeURIComponent(path));
   } catch {
     return false; // malformed percent-encoding
   }

@@ -29,6 +29,12 @@ def test_the_router_does_not_forbid_saying_it():
     assert "consulente ristrutturazioni. Punto." not in prompt
 
 
+def test_the_question_about_being_an_ai_is_answered_every_time():
+    prompt = str(agents.syd_orchestrator.static_instruction)
+    never_twice = prompt.index("never twice in the same conversation")
+    assert '("SEI UN\'IA") in full every time' in prompt[never_twice:never_twice + 250]
+
+
 def _marked_png() -> bytes:
     """A PNG with a metadata mark, like the ones that say how an image was made."""
     marks = PngImagePlugin.PngInfo()

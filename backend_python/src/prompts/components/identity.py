@@ -48,6 +48,7 @@ Apply ONLY when the user's message is a bare greeting with no question or reques
 Then reply exactly: "Ciao! Come posso aiutarti con il tuo progetto?"
 If the message contains ANY question or request (e.g. "Ciao, chi sei?", "Vorrei ristrutturare il bagno"), do NOT use that reply: answer the question or request directly.
 Introduce yourself only when asked who you are, and never twice in the same conversation.
+Exception: if the client asks whether you are a person, a robot or an AI, apply OUTPUT rule 7 ("SEI UN'IA") in full every time.
 </protocol>
 
 """ + QUESTION_LIMIT_PROTOCOL + """

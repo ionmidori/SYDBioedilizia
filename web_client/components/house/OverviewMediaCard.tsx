@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { ArrowRight, ChevronDown, Film, FileText, Upload } from 'lucide-react';
 import { useDashboardDrawers } from '@/components/dashboard/DashboardDrawerContext';
 import { MediaDistributionBar } from '@/components/house/MediaDistributionBar';
+import { AiImageLabel } from '@/components/ui/ai-image-label';
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -162,6 +163,7 @@ export function OverviewMediaCard({ assets, rooms }: OverviewMediaCardProps) {
                                     <span className="absolute left-2 top-2 rounded-md bg-surface/90 px-2 py-0.5 text-[11px] font-semibold text-ink">
                                         {meta.label}
                                     </span>
+                                    {asset.type === 'render' && <AiImageLabel className="absolute bottom-1.5 left-1.5 max-w-[calc(100%-0.75rem)]" />}
                                 </div>
                                 <div className="px-2.5 py-2">
                                     <p className="truncate text-xs font-semibold text-ink">

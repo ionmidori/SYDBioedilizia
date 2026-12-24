@@ -287,6 +287,9 @@ describe('RoomSheet', () => {
     expect(buttons).toHaveLength(2);
     expect(within(photos).getAllByRole('img')[0]).toHaveAttribute('loading', 'lazy');
 
+    expect(buttons[0]).not.toHaveTextContent('Immagine generata con IA');
+    expect(buttons[1]).toHaveTextContent('Immagine generata con IA');
+
     await userEvent.click(buttons[0]);
 
     const viewer = await screen.findByRole('dialog', { name: 'Foto 1 del Bagno' });

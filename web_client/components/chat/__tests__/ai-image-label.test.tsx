@@ -4,6 +4,7 @@
  */
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
+import { OverviewMediaCard } from '@/components/house/OverviewMediaCard';
 import { AdvancedLightbox } from '@/components/gallery/AdvancedLightbox';
 import { GalleryTile } from '@/components/gallery/GalleryTile';
 import { GalleryCard } from '../GalleryCard';
@@ -13,6 +14,9 @@ import { ToolStatus } from '../ToolStatus';
 jest.mock('@/hooks/useMetadataEditor', () => ({
     useMetadataEditor: () => ({ updateMetadata: jest.fn(), isUpdating: false, error: null }),
 }));
+
+jest.mock('next/navigation', () => ({ useRouter: () => ({ push: jest.fn() }) }));
+jest.mock('@/components/dashboard/DashboardDrawerContext', () => ({ useDashboardDrawers: () => ({ openUpload: jest.fn() }) }));
 
 const BUCKET = 'https://storage.googleapis.com/chatbotluca-a8a73.firebasestorage.app';
 const RENDER = `${BUCKET}/renders/s1/r.png?X-Goog-Signature=a`;
@@ -56,6 +60,15 @@ describe('the AI label on images', () => {
         expect(screen.getByText(LABEL)).toBeInTheDocument();
 
         rerender(tile('image'));
+        expect(screen.queryByText(LABEL)).not.toBeInTheDocument();
+    });
+
+    it('is on the renders of the house overview', () => {
+        const asset = (type: 'image' | 'render') => ({ id: type, type, url: `https://example.test/${type}.png`, timestamp: '2026-12-24' });
+        const { rerender } = render(<OverviewMediaCard assets={[asset('render')]} rooms={[]} />);
+        expect(screen.getByText(LABEL)).toBeInTheDocument();
+
+        rerender(<OverviewMediaCard assets={[asset('image')]} rooms={[]} />);
         expect(screen.queryByText(LABEL)).not.toBeInTheDocument();
     });
 
