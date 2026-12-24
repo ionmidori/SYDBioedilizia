@@ -11,8 +11,8 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass, field
 from typing import Any
 
 from src.services.quote_step import REGISTER_TOOL
@@ -35,6 +35,7 @@ _GATE_LINE = re.compile(r"^\*\*([^*\n]+)\*\*:", re.MULTILINE)
 class LastRound:
     asked: frozenset[str]  # labels of the rooms the last call's gate asked about
     talked: frozenset[str | None]  # rooms (by id) of the client's messages after that call
+    reply: str = field(default="", compare=False, repr=False)  # that call's reply
 
 
 def _quote_call_ids(history: list[dict[str, Any]]) -> set[str]:
@@ -66,6 +67,19 @@ def last_quote_call_index(history: list[dict[str, Any]]) -> int | None:
     )
 
 
+def client_messages_since(history: list[dict[str, Any]], *, failed: Collection[str]) -> list[dict[str, Any]]:
+    """The client's messages the last quote call did not read (all of them when there was none).
+    A call answered with one of the `failed` replies read nothing: the one before it counts."""
+    calls = _quote_call_ids(history)
+    last = next(
+        (i for i in range(len(history) - 1, -1, -1)
+         if history[i].get("role") == "tool" and history[i].get("tool_call_id") in calls
+         and _reply_text(str(history[i].get("content") or "")) not in failed),
+        -1,
+    )
+    return [m for m in history[last + 1:] if m.get("role") == "user"]
+
+
 def last_round(history: list[dict[str, Any]], owner: Mapping[int, str | None]) -> LastRound | None:
     """The last quote call of the history (None: there was none). `owner` is the
     room of each message by `id(message)` (`room_mentions.message_rooms`)."""
@@ -76,4 +90,5 @@ def last_round(history: list[dict[str, Any]], owner: Mapping[int, str | None]) -
     return LastRound(
         asked=frozenset(_GATE_LINE.findall(reply)),
         talked=frozenset(owner.get(id(m)) for m in history[last + 1:] if m.get("role") == "user"),
+        reply=reply,
     )

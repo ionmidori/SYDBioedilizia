@@ -12,6 +12,8 @@ const mockHistoryMessages: { current: Message[] } = { current: [] };
 const mockSetMessages = jest.fn();
 const mockUseChatSync = jest.fn();
 const mockClearChatApi = jest.fn();
+const mockRefreshConfirmations = jest.fn();
+const mockRefreshHouseQuote = jest.fn();
 
 jest.mock('@/hooks/useAuth', () => ({
     useAuth: () => ({
@@ -58,11 +60,11 @@ jest.mock('@/hooks/useChatTransport', () => ({
 }));
 
 jest.mock('@/hooks/use-house-quote', () => ({
-    useRefreshHouseQuote: () => jest.fn(),
+    useRefreshHouseQuote: () => mockRefreshHouseQuote,
 }));
 
 jest.mock('@/hooks/use-confirmations', () => ({
-    useRefreshConfirmations: () => jest.fn(),
+    useRefreshConfirmations: () => mockRefreshConfirmations,
 }));
 
 jest.mock('@ai-sdk/react', () => ({
@@ -156,6 +158,18 @@ describe('ChatProvider.clearChat', () => {
 
         const nextGen = (mockUseChatSync.mock.calls.at(-1)?.[0] as { clearGeneration: number }).clearGeneration;
         expect(nextGen).toBe(initialGen + 1);
+    });
+
+    test.each([['r-bagno'], [null]])('reads the card and the quote again after a clear (room %s)', async (roomId) => {
+        const { getCtx } = mountProvider();
+
+        await act(async () => {
+            await getCtx().clearChat(roomId);
+        });
+
+        // The clear dropped the waiting change: "La modifica è pronta" must not stay on screen.
+        expect(mockRefreshConfirmations).toHaveBeenCalledTimes(1);
+        expect(mockRefreshHouseQuote).toHaveBeenCalledTimes(1);
     });
 
     test('resets messages to WELCOME_MESSAGE and bumps clearGeneration for full clear', async () => {

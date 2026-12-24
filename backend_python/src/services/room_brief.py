@@ -26,7 +26,6 @@ room chip appears in the client because of this task).
 import asyncio
 import json
 import logging
-import re
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -46,16 +45,12 @@ from src.prompts.components.room_brief import GENERAL_SCOPE, ROOM_BRIEF_PROMPT, 
 from src.repositories.conversation_repository import get_conversation_repository
 from src.repositories.room_repository import get_room_repository
 from src.schemas.room import DEFAULT_ROOM_ID, RoomBrief, RoomSchema
+from src.services.reply_reading import is_acknowledgement
 from src.services.room_mentions import message_rooms
 from src.utils.data_sanitizer import sanitize_line, sanitize_values
 
 logger = logging.getLogger(__name__)
 
-# Replies that carry no fact about the room.
-_TRIVIAL = re.compile(
-    r"^\W*(ok(ay)?|s[iì]|no|grazie( mille)?|perfetto|va bene|certo|procedi|vai|d'accordo|esatto|giusto)\W*$",
-    re.IGNORECASE,
-)
 _MESSAGE_MAX_CHARS = 1500
 # Project-wide talk has no room tag to query by: it is picked from a wider window of the chat.
 _GENERAL_WINDOW_FACTOR = 3
@@ -219,7 +214,7 @@ def _is_substantial(message: dict[str, Any]) -> bool:
     if message.get("attachments"):
         return True
     text = " ".join(str(message.get("content") or "").split())
-    return bool(text) and not _TRIVIAL.match(text)
+    return bool(text) and not is_acknowledgement(text)
 
 
 @dataclass(frozen=True)

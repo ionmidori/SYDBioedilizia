@@ -20,6 +20,7 @@ from src.schemas.chat_clear import ClearChatMode, ClearChatResponse
 from src.services.audit import AuditAction, AuditResourceType, emit_audit_event
 from src.services.confirmation_service import recalculate_after_clear
 from src.services.quote_drafts import quote_doc_ref
+from src.services.quote_followup import drop_pending_proposal
 from src.services.quote_state import QuoteStatus
 from src.services.room_brief import invalidate_room_brief_state
 from src.utils.datetime_utils import utc_now
@@ -101,6 +102,10 @@ async def clear_chat(
     quote_data = (quote_snap.to_dict() or None) if quote_snap.exists else None
     soft_archive = quote_covers_scope(quote_data, room_id)
     mode: ClearChatMode = "soft_archive" if soft_archive else "hard_delete"
+
+    # "La modifica è pronta" must not outlive the talk that asked it, whatever the mode: a room
+    # the change adds is not in the quote yet. First: a failure here leaves the chat as it was.
+    await drop_pending_proposal(db, session_id, room_id=room_id)
 
     # Cancel any in-flight brief summarizer before mutating Firestore so it cannot overwrite the reset.
     invalidate_room_brief_state(session_id, room_id)

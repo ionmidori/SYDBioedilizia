@@ -1,9 +1,9 @@
 """
 What a message says, read from its text alone: the courtesies that close a
 request ("non ho altro da aggiungere") are no change; "togli la cucina" asks to
-remove something.
+remove something; "grazie" or "ok" alone says nothing new.
 
-Read by the step of the quote (`src/services/quote_step.py`). Readers of the
+Read by the step of the quote (`src/services/quote_step.py`), the quote tool and the room brief. Readers of the
 ADK session events (last reply, tool calls, the client's words) are in
 `src/adk/turn_reading.py`.
 """
@@ -25,6 +25,17 @@ _COURTESY = re.compile(
 
 def without_courtesies(text: str) -> str:
     return ", ".join(c for c in (c.strip() for c in _CLAUSE.split(text)) if c and not _COURTESY.fullmatch(c))
+
+
+# A whole message that carries no fact and asks nothing by itself.
+_ACKNOWLEDGEMENT = re.compile(
+    r"^\W*(ok(ay)?|s[iì]|no|grazie( mille)?|perfetto|va bene|certo|procedi|vai|d'accordo|esatto|giusto)\W*$",
+    re.IGNORECASE,
+)
+
+
+def is_acknowledgement(text: str) -> bool:
+    return bool(_ACKNOWLEDGEMENT.match(text))
 
 
 # "Togli la cucina", "elimina il bagno dal preventivo", "leva il paraschizzi", "senza

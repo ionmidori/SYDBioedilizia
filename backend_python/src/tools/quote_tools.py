@@ -62,12 +62,12 @@ from src.services.quote_change_check import QuoteChange, asks_quote_change
 from src.services.quote_diff import only_drops
 from src.services.quote_dossier import gather_dossier_inputs
 from src.services.quote_drafts import DraftSaveOutcome, read_current_quote, read_quote_status, save_ai_draft
-from src.services.quote_followup import ProposalStaged, stage_proposal
+from src.services.quote_followup import ProposalStaged, proposed_room_ids, stage_proposal
 from src.services.quote_proposal import ProposalDraft
 from src.services.quote_room_scope import MessageScope, RoomScopeKind, RoomScopeUnavailable, classify_room_scope
 from src.services.quote_state import ai_draft_action
 from src.services.quote_step import NEEDS_DETAILS, SEND_BUTTON
-from src.services.reply_reading import asks_removal
+from src.services.reply_reading import asks_removal, is_acknowledgement
 from src.services.room_aggregation import load_rules
 from src.services.room_archive import is_archived, last_activity
 from src.services.room_mentions import message_rooms
@@ -94,7 +94,7 @@ from src.tools.quota import (
     quota_denial,
     reserve_quota,
 )
-from src.tools.quote_rounds import LastRound, gate_line, last_quote_call_index, last_round
+from src.tools.quote_rounds import LastRound, client_messages_since, gate_line, last_quote_call_index, last_round
 from src.tools.room_tools import brief_lines, room_of, select_room
 from src.utils.data_sanitizer import sanitize_block, sanitize_line
 from src.utils.datetime_utils import utc_now
@@ -1358,6 +1358,17 @@ def _mentioned(labels: Sequence[str], words: str) -> list[str]:
     return [label for label in labels if re.search(rf"(?<!\w){re.escape(label)}(?!\w)", words, re.IGNORECASE)]
 
 
+def _rooms_named(rooms: Sequence[RoomSchema], words: str) -> set[str]:
+    """The rooms (by id) whose label the client's words name, the longest label first: "bagno
+    ospiti" does not name "Bagno" too."""
+    named: set[str] = set()
+    for room in sorted(rooms, key=lambda r: len(r.label), reverse=True):
+        words, found = re.subn(rf"(?<!\w){re.escape(room.label)}(?!\w)", " ", words, flags=re.IGNORECASE)
+        if found:
+            named.add(room.room_id)
+    return named
+
+
 def _named_in(labels: Sequence[str], words: str) -> list[str]:
     """The sections the client's words name; the only one when there is one
     ("toglila" in the room's chip)."""
@@ -1574,6 +1585,73 @@ def _already_quoted(results: list[_UnitResult], current: CurrentQuote | None) ->
     return [_room_label(r) for r in results]
 
 
+# The quote calls that ended before reading what the client asked.
+_FAILED_CALL_REPLIES = frozenset({ANALYSIS_FAILED_REPLY, UNEXPECTED_ERROR_REPLY, ROOM_SCOPE_FAILED_REPLY})
+
+
+def _rooms_in_question(round_: LastRound | None, rooms: Sequence[RoomSchema]) -> set[str]:
+    """The rooms (by id) whose works or measures the last call asked. Not the ones it left out
+    for lack of works: that note waits for no answer."""
+    if round_ is None:
+        return set()
+    return {
+        room.room_id for room in rooms
+        if room.label in round_.asked and gate_line(room.label, _IDLE_ROOM_NOTE) not in round_.reply
+    }
+
+
+async def _new_room_asked(
+    db: Any,
+    project_id: str,
+    history: list[dict[str, Any]],
+    all_rooms: Sequence[RoomSchema],
+    to_quote: Sequence[RoomSchema],
+    current: CurrentQuote,
+    verdict: QuoteChange,
+    *,
+    relay: bool,
+) -> bool:
+    """The client talked, in messages no quote call read yet, about a room the quote does not
+    price and no change already prepared holds: works to analyse, whatever the check made of
+    the latest message alone (24 Dec 2026: two rooms to repaint, then "Non so le misure" was
+    unclear). An acknowledgement ("grazie") asks nothing, nor does a "no_change" latest message:
+    only the ones before it count. A vague latest message that names no room answers what the
+    last call asked, when it is the first one after it and is not about a room already priced."""
+    if not to_quote:
+        return False
+    priced = {item.room_id for item in current.items} | {work.room_id for work in current.manual_work}
+    quoting = {room.room_id for room in to_quote}
+    candidates = [
+        room for room in all_rooms
+        if room.room_id != DEFAULT_ROOM_ID and room.room_id not in priced
+        and (room.cleared_at is None or room.room_id in quoting)
+    ]
+    named_rooms = [room for room in all_rooms if room.room_id != DEFAULT_ROOM_ID]
+    owner = message_rooms(history, all_rooms)
+    unread = client_messages_since(history, failed=_FAILED_CALL_REPLIES)
+    if verdict is QuoteChange.NO_CHANGE:
+        unread = unread[:-1]
+    # Named too: "cucina e studio" names two rooms, so the message belongs to neither.
+    about = [
+        {owner[id(m)]} | _rooms_named(named_rooms, str(m.get("content") or ""))
+        for m in unread if m.get("attachments") or not is_acknowledgement(str(m.get("content") or ""))
+    ]
+    talked = set[str | None]().union(*about)
+    if verdict is QuoteChange.UNCLEAR and len(unread) == len(about) == 1 and not talked & (priced - {None, DEFAULT_ROOM_ID}):
+        talked |= _rooms_in_question(last_round(history, owner), candidates)
+    new = {room.room_id for room in candidates} & talked
+    if new and relay:
+        try:
+            new -= await proposed_room_ids(db, project_id, version=current.version or 1)
+        except GoogleAPIError as exc:
+            logger.warning("[QuoteTool] Prepared change not readable: the check's verdict stands.",
+                           extra={"error_type": type(exc).__name__})
+            return False
+    if new:
+        logger.info("[QuoteTool] Works asked in a room not quoted yet: analysed.", extra={"rooms": sorted(new)})
+    return bool(new)
+
+
 def with_turn_message(history: list[dict[str, Any]], turn_message: dict[str, Any] | None) -> list[dict[str, Any]]:
     """The history with the client's message of this turn at the end. /chat/stream
     saves it after the stream, so while the turn runs Firestore does not hold it;
@@ -1638,6 +1716,10 @@ async def suggest_quote_items_wrapper(
                 words, _last_reply(history), current_quote.items, current_quote.rooms, current_quote.manual_work,
                 recent=_earlier_client_words(history), room=chip_room,
             )
+            if verdict is not QuoteChange.CHANGE and await _new_room_asked(
+                db, target_project_id, history, all_rooms, to_quote, current_quote, verdict, relay=relay
+            ):
+                verdict = QuoteChange.CHANGE
             priced = _priced_labels(current_quote)
             # "aggiungila" in the Cucina chip names the chip's room, when the quote prices it.
             rooms_named = _mentioned(priced, words) or [label for label in priced if label == chip_room]
