@@ -319,4 +319,29 @@ describe('useChatSync', () => {
 
         expect(chat.ids()).toEqual([WELCOME_MESSAGE.id, 'mine', 'reply']);
     });
+
+    /** A saved message, one minute after the other. */
+    const at = (minute: number, id = `m${minute}`): FirestoreMessage => ({
+        ...histMsg(id), timestamp: new Date(Date.UTC(2026, 11, 24, 10, minute)).toISOString(),
+    });
+
+    // The history holds the newest 50 messages: the older ones leave it, but not the screen.
+    it('keeps on screen what only slid out of the history, until the chat is cleared elsewhere', () => {
+        const chat = renderWithSdkState({ historyMessages: [at(1), at(2), at(3)] });
+
+        chat.send('m4');
+        chat.update({ historyMessages: [at(2), at(3), at(4)] });
+        expect(chat.ids()).toEqual([WELCOME_MESSAGE.id, 'm1', 'm2', 'm3', 'm4']);
+
+        chat.update({ historyMessages: [] });
+        expect(chat.ids()).toEqual([WELCOME_MESSAGE.id]);
+    });
+
+    it('drops a room cleared elsewhere when older messages take its place in the history', () => {
+        const chat = renderWithSdkState({ historyMessages: [at(3), at(4, 'bath'), at(5)] });
+
+        chat.update({ historyMessages: [at(2), at(3), at(5)] });
+
+        expect(chat.ids()).toEqual([WELCOME_MESSAGE.id, 'm2', 'm3', 'm5']);
+    });
 });

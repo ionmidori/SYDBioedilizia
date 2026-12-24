@@ -45,6 +45,8 @@ export function useChatSync({
     const lastClearGenRef = useRef(clearGeneration ?? 0);
     const staleHistoryAtClearRef = useRef<readonly FirestoreMessage[] | null>(null);
     const lastHistoryRef = useRef<readonly FirestoreMessage[]>([]);
+    /** Every message the history of this session ever had, with its timestamp (ISO). */
+    const seenRef = useRef(new Map<string, string>());
     const deletedElsewhereRef = useRef(new Set<string>());
 
     // Reset per-session refs when sessionId changes.
@@ -54,6 +56,7 @@ export function useChatSync({
         allowShrinkRef.current = false;
         staleHistoryAtClearRef.current = null;
         lastHistoryRef.current = [];
+        seenRef.current = new Map();
         deletedElsewhereRef.current = new Set();
     }, [sessionId]);
 
@@ -64,16 +67,24 @@ export function useChatSync({
             staleHistoryAtClearRef.current = historyMessages;
         }
 
-        // Cleared on another device: the history itself got shorter. It also happens on opening
-        // the chat, when Firestore gives this browser's cached copy before the server's. Only
-        // the messages that left the history go: a turn still being saved was never in it.
+        // Cleared on another device: messages left the history. It also happens on opening the
+        // chat, when Firestore gives this browser's cached copy before the server's. Only those
+        // messages go: a turn still being saved was never in the history. The history is the
+        // newest messages only, so one that slid out (older than all of it) was not deleted,
+        // unless the history got shorter: then it has room for every message left.
         const deletedElsewhere = deletedElsewhereRef.current;
         const historySettled = historyLoaded && loadedForSessionId === sessionId;
         if (historySettled && historyMessages !== lastHistoryRef.current) {
-            if (historyMessages.length < lastHistoryRef.current.length) {
-                lastHistoryRef.current.forEach((m) => { if (m.id) deletedElsewhere.add(m.id); });
-            }
-            historyMessages.forEach((m) => { if (m.id) deletedElsewhere.delete(m.id); });
+            const shorter = historyMessages.length < lastHistoryRef.current.length;
+            const oldest = historyMessages[0]?.timestamp ?? '';
+            seenRef.current.forEach((timestamp, id) => {
+                if (shorter || timestamp > oldest) deletedElsewhere.add(id);
+            });
+            historyMessages.forEach((m) => {
+                if (!m.id) return;
+                seenRef.current.set(m.id, m.timestamp ?? '');
+                deletedElsewhere.delete(m.id);
+            });
             lastHistoryRef.current = historyMessages;
         }
         const inTurn = status === 'submitted' || status === 'streaming';
