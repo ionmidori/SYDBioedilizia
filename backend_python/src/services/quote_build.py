@@ -7,7 +7,7 @@ the project-wide lines), computes the totals and the price range, and names the
 room of each manual work and warning for the team. No I/O but the cached price
 book; never logs the project id (for guests it is an access token).
 """
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Any
@@ -294,6 +294,15 @@ def build_draft(
     )
 
 
+def _has_no_works(unit: UnitBuild) -> bool:
+    """The analysis of the room chose no work at all. Not a package whose elements the client
+    keeps as they are: that spec has its package, and its lines are gone by choice."""
+    spec = unit.spec
+    return not (unit.expansion.lines or unit.expansion.manual_work) and (
+        spec is None or not (spec.packages or spec.extra_items or spec.unmapped_work_requests)
+    )
+
+
 def build_draft_keeping(
     project_id: str,
     user_id: str,
@@ -306,6 +315,7 @@ def build_draft_keeping(
     keep_archived: bool,
     rest_of_home_quoted: bool,
     stored_specs: Mapping[str, RoomInterventionSpec] | None = None,
+    removed_room_ids: Collection[str] = (),
 ) -> tuple[BuiltDraft, CarriedSections]:
     """`build_draft` keeping the sections of `current` the units do not replace
     (src/services/quote_carry_over.py): the draft and what was carried. Shared by
@@ -314,10 +324,19 @@ def build_draft_keeping(
     Untouched rooms with a spec in `stored_specs` are re-expanded deterministically
     BEFORE aggregation so `SMAL-001` shares, project singletons, and `PriceEstimate`
     are computed once over the whole home; team `manual_override` lines are overlaid
-    post-aggregation. Sections without specs fall back to `sections_to_carry`."""
+    post-aggregation. Sections without specs fall back to `sections_to_carry`.
+
+    A quoted room whose unit has no works is untouched too: a section leaves the quote only
+    when the client asked it (`removed_room_ids`), never because an analysis found nothing
+    (24 Dec 2026: a priced kitchen dropped in silence next to a new room's works)."""
     if not to_quote or current is None:
         return build_draft(project_id, user_id, units, rooms, to_quote=to_quote), NOTHING_CARRIED
 
+    quoted_ids = {i.room_id for i in current.items} | {w.room_id for w in current.manual_work}
+    units = [
+        u for u in units
+        if not (u.section_id in quoted_ids and u.section_id not in removed_room_ids and _has_no_works(u))
+    ]
     reexpanded = _reexpand_carried_units(units, rooms, current, archived_room_ids, keep_archived, stored_specs)
     reexpanded_ids = {u.section_id for u in reexpanded if u.section_id}
     all_units = [*units, *reexpanded]

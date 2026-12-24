@@ -20,7 +20,7 @@ from src.services.reply_reading import asks_removal
 from src.tools import quote_tools
 from src.utils.datetime_utils import utc_now
 from tests.unit.test_quote_relay_proposal import RELAYED, WITH_THE_TEAM
-from tests.unit.test_room_quote import ANALYSES, ROOMS, _file, _project, _quote
+from tests.unit.test_room_quote import ANALYSES, ROOMS, _file, _project, _quote, _stored
 
 GENERALE, BAGNO, CUCINA = ROOMS
 NOTHING_NEW = InsightAnalysis(summary="Cucina già descritta", completeness_score=0.9)
@@ -127,7 +127,8 @@ async def test_a_proposal_adding_works_reaches_the_team():
 
 @pytest.mark.parametrize("words", ["Togli la cucina dal preventivo", "la cucina non la voglio più",
                                    "elimina il bagno", "rimuovi tutto il secondo piano", "leva il paraschizzi",
-                                   "la cucina senza paraschizzi", "il top non mi interessa"])
+                                   "la cucina senza paraschizzi", "il top non mi interessa",
+                                   "la cucina non la facciamo più", "il bagno non lo faccio più"])
 def test_a_removal_is_read(words):
     assert asks_removal(words)
 
@@ -135,9 +136,23 @@ def test_a_removal_is_read(words):
 @pytest.mark.parametrize("words", ["Aggiungi di nuovo la cucina", "non ho altro da aggiungere",
                                    "levigatura del parquet", "non serve più altro",
                                    "va bene così, non togliere la cucina", "non cancellare niente",
-                                   "non voglio più cambiare nulla in cucina"])
+                                   "non voglio più cambiare nulla in cucina",
+                                   "non facciamo più aspettare nessuno"])
 def test_no_removal_is_read(words):
     assert not asks_removal(words)
+
+
+@pytest.mark.parametrize("words, whole", [
+    ("Togli la cucina", {"cucina1"}),
+    ("Togli il paraschizzi dalla cucina", set()),  # something of the kitchen
+    ("Togli tutto dalla cucina", {"cucina1"}),
+    ("Togli la vasca, la cucina va bene", set()),
+    ("La cucina, toglila", {"cucina1"}),
+    ("Senza la cucina e il bagno", {"cucina1", "bagno1"}),
+])
+def test_the_rooms_a_message_takes_out(words, whole):
+    history = [{"role": "user", "content": words, "room_id": "bagno1"}]
+    assert quote_tools._rooms_taken_out(history, ROOMS) == whole
 
 
 async def test_a_removal_with_the_team_is_a_proposal_without_the_section():
@@ -221,6 +236,85 @@ async def test_a_removal_that_empties_the_quote_changes_nothing():
     assert "resterebbe senza lavorazioni" in reply
     mocks["relay"].assert_not_awaited()
     mocks["saved"].assert_not_awaited()
+
+
+# ── A quoted room without new works, next to a room with works (24 Dec 2026) ──
+
+KITCHEN_IDLE = {**ANALYSES, "Cucina": NOTHING_NEW}
+
+
+def _bathroom_and(*messages: tuple[str, str]) -> dict:
+    """Works for the bathroom, not quoted yet, then `messages` (words, room)."""
+    return {
+        "rooms": [GENERALE, BAGNO, CUCINA],
+        "files": [_file("f_cucina", "cucina1"), _file("f_bagno", "bagno1")],
+        "history": [{"role": "user", "content": "Rifai le piastrelle", "room_id": "bagno1"},
+                    *({"role": "user", "content": words, "room_id": room} for words, room in messages)],
+    }
+
+
+def _drafted(mocks: dict, *, relay: bool):
+    return mocks["relay"].await_args.kwargs["proposal"].built.quote if relay else mocks["saved"].await_args.args[2]
+
+
+@pytest.mark.parametrize("relay", [True, False], ids=["with_the_team", "client_draft"])
+@pytest.mark.parametrize("words, room", [
+    ("Non so le misure", "cucina1"),
+    ("Togli la vasca e metti la doccia", "bagno1"),  # a removal, of something else
+    ("Togli la vasca, la cucina va bene", "bagno1"),
+    ("Togli il gradino come in cucina", "bagno1"),
+])
+async def test_a_quoted_room_without_new_works_stays_as_it_is(words, room, relay):
+    with _with(KITCHEN_ONLY_QUOTED, relay=relay, analyses=KITCHEN_IDLE, **_bathroom_and((words, room))) as mocks:
+        await _quote()
+
+    quote = _drafted(mocks, relay=relay)
+    assert [i for i in quote.items if i.room_id == "cucina1"] == KITCHEN_ONLY_QUOTED.items
+    assert {"bagno1", "cucina1"} <= {r.room_id for r in quote.rooms}
+
+
+async def test_the_proposal_brings_no_empty_spec_for_the_room_that_stays():
+    """"Applica alla bozza" writes the proposal's specs: an empty one would wipe the room's."""
+    with _with(KITCHEN_ONLY_QUOTED, relay=True, analyses=KITCHEN_IDLE,
+               **_bathroom_and(("Non so le misure", "cucina1"))) as mocks:
+        await _quote()
+
+    assert "cucina1" not in {spec.room_id for spec in mocks["relay"].await_args.kwargs["proposal"].built.specs}
+
+
+@pytest.mark.parametrize("relay", [True, False], ids=["with_the_team", "client_draft"])
+@pytest.mark.parametrize("messages", [
+    [("Togli la cucina e rifai anche il pavimento", "bagno1")],
+    [("La cucina, toglila", "bagno1")],
+    [("Togli tutti i lavori della cucina", "bagno1")],
+    [("La cucina non la voglio più", "cucina1"), ("Il pavimento in gres", "bagno1")],  # asked, then another message
+], ids=["named", "pronoun", "all_its_works", "earlier_message"])
+async def test_a_room_the_client_takes_out_leaves_next_to_new_works(messages, relay):
+    with _with(KITCHEN_ONLY_QUOTED, relay=relay, analyses=KITCHEN_IDLE, **_bathroom_and(*messages)) as mocks:
+        await _quote()
+
+    quote = _drafted(mocks, relay=relay)
+    assert "cucina1" not in {i.room_id for i in quote.items} | {r.room_id for r in quote.rooms}
+    assert "bagno1" in {i.room_id for i in quote.items}
+
+
+async def test_a_removal_taken_back_keeps_the_room():
+    messages = [("Togli la cucina", "cucina1"), ("Anzi no, la cucina lasciala", "cucina1")]
+    with _with(KITCHEN_ONLY_QUOTED, relay=True, analyses=KITCHEN_IDLE, **_bathroom_and(*messages)) as mocks:
+        await _quote()
+
+    assert "cucina1" in {i.room_id for i in _drafted(mocks, relay=True).items}
+
+
+async def test_the_card_keeps_the_works_of_the_room_that_stays():
+    """An analysis without works never replaces the works stored for the card."""
+    stored = _stored(extra_items=[{"sku": "CUC-TOP-002", "qty": 3}])
+    with _with(KITCHEN_ONLY_QUOTED, relay=False, analyses=KITCHEN_IDLE, specs={"cucina1": stored},
+               **_bathroom_and(("Non so le misure", "cucina1"))) as mocks:
+        await _quote()
+
+    assert set(mocks["store"].written) == {"bagno1"}
+    assert "CUC-TOP-002" in {i.sku for i in _drafted(mocks, relay=False).items if i.room_id == "cucina1"}
 
 
 # ── The team taking the quote during the analysis ────────────────────────────

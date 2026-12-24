@@ -41,9 +41,11 @@ def is_acknowledgement(text: str) -> bool:
 # "Togli la cucina", "elimina il bagno dal preventivo", "leva il paraschizzi", "senza
 # paraschizzi", "la cucina non la voglio più", "il top non mi interessa". Not "non togliere
 # la cucina" nor "non voglio più cambiare nulla" (a verb after "più") nor "levigatura".
+# "La cucina non la facciamo più" only with its pronoun: "non facciamo più in tempo" removes nothing.
 _REMOVAL = re.compile(
     r"(?<!\bnon )\b(?:togli\w*|rimuov\w*|elimin\w*|cancell\w*|lev(?:a|are|ate|alo|ala|ali|ale|iamo|o)|senza)\b"
     r"|\bnon\s+(?:l[aoie]\s+)?(?:voglio|serve)\s+più\b(?!\s+\w+(?:are|ere|ire)\b)"
+    r"|\bnon\s+l[aoie]\s+(?:faccio|facciamo)\s+più\b"
     r"|\bnon\s+(?:mi|ci)\s+interessa(?:no)?\b",
     re.IGNORECASE,
 )
@@ -52,3 +54,21 @@ _REMOVAL = re.compile(
 def asks_removal(text: str) -> bool:
     """The client asks to take something out of the quote."""
     return bool(_REMOVAL.search(without_courtesies(text)))
+
+
+# "Toglila", "non la voglio più": the clause says what to remove only with a pronoun.
+_PRONOUN_REMOVAL = re.compile(
+    r"^(?:(?:togli|elimina|rimuovi|cancella|leva)l[ao]|non\s+l[ao]\s+(?:voglio|faccio|facciamo)\s+più)\b",
+    re.IGNORECASE,
+)
+
+
+def removal_clauses(text: str) -> list[str]:
+    """The clauses that ask to remove something, not the ones beside them: "togli la vasca, la
+    cucina va bene" is about the bathtub only. "La cucina, toglila" is one request: the clause
+    before the pronoun comes with it."""
+    clauses = [c for c in (c.strip() for c in _CLAUSE.split(text)) if c]
+    return [
+        f"{clauses[i - 1]}, {clause}" if i and _PRONOUN_REMOVAL.match(clause) else clause
+        for i, clause in enumerate(clauses) if asks_removal(clause)
+    ]

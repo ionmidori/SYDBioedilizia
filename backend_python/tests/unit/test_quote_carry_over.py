@@ -47,10 +47,10 @@ def test_nothing_when_no_current_quote() -> None:
     assert _carry(None, {"cucina"}) is NOTHING_CARRIED
 
 
-def test_nothing_when_new_draft_has_no_sections() -> None:
-    current = _current([_item("A", None), _item("B", "bagno")], [_room("bagno", "Bagno")])
+def test_everything_when_new_draft_replaces_no_section() -> None:
+    current = _current([_item("B", "bagno")], [_room("bagno", "Bagno")])
 
-    assert _carry(current, set(), live={"bagno"}).empty
+    assert _carry(current, set(), live={"bagno"}).items == current.items
 
 
 def test_legacy_lines_go_to_richiesta_precedente() -> None:
