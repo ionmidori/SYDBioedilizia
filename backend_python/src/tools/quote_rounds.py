@@ -66,6 +66,14 @@ def last_quote_call_index(history: list[dict[str, Any]]) -> int | None:
     )
 
 
+def rooms_talked_about(history: list[dict[str, Any]], owner: Mapping[int, str | None]) -> frozenset[str | None]:
+    """The rooms (by id) of the client's messages after the last quote call (all of them when
+    there was none). `owner` as in `last_round`."""
+    last = last_quote_call_index(history)
+    since = history if last is None else history[last + 1:]
+    return frozenset(owner.get(id(m)) for m in since if m.get("role") == "user")
+
+
 def last_round(history: list[dict[str, Any]], owner: Mapping[int, str | None]) -> LastRound | None:
     """The last quote call of the history (None: there was none). `owner` is the
     room of each message by `id(message)` (`room_mentions.message_rooms`)."""
@@ -75,5 +83,5 @@ def last_round(history: list[dict[str, Any]], owner: Mapping[int, str | None]) -
     reply = _reply_text(str(history[last].get("content") or ""))
     return LastRound(
         asked=frozenset(_GATE_LINE.findall(reply)),
-        talked=frozenset(owner.get(id(m)) for m in history[last + 1:] if m.get("role") == "user"),
+        talked=rooms_talked_about(history, owner),
     )

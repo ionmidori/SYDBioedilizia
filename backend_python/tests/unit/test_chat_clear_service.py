@@ -17,10 +17,10 @@ from src.repositories import conversation_repository, room_repository, spec_stor
 from src.repositories.conversation_repository import ConversationRepository
 from src.schemas.chat_clear import ClearChatResponse
 from src.schemas.room import RoomBrief
-from src.services import chat_clear, room_brief
+from src.services import chat_clear, quote_followup, room_brief
 from src.services.audit import AuditAction, AuditResourceType
 from src.services.chat_clear import clear_chat, quote_covers_scope
-from tests.unit.firestore_fakes import FakeDb
+from tests.unit.firestore_fakes import FakeDb, run_fake_transaction
 
 UID = "owner-uid-1"
 OTHER_UID = "other-uid-2"
@@ -37,6 +37,7 @@ def db(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeDb]:
     monkeypatch.setattr(conversation_repository, "get_async_firestore_client", lambda: fake)
     monkeypatch.setattr(room_repository, "get_async_firestore_client", lambda: fake)
     monkeypatch.setattr(spec_store, "get_async_firestore_client", lambda: fake)
+    monkeypatch.setattr(quote_followup, "_transact", run_fake_transaction)
     yield fake
 
 
@@ -505,3 +506,62 @@ async def test_a_failed_recomputation_does_not_fail_the_clear(
 
     assert resp.rooms_reset == 1
     assert "draft" in caplog.text.lower() and SID not in caplog.text
+
+
+# ── The change waiting for the client's button (24 Dec 2026) ──────────────────
+
+PENDING = ("projects", SID, "private_data", "quote_proposal_pending")
+KITCHEN_LINE = {"sku": "CUC-TOP-002", "qty": 3, "room_id": "cucina"}
+BATHROOM_LINE = {"sku": "BAG-SAN-001", "qty": 1, "room_id": "bagno"}
+
+
+def _seed_pending_change(
+    db: FakeDb, monkeypatch: pytest.MonkeyPatch, items: list[dict[str, Any]], manual_work: list[dict[str, Any]] | None = None
+) -> None:
+    """A quote the team has (the kitchen) and a change staged on it: `items`, the whole home."""
+    monkeypatch.setattr(chat_clear, "invalidate_adk_session", AsyncMock())
+    monkeypatch.setattr(chat_clear, "emit_audit_event", lambda *a, **kw: None)
+    db.put("sessions", SID, {"userId": UID, "messageCount": 0})
+    _seed_room(db, SID, "bagno", label="Bagno", room_type="bagno")
+    _seed_room(db, SID, "cucina", label="Cucina", room_type="cucina")
+    db.put("projects", SID, "private_data", "quote", {
+        "status": "in_review", "version": 2, "rooms": [{"room_id": "cucina"}], "items": [KITCHEN_LINE],
+    })
+    db.put(*PENDING, {"staged_on_version": 2, "items": items, "manual_work": manual_work or []})
+
+
+async def test_a_full_clear_drops_the_change_waiting_for_the_button(
+    db: FakeDb, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """24 Dec 2026: the chat was cleared and the card still said "La modifica è pronta"."""
+    _seed_pending_change(db, monkeypatch, [KITCHEN_LINE, BATHROOM_LINE])
+    quote = db.get_data("projects", SID, "private_data", "quote")
+
+    await clear_chat(SID, UID, room_id=None)
+
+    assert db.get_data(*PENDING) is None
+    assert db.get_data("projects", SID, "private_data", "quote") == quote  # the team's quote stays as it is
+
+
+@pytest.mark.parametrize(
+    ("room_id", "items", "manual_work", "dropped"),
+    [
+        ("bagno", [KITCHEN_LINE, BATHROOM_LINE], [], True),  # a room the change adds (not in the quote: hard delete)
+        ("cucina", [KITCHEN_LINE, BATHROOM_LINE], [], False),  # its lines are only carried over
+        ("cucina", [{**KITCHEN_LINE, "qty": 4}], [], True),  # another quantity
+        ("cucina", [BATHROOM_LINE], [], True),  # a room the change removes
+        ("bagno", [KITCHEN_LINE], [{"room_id": "bagno", "work": "Nicchia"}], True),  # only a work quoted by hand
+        ("bagno", [KITCHEN_LINE], [], True),  # same lines everywhere (a finish): no telling whose it is
+        # Only the site costs differ: they follow the rooms, no telling which.
+        ("bagno", [KITCHEN_LINE, {"sku": "SC-002", "qty": 1, "room_id": "generale"}], [], True),
+    ],
+)
+async def test_a_room_clear_drops_only_a_change_about_that_room(
+    db: FakeDb, monkeypatch: pytest.MonkeyPatch,
+    room_id: str, items: list[dict[str, Any]], manual_work: list[dict[str, Any]], dropped: bool,
+) -> None:
+    _seed_pending_change(db, monkeypatch, items, manual_work)
+
+    await clear_chat(SID, UID, room_id=room_id)
+
+    assert (db.get_data(*PENDING) is None) is dropped

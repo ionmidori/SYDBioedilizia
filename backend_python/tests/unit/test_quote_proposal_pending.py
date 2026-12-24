@@ -145,3 +145,18 @@ async def test_a_pending_change_that_no_longer_reads_is_dropped_not_a_500():
         await quote_followup.send_pending_proposal(db, PID, now=NOW)
     assert db.get_data(*PENDING_PATH) is None
     assert _outbox(db) == []
+
+
+async def test_the_rooms_of_a_change_waiting_or_sent_are_known():
+    """The quote does not price them yet, but the client's request for them is already done."""
+    db = FakeDb()
+    _seed(db)
+    assert await quote_followup.proposed_room_ids(db, PID, version=4) == frozenset()
+
+    await quote_followup.stage_proposal(db, PID, proposal=_draft(), now=NOW)
+    assert await quote_followup.proposed_room_ids(db, PID, version=4) == {"salone1"}
+    assert await quote_followup.proposed_room_ids(db, PID, version=5) == frozenset()  # an earlier round
+
+    await quote_followup.send_pending_proposal(db, PID, now=NOW)
+    assert await quote_followup.proposed_room_ids(db, PID, version=4) == {"salone1"}
+    assert await quote_followup.proposed_room_ids(db, PID, version=5) == frozenset()

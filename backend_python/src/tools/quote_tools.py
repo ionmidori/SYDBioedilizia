@@ -62,7 +62,7 @@ from src.services.quote_change_check import QuoteChange, asks_quote_change
 from src.services.quote_diff import only_drops
 from src.services.quote_dossier import gather_dossier_inputs
 from src.services.quote_drafts import DraftSaveOutcome, read_current_quote, read_quote_status, save_ai_draft
-from src.services.quote_followup import ProposalStaged, stage_proposal
+from src.services.quote_followup import ProposalStaged, proposed_room_ids, stage_proposal
 from src.services.quote_proposal import ProposalDraft
 from src.services.quote_room_scope import MessageScope, RoomScopeKind, RoomScopeUnavailable, classify_room_scope
 from src.services.quote_state import ai_draft_action
@@ -94,7 +94,7 @@ from src.tools.quota import (
     quota_denial,
     reserve_quota,
 )
-from src.tools.quote_rounds import LastRound, gate_line, last_quote_call_index, last_round
+from src.tools.quote_rounds import LastRound, gate_line, last_quote_call_index, last_round, rooms_talked_about
 from src.tools.room_tools import brief_lines, room_of, select_room
 from src.utils.data_sanitizer import sanitize_block, sanitize_line
 from src.utils.datetime_utils import utc_now
@@ -1574,6 +1574,34 @@ def _already_quoted(results: list[_UnitResult], current: CurrentQuote | None) ->
     return [_room_label(r) for r in results]
 
 
+async def _new_room_asked(
+    db: Any,
+    project_id: str,
+    history: list[dict[str, Any]],
+    all_rooms: Sequence[RoomSchema],
+    to_quote: Sequence[RoomSchema],
+    current: CurrentQuote,
+) -> bool:
+    """The client talked, since the last quote call, about a room the quote does not price and
+    no change already prepared holds: works to analyse, whatever the check made of the latest
+    message alone (24 Dec 2026: two rooms to repaint, then "Non so le misure" was unclear)."""
+    priced = {item.room_id for item in current.items} | {work.room_id for work in current.manual_work}
+    talked = rooms_talked_about(history, message_rooms(history, all_rooms))
+    new = {room.room_id for room in to_quote if room.room_id in talked} - priced
+    if not new:
+        return False
+    try:
+        proposed = await proposed_room_ids(db, project_id, version=current.version or 1)
+    except GoogleAPIError as exc:
+        logger.warning("[QuoteTool] Prepared change not readable: the check's verdict stands.",
+                       extra={"error_type": type(exc).__name__})
+        return False
+    if new <= proposed:
+        return False
+    logger.info("[QuoteTool] Works asked in a room not quoted yet: analysed.", extra={"rooms": sorted(new - proposed)})
+    return True
+
+
 def with_turn_message(history: list[dict[str, Any]], turn_message: dict[str, Any] | None) -> list[dict[str, Any]]:
     """The history with the client's message of this turn at the end. /chat/stream
     saves it after the stream, so while the turn runs Firestore does not hold it;
@@ -1638,6 +1666,10 @@ async def suggest_quote_items_wrapper(
                 words, _last_reply(history), current_quote.items, current_quote.rooms, current_quote.manual_work,
                 recent=_earlier_client_words(history), room=chip_room,
             )
+            if verdict is not QuoteChange.CHANGE and await _new_room_asked(
+                db, target_project_id, history, all_rooms, to_quote, current_quote
+            ):
+                verdict = QuoteChange.CHANGE
             priced = _priced_labels(current_quote)
             # "aggiungila" in the Cucina chip names the chip's room, when the quote prices it.
             rooms_named = _mentioned(priced, words) or [label for label in priced if label == chip_room]

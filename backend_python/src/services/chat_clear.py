@@ -20,6 +20,7 @@ from src.schemas.chat_clear import ClearChatMode, ClearChatResponse
 from src.services.audit import AuditAction, AuditResourceType, emit_audit_event
 from src.services.confirmation_service import recalculate_after_clear
 from src.services.quote_drafts import quote_doc_ref
+from src.services.quote_followup import drop_pending_proposal
 from src.services.quote_state import QuoteStatus
 from src.services.room_brief import invalidate_room_brief_state
 from src.utils.datetime_utils import utc_now
@@ -121,6 +122,9 @@ async def clear_chat(
     else:
         rooms_reset = await room_repo.reset_all_briefs(session_id)
         await get_spec_store().archive_project_specs(session_id, now=now)
+    # "La modifica è pronta" must not outlive the talk that asked it, whatever the mode: a room
+    # the change adds is not in the quote yet.
+    await drop_pending_proposal(db, session_id, room_id=room_id)
 
     await invalidate_adk_session(user_id, session_id)
     # Only a draft with lines of what was cleared changes (no new revision for nothing).

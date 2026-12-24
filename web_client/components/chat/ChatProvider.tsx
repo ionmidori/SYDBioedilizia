@@ -368,6 +368,9 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
             return result;
         }
         setChatNotice(null);
+        // The clear changes the draft and drops the change waiting for the button.
+        void refreshHouseQuote();
+        void refreshConfirmations();
         setClearGeneration((g) => g + 1);
         if (normalizedRoomId === null) {
             setMessages([WELCOME_MESSAGE]);
@@ -380,7 +383,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
             setMessages((prev) => prev.filter((m) => !clearedIds.has(m.id)));
         }
         return result;
-    }, [sessionId, setMessages]);
+    }, [sessionId, setMessages, refreshHouseQuote, refreshConfirmations]);
 
     // -- CONTEXT VALUE --
     const value = useMemo<ChatContextType>(() => ({

@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   starts as soon as the photo is filed in its room.
 - **Clearing the chat** on one device also clears it on the others: a browser that had the
   old messages kept showing them.
+- **Quote change after clearing the chat**: "La modifica è pronta" goes away with the chat (or
+  the room) it was asked in, instead of staying on the card with its button.
+- **New rooms in a quote**: works asked in a room the quote does not have yet are prepared,
+  instead of being answered with "dimmi cosa vuoi cambiare".
 - **Client messages**: measures written with a fraction ("2½ m") keep their value, and
   ordinary words are no longer removed when the client is called Dan.
 - **Tax bonuses in the chat**: the spending ceiling is 96,000 euros for second homes too, and

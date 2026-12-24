@@ -8,14 +8,24 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
+from google.api_core.exceptions import ServiceUnavailable
 from google.auth.exceptions import RefreshError
 from src.adk.agents import quote_agent
 from src.schemas.quote import QuoteItem, QuoteRoom
 from src.services import quote_change_check, quote_step
 from src.services.card_event import CARD_CONFIRMED_TEXT
+from src.services.quote_carry_over import CurrentQuote
 from src.services.quote_change_check import QuoteChange, asks_quote_change
 from src.tools import quote_tools
-from tests.unit.test_quote_no_change import AGAIN, HOME_QUOTED, NO_KITCHEN_WORK, REMOVE, _kitchen_chat, _with
+from tests.unit.test_quote_no_change import (
+    AGAIN,
+    HOME_QUOTED,
+    KITCHEN_WORK,
+    NO_KITCHEN_WORK,
+    REMOVE,
+    _kitchen_chat,
+    _with,
+)
 from tests.unit.test_room_quote import _quote
 
 ITEMS = [QuoteItem(sku="CUC-TOP-002", description="Top in quarzo", unit="ml", qty=3, unit_price=100,
@@ -238,3 +248,69 @@ def test_the_quote_prompt_knows_the_question_reply():
     opening = quote_tools._which_change_reply([], None).split(" dimmi")[0]
     assert f"«{opening}" in str(quote_agent.static_instruction)
     assert "chiesto cosa vuole cambiare" in quote_step.step_guide(quote_step.QuoteStep.AL_TEAM, "relay")
+
+
+# ── A room the quote does not price (24 Dec 2026) ─────────────────────────────
+
+BATHROOM_QUOTED = CurrentQuote(
+    items=[QuoteItem(sku="BAG-SAN-001", description="Sanitari", unit="cad", qty=1, unit_price=100,
+                     total=Decimal("100"), room_id="bagno1")],
+    rooms=[QuoteRoom(room_id="bagno1", room_label="Bagno", room_type="bagno")], manual_work=[], version=3,
+)
+_CALL = {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "name": "suggest_quote_items"}]}
+_CALL_REPLY = {"role": "tool", "tool_call_id": "c1", "content": "Ho preparato la modifica"}
+_KITCHEN_TALK = {"role": "user", "content": "Vorrei ritinteggiare, colore beige", "room_id": "cucina1"}
+
+
+async def _doubt(*history, verdict=QuoteChange.UNCLEAR, proposed=frozenset(), relay=True):
+    """The quote tool on `history` when the check cannot tell; the quote prices the Bagno only."""
+    project = _kitchen_chat("") | {"history": list(history)}
+    known = proposed if isinstance(proposed, AsyncMock) else AsyncMock(return_value=proposed)
+    with _with(BATHROOM_QUOTED, relay=relay, analyses=KITCHEN_WORK, **project) as mocks, \
+         patch.object(quote_tools, "proposed_room_ids", known), \
+         patch.object(quote_tools, "asks_quote_change", AsyncMock(return_value=verdict)):
+        return await _quote(), mocks
+
+
+@pytest.mark.parametrize("verdict", [QuoteChange.UNCLEAR, QuoteChange.NO_CHANGE])
+@pytest.mark.parametrize("relay", [True, False], ids=["with_the_team", "client_draft"])
+async def test_works_asked_in_a_room_the_quote_lacks_are_analysed(verdict, relay):
+    """The real case: two new rooms to repaint, then "Non so le misure" read as unclear and
+    SYD asked "dimmi cosa vuoi cambiare" with the photo estimates ready."""
+    reply, mocks = await _doubt(
+        _KITCHEN_TALK, {"role": "user", "content": "Non so le misure", "room_id": "cucina1"},
+        verdict=verdict, relay=relay,
+    )
+
+    mocks["analyze"].assert_awaited()
+    mocks["relay" if relay else "saved"].assert_awaited_once()
+    assert "dimmi cosa vuoi cambiare" not in reply and "già nel preventivo" not in reply
+
+
+async def test_new_talk_after_the_last_quote_call_is_analysed():
+    _, mocks = await _doubt(_CALL, _CALL_REPLY, _KITCHEN_TALK)
+    mocks["analyze"].assert_awaited()
+
+
+async def test_talk_the_last_quote_call_already_read_is_not_analysed_again():
+    reply, mocks = await _doubt(
+        _KITCHEN_TALK, _CALL, _CALL_REPLY, {"role": "user", "content": "Il bagno", "room_id": "bagno1"},
+    )
+    mocks["analyze"].assert_not_awaited()
+    assert "dimmi cosa vuoi cambiare in **Bagno**" in reply
+
+
+async def test_a_thank_you_after_a_change_already_prepared_is_not_analysed():
+    """The room is in the change waiting for the button (or sent): the check's word stands."""
+    _, mocks = await _doubt(
+        _KITCHEN_TALK, _CALL, _CALL_REPLY, {"role": "user", "content": "Grazie", "room_id": "cucina1"},
+        verdict=QuoteChange.NO_CHANGE, proposed=frozenset({"cucina1"}),
+    )
+    mocks["analyze"].assert_not_awaited()
+    mocks["relay"].assert_not_awaited()
+
+
+async def test_a_change_that_cannot_be_read_leaves_the_question():
+    reply, mocks = await _doubt(_KITCHEN_TALK, proposed=AsyncMock(side_effect=ServiceUnavailable("down")))
+    mocks["analyze"].assert_not_awaited()
+    assert "dimmi cosa vuoi cambiare" in reply

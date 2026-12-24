@@ -1,11 +1,13 @@
 """Line-item diff between two versions of a quote (admin edits, AI revisions)."""
 from __future__ import annotations
 
-from collections import Counter
-from collections.abc import Iterable
+from collections import Counter, defaultdict
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from src.schemas.quote import ManualWorkItem, QuoteItem, RevisionChange
+from src.schemas.room import DEFAULT_ROOM_ID
+from src.services.quote_carry_over import LEGACY_SECTION_ID
 
 
 def _summary(item: dict[str, Any]) -> dict[str, Any]:
@@ -32,6 +34,31 @@ def only_drops(
     adds = bool(new - old) or bool(new_manual - old_manual)
     drops = bool(old - new) or bool(old_manual - new_manual)
     return drops and not adds
+
+
+def _room_works(
+    items: Iterable[Mapping[str, Any]], manual_work: Iterable[Mapping[str, Any]]
+) -> dict[str | None, Counter[tuple[str, str]]]:
+    """Each room's works as stored: SKU and quantity (to the cent), or the hand-quoted work."""
+    works: defaultdict[str | None, Counter[tuple[str, str]]] = defaultdict(Counter)
+    for item in items:
+        works[item.get("room_id")][(str(item.get("sku")), f"{float(item.get('qty') or 0):.2f}")] += 1
+    for work in manual_work:
+        works[work.get("room_id")][("", str(work.get("work")))] += 1
+    return dict(works)
+
+
+def changed_rooms(
+    before: Iterable[Mapping[str, Any]], after: Iterable[Mapping[str, Any]],
+    before_manual: Iterable[Mapping[str, Any]] = (), after_manual: Iterable[Mapping[str, Any]] = (),
+) -> set[str]:
+    """The rooms whose works differ between two stored versions of a quote. "Generale" and the
+    lines from before the rooms are no room: their lines follow the rooms' works."""
+    old, new = _room_works(before, before_manual), _room_works(after, after_manual)
+    return {
+        room_id for room_id in old.keys() | new.keys()
+        if room_id not in (None, DEFAULT_ROOM_ID, LEGACY_SECTION_ID) and old.get(room_id) != new.get(room_id)
+    }
 
 
 def diff_items(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> list[RevisionChange]:

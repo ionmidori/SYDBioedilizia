@@ -12,6 +12,7 @@ team has not acted yet.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 from dataclasses import dataclass
@@ -26,8 +27,16 @@ from src.core.exceptions import ProposalNotPendingError, QuoteNoLongerWithAdminE
 from src.schemas.admin_quote import QuoteProposal
 from src.services.email import outbox
 from src.services.email_templates import admin_client_followup_email, digest_from_quote
+from src.services.quote_diff import changed_rooms
 from src.services.quote_drafts import quote_doc_ref
-from src.services.quote_proposal import ProposalDraft, proposal_digest, proposal_payload, proposal_ref, to_proposal
+from src.services.quote_proposal import (
+    ProposalDraft,
+    proposal_digest,
+    proposal_payload,
+    proposal_ref,
+    read_proposal,
+    to_proposal,
+)
 from src.services.quote_state import ai_draft_action, status_label_it
 from src.utils.datetime_utils import utc_now
 
@@ -145,6 +154,48 @@ async def has_pending_proposal(db: Any, project_id: str, *, version: int) -> boo
     """A change staged on this quote version waits for the client's button (the card shows it)."""
     snap = await pending_ref(db, project_id).get()
     return bool(snap.exists) and (snap.to_dict() or {}).get(STAGED_ON_VERSION) == version
+
+
+async def proposed_room_ids(db: Any, project_id: str, *, version: int) -> frozenset[str]:
+    """The rooms with works in a change already analysed on this quote version: waiting for the
+    client's button, or sent and not applied yet. The quote does not price them, but the
+    client's request for them is done."""
+    pending_snap, sent = await asyncio.gather(pending_ref(db, project_id).get(), read_proposal(db, project_id))
+    pending: dict[str, Any] = (pending_snap.to_dict() or {}) if pending_snap.exists else {}
+    works: list[Any] = []
+    if pending.get(STAGED_ON_VERSION) == version:
+        works += [w.get("room_id") for w in [*(pending.get("items") or []), *(pending.get("manual_work") or [])]]
+    if sent is not None and sent.applied_at is None and sent.based_on_version == version:
+        works += [w.room_id for w in [*sent.items, *sent.manual_work]]
+    return frozenset(room_id for room_id in works if isinstance(room_id, str))
+
+
+async def _drop_tx(transaction: Any, db: Any, project_id: str, room_id: str | None) -> bool:
+    pending = pending_ref(db, project_id)
+    snap = await pending.get(transaction=transaction)
+    if not snap.exists:
+        return False
+    if room_id is not None:
+        change: dict[str, Any] = snap.to_dict() or {}
+        quote_snap = await quote_doc_ref(db, project_id).get(transaction=transaction)
+        quote: dict[str, Any] = (quote_snap.to_dict() or {}) if quote_snap.exists else {}
+        rooms = changed_rooms(
+            quote.get("items") or [], change.get("items") or [],
+            (quote.get("request") or {}).get("manual_work") or [], change.get("manual_work") or [],
+        )
+        # No room's works differ (a finish, the site costs): no telling whose change it is, so it goes.
+        if rooms and room_id not in rooms:
+            return False
+    transaction.delete(pending)
+    return True
+
+
+async def drop_pending_proposal(db: Any, project_id: str, *, room_id: str | None = None) -> bool:
+    """The client cleared the chat (or one room's): the change waiting for the button goes with
+    the talk that asked it. With `room_id`, only a change to that room's works (the others it
+    holds are carried over from the quote). A change already sent stays with the admin. True
+    when one was dropped."""
+    return await _transact(db, lambda tx: _drop_tx(tx, db, project_id, room_id))
 
 
 async def _stage_tx(
