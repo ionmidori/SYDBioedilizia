@@ -1,16 +1,16 @@
 """
-RoomMeasurementAgent: Agentic vision module for room measurement.
+Room measurement from a photo.
 
-Uses Gemini 2.5 Flash with Python code execution to analyze a room photo and
-produce structured measurements (floor_mq, walls_mq, perimeter_ml, etc.) for
+One Gemini call (`ModelRole.VISION`) reads a room photo and gives structured
+measurements (floor_mq, walls_mq, perimeter_ml, etc.) for
 direct use in BOQ (Bill of Quantities) generation.
 
-Pattern: Skill prompt-engineering — CoT + code execution + few-shot + self-correction.
+No code execution: it doubled the time and the cost of the call for a few simple
+products (24 Dec 2026, two photos), and most measurements in production timed out.
 CRITICAL: Output feeds directly into InsightEngine SKU quantity estimation.
 """
 import logging
 import time
-from typing import Any
 
 from google.genai import types
 from pydantic import BaseModel, Field
@@ -75,7 +75,7 @@ _MEASURE_PROMPT = """\
 Sei un Geometra AI specializzato in analisi fotogrammetrica di ambienti residenziali.
 Il tuo compito è analizzare la foto e MISURARE le superfici da ristrutturare.
 
-## METODO DI ANALISI (Chain-of-Thought con Python)
+## METODO DI ANALISI (ragionamento passo per passo)
 
 **STEP 1 — IDENTIFICAZIONE OGGETTI DI RIFERIMENTO**
 Cerca nella foto oggetti con dimensioni standard italiane:
@@ -89,21 +89,11 @@ Cerca nella foto oggetti con dimensioni standard italiane:
 
 Scegli UN oggetto di riferimento visibile e misura la sua altezza/larghezza in pixel.
 
-**STEP 2 — CALCOLO SCALA con Python**
-Scrivi ed esegui codice Python per:
+**STEP 2 — CALCOLO SCALA**
+Calcola a mente, senza scrivere codice:
 1. Stimare il rapporto pixel/cm dall'oggetto di riferimento
 2. Applicare la geometria prospettica per stimare larghezza × profondità del pavimento
 3. Calcolare il perimetro e le superfici murarie (h standard 2.7m se non misurabile)
-
-```python
-# Esempio di ragionamento geometrico
-# ref_height_px = altezza porta in pixel
-# ref_height_cm = 210  # porta standard
-# px_per_cm = ref_height_px / ref_height_cm
-# floor_width_cm = floor_width_px / px_per_cm
-# floor_depth_cm = floor_depth_px / px_per_cm  # prospettica
-# floor_mq = (floor_width_cm * floor_depth_cm) / 10000
-```
 
 Se non riesci a misurare con un riferimento, usa le medie italiane per tipo stanza:
 - Bagno: 4–7 mq, altezza 2.4–2.7m
@@ -176,38 +166,13 @@ RICORDA: Misura SOLO superfici fisiche della stanza. NON includere mobili o arre
 
 # ── Agent ─────────────────────────────────────────────────────────────────────
 
-def response_text(response: Any) -> str:
-    """All text the model produced, including code-execution output.
-
-    With `code_execution` the final JSON can sit in a `code_execution_result`
-    part (the script prints it) while `response.text` is empty — observed in
-    production as "Empty response from Gemini" after a 143 s run.
-    """
-    if response.text:
-        return response.text
-    chunks: list[str] = []
-    for candidate in response.candidates or []:
-        content = candidate.content
-        for part in (content.parts if content else None) or []:
-            if part.text:
-                chunks.append(part.text)
-            elif part.code_execution_result and part.code_execution_result.output:
-                chunks.append(part.code_execution_result.output)
-    return "\n".join(chunks)
-
-
 async def measure_room_from_photo(
     image_bytes: bytes,
     mime_type: str = "image/jpeg",
 ) -> RoomMeasurements:
     """
-    Analyzes a room photo using Gemini 2.5 Flash with Python code execution
-    to estimate surface measurements for BOQ generation.
-
-    Uses:
-    - Native Gemini multimodal vision for visual analysis
-    - Python code execution for geometric calculations
-    - Reference object detection for scale calibration
+    Estimates the surfaces of a room from its photo, for BOQ generation: the
+    scale comes from an object of known size in the picture.
 
     Args:
         image_bytes: Raw image bytes (JPEG/PNG).
@@ -234,13 +199,12 @@ async def measure_room_from_photo(
             ])
         ],
         config=types.GenerateContentConfig(
-            tools=[{"code_execution": {}}],
             temperature=0.1,
         ),
     )
     record_genai_usage("measure_room", model, (time.perf_counter() - started) * 1000, response)
 
-    text = response_text(response)
+    text = response.text
     if not text:
         raise MeasurementError("Empty response from Gemini.")
 
@@ -275,7 +239,7 @@ def format_measurements_for_insight(measurements: RoomMeasurements) -> str:
     instructions: each is cleaned and kept on one line.
     """
     lines = [
-        "\n\n## Misure Stanza (Agentic Vision — Gemini 2.5 Flash + Code Execution)",
+        "\n\n## Misure Stanza (stima dalla foto)",
         f"**Tipo stanza**: {sanitize_line(measurements.room_type)}",
         f"**Pavimento (netto)**: {measurements.estimated_floor_mq:.1f} mq",
         f"**Pareti totali nette**: {measurements.estimated_walls_mq:.1f} mq",

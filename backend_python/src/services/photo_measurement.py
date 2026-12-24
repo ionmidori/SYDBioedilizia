@@ -1,7 +1,7 @@
 """
 One measurement per photo, whoever asks for it (the quote, the room's estimate).
 
-A measurement takes 40–143 s (Gemini + code execution). The same photo is
+A measurement is one slow model call (17 s in a test, up to the timeout). The same photo is
 measured by one call at a time, its result is kept, and a photo that failed is
 left alone for a while instead of being tried again at every draft.
 

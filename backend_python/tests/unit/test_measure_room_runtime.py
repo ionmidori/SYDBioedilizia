@@ -1,20 +1,18 @@
 """Room measurement in the quote tool (10 Oct 2026, production test):
 runs of 40–143 s with no timeout, the same photo re-measured at every draft
-regeneration, "Empty response from Gemini" when the JSON came only from code
-execution, and the full signed photo URL written to the logs. Since Phase 138
+regeneration, and the full signed photo URL written to the logs. Since Phase 138
 the photo is read by Storage path, among the session's own files only."""
 import asyncio
 import logging
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from google.genai import types
 from src.schemas.room import PhotoEstimate
 from src.services import photo_measurement
 from src.tools import quote_tools
 from src.utils.datetime_utils import utc_now
 from src.utils.download import MediaUnavailableError
-from src.vision.measure_room import RoomMeasurements, response_text
+from src.vision.measure_room import RoomMeasurements
 
 BUCKET = "test-bucket"
 URL = f"https://storage.googleapis.com/{BUCKET}/user-uploads/s1/photo.jpg?X-Goog-Signature=SECRET"
@@ -285,31 +283,3 @@ async def test_failures_never_log_the_signed_url(caplog):
     logged = " ".join(r.getMessage() + str(r.__dict__) for r in caplog.records)
     assert "Measurement failed" in logged
     assert "SECRET" not in logged and "photo.jpg" not in logged
-
-
-def test_json_only_in_code_execution_output_is_found():
-    response = types.GenerateContentResponse(
-        candidates=[
-            types.Candidate(
-                content=types.Content(
-                    role="model",
-                    parts=[
-                        types.Part(executable_code=types.ExecutableCode(code="print(1)", language="PYTHON")),
-                        types.Part(
-                            code_execution_result=types.CodeExecutionResult(
-                                outcome="OUTCOME_OK", output='{"room_type": "cucina"}'
-                            )
-                        ),
-                    ],
-                )
-            )
-        ]
-    )
-    assert '"room_type": "cucina"' in response_text(response)
-
-
-def test_plain_text_response_is_used_as_is():
-    response = types.GenerateContentResponse(
-        candidates=[types.Candidate(content=types.Content(role="model", parts=[types.Part(text="{}")]))]
-    )
-    assert response_text(response) == "{}"

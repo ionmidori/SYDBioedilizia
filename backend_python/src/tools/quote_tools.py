@@ -659,7 +659,6 @@ async def _single_unit(history: list[dict[str, Any]], session_id: str) -> _Quote
     media_urls = _extract_media_urls(history)
 
     # 3. Agentic Vision: measure room surfaces from original photo
-    # Runs Gemini 2.5 Flash + Python code execution to get real mq values.
     # Non-fatal: if no photo or analysis fails, InsightEngine uses Italian averages.
     measured = await _run_measurement_vision(media_urls, session_id)
     measurement_context = measured.block
