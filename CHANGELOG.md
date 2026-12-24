@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - **Slow replies in the chat**: when SYD writes nothing for a few seconds, also halfway
   through a reply, it says "Ci sto ancora lavorando…" while it goes on with the answer.
+  While it looks something up or prepares a quote, the chat says what it is doing.
 - **Several photos in one message**: SYD now files them in their rooms and
   describes each in one line in the same reply.
 - **Sending a quote again (admin)** waits until the previous email has left; a message

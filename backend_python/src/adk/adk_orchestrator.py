@@ -110,7 +110,20 @@ _RUN_CONFIG = RunConfig(
     tool_thread_pool_config=ToolThreadPoolConfig(),
 )
 
+# What the client reads while a tool runs: one line for every tool of the agents,
+# never the name of the function. The chat shows about 40 characters.
 _TOOL_STATUS_MESSAGES: dict[str, str] = {
+    "assign_media_to_room": "Syd sta sistemando i file nelle stanze...",
+    "check_service_area": "Syd sta controllando la tua zona...",
+    "get_company_info": "Syd sta cercando i dati dell'azienda...",
+    "get_room_context": "Syd sta rileggendo i dati della stanza...",
+    "list_project_files": "Syd sta guardando i tuoi file...",
+    "rename_room": "Syd sta rinominando la stanza...",
+    "request_login": "Syd sta preparando l'accesso...",
+    "retrieve_knowledge": "Syd sta consultando le normative...",
+    "save_contact_phone": "Syd sta salvando il tuo numero...",
+    "select_room": "Syd sta aprendo la stanza giusta...",
+    "show_project_gallery": "Syd sta aprendo la tua galleria...",
     "generate_render": "Syd sta generando il tuo rendering (potrebbe volerci un momento)...",
     "suggest_quote_items": "Syd sta preparando le voci del tuo preventivo...",
 }
@@ -118,7 +131,7 @@ _TOOL_STATUS_MESSAGES: dict[str, str] = {
 
 def _tool_status_message(fname: str) -> str:
     """User-facing Italian status message shown while a tool runs."""
-    return _TOOL_STATUS_MESSAGES.get(fname, f"Syd sta usando {fname}...")
+    return _TOOL_STATUS_MESSAGES.get(fname, "Syd ci sta lavorando...")
 
 # data-notice code for attached videos the model could not use (frontend: ChatWidget)
 VIDEO_SKIPPED_NOTICE = "VIDEO_SKIPPED"
