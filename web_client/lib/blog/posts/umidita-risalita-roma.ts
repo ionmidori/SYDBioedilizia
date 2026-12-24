@@ -13,7 +13,7 @@ export const umiditaRisalitaRoma: BlogPost = {
     "https://images.unsplash.com/photo-1464146072230-91cabc968266?q=80&w=1200&auto=format&fit=crop",
   date: "20 Feb 2026",
   datePublished: "2026-02-20",
-  dateModified: "2026-02-21",
+  dateModified: "2026-12-24",
   breadcrumbLabel: "Umidità di Risalita Roma",
   seo: {
     description:
@@ -35,7 +35,7 @@ export const umiditaRisalitaRoma: BlogPost = {
         "**Causa:** Il tufo e la pozzolana romana assorbono acqua e sali dal sottosuolo (capillarità).",
         "**Errore comune:** Cemento e contropareti peggiorano il problema (effetto tappo e muffe nascoste).",
         "**Soluzione Bio:** Barriera chimica silanica + Intonaco macroporoso NHL (calce idraulica).",
-        "**Bonus 2026:** L'intervento è detraibile al 50% come manutenzione straordinaria.",
+        "**Bonus 2026:** L'intervento è detraibile come manutenzione straordinaria: 50% sull'abitazione principale del proprietario, 36% negli altri casi.",
       ],
     },
     {
@@ -109,7 +109,7 @@ export const umiditaRisalitaRoma: BlogPost = {
       type: "callout",
       tone: "info",
       title: "Bonus Ristrutturazioni 2026",
-      text: "È possibile detrarre dall'IRPEF il **50% delle spese sostenute** (fino a un tetto di 96.000€ per unità immobiliare) in 10 quote annuali. L'intervento di deumidificazione rientra a pieno titolo nella \"Manutenzione Straordinaria\" necessaria per il risanamento igienico-sanitario.",
+      text: "È possibile detrarre dall'IRPEF il **50% delle spese sostenute** nel 2026 per l'abitazione principale del proprietario, il 36% negli altri casi (fino a un tetto di 96.000€ per unità immobiliare), in 10 quote annuali. L'intervento di deumidificazione rientra a pieno titolo nella \"Manutenzione Straordinaria\" necessaria per il risanamento igienico-sanitario.",
     },
     {
       type: "callout",

@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Tax bonuses in the chat**: the spending ceiling is 96,000 euros for second homes too, and
   the 2026 Ecobonus is 50% / 36%, with no deduction for fossil-fuel boilers. The old figures
   were wrong.
+- **Tax bonuses in the blog**: the two articles give 50% for the owner's main home and 36%
+  otherwise, for the Ecobonus too, and no longer list boilers or rates for 2027.
 - **Voice dictation in the chat**: transcribed text now lands in the compact single-row
   input at the same height as typed text, instead of stretching the box tall.
 - **Videos in the chat**: in its replies SYD watches only the part chosen in the trimming
