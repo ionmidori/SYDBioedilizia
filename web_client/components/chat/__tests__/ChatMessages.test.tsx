@@ -202,10 +202,11 @@ describe('ChatMessages', () => {
                 { id: '1', role: 'user' as const, content: 'Quanto costa?' },
                 { id: '2', role: 'assistant' as const, content: '', parts: [{ type: 'text' as const, text }] },
             ];
-            const chat = (text: string, isLoading = true) => (
+            const chat = (text: string, isLoading = true, replyId = '2') => (
                 <ChatMessages
                     {...defaultProps}
                     isLoading={isLoading}
+                    replyId={replyId}
                     messages={replyWith(text)}
                     statusMessage="Ci sto ancora lavorando…"
                 />
@@ -245,6 +246,15 @@ describe('ChatMessages', () => {
                     rerender(chat('a'.repeat(length)));
                     expect(screen.queryByTestId('thinking-indicator')).not.toBeInTheDocument();
                 }
+            });
+
+            it('never shows it under an old reply of another room', () => {
+                // The room tab open now is not the one being answered.
+                render(chat('Risposta di ieri.', true, 'reply-of-another-room'));
+
+                act(() => jest.advanceTimersByTime(10_000));
+
+                expect(screen.queryByTestId('thinking-indicator')).not.toBeInTheDocument();
             });
 
             it('hides it when the turn ends', () => {

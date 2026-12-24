@@ -470,6 +470,7 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
                         messages={filteredMessages}
                         historyMessages={historyMessages}
                         isLoading={isLoading}
+                        replyId={messages.at(-1)?.id}
                         typingMessage={typingMessage}
                         sessionId={sessionId}
                         onImageClick={setSelectedImage}

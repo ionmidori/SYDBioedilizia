@@ -15,6 +15,8 @@ interface ChatMessagesProps {
     /** Firestore history, used by MessageItem for fields the AI SDK strips. */
     historyMessages?: Message[];
     isLoading: boolean;
+    /** Last reply of the whole chat: `messages` may show another room only. */
+    replyId?: string;
     typingMessage?: string | null;
     sessionId?: string | null;
     onImageClick?: (url: string) => void;
@@ -47,6 +49,7 @@ const ChatMessagesComponent = ({
     messages,
     historyMessages,
     isLoading,
+    replyId,
     typingMessage,
     sessionId,
     onImageClick,
@@ -84,13 +87,14 @@ const ChatMessagesComponent = ({
 
     // With token streaming the reply itself shows progress: hide the "thinking"
     // indicator as soon as the assistant message has visible text, and bring it
-    // back while that text stands still (a slow model or a tool halfway).
+    // back while that text stands still (a slow model or a tool halfway). An old
+    // reply of another room stands still by nature: it does not count.
     const lastMessage = messages[messages.length - 1];
     const replyText = lastMessage?.role === 'assistant'
         ? getVisibleText(lastMessage.parts as { type: string; text?: unknown; data?: unknown }[] | undefined).trim()
         : '';
     const isWriting = isLoading && replyText.length > 0;
-    const isQuiet = useQuietReply(isWriting ? `${lastMessage?.id}:${replyText.length}` : null);
+    const isQuiet = useQuietReply(isWriting && lastMessage?.id === replyId ? `${replyId}:${replyText.length}` : null);
     const showThinking = isLoading && (!isWriting || isQuiet);
 
     // Replies streamed live in this tab (not restored from history) get the

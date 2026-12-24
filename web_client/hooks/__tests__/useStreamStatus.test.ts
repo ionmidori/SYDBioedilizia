@@ -31,6 +31,36 @@ describe('useStreamStatus', () => {
         expect(result.current.currentStatus).toBeNull();
     });
 
+    it('keeps the status of a tool while the tool runs', () => {
+        // The backend sends the call right after its status, often in the same update.
+        const running = [status('Syd sta preparando le voci del tuo preventivo...'), { type: 'tool_call' }];
+        const { result, rerender } = renderStatus({ data: [], isLoading: true });
+
+        rerender({ data: running, isLoading: true });
+        act(() => jest.advanceTimersByTime(30_000));
+        expect(result.current.currentStatus).toBe('Syd sta preparando le voci del tuo preventivo...');
+
+        rerender({ data: [...running, { type: 'tool_result' }], isLoading: true });
+        act(() => jest.advanceTimersByTime(1_000));
+        expect(result.current.currentStatus).toBeNull();
+    });
+
+    it('never blinks while a status stays', () => {
+        const shown: Array<string | null> = [];
+        const data = [WAITING];
+        const { rerender } = renderHook(
+            (props: Props) => {
+                const { currentStatus } = useStreamStatus(props.data, props.isLoading);
+                shown.push(currentStatus);
+            },
+            { initialProps: { data: [] as unknown[], isLoading: true } },
+        );
+        rerender({ data, isLoading: true });
+        act(() => jest.advanceTimersByTime(5_000));
+
+        expect(shown.slice(shown.indexOf(WAITING.message))).not.toContain(null);
+    });
+
     it('does not repeat the last status of a turn at the start of the next one', () => {
         const data = [WAITING];
         const { result, rerender } = renderStatus({ data: [], isLoading: true });
