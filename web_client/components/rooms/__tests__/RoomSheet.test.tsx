@@ -291,6 +291,12 @@ describe('RoomSheet', () => {
 
     const viewer = await screen.findByRole('dialog', { name: 'Foto 1 del Bagno' });
     expect(within(viewer).getByRole('img')).toHaveAttribute('src', 'https://example.test/mine.jpg');
+    expect(within(viewer).queryByText('Immagine generata con IA')).not.toBeInTheDocument();
+
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(buttons[1]);
+    const render = await screen.findByRole('dialog', { name: 'Render 2 del Bagno' });
+    expect(within(render).getByText('Immagine generata con IA')).toBeInTheDocument();
   });
 
   it('closing the photo gives the focus back to its thumbnail', async () => {

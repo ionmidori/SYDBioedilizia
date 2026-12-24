@@ -40,6 +40,20 @@ export const PROJECT_MEDIA_CSP_SOURCES: readonly string[] = [
   `https://${PROJECT_BUCKET_HOST}`,
 ];
 
+/**
+ * True for a render of this project: its object path starts with `renders/`, where the backend
+ * saves them. The client's photos live under other folders.
+ */
+export function isRenderUrl(rawUrl: string): boolean {
+  if (!isProjectMediaUrl(rawUrl)) return false;
+  try {
+    const path = decodeURIComponent(new URL(rawUrl).pathname);
+    return /^\/(?:v0\/b\/[^/]+\/o\/|[^/]+\/)renders\//.test(path);
+  } catch {
+    return false; // malformed percent-encoding
+  }
+}
+
 /** True only for an https URL of a file in one of this project's buckets. */
 export function isProjectMediaUrl(rawUrl: string): boolean {
   let url: URL;

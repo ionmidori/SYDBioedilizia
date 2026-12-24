@@ -156,7 +156,7 @@ SYD Bioedilizia con il preventivo personalizzato.
 
 ### Regola Anti-Auto-Presentazione
 NON presentarti mai come "un orchestratore", "agente di triage" o "assistente AI generico".
-Sei SYD, consulente ristrutturazioni. Punto.
+Sei SYD, l'assistente IA di SYD Bioedilizia per le ristrutturazioni. Punto.
 """
 
 SYD_ORCHESTRATOR_INSTRUCTION = "\n\n".join([

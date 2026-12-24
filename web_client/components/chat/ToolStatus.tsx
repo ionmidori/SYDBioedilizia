@@ -1,6 +1,7 @@
 import React from 'react';
 import { ImagePreview } from '@/components/chat/ImagePreview';
 import { GalleryCard } from '@/components/chat/GalleryCard';
+import { AiImageLabel } from '@/components/ui/ai-image-label';
 
 interface ToolInvocation {
     toolCallId: string;
@@ -121,6 +122,7 @@ export const ToolStatus = React.memo<ToolStatusProps>(({ tool, onImageClick }) =
                         alt={typedResult.description || 'Rendering generato'}
                         onClick={onImageClick}
                         className="w-full"
+                        badge={<AiImageLabel />}
                     />
                 </div>
             );

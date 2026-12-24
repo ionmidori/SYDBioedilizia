@@ -20,7 +20,7 @@ describe('ChatHeader', () => {
         expect(screen.getByText(/syd/i)).toBeInTheDocument();
 
         // Check for architect badge text
-        expect(screen.getByText(/architetto personale/i)).toBeInTheDocument();
+        expect(screen.getByText(/assistente IA/i)).toBeInTheDocument();
 
         // Check for minimize button (using icon presence instead of aria-label)
         const buttons = screen.getAllByRole('button');
@@ -36,11 +36,11 @@ describe('ChatHeader', () => {
         expect(defaultProps.onMinimize).toHaveBeenCalledTimes(1);
     });
 
-    it('should display architect badge text', () => {
+    it('should say that SYD is an AI assistant', () => {
         render(<ChatHeader {...defaultProps} />);
 
-        // Look for "Architetto personale" badge text
-        expect(screen.getByText(/architetto/i)).toBeInTheDocument();
+        // Look for "Assistente IA" badge text
+        expect(screen.getByText(/assistente IA/i)).toBeInTheDocument();
     });
 
     it('should have header structure with avatar and subtitle', () => {
@@ -51,7 +51,7 @@ describe('ChatHeader', () => {
         expect(header).toBeInTheDocument();
 
         // Verify architect badge text is present
-        expect(screen.getByText(/architetto personale/i)).toBeInTheDocument();
+        expect(screen.getByText(/assistente IA/i)).toBeInTheDocument();
 
         // Verify SYD name is present
         expect(screen.getByText(/syd/i)).toBeInTheDocument();
@@ -70,7 +70,7 @@ describe('ChatHeader', () => {
         expect(avatarWrapper).toBeInTheDocument();
 
         const title = screen.getByRole('heading', { name: 'SYD' });
-        const subtitle = screen.getByText('Architetto personale');
+        const subtitle = screen.getByText('Assistente IA');
         expect(title.parentElement).toBe(subtitle.parentElement);
         expect(title.parentElement?.className).toContain('flex');
         expect(title.parentElement?.className).not.toContain('flex-col');

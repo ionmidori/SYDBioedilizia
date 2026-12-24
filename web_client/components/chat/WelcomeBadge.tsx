@@ -115,7 +115,7 @@ export function WelcomeBadge({ isOpen, onOpenChat }: WelcomeBadgeProps) {
                     <div className="flex items-center gap-2 mb-1 pr-4">
                         <Sparkles className="w-4 h-4 text-on-primary animate-pulse" aria-hidden="true" />
                         <span className="text-xs font-bold uppercase tracking-wider text-on-primary">
-                            Architetto SYD
+                            Assistente IA SYD
                         </span>
                     </div>
 

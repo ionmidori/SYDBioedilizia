@@ -2,7 +2,10 @@ import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, ZoomIn, Download, Edit2, Check, XCircle } from 'lucide-react';
 import Image from 'next/image';
+import { AiImageLabel } from '@/components/ui/ai-image-label';
+import { isRenderUrl } from '@/lib/security/media-sources';
 import { useMetadataEditor } from '@/hooks/useMetadataEditor';
+import { cn } from '@/lib/utils';
 import { ROOM_TYPES } from '@/types/room';
 
 interface GalleryImage {
@@ -75,8 +78,10 @@ export function GalleryCard({ items, projectId }: GalleryCardProps) {
                             />
                         </motion.div>
 
+                        {isRenderUrl(item.url) && <AiImageLabel className="absolute bottom-2 left-2 z-10 max-w-[calc(100%-1rem)]" />}
+
                         {/* Hover Overlay */}
-                        <div className="absolute inset-0 bg-gradient-to-t from-shade/60 to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-end p-3">
+                        <div className={cn("absolute inset-0 bg-gradient-to-t from-shade/60 to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-end p-3", isRenderUrl(item.url) && "pb-10")}>
                             <div className="text-on-scrim text-xs font-medium truncate">
                                 {(metaOf(item).room as string) || item.name}
                             </div>
@@ -274,6 +279,7 @@ export function GalleryCard({ items, projectId }: GalleryCardProps) {
                             {/* Info Bar */}
                             <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-shade/80 to-transparent p-4 rounded-b-lg">
                                 <div className="text-on-scrim font-medium">{selectedImage.name}</div>
+                                {isRenderUrl(selectedImage.url) && <AiImageLabel className="mt-1" />}
                                 {!!selectedImage.metadata?.room && (
                                     <div className="text-on-scrim text-sm mt-1">
                                         {selectedImage.metadata.room as string}

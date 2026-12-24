@@ -356,7 +356,7 @@ describe('ChatWidget', () => {
             const openButton = screen.getByRole('button', { name: 'Apri chat' });
             await user.click(openButton);
 
-            const dialog = await screen.findByRole('dialog', { name: "Chat con l'architetto SYD" });
+            const dialog = await screen.findByRole('dialog', { name: "Chat con l'assistente IA SYD" });
             expect(dialog).toHaveAttribute('id', 'syd-chat-window');
             expect(screen.getByRole('button', { name: 'Chiudi chat' })).toHaveAttribute('aria-expanded', 'true');
 

@@ -12,6 +12,14 @@ function uiMessage(parts: unknown[], id = 'm1'): Message {
     return { id, role: 'assistant', parts } as unknown as Message;
 }
 
+describe('WELCOME_MESSAGE', () => {
+    it('says that SYD is an AI and promises no cost estimate', () => {
+        const text = getMessageText(WELCOME_MESSAGE);
+        expect(text).toContain('assistente IA');
+        expect(text).not.toMatch(/stimare|costi/i);
+    });
+});
+
 describe('historyToUIMessage', () => {
     it('converts a text row into a single text part', () => {
         const msg = historyToUIMessage({ id: 'a', role: 'user', content: 'ciao' });

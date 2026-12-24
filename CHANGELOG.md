@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **Passkeys in the profile**: the list with device, activation and last use, and a button
   to remove one (it asks for a recent sign-in).
+- **AI transparency**: SYD presents itself as an AI assistant and says so when asked, and the
+  renders carry "Immagine generata con IA" in the chat, in the galleries and enlarged.
 
 ### Changed
 - **Several photos in one message**: SYD now files them in their rooms and

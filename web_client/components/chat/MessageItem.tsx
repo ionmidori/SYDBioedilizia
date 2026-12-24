@@ -24,7 +24,8 @@ import { MemoizedMarkdown, safeUrlTransform, type UrlTransform } from '@/compone
 import { ContactActions } from '@/components/chat/ContactActions';
 import { ReplyLink } from '@/components/chat/ReplyLink';
 import { useCompanyIdentity } from '@/components/providers/CompanyIdentityProvider';
-import { isProjectMediaUrl } from '@/lib/security/media-sources';
+import { AiImageLabel } from '@/components/ui/ai-image-label';
+import { isProjectMediaUrl, isRenderUrl } from '@/lib/security/media-sources';
 import { contactRules, mentionsCompanyContact, remarkCompanyLinks } from '@/lib/chat/company-links';
 
 /** Backend tool that asks a guest to sign in (backend_python/src/adk/tools.py). */
@@ -165,6 +166,7 @@ export const MessageItem = React.memo<MessageItemProps>(({ message, sessionId, o
                 src={String(src)}
                 alt={String(alt || 'Generated image')}
                 onClick={onImageClick}
+                badge={isRenderUrl(src) ? <AiImageLabel /> : undefined}
             />
         ) : null
     }), [onImageClick]);

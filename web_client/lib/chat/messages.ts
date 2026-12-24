@@ -11,7 +11,7 @@ import type { Message as FirestoreMessage } from '@/types/chat';
 export const WELCOME_MESSAGE = {
     id: 'welcome-msg',
     role: 'assistant',
-    parts: [{ type: 'text', text: "**Ciao! Sono Syd**, il tuo assistente per la ristrutturazione.\n\nPosso aiutarti a stimare i costi, visualizzare in anteprima i tuoi spazi o consigliarti su materiali e design.\n\n**Come posso aiutarti oggi?**" }],
+    parts: [{ type: 'text', text: "**Ciao! Sono Syd**, il tuo assistente IA per la ristrutturazione.\n\nPosso preparare la tua richiesta di preventivo, mostrarti in anteprima i tuoi spazi o consigliarti su materiali e design.\n\n**Come posso aiutarti oggi?**" }],
     createdAt: new Date()
 } as unknown as Message;
 

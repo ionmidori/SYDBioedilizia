@@ -130,7 +130,7 @@ function ChatHeaderComponent({
                             ·
                         </span>
                         <span className="text-xs font-sans font-medium text-primary-ink leading-none truncate">
-                            Architetto personale
+                            Assistente IA
                         </span>
                     </div>
                 </div>

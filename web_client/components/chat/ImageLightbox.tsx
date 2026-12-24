@@ -1,6 +1,8 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { AiImageLabel } from '@/components/ui/ai-image-label';
 import { Button } from '@/components/ui/button';
+import { isRenderUrl } from '@/lib/security/media-sources';
 import { X, Send, Share2 } from 'lucide-react';  // Added Share2
 import { useParallax } from '@/hooks/useParallax';  // 🎮 Gyroscope
 import { useWebShare } from '@/hooks/useWebShare';  // 📤 Native Share
@@ -71,6 +73,10 @@ export function ImageLightbox({ imageUrl, onClose }: ImageLightboxProps) {
                                 />
                             </TransformComponent>
                         </TransformWrapper>
+
+                        {isRenderUrl(imageUrl) && (
+                            <AiImageLabel className="absolute left-1/2 top-4 z-[130] -translate-x-1/2" />
+                        )}
 
                         <div className="absolute bottom-8 left-1/2 -translate-x-1/2 flex gap-4 z-[130]">
                             <Button
