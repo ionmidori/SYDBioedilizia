@@ -95,7 +95,7 @@ export const bonusRistrutturazioni20252026: BlogPost = {
     },
     {
       type: "p",
-      text: "Non si può detrarre nulla senza un titolo abilitativo. La **CILA (Comunicazione Inizio Lavori Asseverata)** deve essere protocollata al Comune di Roma (tramite SUET) **prima** dell'inizio dei lavori e prima del pagamento delle prime fatture. Attenzione: per l'aliquota conta la **data del pagamento**, non quella della CILA. Un bonifico fatto nel 2027 segue le aliquote del 2027, anche se il cantiere è iniziato nel 2026.",
+      text: "La **CILA (Comunicazione Inizio Lavori Asseverata)** deve essere protocollata al Comune di Roma (tramite SUET) **prima** dell'inizio dei lavori e prima del pagamento delle prime fatture. Attenzione: per l'aliquota conta la **data del pagamento**, non quella della CILA. Un bonifico fatto nel 2027 segue le aliquote del 2027, anche se il cantiere è iniziato nel 2026.",
     },
     {
       type: "h3",
