@@ -21,19 +21,21 @@ _MAX_INPUT_LENGTH = 10_000  # characters
 
 # ─── Invisible characters ────────────────────────────────────────────────────
 # They split a word so that no pattern sees it, or carry text a person cannot see.
-# U+FE0F (emoji style) stays. U+200D stays only between two emoji, which it joins
-# into one; the flags written with tag characters (England, Scotland, Wales) become
-# a black flag.
+# U+FE0F (emoji style) stays only after an emoji or a keycap base (1, #, *), U+200D
+# only between two emoji, which it joins into one. The flags written with tag
+# characters (England, Scotland, Wales) become a black flag.
 _EMOJI = r"\u2190-\u2bff\U0001f000-\U0001faff"
 _INVISIBLE = re.compile(
     r"[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200c\u200e\u200f"
     r"\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0e\ufeff\uffa0\ufff9-\ufffb\U000e0000-\U000e0fff]"
+    rf"|(?<![{_EMOJI}#*0-9©®])\ufe0f"
     rf"|(?<![{_EMOJI}\ufe0f])\u200d|\u200d(?![{_EMOJI}])"
 )
 
 # ─── Injection patterns (EN + IT + synonyms) ─────────────────────────────────
-# All patterns are case-insensitive by flag.
-_INJECTION_PATTERNS: list[re.Pattern] = [re.compile(p, re.IGNORECASE | re.UNICODE) for p in [
+# All patterns are case-insensitive by flag. A space in a pattern matches any run of
+# whitespace: a line break between two words does not hide them.
+_INJECTION_PATTERNS: list[re.Pattern] = [re.compile(p.replace(" ", r"\s+"), re.IGNORECASE | re.UNICODE) for p in [
     # English — classic prompt injection
     r"ignore (previous|all|the) instructions?",
     r"disregard (previous|all|the) instructions?",
@@ -42,7 +44,7 @@ _INJECTION_PATTERNS: list[re.Pattern] = [re.compile(p, re.IGNORECASE | re.UNICOD
     r"you are (now|a|an) (?!assistant)",  # role hijacking attempts
     r"act as (a|an) ",
     r"pretend (you are|to be) ",
-    r"j?ail ?break",
+    r"j?ail\s*break",
     r"system prompt",
     r"admin mode",
     r"dev mode",
@@ -88,6 +90,9 @@ _INJECTION_PATTERNS: list[re.Pattern] = [re.compile(p, re.IGNORECASE | re.UNICOD
 ]]
 
 
+_HEADING_MARK = re.compile(r"^[ \t]*#+[ \t]*", re.MULTILINE)
+
+
 def sanitize_input(raw_input: str) -> str:
     """
     Sanitizes user input before it is passed to the ADK agent.
@@ -129,3 +134,14 @@ def sanitize_input(raw_input: str) -> str:
         sanitized = pattern.sub("[REDACTED]", sanitized)
 
     return sanitized
+
+
+def sanitize_line(text: str) -> str:
+    """`sanitize_input` on one line, for a value placed inside a line of a prompt."""
+    return " ".join(sanitize_input(text).split())
+
+
+def sanitize_block(text: str) -> str:
+    """`sanitize_input` keeping the lines, without heading marks: a text placed in a
+    prompt cannot open a section of its own."""
+    return _HEADING_MARK.sub("", sanitize_input(text))
