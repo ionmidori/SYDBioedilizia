@@ -190,9 +190,9 @@ def test_call_key_distinguishes_agents_of_the_same_invocation():
 def test_pricing_estimates_vertex_gemini_costs():
     from src.core.pricing import estimate_llm_cost_usd
 
-    # gemini-3.8-flash (Vertex EU promo through 2026-12-31):
-    # 1000 prompt (800 cached -> 200 uncached @ $0.75/1M, 800 cached @ $0.075/1M),
-    # 100 thoughts + 200 output = 300 @ $3.75/1M
+    # gemini-3.8-flash (Vertex global, from 2027-01-01):
+    # 1000 prompt (800 cached -> 200 uncached @ $1.50/1M, 800 cached @ $0.15/1M),
+    # 100 thoughts + 200 output = 300 @ $7.50/1M
     cost_flash = estimate_llm_cost_usd(
         "gemini-3.8-flash",
         prompt_tokens=1000,
@@ -200,10 +200,10 @@ def test_pricing_estimates_vertex_gemini_costs():
         thoughts_tokens=100,
         output_tokens=200,
     )
-    expected = (200 * 0.75 + 800 * 0.075 + 300 * 3.75) / 1_000_000
+    expected = (200 * 1.50 + 800 * 0.15 + 300 * 7.50) / 1_000_000
     assert cost_flash == pytest.approx(expected, abs=1e-6)
 
-    # gemini-3.5-flash-lite (Vertex EU regional): $0.33 input, $0.03 cached, $2.75 output
+    # gemini-3.5-flash-lite (Vertex global): $0.30 input, $0.03 cached, $2.50 output
     cost_lite = estimate_llm_cost_usd(
         "gemini-3.5-flash-lite",
         prompt_tokens=1000,
@@ -211,7 +211,7 @@ def test_pricing_estimates_vertex_gemini_costs():
         thoughts_tokens=0,
         output_tokens=200,
     )
-    assert cost_lite == pytest.approx((1000 * 0.33 + 200 * 2.75) / 1_000_000, abs=1e-6)
+    assert cost_lite == pytest.approx((1000 * 0.30 + 200 * 2.50) / 1_000_000, abs=1e-6)
     assert cost_lite < cost_flash
 
     # gemini-3.5-flash (non-lite) must resolve to flash tier, not flash-lite
@@ -222,9 +222,9 @@ def test_pricing_estimates_vertex_gemini_costs():
         thoughts_tokens=0,
         output_tokens=200,
     )
-    assert cost_35_flash == pytest.approx((1000 * 0.75 + 200 * 3.75) / 1_000_000, abs=1e-6)
+    assert cost_35_flash == pytest.approx((1000 * 1.50 + 200 * 7.50) / 1_000_000, abs=1e-6)
 
-    # gemini-4-hydrogen (Vertex EU regional): $1.65 input, $0.0825 cached, $8.25 output
+    # gemini-4-hydrogen (Vertex global): $1.50 input, $0.075 cached, $7.50 output
     cost_hydrogen = estimate_llm_cost_usd(
         "gemini-4-hydrogen",
         prompt_tokens=1000,
@@ -233,7 +233,7 @@ def test_pricing_estimates_vertex_gemini_costs():
         output_tokens=100,
     )
     assert cost_hydrogen == pytest.approx(
-        (500 * 1.65 + 500 * 0.0825 + 100 * 8.25) / 1_000_000, abs=1e-6
+        (500 * 1.50 + 500 * 0.075 + 100 * 7.50) / 1_000_000, abs=1e-6
     )
 
     # Missing usage returns 0.0 safely
@@ -247,8 +247,8 @@ def test_pricing_estimates_vertex_gemini_costs():
         thoughts_tokens=-5,  # clamped to 0
         output_tokens=0,
     )
-    # Default tier (3.8-flash): 1000 cached @ $0.075/1M
-    assert cost_unknown_path == pytest.approx((1000 * 0.075) / 1_000_000, abs=1e-6)
+    # Default tier (3.8-flash): 1000 cached @ $0.15/1M
+    assert cost_unknown_path == pytest.approx((1000 * 0.15) / 1_000_000, abs=1e-6)
 
     # Pro tier uses pro rates
     cost_pro = estimate_llm_cost_usd(

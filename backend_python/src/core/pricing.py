@@ -20,24 +20,26 @@ class ModelTokenRates:
 
 # Match by model version/tier (more specific first) without hardcoding `gemini-*`
 # literals (guarded by tests/unit/test_model_registry.py).
-# Rates reflect Vertex AI `eu` regional pricing verified 2026-11-19:
-# - 3.5-flash-lite: $0.33 / $0.03 cached / $2.75 output
-# - 3.8-flash: $0.75 / $0.075 cached / $3.75 output (promo through 2026-12-31)
-# - 4-hydrogen: $1.65 / $0.0825 cached / $8.25 output
-# Checked 2026-12-28 (no cached price listed: the input rate is used):
+# Vertex AI Standard rates of the `global` endpoint, the one production uses, valid from
+# 2027-01-01 (cloud.google.com/vertex-ai/generative-ai/pricing, read 2026-12-29).
+# Regional endpoints cost 10% more.
+# - 3.5-flash-lite: $0.30 / $0.03 cached / $2.50 output
+# - 3.8-flash: $1.50 / $0.15 cached / $7.50 output (half of it until 2026-12-31)
+# - 4-hydrogen: $1.50 / $0.075 cached / $7.50 output (cache writes are not counted)
+# Without a cached price here, the input rate is used:
 # - 3.1-flash-image: $0.50 / $3.00 text and thinking / $60.00 image
-# - 3.5-transcribe: $2.00 / $12.00 output
+# - 3.5-transcribe: $2.00 / $12.00 output (runs on `eu`; no regional price listed)
 _TIER_RATES: tuple[tuple[str, ModelTokenRates], ...] = (
     ("3.1-flash-image", ModelTokenRates(0.50, 0.50, 3.00, image_output_per_1m=60.00)),
     ("3.5-transcribe", ModelTokenRates(2.00, 2.00, 12.00)),
-    ("3.5-flash-lite", ModelTokenRates(0.33, 0.03, 2.75)),
-    ("flash-lite", ModelTokenRates(0.33, 0.03, 2.75)),
-    ("3.8-flash", ModelTokenRates(0.75, 0.075, 3.75)),
-    ("4-hydrogen", ModelTokenRates(1.65, 0.0825, 8.25)),
-    ("flash", ModelTokenRates(0.75, 0.075, 3.75)),
+    ("3.5-flash-lite", ModelTokenRates(0.30, 0.03, 2.50)),
+    ("flash-lite", ModelTokenRates(0.30, 0.03, 2.50)),
+    ("3.8-flash", ModelTokenRates(1.50, 0.15, 7.50)),
+    ("4-hydrogen", ModelTokenRates(1.50, 0.075, 7.50)),
+    ("flash", ModelTokenRates(1.50, 0.15, 7.50)),
     ("pro", ModelTokenRates(1.25, 0.125, 10.00)),
 )
-_DEFAULT_RATES = ModelTokenRates(0.75, 0.075, 3.75)
+_DEFAULT_RATES = ModelTokenRates(1.50, 0.15, 7.50)
 
 
 def _rates_for_model(model: str) -> ModelTokenRates:
