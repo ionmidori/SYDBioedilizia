@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 from typing import Any
 
 from src.api.gemini_imagen import generate_image_i2i, generate_image_t2i
@@ -20,11 +21,16 @@ logger = logging.getLogger(__name__)
 IMAGE_GENERATED_KEY = "image_generated"
 
 
+_REDACTION_MARK = re.compile(r"\[REDACTED(?:_TAG)?\]")
+
+
 def _render_text(text: str) -> str:
     """A text for the image prompt: cleaned, on one line, with a comma in place of
-    the redaction mark (an image model could write it on a wall). Not a space: the
-    words around it could make a new pattern."""
-    return sanitize_line(text).replace("[REDACTED]", ",").strip(" ,")
+    each redaction mark (an image model could write it on a wall). Repeated until
+    nothing changes: the words around a removed mark could make a new pattern."""
+    while (cleaned := _REDACTION_MARK.sub(",", sanitize_line(text)).strip(" ,")) != text:
+        text = cleaned
+    return text
 
 
 async def generate_render_wrapper(

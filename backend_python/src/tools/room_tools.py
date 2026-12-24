@@ -24,7 +24,7 @@ from src.schemas.room import (
     RoomUpdate,
     normalize_room_label,
 )
-from src.utils.data_sanitizer import sanitize_input, sanitize_line
+from src.utils.data_sanitizer import sanitize_line, sanitize_values
 
 logger = get_logger(__name__)
 
@@ -42,16 +42,8 @@ def media_label(file_type: str | None, file_id: str | None, room_label: str | No
     """Text the model reads before (or instead of) a media: `[Foto f_123 · Bagno]`."""
     kind = _MEDIA_KIND.get(file_type or "", "File")
     head = f"{kind} {file_id}" if file_id else kind
-    safe_label = sanitize_input(room_label) if room_label else NO_ROOM
+    safe_label = sanitize_line(room_label) if room_label else NO_ROOM
     return f"[{head} · {safe_label}]"
-
-
-def _clean(value: object) -> object:
-    """A field of the brief as a model may read it: its texts come from the chat,
-    and one stored in the past was not cleaned."""
-    if isinstance(value, str):
-        return sanitize_line(value)
-    return [_clean(item) for item in value] if isinstance(value, list) else value
 
 
 def brief_lines(
@@ -87,7 +79,8 @@ def brief_lines(
         ))
     if open_questions:
         fields.append(("Domande aperte", "; ".join(brief.open_questions)))
-    return [f"- {label}: {_clean(value)}" for label, value in fields if value]
+    # The texts come from the chat, and one stored in the past was not cleaned.
+    return [f"- {label}: {sanitize_values(value, sanitize_line)}" for label, value in fields if value]
 
 
 def _error(message: str) -> dict[str, Any]:
@@ -209,14 +202,14 @@ async def room_context(project_id: str, room_id: str) -> dict[str, Any]:
     except (GoogleAPIError, ValidationError) as e:
         logger.error("[Rooms] room_context failed", extra={"error": type(e).__name__})
         return _error("Non riesco a leggere la stanza in questo momento. Riprova.")
-    safe_label = sanitize_input(room.label)
+    safe_label = sanitize_line(room.label)
     return {
         "status": "success",
         "room_id": room.room_id,
         "label": safe_label,
         "room_type": room.room_type,
         "summary": sanitize_line(room.summary or ""),
-        "brief": {k: _clean(v) for k, v in room.brief.model_dump(exclude_none=True).items()},
+        "brief": sanitize_values(room.brief.model_dump(exclude_none=True), sanitize_line),
         "reference_photo_id": room.reference_photo_id,
         "media": [
             {

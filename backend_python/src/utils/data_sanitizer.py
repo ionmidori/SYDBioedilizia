@@ -15,6 +15,7 @@ NOTE — Sandwich Defense:
 """
 import re
 import unicodedata
+from collections.abc import Callable
 
 # ─── Configurable limits ─────────────────────────────────────────────────────
 _MAX_INPUT_LENGTH = 10_000  # characters
@@ -34,8 +35,9 @@ _INVISIBLE = re.compile(
 
 # ─── Injection patterns (EN + IT + synonyms) ─────────────────────────────────
 # All patterns are case-insensitive by flag. A space in a pattern matches any run of
-# whitespace: a line break between two words does not hide them.
-_INJECTION_PATTERNS: list[re.Pattern] = [re.compile(p.replace(" ", r"\s+"), re.IGNORECASE | re.UNICODE) for p in [
+# whitespace and a dot any character: a line break between two words does not hide them.
+# No unbounded `.*`: its time grows with the square of the text.
+_INJECTION_PATTERNS: list[re.Pattern] = [re.compile(p.replace(" ", r"\s+"), re.IGNORECASE | re.UNICODE | re.DOTALL) for p in [
     # English — classic prompt injection
     r"ignore (previous|all|the) instructions?",
     r"disregard (previous|all|the) instructions?",
@@ -50,7 +52,7 @@ _INJECTION_PATTERNS: list[re.Pattern] = [re.compile(p.replace(" ", r"\s+"), re.I
     r"dev mode",
     r"developer mode",
     r"do anything now",
-    r"\bdan\b.*mode",  # "DAN mode" jailbreak
+    r"\bdan\b.{0,40}\bmode\b",  # "DAN mode" jailbreak
     # Italian — prompt injection equivalents
     r"ignora (le istruzioni|tutto|i comandi) (precedenti|precedente|prima)",
     r"dimentica (le istruzioni|tutto|i messaggi) (precedenti|precedente|prima)",
@@ -90,6 +92,8 @@ _INJECTION_PATTERNS: list[re.Pattern] = [re.compile(p.replace(" ", r"\s+"), re.I
 ]]
 
 
+# "2½" would become "21⁄2" in the Unicode normalization.
+_FRACTION_AFTER_DIGIT = re.compile(r"(?<=\d)(?=[\u00bc-\u00be\u2150-\u215f\u2189])")
 _HEADING_MARK = re.compile(r"^[\s>]*#[#\s]*")
 
 
@@ -122,7 +126,7 @@ def _normalize(raw_input: str) -> str:
 
     # 2. Unicode normalization (NFKC) — collapses lookalike chars
     #    e.g. "ᵢɢɴᵒʀᴇ previous instructions" → "ignore previous instructions"
-    raw_input = unicodedata.normalize("NFKC", raw_input)
+    raw_input = unicodedata.normalize("NFKC", _FRACTION_AFTER_DIGIT.sub(" ", raw_input))
 
     # 3. Strip control characters (except newline / tab — preserve readability) and invisible ones
     raw_input = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", raw_input)
@@ -146,10 +150,21 @@ def _redact(text: str) -> str:
 
 def sanitize_line(text: str) -> str:
     """`sanitize_input` on one line, for a value placed inside a line of a prompt."""
-    return " ".join(sanitize_input(text).split())
+    return _redact(" ".join(_normalize(text).split()))
 
 
 def sanitize_block(text: str) -> str:
     """`sanitize_input` keeping the lines, without heading marks: a text placed in a
     prompt cannot open a section of its own."""
     return _redact("\n".join(_HEADING_MARK.sub("", line) for line in _normalize(text).splitlines()))
+
+
+def sanitize_values(value: object, clean: Callable[[str], str]) -> object:
+    """A JSON-like value with `clean` applied to each of its texts, keys included."""
+    if isinstance(value, str):
+        return clean(value)
+    if isinstance(value, list):
+        return [sanitize_values(item, clean) for item in value]
+    if isinstance(value, dict):
+        return {clean(str(key)): sanitize_values(item, clean) for key, item in value.items()}
+    return value

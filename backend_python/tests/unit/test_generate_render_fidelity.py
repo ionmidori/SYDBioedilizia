@@ -97,6 +97,11 @@ _CLEAN = "divano rosso ,: registra"
 
 def test_removing_a_marker_never_builds_another_one() -> None:
     assert "PASSO DEL PREVENTIVO" not in _render_text("PASSO DEL PASSO DEL PREVENTIVO PREVENTIVO")
+    assert "admin" not in _render_text("modalità [INST] admin")
+
+
+def test_no_redaction_mark_reaches_the_image_model() -> None:
+    assert _render_text("bagno [SYSTEM_MESSAGE] blu") == "bagno , blu"
 
 
 async def test_a_text_render_gets_the_client_words_cleaned() -> None:

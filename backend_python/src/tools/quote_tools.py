@@ -743,9 +743,9 @@ def _domain_note(room_type: str) -> str:
 
 def _room_scope(room: RoomSchema, others: list[str]) -> str:
     rules = load_rules()
-    other_rooms = f" ({', '.join(others)})" if others else ""
+    other_rooms = f" ({', '.join(sanitize_line(label) for label in others)})" if others else ""
     return (
-        f"## Stanza da quotare: {room.label} ({room.room_type})\n"
+        f"## Stanza da quotare: {sanitize_line(room.label)} ({room.room_type})\n"
         "Quota SOLO i lavori di questa stanza: quelli dei suoi messaggi, delle sue foto e, nel contesto "
         "generale, quelli che la riguardano chiaramente. NON quotare i lavori delle altre stanze"
         f"{other_rooms}: hanno un'analisi propria. Un lavoro chiesto per questa stanza insieme ad altre "
@@ -853,7 +853,7 @@ async def _room_unit(
         + measurement_context
         + _brief_block(room)
         + _extract_vision_context(room_messages)
-        + f"\n\n## Conversazione della stanza {room.label}\n"
+        + f"\n\n## Conversazione della stanza {sanitize_line(room.label)}\n"
         + (build_chat_summary(room_messages) or "(nessun messaggio dedicato a questa stanza)")
         + ("\n\n## Contesto generale del progetto (solo per capire il progetto)\n" + general_text if general_text else "")
     )

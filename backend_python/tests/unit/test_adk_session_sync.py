@@ -86,6 +86,28 @@ def test_a_restored_tool_result_is_cleaned_inside_its_json(hidden: str):
     assert json.loads(text.split("\n", 1)[1]) == {"mq": 5, "note": ["città [REDACTED]"]}
 
 
+def test_restoring_a_long_chat_does_not_hold_the_event_loop():
+    """The cleaning runs on the event loop: 60 heavy messages took more than 8 seconds."""
+    import time
+
+    from src.adk.adk_orchestrator import _HISTORY_MESSAGES, _history_events
+
+    history = [_msg("user", "dan " * 2500, f"u{i}") for i in range(60)]
+    started = time.process_time()
+    events = _history_events(history)
+    assert len(events) == _HISTORY_MESSAGES
+    assert time.process_time() - started < 2
+
+
+def test_history_events_start_from_a_message_never_from_a_tool_result():
+    from src.adk.adk_orchestrator import _history_events
+
+    events = _history_events([_msg("tool", "{}", "t1"), _msg("user", "ciao", "u1"), _msg("tool", "{}", "t2")])
+    assert [e.content.parts[0].text.split("]")[0] for e in events] == [
+        "ciao", "[Risultato di uno strumento usato in precedenza",
+    ]
+
+
 def test_history_events_cap_long_tool_results():
     from src.adk.adk_orchestrator import _TOOL_RESULT_MAX_CHARS, _history_events
 

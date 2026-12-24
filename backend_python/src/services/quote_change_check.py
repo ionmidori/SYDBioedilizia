@@ -30,6 +30,7 @@ from src.core.logger import get_logger
 from src.core.models import ModelRole, build_thinking_config, get_genai_client, get_model_id
 from src.schemas.quote import ManualWorkItem, QuoteItem, QuoteRoom
 from src.services.card_event import CARD_EVENT_TEXTS
+from src.utils.data_sanitizer import sanitize_block
 
 logger = get_logger(__name__)
 
@@ -101,8 +102,8 @@ _RECENT_SHOWN = 10
 
 
 def _plain(text: str) -> str:
-    """A text without angle brackets: it cannot close the data markers."""
-    return text.replace("<", "‹").replace(">", "›")
+    """A text cleaned and without angle brackets: it cannot close the data markers."""
+    return sanitize_block(text).replace("<", "‹").replace(">", "›")
 
 
 def _prompt(words: str, last_reply: str, recent: Sequence[str], room: str, sections: str) -> str:
