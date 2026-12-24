@@ -76,6 +76,15 @@ describe('useFollowChatRoom', () => {
         expect(openPage({ history }).result.current.activeRoomId).toBe('r_bagno');
     });
 
+    it('keeps the pick after a reload when the clock of this device is behind', () => {
+        at(30);
+        const history = [saved('m1', 41, 'r_cucina')];
+        const page = openPage({ history });
+        act(() => page.result.current.setActiveRoomId('r_bagno'));
+        page.unmount();
+        expect(openPage({ history }).result.current.activeRoomId).toBe('r_bagno');
+    });
+
     it('keeps the chip picked before the history loads or while SYD answers another device', () => {
         const page = openPage({});
         act(() => page.result.current.setActiveRoomId('r_bagno'));

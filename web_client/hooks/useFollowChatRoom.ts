@@ -14,7 +14,9 @@ function readSeen(projectId: string): string {
     }
 }
 
+/** Never goes back: a pick is timed by this device, whose clock may be behind the chat's. */
 function storeSeen(projectId: string, timestamp: string): void {
+    if (timestamp <= readSeen(projectId)) return;
     try {
         localStorage.setItem(seenKey(projectId), timestamp);
     } catch {
