@@ -90,7 +90,7 @@ async def test_room_tools_use_verified_session(tool_context):
     tool_context.state = {}
     ok = {"status": "success", "room_id": "r1", "label": "Bagno", "room_type": "bagno"}
     with patch.object(tools.room_tools, "select_room", new=AsyncMock(return_value=(ok, []))) as sel, \
-         patch.object(tools.room_tools, "assign_media", new=AsyncMock(return_value={})) as assign, \
+         patch.object(tools.room_tools, "assign_media", new=AsyncMock(return_value={"status": "error"})) as assign, \
          patch.object(tools.room_tools, "room_context", new=AsyncMock(return_value={})) as ctx:
         await tools.select_room(name="Bagno", room_type="bagno", session_id=FOREIGN_SESSION, tool_context=tool_context)
         await tools.assign_media_to_room(

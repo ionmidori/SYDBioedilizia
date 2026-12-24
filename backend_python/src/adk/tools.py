@@ -466,7 +466,7 @@ async def select_room(name: str, room_type: str, session_id: str, tool_context) 
         tool_context.state[ROOMS_STATE_KEY] = _room_index(rooms)
         _tag_turn_message(tool_context, rooms)
         # The room the client works on now: its photos are measured meanwhile
-        # (a room just created has none yet: rule 2bis files them afterwards).
+        # (a room just created has none yet: assign_media_to_room starts it).
         if not result.get("created"):
             schedule_room_vision(project_id, result["room_id"])
     return result
@@ -540,7 +540,11 @@ async def assign_media_to_room(file_id: str, room_id: str, session_id: str, tool
     project_id = _trusted_session_id(tool_context, session_id)
     if await _is_guest(tool_context):
         return dict(_ROOMS_LOGIN_REQUIRED)
-    return await room_tools.assign_media(project_id, file_id, room_id)
+    result = await room_tools.assign_media(project_id, file_id, room_id)
+    if result["status"] == "success":
+        # Called together with select_room, the pick found no photo yet: measured from here.
+        schedule_room_vision(project_id, room_id)
+    return result
 
 
 @instrumented_tool("get_room_context")

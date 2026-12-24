@@ -1,9 +1,8 @@
 """
-Measures of a room estimated from its photos when the client picks it.
+Measures of a room estimated from its photos when one is filed or the client picks the room.
 
-Several photos sent at once are filed in their rooms with one line each (prompt rule 2bis);
-the room the client starts from is measured here, in the background, when
-`select_room` makes it active. The reference photo (`reference_photo_id`, else
+A room is measured here, in the background, when `assign_media_to_room` files a photo in
+it or `select_room` makes it active. The reference photo (`reference_photo_id`, else
 the newest) is measured; each other photo is then compared with it, one call at
 a time, for what it adds (a wall, a window, damage). The result is stored with
 the room's private data (`PhotoEstimate`), so it survives a restart: the quote reuses it for
@@ -38,8 +37,9 @@ from src.vision.photo_difference import photo_difference
 logger = logging.getLogger(__name__)
 
 _Key = tuple[str, str]  # (project_id, room_id)
-# Rooms being measured, and those picked again meanwhile (their photos may have
-# changed: the running task measures them once more when it ends).
+# Rooms being measured, and those scheduled again meanwhile (their photos may have
+# changed: the running task reads them again before the first model call, or measures
+# the room once more when it ends).
 _running: dict[_Key, asyncio.Task[None]] = {}
 _again: set[_Key] = set()
 
@@ -91,12 +91,18 @@ async def estimate_room(project_id: str, room_id: str) -> str:
 
 async def _estimate(project_id: str, room_id: str) -> str:
     repo = get_room_repository()
-    room, files = await asyncio.gather(
-        repo.require_room(project_id, room_id), repo.files_for_room(project_id, room_id)  # newest first
-    )
-    images = [f for f in files if f.get("type") == "image"]
-    images.sort(key=lambda f: f["id"] != room.reference_photo_id)  # stable: the reference first
-    photos = await _read_photos(project_id, images)
+    key = (project_id, room_id)
+    while True:
+        _again.discard(key)
+        room, files = await asyncio.gather(
+            repo.require_room(project_id, room_id), repo.files_for_room(project_id, room_id)  # newest first
+        )
+        images = [f for f in files if f.get("type") == "image"]
+        images.sort(key=lambda f: f["id"] != room.reference_photo_id)  # stable: the reference first
+        photos = await _read_photos(project_id, images)
+        # Photos filed together: one filed while these were read may be the reference.
+        if key not in _again:
+            break
     if not photos:
         if room.photo_estimate is not None:
             await repo.update_photo_estimate(project_id, room_id, None)

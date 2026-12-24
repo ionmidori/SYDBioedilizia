@@ -292,6 +292,40 @@ async def test_a_failed_pick_starts_nothing():
     schedule.assert_not_called()
 
 
+@pytest.mark.parametrize(("status", "scheduled"), [("success", [(PROJECT, ROOM)]), ("error", [])])
+async def test_filing_a_photo_starts_the_estimate_of_its_room(status, scheduled):
+    """24 Dec 2026: select_room and assign_media_to_room called together. The pick found
+    no photo yet, and the room was measured only by the quote, 44 s later."""
+    with patch.object(tools, "is_anonymous_user", new=AsyncMock(return_value=False)), \
+         patch.object(tools.room_tools, "assign_media", new=AsyncMock(return_value={"status": status})), \
+         patch.object(tools, "schedule_room_vision") as schedule:
+        await tools.assign_media_to_room(file_id="f1", room_id=ROOM, session_id="another", tool_context=_ctx())
+    assert [c.args for c in schedule.call_args_list] == scheduled
+
+
+async def test_photos_filed_together_measure_only_the_reference(env):
+    """The first photo filed starts the estimate; the second, newer, is filed while the
+    first is being read: only the newer one, the reference, is measured."""
+    calls = env(_room(), [_file("f1")])
+    reading, filed = asyncio.Event(), asyncio.Event()
+
+    async def read(ref, session_id, **_):
+        reading.set()
+        await filed.wait()
+        return _bytes(ref), "image/jpeg"
+
+    calls.read.side_effect = read
+    task = vision.schedule_room_vision(PROJECT, ROOM)
+    assert task is not None
+    await reading.wait()
+    calls.repo.files_for_room.return_value = [_file("f2"), _file("f1")]
+    assert vision.schedule_room_vision(PROJECT, ROOM) is None
+    filed.set()
+    await task
+    calls.measure.assert_awaited_once_with(_bytes(f"projects/{PROJECT}/f2.jpg"), "image/jpeg")
+    assert calls.repo.update_photo_estimate.await_args.args[2].notes == ["nota f1"]
+
+
 # ── Reuse: quote and brief ──────────────────────────────────────────────────
 
 async def test_the_quote_reuses_the_stored_estimate(monkeypatch):
