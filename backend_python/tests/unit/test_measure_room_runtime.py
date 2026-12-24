@@ -119,7 +119,7 @@ async def test_a_slow_photo_does_not_hide_the_measures_of_another(monkeypatch, l
         await quote_tools._run_measurement_vision([known], "s1")
         monkeypatch.setattr(quote_tools.settings, limit, 0.05)
         for _ in range(2):  # the second time the photo is paused, or still running
-            assert (await quote_tools._run_measurement_vision([slow, known], "s1")).measurements == MEASURES
+            assert (await quote_tools._run_measurement_vision([slow, known], "s1", same_room=True)).measurements == MEASURES
     assert calls == [b"known.jpg", b"slow.jpg"]
 
 
@@ -135,7 +135,7 @@ async def test_a_slow_photo_does_not_hide_the_stored_estimate_of_another(monkeyp
         await asyncio.sleep(10)
 
     with patch.object(photo_measurement, "measure_room_from_photo", new=never_ends):
-        measured = await quote_tools._run_measurement_vision([slow, known], "s1", stored=stored)
+        measured = await quote_tools._run_measurement_vision([slow, known], "s1", stored=stored, same_room=True)
     assert measured.measurements == MEASURES and "parete con finestra" in measured.block
 
 
@@ -150,8 +150,43 @@ async def test_after_a_slow_photo_only_a_few_others_are_read(monkeypatch):
 
     urls = [URL.replace("photo.jpg", f"{i}.jpg") for i in range(30)]
     with patch.object(photo_measurement, "measure_room_from_photo", new=never_ends):
-        assert await quote_tools._run_measurement_vision(urls, "s1") == quote_tools.NO_MEASUREMENT
+        assert await quote_tools._run_measurement_vision(urls, "s1", same_room=True) == quote_tools.NO_MEASUREMENT
     assert read.await_count == 1 + quote_tools._QUOTE_MEDIA_MAX
+
+
+async def test_a_slow_photo_of_a_chat_without_rooms_takes_no_other_photo(monkeypatch):
+    """The chat's other photos may be of another room: its measures would be wrong here."""
+    slow, bathroom = _photos_by_name(monkeypatch)
+
+    async def measure(content, mime_type):
+        if content == b"slow.jpg":
+            await asyncio.sleep(10)
+        return MEASURES
+
+    with patch.object(photo_measurement, "measure_room_from_photo", new=measure):
+        await quote_tools._run_measurement_vision([bathroom], "s1")
+        monkeypatch.setattr(quote_tools.settings, "QUOTE_MEASURE_WAIT_SECONDS", 0.05)
+        assert await quote_tools._run_measurement_vision([slow, bathroom], "s1") == quote_tools.NO_MEASUREMENT
+
+
+async def test_slow_downloads_do_not_hold_the_quote_after_a_slow_photo(monkeypatch):
+    monkeypatch.setattr(quote_tools.settings, "QUOTE_MEASURE_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(quote_tools, "_KNOWN_LOOKUP_SECONDS", 0.05)
+    slow, other = _photos_by_name(monkeypatch)
+
+    async def read(path, session_id, **_):
+        if path.endswith("known.jpg"):
+            await asyncio.sleep(10)
+        return path.encode(), "image/jpeg"
+
+    async def never_ends(*_args):
+        await asyncio.sleep(10)
+
+    monkeypatch.setattr(quote_tools, "download_session_media", read)
+    with patch.object(photo_measurement, "measure_room_from_photo", new=never_ends):
+        async with asyncio.timeout(2):
+            measured = await quote_tools._run_measurement_vision([slow, other], "s1", same_room=True)
+    assert measured == quote_tools.NO_MEASUREMENT
 
 
 async def test_a_network_timeout_inside_the_call_tries_the_next_photo(monkeypatch, caplog):

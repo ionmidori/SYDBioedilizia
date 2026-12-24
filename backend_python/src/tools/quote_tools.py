@@ -107,6 +107,8 @@ _QUOTE_HISTORY_MESSAGES = 150
 # when the project has rooms). A long chat can hold dozens, and every one is
 # downloaded and sent in a single request.
 _QUOTE_MEDIA_MAX = 8
+# After a slow photo, how long the quote reads the room's others to find one already measured.
+_KNOWN_LOOKUP_SECONDS = 3.0
 
 
 class SuggestQuoteItemsInput(BaseModel):
@@ -254,7 +256,7 @@ def _is_render_path(path: str) -> bool:
 
 
 async def _run_measurement_vision(
-    media_urls: list[str], session_id: str, *, stored: PhotoEstimate | None = None
+    media_urls: list[str], session_id: str, *, stored: PhotoEstimate | None = None, same_room: bool = False
 ) -> _Measurement:
     """
     Reads the first accessible photo and runs the RoomMeasurementAgent on it.
@@ -266,7 +268,8 @@ async def _run_measurement_vision(
     measures for the resolver, or NO_MEASUREMENT on failure (non-fatal — the
     InsightEngine falls back to defaults). A new measurement is waited for at
     most `QUOTE_MEASURE_WAIT_SECONDS`: past that it ends in the background, for
-    the next draft, and the quote takes what is already known of the next photos.
+    the next draft, and the quote takes what is already known of the next photos:
+    only when they show the `same_room` (a chat without rooms may mix them).
 
     Photos are read by Storage path (download_session_media): only this session's
     files, and still readable after the signed URL in the history has expired.
@@ -291,7 +294,7 @@ async def _run_measurement_vision(
                 "[MeasureRoom] Slow photo: the quote goes on without measuring it.",
                 extra={"reason": type(exc).__name__},
             )
-            return await _first_known_measurement(media_urls[index:], session_id, stored)
+            return await _first_known_measurement(media_urls[index:], session_id, stored) if same_room else NO_MEASUREMENT
         return _new_measurement(measurements)
 
     return NO_MEASUREMENT  # No accessible image found — InsightEngine uses defaults
@@ -339,12 +342,16 @@ def _known_measurement(content: bytes, stored: PhotoEstimate | None) -> _Measure
 async def _first_known_measurement(
     media_urls: list[str], session_id: str, stored: PhotoEstimate | None
 ) -> _Measurement:
-    """The first of these photos already measured. Only a few are read: the quote has
-    already waited for a slow one."""
-    for url in media_urls[:_QUOTE_MEDIA_MAX]:
-        photo = await _read_photo(url, session_id)
-        if photo is not None and (known := _known_measurement(photo[0], stored)) is not None:
-            return known
+    """The first of these photos already measured. Only a few are read, for a short
+    time: the quote has already waited for a slow one."""
+    try:
+        async with asyncio.timeout(_KNOWN_LOOKUP_SECONDS):
+            for url in media_urls[:_QUOTE_MEDIA_MAX]:
+                photo = await _read_photo(url, session_id)
+                if photo is not None and (known := _known_measurement(photo[0], stored)) is not None:
+                    return known
+    except TimeoutError:
+        logger.info("[MeasureRoom] No known measurement found in time.")
     return NO_MEASUREMENT
 
 
@@ -786,7 +793,7 @@ async def _room_unit(
             stored = _net_estimate(room.photo_estimate)
             return _stored_measurement(stored) if stored is not None else NO_MEASUREMENT
         return await _run_measurement_vision(
-            [_file_ref(f) for f in candidates], session_id, stored=room.photo_estimate
+            [_file_ref(f) for f in candidates], session_id, stored=room.photo_estimate, same_room=True
         )
 
     measured, structural_delta = await asyncio.gather(measure(), render_delta())
