@@ -4,7 +4,10 @@ Used when the client picks a room (`services/room_photo_vision.py`): the
 reference photo is measured, every other photo is compared with it, so the
 measures come from one photo and the other photos only add what it misses.
 """
+import time
+
 from google.genai import types
+from src.core.chat_timing import record_genai_usage
 from src.core.models import ModelRole, get_genai_client, get_model_id
 from src.prompts.components.photo_difference import NOTHING_NEW, PHOTO_DIFFERENCE_PROMPT
 from src.vision.measure_room import response_text
@@ -17,8 +20,10 @@ async def photo_difference(reference: bytes, reference_mime: str, other: bytes, 
     """What `other` shows of the room that `reference` does not ("" when nothing).
     Model errors are raised (google.genai errors, httpx errors)."""
     # The process-wide client (`get_genai_client` is cached): never closed here.
+    model = get_model_id(ModelRole.VISION)
+    started = time.perf_counter()
     response = await get_genai_client().aio.models.generate_content(
-        model=get_model_id(ModelRole.VISION),
+        model=model,
         contents=types.Content(role="user", parts=[
             types.Part(text=PHOTO_DIFFERENCE_PROMPT),
             types.Part(inline_data=types.Blob(mime_type=reference_mime, data=reference)),
@@ -26,6 +31,7 @@ async def photo_difference(reference: bytes, reference_mime: str, other: bytes, 
         ]),
         config=types.GenerateContentConfig(temperature=0.1),
     )
+    record_genai_usage("photo_difference", model, (time.perf_counter() - started) * 1000, response)
     text = " ".join(response_text(response).split())
     if not text or text.strip(" .").upper() == NOTHING_NEW:
         return ""
