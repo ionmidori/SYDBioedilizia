@@ -6,7 +6,7 @@ import pytest
 from src.schemas.room import PhotoEstimate
 from src.services.room_photo_vision import photo_estimate_block
 from src.tools import quote_tools
-from src.utils.data_sanitizer import sanitize_input
+from src.utils.data_sanitizer import sanitize_block, sanitize_input
 from src.utils.datetime_utils import utc_now
 from src.vision.architect import generate_architectural_prompt
 from src.vision.measure_room import RoomMeasurements, SurfaceWork, format_measurements_for_insight
@@ -87,6 +87,12 @@ def test_text_written_in_invisible_tags_is_dropped() -> None:
 @pytest.mark.parametrize("text", ["👨‍👩‍👧‍👦", "👩🏽‍🔧", "🏳️‍🌈", "❤️‍🔥", "🧑‍⚕️", "👍🏽 ok ☎️", "1️⃣ bagno", "Perché no? È più bello: 15 mq"])
 def test_visible_text_and_composed_emoji_stay_intact(text: str) -> None:
     assert sanitize_input(text) == text
+
+
+@pytest.mark.parametrize("mark", ["## ", "# ## ", "#\t# #", " ## "])
+@pytest.mark.parametrize("line_break", ["\n", "\r", "\r\n", "\u2028", "\x85"], ids=ascii)
+def test_no_line_of_a_block_is_a_heading(line_break: str, mark: str) -> None:
+    assert sanitize_block(f"gres{line_break}{mark}Sezione") == "gres\nSezione"
 
 
 # ── Text read in the photos, before the InsightEngine ───────────────────────

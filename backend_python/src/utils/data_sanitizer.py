@@ -90,7 +90,7 @@ _INJECTION_PATTERNS: list[re.Pattern] = [re.compile(p.replace(" ", r"\s+"), re.I
 ]]
 
 
-_HEADING_MARK = re.compile(r"^[ \t]*#+[ \t]*", re.MULTILINE)
+_HEADING_MARK = re.compile(r"^\s*#[#\s]*")
 
 
 def sanitize_input(raw_input: str) -> str:
@@ -144,4 +144,4 @@ def sanitize_line(text: str) -> str:
 def sanitize_block(text: str) -> str:
     """`sanitize_input` keeping the lines, without heading marks: a text placed in a
     prompt cannot open a section of its own."""
-    return _HEADING_MARK.sub("", sanitize_input(text))
+    return "\n".join(_HEADING_MARK.sub("", line) for line in sanitize_input(text).splitlines())
