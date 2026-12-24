@@ -3,6 +3,7 @@ analysis (30 Nov 2026: "Aggiungi di nuovo la cucina al preventivo" became a
 proposal for the team twice). No real model call: the client is a fake."""
 import asyncio
 import logging
+from dataclasses import replace
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -355,4 +356,71 @@ async def test_a_thank_you_alone_in_a_room_left_out_is_not_analysed():
 async def test_a_change_from_before_the_quote_came_back_holds_no_room():
     """The quote left the team: a change prepared then can no longer be sent."""
     _, mocks = await _doubt(_KITCHEN_TALK, proposed=frozenset({"cucina1"}), relay=False)
+    mocks["analyze"].assert_awaited()
+
+
+_ASKED_KITCHEN = {**_CALL_REPLY, "content": gate_line("Cucina", "Quanti mq?")}
+_KITCHEN_LEFT_OUT = {**_CALL_REPLY, "content": "Fatto." + quote_tools._left_out_note(["Cucina"])}
+
+
+@pytest.mark.parametrize("reply", [_ASKED_KITCHEN, _KITCHEN_LEFT_OUT], ids=["asked", "left_out"])
+@pytest.mark.parametrize("message", [
+    {"role": "user", "content": "Il bagno", "room_id": "bagno1"}, {"role": "user", "content": "Rivedi il bagno"},
+], ids=["chip", "named"])
+async def test_a_doubt_about_a_priced_room_is_asked_even_after_a_question_on_another(reply, message):
+    """The last reply named the kitchen, the client talks about the bathroom: in doubt, ask."""
+    answer, mocks = await _doubt(_KITCHEN_TALK, _CALL, reply, message)
+    mocks["analyze"].assert_not_awaited()
+    assert "dimmi cosa vuoi cambiare in **Bagno**" in answer
+
+
+async def test_a_room_left_out_is_not_a_question_to_answer():
+    """Left out for lack of works: a vague message does not analyse the home again each time."""
+    _, mocks = await _doubt(_KITCHEN_TALK, _CALL, _KITCHEN_LEFT_OUT, {"role": "user", "content": "Rifammi il preventivo"})
+    mocks["analyze"].assert_not_awaited()
+
+
+async def test_an_old_question_is_not_answered_by_a_later_doubt():
+    _, mocks = await _doubt(
+        _KITCHEN_TALK, _CALL, _ASKED_KITCHEN, {"role": "user", "content": "Che orari fate?"},
+        {"role": "user", "content": "Rifammi il preventivo"},
+    )
+    mocks["analyze"].assert_not_awaited()
+
+
+@pytest.mark.parametrize("verdict", [QuoteChange.UNCLEAR, QuoteChange.NO_CHANGE])
+async def test_thanks_alone_never_ask_works(verdict):
+    _, mocks = await _doubt(
+        _KITCHEN_TALK, _CALL, _CALL_REPLY, {"role": "user", "content": "Grazie", "room_id": "cucina1"},
+        {"role": "user", "content": "Perfetto", "room_id": "cucina1"}, verdict=verdict,
+    )
+    mocks["analyze"].assert_not_awaited()
+
+
+def test_a_room_name_inside_a_longer_one_is_not_that_room():
+    rooms = [_room("b1", "Bagno", "bagno"), _room("b2", "Bagno ospiti", "bagno"), _room("c1", "Cucina", "cucina")]
+    assert quote_tools._rooms_named(rooms, "Nel bagno ospiti cambia il colore") == {"b2"}
+    assert quote_tools._rooms_named(rooms, "Bagno ospiti, bagno e cucina") == {"b1", "b2", "c1"}
+
+
+async def test_an_answer_typed_in_generale_counts_when_generale_has_site_costs():
+    """The site costs of the home are lines of "Generale": that is no room already priced."""
+    site_costs = QuoteItem(sku="SC-002", description="Cantiere", unit="cad", qty=1, unit_price=100,
+                           total=Decimal("100"), room_id="generale")
+    quoted = replace(BATHROOM_QUOTED, items=[*BATHROOM_QUOTED.items, site_costs])
+    project = _kitchen_chat("") | {"history": [
+        _KITCHEN_TALK, _CALL, _ASKED_KITCHEN, {"role": "user", "content": "Non so le misure", "room_id": "generale"},
+    ]}
+    with _with(quoted, relay=True, analyses=KITCHEN_WORK, **project) as mocks, \
+         patch.object(quote_tools, "proposed_room_ids", AsyncMock(return_value=frozenset())), \
+         patch.object(quote_tools, "asks_quote_change", AsyncMock(return_value=QuoteChange.UNCLEAR)):
+        await _quote()
+    mocks["analyze"].assert_awaited()
+
+
+async def test_a_photo_sent_with_an_ok_in_a_new_room_is_talk_about_it():
+    _, mocks = await _doubt(
+        _CALL, _CALL_REPLY,
+        {"role": "user", "content": "Ok", "room_id": "cucina1", "attachments": [{"url": "https://x.example/f.jpg"}]},
+    )
     mocks["analyze"].assert_awaited()

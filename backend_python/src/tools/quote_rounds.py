@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from src.services.quote_step import REGISTER_TOOL
@@ -35,6 +35,7 @@ _GATE_LINE = re.compile(r"^\*\*([^*\n]+)\*\*:", re.MULTILINE)
 class LastRound:
     asked: frozenset[str]  # labels of the rooms the last call's gate asked about
     talked: frozenset[str | None]  # rooms (by id) of the client's messages after that call
+    reply: str = field(default="", compare=False, repr=False)  # that call's reply
 
 
 def _quote_call_ids(history: list[dict[str, Any]]) -> set[str]:
@@ -89,4 +90,5 @@ def last_round(history: list[dict[str, Any]], owner: Mapping[int, str | None]) -
     return LastRound(
         asked=frozenset(_GATE_LINE.findall(reply)),
         talked=frozenset(owner.get(id(m)) for m in history[last + 1:] if m.get("role") == "user"),
+        reply=reply,
     )
