@@ -45,7 +45,9 @@ def is_acknowledgement(text: str) -> bool:
 # "La cucina non la facciamo più" only with its pronoun: "non facciamo più in tempo" removes nothing.
 _REMOVAL = re.compile(
     r"(?<!\bnon )\b(?:togli\w*|rimuov\w*|elimin\w*|cancell\w*|lev(?:a|are|ate|alo|ala|ali|ale|iamo|o)|senza)\b"
-    r"|\bnon\s+(?:l[aoie]\s+)?(?:voglio|serve)\s+più\b(?!\s+\w+(?:are|ere|ire)\b)"
+    r"|\bnon\s+(?:l[aoie]\s+)?(?:voglio|vogliamo|serve)\s+più\b(?!\s+\w+(?:are|ere|ire)\b)"
+    r"|\bnon\s+(?:mi|ci)\s+serv(?:e|ono)\s+più\b"
+    r"|\bv(?:a|anno)\s+tolt[aoie]\b"
     r"|\bnon\s+l[aoie]\s+(?:faccio|facciamo)\s+più\b(?=\s*(?:$|[,.;:!?]|(?:dal|dalla|e|ma|per|grazie)\b))"
     r"|\bnon\s+(?:mi|ci)\s+interessa(?:no)?\b",
     re.IGNORECASE,
@@ -61,28 +63,49 @@ def asks_removal(text: str) -> bool:
 # Read strictly, the room must be what is removed: "togli il muro tra la cucina e il bagno",
 # "senza toccare la cucina" or "togli la cucina vecchia" name a room and take none out.
 # In doubt the room stays: a priced room dropped by mistake goes unnoticed.
-_ROOM = r"(?:(?:anche|pure|tutta|tutto|il|lo|la|i|gli|le|l['’]|quella|quello)\s*)*<\d+>"
+# Every repetition is bounded: the text is the client's (up to 50,000 characters), and an
+# open one backtracks on "la la la…" for minutes.
+_ROOM = (
+    r"(?<!\w)(?:(?:(?:anche|pure|proprio|tutt[ao]|il|lo|la|i|gli|le|quell[ao]|mi[ao]|nostr[ao]|parte|stanza)\s{1,5}"
+    r"|l['’]\s{0,5})){0,5}<\d{1,4}>"
+)
 _ALL_ITS_WORKS = (
     r"(?:tutto|(?:tutt[ie]\s+)?(?:i\s+lavori|le\s+(?:lavorazioni|opere|voci))|la\s+sezione)\s+"
-    r"(?:di|in|del|dello|della|dal|dallo|dalla|nel|nello|nella|(?:d|n)ell['’]|dall['’])\s*"
+    r"(?:(?:di|in|del|dello|della|dal|dallo|dalla|nel|nello|nella)\s+|(?:d|n)ell['’]\s*|dall['’]\s*)"
 )
-_ROOMS = rf"(?:{_ALL_ITS_WORKS})?{_ROOM}(?:\s*(?:,|\be\b|\bed\b)\s*{_ROOM})*"
-_FROM_THE_QUOTE = r"da(?:l|lla)\s+(?:preventivo|richiesta|bozza)"
+_ROOMS = rf"(?:{_ALL_ITS_WORKS})?{_ROOM}(?:\s{{0,5}}(?:,|\be\b|\bed\b)\s{{0,5}}{_ROOM}){{0,10}}"
+_FROM_THE_QUOTE = r"da(?:l|lla)\s+(?:preventivo|richiesta|bozza|conto)"
 # What may follow: "vecchia", "in legno", "bianca" make it another request.
-_THEN = rf"(?=\s*(?:$|[,.;:!?)]|(?:{_FROM_THE_QUOTE}|e|ed|ma|per\s+(?:ora|favore|adesso)|grazie)\b))"
+_THEN = (
+    rf"(?=\s*(?:$|[,.;:!?)]|(?:{_FROM_THE_QUOTE}|e|ed|ma|per\s+(?:ora|favore|adesso|il\s+momento)"
+    r"|perch[eé]|poi|grazie)\b))"
+)
 _REMOVE = r"(?:togli|rimuov|elimin|cancell|lev(?=a|i|ate))\w*"
 _REMOVE_IT = r"(?:togli|rimuov|elimin|cancell|lev)\w*l[aoei]"
 _NO_MORE = (
     r"non\s+(?:(?:l[aoie]\s+)?(?:voglio|vogliamo|faccio|facciamo|serve|servono)\s+più"
     r"|(?:mi|ci)\s+(?:serve|servono)\s+più|(?:mi|ci)\s+interessa(?:no)?(?:\s+più)?)"
 )
-_LEAD = r"(?:(?:per\s+favore|puoi|potete|potresti|vorrei|invece|anzi|poi|allora)[\s,]+)*"
+_LEAD = r"(?:(?:per\s+favore|puoi|potete|potresti|vorrei|invece|anzi|poi|allora)[\s,]{1,5}){0,4}"
 _TAKES_OUT = re.compile(
-    rf"(?<!\bnon )\b(?:{_REMOVE}(?:\s+via)?|senza)\s+(?P<object>{_ROOMS}){_THEN}"
-    rf"|(?P<subject>{_ROOMS})[\s,:]+{_LEAD}(?:{_REMOVE_IT}|{_NO_MORE}){_THEN}",
+    rf"\b(?:{_REMOVE}(?:\s+via)?|senza)\s+(?P<object>{_ROOMS}){_THEN}"
+    rf"|(?P<subject>{_ROOMS})[\s,:]{{1,5}}{_LEAD}"
+    rf"(?:{_REMOVE_IT}|l[aoei]\s+{_REMOVE}|va(?:nno)?\s+tolt[aoie]|{_NO_MORE}){_THEN}",
     re.IGNORECASE,
 )
-_THIS_ROOM_OUT = re.compile(rf"\W*{_LEAD}{_REMOVE_IT}\s+{_FROM_THE_QUOTE}\W*", re.IGNORECASE)
+# "Non dovete togliere la cucina", "se togli la cucina quanto viene": before the request, in its clause.
+_NOT_A_REQUEST = re.compile(r"\b(?:non|mai|né|se|perch[eé])\b", re.IGNORECASE)
+_BEFORE = re.compile(r"[,.;:!?\n]|\bma\b", re.IGNORECASE)
+# "Puoi togliere la cucina?" asks it; "e se togliete la cucina?" asks about it.
+_POLITE = re.compile(r"\b(?:puoi|potete|potresti|potreste|possiamo|riesci|riuscite)\b", re.IGNORECASE)
+_SENTENCE = re.compile(r"[^.;!?\n]*[.;!?\n]?")
+# "Toglila", "non la voglio più", "togli quella stanza": all the message, naming no room.
+_IT = rf"(?:{_REMOVE_IT}|{_REMOVE}\s+(?:quest|quell)a\s+stanza|{_NO_MORE})"
+_TAKES_IT_OUT = re.compile(rf"\W*{_LEAD}{_IT}(?:\s+{_FROM_THE_QUOTE})?(?:[\s,]+grazie)?\W*", re.IGNORECASE)
+_THIS_ROOM = re.compile(rf"{_FROM_THE_QUOTE}|\bquesta\s+stanza\b", re.IGNORECASE)
+_TAKES_BACK = re.compile(
+    r"\b(?:lasci|tien|tenet|mantien|mantenet|rimett)\w*l[aoei]\b|\banzi,?\s+no\b|\bripensat\w*", re.IGNORECASE
+)
 
 
 def names_taken_out(text: str, names: Sequence[str]) -> set[str]:
@@ -90,15 +113,29 @@ def names_taken_out(text: str, names: Sequence[str]) -> set[str]:
     order = sorted(names, key=len, reverse=True)  # "bagno ospiti" before "bagno"
     for i, name in enumerate(order):
         text = re.sub(rf"(?<!\w){re.escape(name)}(?!\w)", f"<{i}>", text, flags=re.IGNORECASE)
-    return {
-        order[int(number)]
-        for match in _TAKES_OUT.finditer(text)
-        for number in re.findall(r"<(\d+)>", match["object"] or match["subject"])
-        if int(number) < len(order)
-    }
+    out: set[str] = set()
+    for sentence in _SENTENCE.findall(text):
+        if "<" not in sentence or (sentence.endswith("?") and not _POLITE.search(sentence)):
+            continue
+        for match in _TAKES_OUT.finditer(sentence):
+            if _NOT_A_REQUEST.search(_BEFORE.split(sentence[:match.start()])[-1]):
+                continue
+            numbers = map(int, re.findall(r"<(\d+)>", match["object"] or match["subject"]))
+            out |= {order[n] for n in numbers if n < len(order)}
+    return out
+
+
+def takes_it_out(text: str) -> bool:
+    """The whole message is "toglila", "non la voglio più": what it is about is not said."""
+    return bool(_TAKES_IT_OUT.fullmatch(text))
 
 
 def takes_this_room_out(text: str) -> bool:
-    """"Toglila dal preventivo", all the message: the room it was typed in. "Toglila" alone may be
-    about anything SYD just proposed."""
-    return bool(_THIS_ROOM_OUT.fullmatch(text))
+    """"Toglila dal preventivo", "togli questa stanza": the room it was typed in. "Toglila" alone
+    may be about anything SYD just proposed."""
+    return takes_it_out(text) and bool(_THIS_ROOM.search(text))
+
+
+def takes_removal_back(text: str) -> bool:
+    """"Anzi no, lasciala"."""
+    return bool(_TAKES_BACK.search(text))

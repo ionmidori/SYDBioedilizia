@@ -5,6 +5,7 @@ kitchen already quoted. The analysis found no work, the client got a generic
 question and the team an email without a proposal. Now a request that changes
 nothing is answered in the chat, a removal ("togli la cucina") becomes a proposal
 without that section, and a failure only asks to retry."""
+import time
 from contextlib import contextmanager
 from datetime import timedelta
 from decimal import Decimal
@@ -16,7 +17,7 @@ from src.services.insight_engine import InsightAnalysis
 from src.services.quote_carry_over import CurrentQuote, priced_labels
 from src.services.quote_diff import only_drops
 from src.services.quote_drafts import DraftSaveOutcome, DraftSaveResult, _priced_sections
-from src.services.reply_reading import asks_removal
+from src.services.reply_reading import asks_removal, names_taken_out, takes_removal_back, takes_this_room_out
 from src.tools import quote_tools
 from src.utils.datetime_utils import utc_now
 from tests.unit.test_quote_relay_proposal import RELAYED, WITH_THE_TEAM
@@ -163,7 +164,23 @@ CUCINA_OUT, BOTH_OUT, NONE_OUT = {"cucina1"}, {"cucina1", "bagno1"}, set[str]()
     ("La cucina non la voglio più, grazie", CUCINA_OUT),
     ("La cucina non la facciamo più", CUCINA_OUT),
     ("La cucina non mi interessa", CUCINA_OUT),
-    ("Toglila dal preventivo", {"bagno1"}),  # typed in the Bagno chip
+    ("La cucina non ci serve più", CUCINA_OUT),
+    ("La cucina la togliamo", CUCINA_OUT),
+    ("La cucina va tolta", CUCINA_OUT),
+    ("Togli la cucina per il momento", CUCINA_OUT),
+    ("Togli la mia cucina", CUCINA_OUT),
+    ("Togliete la cucina perché costa troppo", CUCINA_OUT),
+    ("Puoi togliere la cucina dal preventivo?", CUCINA_OUT),
+    ("Non mi convince, togli la cucina", CUCINA_OUT),
+    ("Toglila dal preventivo, grazie", {"bagno1"}),  # typed in the Bagno chip
+    ("Togli questa stanza", {"bagno1"}),
+    ("Non voglio togliere la cucina", NONE_OUT),
+    ("Non dovete togliere la cucina", NONE_OUT),
+    ("Mai togliere la cucina", NONE_OUT),
+    ("Se togli la cucina, quanto viene?", NONE_OUT),
+    ("Non è che poi togliete la cucina?", NONE_OUT),
+    ("Perché nel preventivo è senza la cucina?", NONE_OUT),
+    ("Il bagno e la cucina, toglili? no", NONE_OUT),
     # Something of a room, something between two, another thing, or the opposite.
     ("Togli il paraschizzi dalla cucina", NONE_OUT),
     ("Togli il muro tra la cucina e il bagno", NONE_OUT),
@@ -182,6 +199,23 @@ CUCINA_OUT, BOTH_OUT, NONE_OUT = {"cucina1"}, {"cucina1", "bagno1"}, set[str]()
 def test_the_rooms_a_message_takes_out(words, out):
     history = [{"role": "user", "content": words, "room_id": "bagno1"}]
     assert quote_tools._rooms_taken_out(history, ROOMS) == out
+
+
+@pytest.mark.parametrize("unit", ["la ", "la", "l'", "i", "cucina e ", "cucina,", "togli la ", "per favore ", " "])
+def test_a_long_message_is_read_quickly(unit):
+    """The text is the client's, up to 50,000 characters: an open repetition took minutes."""
+    words = f"cucina {unit * (50_000 // len(unit))}x"
+    start = time.perf_counter()
+    names_taken_out(words, ["Cucina", "Bagno"])
+    takes_this_room_out(words)
+    takes_removal_back(words)
+    assert asks_removal(words) in (True, False)
+    assert time.perf_counter() - start < 2
+
+
+def test_a_pending_removal_is_taken_back_without_naming_the_room():
+    history = [{"role": "user", "content": words, "room_id": "cucina1"} for words in ("Togli la cucina", "Anzi no, lasciala")]
+    assert quote_tools._rooms_taken_out(history, ROOMS) == set()
 
 
 def _call_reply(text: str) -> list[dict]:
@@ -242,6 +276,35 @@ async def test_a_removal_drops_only_the_room_it_names():
 
     quote = mocks["relay"].await_args.kwargs["proposal"].built.quote
     assert {item.room_id for item in quote.items} == {"cucina1"}  # the kitchen is carried, not dropped
+
+
+async def test_something_of_the_only_room_is_no_removal_of_it():
+    """"Togli il muro tra...": the analysis found nothing, so SYD asks; the kitchen stays."""
+    with _with(HOME_QUOTED, relay=False, analyses=NO_KITCHEN_WORK,
+               **_kitchen_chat("Togli il muro tra la cucina e il soggiorno")) as mocks:
+        reply = await _quote()
+
+    assert "dimmi cosa vuoi cambiare in **Cucina**" in reply
+    mocks["saved"].assert_not_awaited()
+
+
+async def test_it_in_the_only_room_removes_the_room_from_quote_and_card():
+    stored = _stored(extra_items=[{"sku": "CUC-TOP-002", "qty": 3}])
+    with _with(HOME_QUOTED, relay=False, analyses=NO_KITCHEN_WORK, specs={"cucina1": stored},
+               **_kitchen_chat("Toglila")) as mocks:
+        reply = await _quote()
+
+    assert reply.startswith("Ho tolto **Cucina**")
+    assert mocks["store"].written["cucina1"].extra_items == []
+
+
+async def test_a_removal_asked_before_a_failed_call_is_still_done():
+    chat = _kitchen_chat("Togli la cucina")
+    chat["history"].append({"role": "user", "content": "Riprova", "room_id": "cucina1"})
+    with _with(HOME_QUOTED, relay=False, analyses=NO_KITCHEN_WORK, **chat):
+        reply = await _quote()
+
+    assert reply.startswith("Ho tolto **Cucina**")
 
 
 async def test_a_removal_naming_no_room_asks_which():
@@ -351,7 +414,9 @@ async def test_a_removal_taken_back_keeps_the_room():
 
 
 @pytest.mark.parametrize("words, room", [("Non so le misure", "cucina1"),
-                                         ("Togli la vasca e metti la doccia", "bagno1")])
+                                         ("Togli la vasca e metti la doccia", "bagno1"),
+                                         ("Togli la vasca, la cucina va bene", "bagno1"),
+                                         ("Rifai il bagno senza toccare la cucina", "bagno1")])
 async def test_the_card_keeps_the_works_of_the_room_that_stays(words, room):
     """An analysis without works never replaces the works stored for the card, nor does a
     removal in another room."""
