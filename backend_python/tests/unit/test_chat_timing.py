@@ -104,7 +104,6 @@ def test_emit_logs_one_structured_line(caplog):
     turn.mark("handler")
     turn.mark("first_text")
     turn.add_persist(30.0)
-    turn.llm_started("k", agent="quote", model="m")  # never finished (disconnect)
     with caplog.at_level(logging.INFO, logger=chat_timing.__name__):
         turn.mark("finish")
         turn.emit(outcome="client_disconnected")
@@ -118,6 +117,59 @@ def test_emit_logs_one_structured_line(caplog):
     assert rec.total_ms == turn.marks["finish"]
     assert rec.persist_ms == 30.0
     assert rec.n_llm_calls == 0
+
+
+def _call_records(caplog):
+    return [r for r in caplog.records if r.getMessage() == "llm_call_timing"]
+
+
+def test_a_call_still_open_at_the_end_of_the_turn_is_logged(caplog):
+    turn = start_turn("s1")
+    turn.llm_started("k", agent="quote", model="gemini-3.8-flash")
+    turn.llm_request_sent()
+    turn.llm_chunk("k", prompt_tokens=1000)
+    with caplog.at_level(logging.INFO, logger=chat_timing.__name__):
+        turn.emit(outcome="client_disconnected")
+        turn.llm_finished("k")  # the turn winds down after the line is out
+
+    (call,) = _call_records(caplog)
+    assert (call.agent, call.status, call.attempts) == ("quote", "unfinished", 1)
+    assert call.duration_ms >= 0
+    assert call.estimated_cost_usd > 0, "Google bills the prompt of a call left halfway"
+    (rec,) = [r for r in caplog.records if r.getMessage() == "chat_turn_timing"]
+    assert rec.n_llm_calls == 1
+    assert rec.n_llm_calls_not_ok == 1
+    assert rec.llm_calls[0]["status"] == "unfinished"
+    assert rec.primary_agent == "quote"
+
+
+def test_a_call_replaced_by_the_next_one_of_the_same_agent_is_logged(caplog):
+    turn = start_turn("s1")
+    with caplog.at_level(logging.INFO, logger=chat_timing.__name__):
+        turn.llm_started("k", agent="quote", model="m")
+        turn.llm_request_sent()
+        turn.llm_started("k", agent="quote", model="m")
+        turn.llm_request_sent()
+        turn.llm_finished("k")
+
+    assert [r.status for r in _call_records(caplog)] == ["unfinished", "ok"]
+
+
+def test_a_call_never_sent_to_the_model_has_no_duration(caplog):
+    """Refused by a guardrail before it left: not a slow model."""
+    turn = start_turn("s1")
+    turn.llm_started("k", agent="quote", model="m")
+    with caplog.at_level(logging.INFO, logger=chat_timing.__name__):
+        turn.emit()
+
+    (call,) = _call_records(caplog)
+    assert (call.status, call.attempts, call.duration_ms, call.model_ms) == ("not_sent", 0, None, None)
+
+
+def test_a_request_outside_the_agents_calls_is_not_counted():
+    turn = start_turn("s1")
+    turn.llm_request_sent()  # e.g. the history summary, after the reply
+    assert turn.llm_calls == []
 
 
 def test_guardrail_scan_is_attributed_to_the_open_model_call():

@@ -14,7 +14,9 @@ emitted, with every phase expressed in milliseconds from request arrival:
     session_ms       ensure_session (Firestore, before the stream starts)
     first_text_ms    first text-delta sent to the client (real TTFT)
     total_ms         last chunk sent
-    llm_calls        per model call: agent, model, duration, tokens
+    llm_calls        per model call: agent, model, duration, tokens, attempts
+                     and status: ok, error, unfinished (the turn ended first) or
+                     not_sent (refused or cut before a request left)
     guardrail_ms     time spent in Model Armor scans
     persist_ms       time spent persisting messages inside the stream
 
@@ -23,10 +25,12 @@ dashboards can be built on them directly.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from typing import Literal
 
 from opentelemetry import trace
 from opentelemetry.trace import Span
@@ -76,6 +80,9 @@ def _span_trace_id(span: Span | None) -> str | None:
     return f"{ctx.trace_id:032x}"
 
 
+type LlmCallStatus = Literal["ok", "error", "unfinished", "not_sent"]
+
+
 @dataclass
 class LlmCallTiming:
     agent: str
@@ -91,6 +98,9 @@ class LlmCallTiming:
     output_tokens: int | None = None
     estimated_cost_usd: float = 0.0
     trace_id: str | None = None
+    status: LlmCallStatus = "ok"
+    error_type: str | None = None
+    attempts: int | None = None  # requests sent, SDK retries included; None: not counted
 
     def as_log(self) -> dict[str, str | int | float | None]:
         model_ms = None
@@ -102,6 +112,9 @@ class LlmCallTiming:
         return {
             "agent": self.agent,
             "model": self.model,
+            "status": self.status,
+            "error_type": self.error_type,
+            "attempts": self.attempts,
             "duration_ms": self.duration_ms,
             "model_ms": model_ms,
             "first_chunk_ms": self.first_chunk_ms,
@@ -147,12 +160,21 @@ class TurnTiming:
 
     # ── LLM calls ────────────────────────────────────────────────────────────
     def llm_started(self, key: str, agent: str, model: str) -> None:
+        self._close_unfinished(key)
         span = _tracer.start_span(f"llm/{agent}", kind=trace.SpanKind.CLIENT)
         span.set_attribute("llm.agent", agent)
         span.set_attribute("llm.model", model)
         self._open_llm_calls[key] = LlmCallTiming(
-            agent=agent, model=model, started=time.perf_counter(), span=span
+            agent=agent, model=model, started=time.perf_counter(), span=span, attempts=0
         )
+
+    def llm_request_sent(self) -> None:
+        """Count one HTTP request of the model call in progress. The SDK repeats a
+        refused request by itself, so a call can hold several. The agents run one
+        at a time: the call in progress is the last one opened."""
+        call = next(reversed(self._open_llm_calls.values()), None)
+        if call is not None and call.attempts is not None:
+            call.attempts += 1
 
     def llm_chunk(
         self,
@@ -185,11 +207,29 @@ class TurnTiming:
         call = self._open_llm_calls.pop(key, None)
         if call is None:
             return
-        call.duration_ms = self.elapsed_ms(call.started)
         call.prompt_tokens = _merge_token_count(call.prompt_tokens, prompt_tokens)
         call.cached_tokens = _merge_token_count(call.cached_tokens, cached_tokens)
         call.thoughts_tokens = _merge_token_count(call.thoughts_tokens, thoughts_tokens)
         call.output_tokens = _merge_token_count(call.output_tokens, output_tokens)
+        self._record(call, "ok")
+
+    def llm_failed(self, key: str, error: BaseException) -> None:
+        """Record a call that raised, or that was cancelled with the turn."""
+        call = self._open_llm_calls.pop(key, None)
+        if call is None:
+            return
+        call.error_type = type(error).__name__
+        self._record(call, "unfinished" if isinstance(error, asyncio.CancelledError) else "error")
+
+    def _close_unfinished(self, key: str) -> None:
+        call = self._open_llm_calls.pop(key, None)
+        if call is not None:
+            self._record(call, "unfinished" if call.attempts else "not_sent")
+
+    def _record(self, call: LlmCallTiming, status: LlmCallStatus) -> None:
+        call.status = status
+        if status != "not_sent":  # no request left: there is no model time to report
+            call.duration_ms = self.elapsed_ms(call.started)
         call.estimated_cost_usd = estimate_llm_cost_usd(
             call.model,
             prompt_tokens=call.prompt_tokens,
@@ -304,10 +344,10 @@ class TurnTiming:
         if self.emitted:
             return
         self.emitted = True
-        # Close spans of calls that never finished (client disconnect, error).
-        for call in self._open_llm_calls.values():
-            if call.span is not None:
-                call.span.end()
+        # Calls that never finished (client disconnect, timeout) are logged too:
+        # they are the stalls this line exists to show.
+        for key in list(self._open_llm_calls):
+            self._close_unfinished(key)
         if self.trace_id is None:
             self.trace_id = _span_trace_id(trace.get_current_span())
         total_ms = self.marks.get("finish", self.elapsed_ms())
@@ -334,6 +374,7 @@ class TurnTiming:
                 "first_text_ms": self.marks.get("first_text"),
                 "total_ms": total_ms,
                 "n_llm_calls": len(self.llm_calls),
+                "n_llm_calls_not_ok": sum(1 for c in self.llm_calls if c.status != "ok"),
                 "llm_total_ms": round(sum(c.duration_ms or 0 for c in self.llm_calls), 1),
                 "n_internal_llm_calls": len(self.internal_llm_calls),
                 "internal_cost_usd": internal_cost_usd,

@@ -6,6 +6,8 @@ from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from typing import Any
 
+from src.utils.stream_waiting import WAITING_AFTER_SECONDS, WAITING_MESSAGE, WaitingNotice
+
 logger = logging.getLogger(__name__)
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -125,13 +127,13 @@ async def stream_data(
     yield {"type": "data-event", "data": data, "transient": True}
 
 
+def _status_chunk(message: str) -> dict[str, Any]:
+    return {"type": "data-status", "data": {"type": "status", "message": message}, "transient": True}
+
+
 async def stream_status(message: str) -> AsyncGenerator[dict[str, Any], None]:
     """Status update as a transient `data-status` chunk."""
-    yield {
-        "type": "data-status",
-        "data": {"type": "status", "message": message},
-        "transient": True,
-    }
+    yield _status_chunk(message)
 
 
 async def stream_notice(code: str, message: str, level: str = "warning") -> AsyncGenerator[dict[str, Any], None]:
@@ -268,6 +270,7 @@ async def to_ui_message_stream(
     source: AsyncGenerator[dict[str, Any], None],
     message_id: str | None = None,
     keepalive_s: float = KEEPALIVE_INTERVAL_SECONDS,
+    waiting_s: float = WAITING_AFTER_SECONDS,
 ) -> AsyncGenerator[str, None]:
     """
     Wrap a stream of v6 UI message chunk dicts as a serialized SSE byte stream,
@@ -280,7 +283,9 @@ async def to_ui_message_stream(
     - `text-start` / `text-end` brackets around any run of `text-delta` chunks,
     - a trailing `finish` chunk and the `[DONE]` sentinel,
     - a keep-alive comment after every `keepalive_s` seconds without a chunk
-      (a tool running), so the connection never stays silent.
+      (a tool running), so the connection never stays silent,
+    - one status "still working" for each wait of `waiting_s` seconds with no tool
+      running (a slow model), without closing the text part (`WaitingNotice`).
 
     `source` is read in a task of its own, so waiting for its next chunk can
     time out without cancelling it. Errors raised by `source` are surfaced as a
@@ -300,19 +305,29 @@ async def to_ui_message_stream(
     pump = asyncio.create_task(_pump(source, queue), name="ui_message_stream_source")
     pump.add_done_callback(lambda _: queue.put_nowait(None))
     closing = True
+    waiting = WaitingNotice(waiting_s)
     try:
         try:
             while True:
+                due_s = waiting.due_in()
+                notice_first = due_s is not None and due_s <= keepalive_s
+                timeout_s = due_s if notice_first else keepalive_s
                 try:
-                    item = await asyncio.wait_for(queue.get(), timeout=keepalive_s)
+                    item = await asyncio.wait_for(queue.get(), timeout=timeout_s)
                 except TimeoutError:
-                    yield KEEPALIVE_FRAME
+                    if notice_first:
+                        waiting.said()
+                        yield _sse(_status_chunk(WAITING_MESSAGE))
+                    else:
+                        waiting.waited(keepalive_s)
+                        yield KEEPALIVE_FRAME
                     continue
                 if item is None:
                     error = _source_error(pump)
                     if error is not None:
                         raise error
                     break
+                waiting.observe(item)
                 if item.get("type") == "text-delta":
                     if not text_open:
                         yield _sse({"type": "text-start", "id": TEXT_PART_ID})
