@@ -21,7 +21,7 @@ def _client(generate: AsyncMock) -> SimpleNamespace:
 
 
 def _response(text: str) -> SimpleNamespace:
-    part = SimpleNamespace(text=text, code_execution_result=None)
+    part = SimpleNamespace(text=text)
     return SimpleNamespace(
         text=text,
         candidates=[SimpleNamespace(content=SimpleNamespace(parts=[part]))],

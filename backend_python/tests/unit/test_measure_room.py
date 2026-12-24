@@ -3,7 +3,68 @@
 The scrap factor belongs to the library formulas alone (`mq * 1.05` on laying
 and tiling): a measure that already carries +5% gets it twice.
 """
-from src.vision.measure_room import _MEASURE_PROMPT, RoomMeasurements, SurfaceWork, format_measurements_for_insight
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from google.genai import types
+from src.vision import measure_room
+from src.vision.measure_room import (
+    _MEASURE_PROMPT,
+    MeasurementError,
+    RoomMeasurements,
+    SurfaceWork,
+    format_measurements_for_insight,
+    measure_room_from_photo,
+)
+
+_REPLY = """```json
+{"room_type": "bagno", "estimated_floor_mq": 6.0, "estimated_walls_mq": 20.0,
+ "estimated_ceiling_mq": 6.0, "estimated_perimeter_ml": 10.0}
+```"""
+
+
+def _model_replies(monkeypatch: pytest.MonkeyPatch, text: str) -> AsyncMock:
+    generate = AsyncMock(return_value=types.GenerateContentResponse(
+        candidates=[types.Candidate(content=types.Content(role="model", parts=[types.Part(text=text)]))]
+    ))
+    client = MagicMock()
+    client.aio.models.generate_content = generate
+    monkeypatch.setattr(measure_room, "get_genai_client", lambda: client)
+    return generate
+
+
+async def test_measures_without_code_execution(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Writing and running code doubled the time of the call (24 Dec 2026), and most
+    measurements in production ran out of time."""
+    generate = _model_replies(monkeypatch, _REPLY)
+    result = await measure_room_from_photo(b"jpeg", "image/jpeg")
+    assert (result.estimated_floor_mq, result.estimated_walls_mq) == (6.0, 20.0)
+    assert not generate.await_args.kwargs["config"].tools
+
+
+@pytest.mark.parametrize(("walls", "perimeter", "expected"), [
+    (35.0, 10.0, 27.0),  # more than 10 m × 2.7 m: the model got the product wrong
+    (20.0, 10.0, 20.0),  # net of the openings: kept
+    (20.0, 0.0, 20.0),  # no perimeter read: nothing to compare with
+])
+async def test_walls_never_exceed_perimeter_by_height(
+    monkeypatch: pytest.MonkeyPatch, walls: float, perimeter: float, expected: float
+) -> None:
+    reply = _REPLY.replace('_walls_mq": 20.0', f'_walls_mq": {walls}').replace('_ml": 10.0', f'_ml": {perimeter}')
+    _model_replies(monkeypatch, reply)
+    result = await measure_room_from_photo(b"jpeg", "image/jpeg")
+    assert (result.estimated_walls_mq, result.estimated_perimeter_ml) == (expected, perimeter)
+
+
+def test_prompt_never_asks_to_write_code() -> None:
+    assert "python" not in _MEASURE_PROMPT.lower()
+    assert "senza scrivere codice" in _MEASURE_PROMPT
+
+
+async def test_an_empty_reply_is_a_measurement_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    _model_replies(monkeypatch, "")
+    with pytest.raises(MeasurementError):
+        await measure_room_from_photo(b"jpeg", "image/jpeg")
 
 
 def test_prompt_never_asks_for_scrap() -> None:

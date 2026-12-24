@@ -351,7 +351,7 @@ class Settings(BaseSettings):
     )
 
     # Room measurement from the client photo (quote InsightEngine input).
-    # Gemini + code execution: observed 40–143 s in production; the tool is
+    # Observed 40–143 s in production with code execution, removed since; the tool is
     # best-effort (defaults are used without it), so cap the tail latency.
     MEASURE_ROOM_TIMEOUT_SECONDS: float = Field(default=60.0, gt=0)
     # How long the quote waits for a new measurement before going on without it
