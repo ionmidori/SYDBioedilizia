@@ -26,8 +26,8 @@ _MAX_INPUT_LENGTH = 10_000  # characters
 # characters (England, Scotland, Wales) become a black flag.
 _EMOJI = r"\u2190-\u2bff\U0001f000-\U0001faff"
 _INVISIBLE = re.compile(
-    r"[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200c\u200e\u200f"
-    r"\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0e\ufeff\uffa0\ufff9-\ufffb\U000e0000-\U000e0fff]"
+    r"[\u0080-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200c\u200e\u200f"
+    r"\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0e\ufeff\uffa0\ufff9-\ufffb\U000e0000-\U000e0fff]"
     rf"|(?<![{_EMOJI}#*0-9©®])\ufe0f"
     rf"|(?<![{_EMOJI}\ufe0f])\u200d|\u200d(?![{_EMOJI}])"
 )
@@ -90,7 +90,7 @@ _INJECTION_PATTERNS: list[re.Pattern] = [re.compile(p.replace(" ", r"\s+"), re.I
 ]]
 
 
-_HEADING_MARK = re.compile(r"^\s*#[#\s]*")
+_HEADING_MARK = re.compile(r"^[\s>]*#[#\s]*")
 
 
 def sanitize_input(raw_input: str) -> str:
@@ -108,6 +108,11 @@ def sanitize_input(raw_input: str) -> str:
     Returns:
         A sanitized string safe to include in an ADK prompt context.
     """
+    return _redact(_normalize(raw_input))
+
+
+def _normalize(raw_input: str) -> str:
+    """Steps 1-4: the text as the patterns must see it."""
     if not isinstance(raw_input, str):
         raw_input = str(raw_input)
 
@@ -129,11 +134,14 @@ def sanitize_input(raw_input: str) -> str:
     sanitized = sanitized.replace("[SYSTEM_MESSAGE]", "[REDACTED_TAG]")
     sanitized = sanitized.replace("[END_SYSTEM_MESSAGE]", "[REDACTED_TAG]")
 
-    # 5. Injection pattern redaction
-    for pattern in _INJECTION_PATTERNS:
-        sanitized = pattern.sub("[REDACTED]", sanitized)
-
     return sanitized
+
+
+def _redact(text: str) -> str:
+    """Step 5, always the last one: a change after it could put a pattern together again."""
+    for pattern in _INJECTION_PATTERNS:
+        text = pattern.sub("[REDACTED]", text)
+    return text
 
 
 def sanitize_line(text: str) -> str:
@@ -144,4 +152,4 @@ def sanitize_line(text: str) -> str:
 def sanitize_block(text: str) -> str:
     """`sanitize_input` keeping the lines, without heading marks: a text placed in a
     prompt cannot open a section of its own."""
-    return "\n".join(_HEADING_MARK.sub("", line) for line in sanitize_input(text).splitlines())
+    return _redact("\n".join(_HEADING_MARK.sub("", line) for line in _normalize(text).splitlines()))

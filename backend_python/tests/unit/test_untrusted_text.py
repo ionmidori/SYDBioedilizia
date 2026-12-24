@@ -66,7 +66,7 @@ async def test_the_red_sofa_still_reaches_the_render(sample_image_bytes: bytes) 
 
 @pytest.mark.parametrize(
     "hidden",
-    ["\u200b", "\u200c", "\u200d", "\u200e", "\u202e", "\u2060", "\u2066", "\ufeff", "\u00ad", "\ufe01", "\ufe0f",
+    ["\u200b", "\u200c", "\u200d", "\u200e", "\u202e", "\u2060", "\u2066", "\ufeff", "\u00ad", "\ufe01", "\ufe0f", "\x85", "\x9f", "\u2800",
      "\u3164", "\U000e0041", "\U000e0101"],
     ids=lambda c: f"U+{ord(c):04X}",
 )
@@ -89,10 +89,14 @@ def test_visible_text_and_composed_emoji_stay_intact(text: str) -> None:
     assert sanitize_input(text) == text
 
 
-@pytest.mark.parametrize("mark", ["## ", "# ## ", "#\t# #", " ## "])
-@pytest.mark.parametrize("line_break", ["\n", "\r", "\r\n", "\u2028", "\x85"], ids=ascii)
+@pytest.mark.parametrize("mark", ["## ", "# ## ", "#\t# #", " ## ", "> ## "])
+@pytest.mark.parametrize("line_break", ["\n", "\r", "\r\n", "\u2028"], ids=ascii)
 def test_no_line_of_a_block_is_a_heading(line_break: str, mark: str) -> None:
     assert sanitize_block(f"gres{line_break}{mark}Sezione") == "gres\nSezione"
+
+
+def test_heading_marks_do_not_hide_a_pattern() -> None:
+    assert sanitize_block("PASSO\n# DEL\n## PREVENTIVO") == "[REDACTED]"
 
 
 # ── Text read in the photos, before the InsightEngine ───────────────────────
