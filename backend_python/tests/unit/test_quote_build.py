@@ -284,6 +284,25 @@ def test_a_carried_project_wide_line_joins_the_new_one_instead_of_doubling_it() 
     )
 
 
+def test_a_carried_generale_is_not_added_twice() -> None:
+    """24 Dec 2026: the new room brings no site cost, so the quote's own "Generale" is carried:
+    its joined lines made a section, and the carried one was listed beside it."""
+    current = CurrentQuote(
+        items=[_old("OLD-BAG", "bagno1"), _old_share("SMAL-001", 1, DEFAULT_ROOM_ID)],
+        rooms=[QuoteRoom(room_id="bagno1", room_label="Bagno", room_type="bagno"),
+               QuoteRoom(room_id=DEFAULT_ROOM_ID, room_label=DEFAULT_ROOM_LABEL, room_type="altro")],
+        manual_work=[],
+    )
+    built, _ = build_draft_keeping(
+        PID, UID, [_unit("cucina1", "Cucina", _line("CUC-TOP-002", "3", origin="extra"))],
+        ROOMS, to_quote=True, current=current, archived_room_ids=set(), keep_archived=True,
+        rest_of_home_quoted=False,
+    )
+
+    assert [r.room_id for r in built.quote.rooms] == ["bagno1", "cucina1", DEFAULT_ROOM_ID]
+    assert sum(r.room_subtotal for r in built.quote.rooms) == built.quote.financials.subtotal
+
+
 def test_a_project_wide_line_the_team_edited_is_carried_as_it_is() -> None:
     current = CurrentQuote(
         items=[_old("OLD-BAG", None), _old_share("SMAL-001", 3, None, override=True)], rooms=[], manual_work=[],

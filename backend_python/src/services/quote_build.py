@@ -271,7 +271,10 @@ def build_draft(
         sections = room_sections(rooms, items)
         if not carried.empty:
             items = [*items, *kept]
-            sections = with_subtotals(_in_room_order([*sections, *carried.rooms], rooms), items)
+            # "Generale" is there already when a carried project-wide line joined the new ones.
+            present = {s.room_id for s in sections}
+            carried_rooms = [r for r in carried.rooms if r.room_id not in present]
+            sections = with_subtotals(_in_room_order([*sections, *carried_rooms], rooms), items)
         quote = quote.model_copy(update={
             "items": items,
             "rooms": sections,
