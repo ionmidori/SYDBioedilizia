@@ -8,20 +8,20 @@ export const bonusRistrutturazioni20252026: BlogPost = {
   badge: "Fisco & Normative",
   category: "Fisco & Normative",
   excerpt:
-    "Aliquote 50%, massimali e la checklist dei documenti obbligatori (CILA, Bonifici, ENEA) per non perdere le detrazioni fiscali.",
+    "Aliquote 50% e 36%, massimali e la checklist dei documenti obbligatori (CILA, Bonifici, ENEA) per non perdere le detrazioni fiscali.",
   image:
     "https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?q=80&w=1200&auto=format&fit=crop",
   date: "21 Feb 2026",
   datePublished: "2026-02-21",
-  dateModified: "2026-10-06",
+  dateModified: "2026-12-24",
   breadcrumbLabel: "Bonus Ristrutturazioni 2026",
   seo: {
     description:
-      "Tutto quello che devi sapere sui Bonus Casa 2025-2026. Detrazione 50%, tetto di spesa, bonifici parlanti e documenti obbligatori (CILA, ENEA).",
-    title: "Bonus Ristrutturazioni 2026: Guida Detrazioni 50% e Novità",
+      "Tutto quello che devi sapere sui Bonus Casa 2025-2026. Detrazione 50% o 36%, tetto di spesa, bonifici parlanti e documenti obbligatori (CILA, ENEA).",
+    title: "Bonus Ristrutturazioni 2026: Guida Detrazioni 50% e 36%",
     ogTitle: "Bonus Ristrutturazioni 2026: La Guida Completa",
     ogDescription:
-      "Scarica la checklist dei documenti e scopri come ottenere il 50% di detrazione per la tua ristrutturazione a Roma.",
+      "Scarica la checklist dei documenti e scopri come ottenere fino al 50% di detrazione per la tua ristrutturazione a Roma.",
     schemaHeadline:
       "Bonus Ristrutturazioni 2026: Guida Completa e Novità Fiscali",
     schemaDescription:
@@ -35,7 +35,7 @@ export const bonusRistrutturazioni20252026: BlogPost = {
         {
           icon: "check",
           title: "Aliquota 50%",
-          text: "Sull'abitazione principale del proprietario; 36% sulle altre case. Dal 2027: 36% e 30%.",
+          text: "Sull'abitazione principale del proprietario; 36% negli altri casi. Vale per le spese pagate nel 2026.",
         },
         {
           icon: "check",
@@ -46,11 +46,6 @@ export const bonusRistrutturazioni20252026: BlogPost = {
           icon: "alert",
           title: "Niente Cessione",
           text: "Stop a sconto in fattura e cessione del credito (salvo deroghe sisma).",
-        },
-        {
-          icon: "file",
-          title: "Obbligo CILA",
-          text: "Fondamentale presentare la pratica edilizia PRIMA dell'inizio lavori.",
         },
       ],
     },
@@ -95,7 +90,7 @@ export const bonusRistrutturazioni20252026: BlogPost = {
     },
     {
       type: "p",
-      text: "Non si può detrarre nulla senza un titolo abilitativo. La **CILA (Comunicazione Inizio Lavori Asseverata)** deve essere protocollata al Comune di Roma (tramite SUET) **prima** dell'inizio dei lavori e prima del pagamento delle prime fatture. Attenzione: per l'aliquota conta la **data del pagamento**, non quella della CILA. Un bonifico fatto nel 2027 scende al 36% (abitazione principale) o al 30%, anche se il cantiere è iniziato nel 2026.",
+      text: "La **CILA (Comunicazione Inizio Lavori Asseverata)** deve essere protocollata al Comune di Roma (tramite SUET) **prima** dell'inizio dei lavori e prima del pagamento delle prime fatture. Attenzione: per l'aliquota conta la **data del pagamento**, non quella della CILA. Un bonifico fatto nel 2027 segue le aliquote del 2027, anche se il cantiere è iniziato nel 2026.",
     },
     {
       type: "h3",
@@ -119,7 +114,7 @@ export const bonusRistrutturazioni20252026: BlogPost = {
     },
     {
       type: "p",
-      text: "Spesso dimenticata, ma obbligatoria. Se installi nuovi infissi, caldaie, pompe di calore o isolamenti, devi trasmettere i dati all'ENEA entro 90 giorni dalla fine lavori. La mancata comunicazione può comportare la perdita dell'Ecobonus (65%) e sanzioni per il Bonus Casa (50%).",
+      text: "Spesso dimenticata, ma obbligatoria. Se installi nuovi infissi, pompe di calore o isolamenti, devi trasmettere i dati all'ENEA entro 90 giorni dalla fine lavori. Se non lo fai, rischi di perdere la detrazione dell'Ecobonus, che nel 2026 è del 50% sull'abitazione principale del proprietario e del 36% negli altri casi. Dal 2025 le caldaie alimentate solo a combustibili fossili, anche a condensazione, non sono più detraibili.",
     },
     {
       type: "h2",
@@ -127,7 +122,7 @@ export const bonusRistrutturazioni20252026: BlogPost = {
     },
     {
       type: "p",
-      text: "Oltre alla detrazione IRPEF, sulle ristrutturazioni si applica l'IVA ridotta al 10% (invece del 22%) sulla manodopera e, con certi limiti, sui beni significativi (rubinetterie, sanitari, infissi).\nEsempio: Su un preventivo di 10.000€ + IVA, pagherai 11.000€ invece di 12.200€, risparmiando subito 1.200€ di liquidità, oltre a recuperarne 5.500€ in 10 anni.",
+      text: "Oltre alla detrazione IRPEF, sulle ristrutturazioni si applica l'IVA ridotta al 10% (invece del 22%) sulla manodopera e, con certi limiti, sui beni significativi (rubinetterie, sanitari, infissi).\nEsempio: Su un preventivo di 10.000€ + IVA, pagherai 11.000€ invece di 12.200€, risparmiando subito 1.200€ di liquidità, oltre a recuperarne 5.500€ in 10 anni con la detrazione del 50% (3.960€ con quella del 36%).",
     },
     {
       type: "callout",
@@ -142,12 +137,12 @@ export const bonusRistrutturazioni20252026: BlogPost = {
       question:
         "Qual è il tetto massimo di spesa per il Bonus Ristrutturazioni 2026?",
       answer:
-        "Per le spese pagate nel 2026 il tetto di spesa detraibile è di 96.000€ per unità immobiliare. La detrazione è del 50% sull'abitazione principale del proprietario (o titolare di un diritto reale) e del 36% negli altri casi. Dal 2027 le aliquote scendono al 36% e al 30%.",
+        "Per le spese pagate nel 2026 il tetto di spesa detraibile è di 96.000€ per unità immobiliare. La detrazione è del 50% sull'abitazione principale del proprietario (o titolare di un diritto reale) e del 36% negli altri casi. Per le spese pagate dal 2027 verifica le aliquote in vigore con il tuo commercialista.",
     },
     {
       question: "Serve la comunicazione ENEA per la ristrutturazione?",
       answer:
-        "Sì, la comunicazione ENEA è obbligatoria entro 90 giorni dalla fine dei lavori se l'intervento comporta un risparmio energetico (es. nuovi infissi, caldaie, isolamento).",
+        "Sì, la comunicazione ENEA è obbligatoria entro 90 giorni dalla fine dei lavori se l'intervento comporta un risparmio energetico (es. nuovi infissi, pompe di calore, isolamento).",
     },
     {
       question:
