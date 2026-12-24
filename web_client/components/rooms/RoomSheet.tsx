@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { SectionEditor } from '@/components/confirmations/SectionEditor';
 import { countLabel, displayUnit, formatMeasure, formatNumber } from '@/components/confirmations/text';
+import { AiImageLabel } from '@/components/ui/ai-image-label';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -138,7 +139,7 @@ function RoomMedia({ label, assets }: { label: string; assets: readonly MediaAss
                   setShown(asset);
                 }}
                 className={cn(
-                  'group block aspect-square w-full overflow-hidden rounded-xl border border-line bg-surface-muted',
+                  'group relative block aspect-square w-full overflow-hidden rounded-xl border border-line bg-surface-muted',
                   'transition-transform active:scale-95',
                   'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
                 )}
@@ -150,6 +151,7 @@ function RoomMedia({ label, assets }: { label: string; assets: readonly MediaAss
                   loading="lazy"
                   className="size-full object-cover transition-transform duration-300 group-hover:scale-105"
                 />
+                {asset.type === 'render' && <AiImageLabel className="absolute bottom-1.5 left-1.5 max-w-[calc(100%-0.75rem)]" />}
               </button>
             </li>
           ))}
@@ -170,6 +172,7 @@ function RoomMedia({ label, assets }: { label: string; assets: readonly MediaAss
             // eslint-disable-next-line @next/next/no-img-element -- signed Storage URLs, not optimizable
             <img src={shown.url} alt={shownName} className="max-h-[80vh] w-full rounded-lg object-contain" />
           )}
+          {shown?.type === 'render' && <AiImageLabel className="absolute left-5 top-5" />}
         </DialogContent>
       </Dialog>
     </section>

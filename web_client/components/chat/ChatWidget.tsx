@@ -622,7 +622,7 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
                                 key="chat-window"
                                 id={CHAT_DIALOG_ID}
                                 role="dialog"
-                                aria-label="Chat con l'architetto SYD"
+                                aria-label="Chat con l'assistente IA SYD"
                                 data-testid="chat-window"
                                 drag="y"
                                 dragControls={dragControls}

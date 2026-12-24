@@ -129,7 +129,7 @@ describe('ChatToggleButton WelcomeBadge opt-out and disclosure ARIA', () => {
         act(() => {
             jest.advanceTimersByTime(2600);
         });
-        expect(screen.getByText('Architetto SYD')).toBeInTheDocument();
+        expect(screen.getByText('Assistente IA SYD')).toBeInTheDocument();
     });
 
     it('omits WelcomeBadge and sets data-welcome-badge="off" when showWelcomeBadge is false', () => {
@@ -147,7 +147,7 @@ describe('ChatToggleButton WelcomeBadge opt-out and disclosure ARIA', () => {
         act(() => {
             jest.advanceTimersByTime(2600);
         });
-        expect(screen.queryByText('Architetto SYD')).not.toBeInTheDocument();
+        expect(screen.queryByText('Assistente IA SYD')).not.toBeInTheDocument();
     });
 
     it('exposes aria-expanded reflecting isOpen and aria-controls matching controlsId', () => {

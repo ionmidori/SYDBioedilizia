@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { ArrowRight, HelpCircle, Images, MessageSquare } from 'lucide-react';
 import { useDashboardDrawers } from '@/components/dashboard/DashboardDrawerContext';
+import { AiImageLabel } from '@/components/ui/ai-image-label';
 import { ResponsiveDrawer } from '@/components/ui/responsive-drawer';
 import { Skeleton } from '@/components/ui/skeleton';
 import { StatusBadge } from '@/components/ui/status-badge';
@@ -178,6 +179,7 @@ export function RoomQuickPeekDrawer({ chatId }: { chatId: string }) {
                                             {asset.title ?? 'File'}
                                         </div>
                                     )}
+                                    {asset.type === 'render' && <AiImageLabel className="absolute bottom-1.5 left-1.5 max-w-[calc(100%-0.75rem)]" />}
                                 </div>
                             ))}
                         </div>

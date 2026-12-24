@@ -142,6 +142,8 @@ describe('RoomQuickPeekDrawer', () => {
         expect(dialog.textContent).not.toContain('€');
 
         const thumbs = screen.getAllByTestId('room-quick-peek-media');
+        // m2 is the only render: its AI label, and none on the photos.
+        expect(thumbs.map((t) => /Immagine generata con IA/.test(t.textContent ?? ''))).toEqual([false, true, false, false]);
         expect(thumbs).toHaveLength(4);
 
         const mediaLink = screen.getByRole('link', { name: /Vedi media della stanza/i });

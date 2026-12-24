@@ -41,7 +41,7 @@ jest.mock('react-markdown', () => ({
 }));
 
 // Heavy / Firebase-touching children — stub them out.
-jest.mock('@/components/chat/ImagePreview', () => ({ ImagePreview: () => <div /> }));
+jest.mock('@/components/chat/ImagePreview', () => ({ ImagePreview: ({ badge }: { badge?: React.ReactNode }) => <div>{badge}</div> }));
 jest.mock('@/components/ArchitectAvatar', () => ({ __esModule: true, default: () => <div /> }));
 // The card reads and writes by itself (ConfirmationCard.test.tsx): a probe is enough here.
 jest.mock('@/components/confirmations/ConfirmationCard', () => ({
@@ -484,6 +484,21 @@ describe('MessageItem — images written in the text (SYD-SEC-09)', () => {
         expect(ok).not.toBeEmptyDOMElement();
         expect(foreign).toBeEmptyDOMElement();
         expect(elsewhere).toBeEmptyDOMElement();
+    });
+
+    it('labels a render written in the text, never a photo of the client', () => {
+        renderAssistant('ecco');
+        const Img = lastComponents!.img;
+        const { container: photo } = render(<Img src={PROJECT_FILE} alt="foto" />);
+        const { container: generated } = render(<Img src={PROJECT_FILE.replace('projects/p1', 'renders/s1')} alt="render" />);
+        expect(photo).not.toHaveTextContent('Immagine generata con IA');
+        expect(generated).toHaveTextContent('Immagine generata con IA');
+    });
+
+    it('labels no photo sent by the client', () => {
+        const message = { id: 'u1', role: 'user', parts: [{ type: 'file', mediaType: 'image/jpeg', url: PROJECT_FILE }] };
+        const { container } = render(<MessageItem message={message as unknown as Message} sessionId="s1" onImageClick={jest.fn()} />);
+        expect(container).not.toHaveTextContent('Immagine generata con IA');
     });
 
     it('turns an attachment tag into an image only for a project file', () => {

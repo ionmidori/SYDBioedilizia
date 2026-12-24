@@ -5,6 +5,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { TransformWrapper, TransformComponent, ReactZoomPanPinchRef } from 'react-zoom-pan-pinch';
 import { X, ChevronLeft, ChevronRight, RotateCcw, Download, Share2, Info, Maximize2, Trash2 } from 'lucide-react';
+import { AiImageLabel } from '@/components/ui/ai-image-label';
 import { M3Spring } from '@/lib/m3-motion';
 import { cn } from '@/lib/utils';
 
@@ -245,6 +246,7 @@ export function AdvancedLightbox({
                         <p className="text-on-scrim text-[10px] md:text-xs tracking-[0.2em] uppercase font-bold">
                             {currentIndex + 1} di {images.length}
                         </p>
+                        {currentImage.type === 'render' && <AiImageLabel className="mt-1" />}
                     </div>
 
                     {/* Header Actions */}

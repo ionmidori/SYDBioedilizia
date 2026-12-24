@@ -4,7 +4,9 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import { Trash2 } from 'lucide-react';
+import { AiImageLabel } from '@/components/ui/ai-image-label';
 import { M3Spring } from '@/lib/m3-motion';
+import { cn } from '@/lib/utils';
 
 export interface GalleryTileItem {
     id: string;
@@ -64,12 +66,14 @@ export function GalleryTile({ item, index, onOpen, onDelete, hovered = false, on
                 )}
 
                 {/* Hover Overlay */}
-                <span aria-hidden="true" className="absolute inset-0 bg-gradient-to-t from-shade/70 via-shade/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-end p-3">
+                <span aria-hidden="true" className={cn("absolute inset-0 bg-gradient-to-t from-shade/70 via-shade/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-end p-3", item.type === 'render' && "pb-10")}>
                     <span className="text-on-scrim text-xs font-bold truncate pr-8">
                         {item.title || `${item.type} ${index + 1}`}
                     </span>
                 </span>
             </button>
+
+            {item.type === 'render' && <AiImageLabel className="absolute bottom-2 left-2 z-10 max-w-[calc(100%-1rem)]" />}
 
             {/* Delete Button (Hover, or keyboard focus) */}
             {onDelete && (
