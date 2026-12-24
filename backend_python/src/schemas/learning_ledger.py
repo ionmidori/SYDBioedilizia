@@ -19,8 +19,17 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.core.money import Money
 from src.schemas.intervention_spec import PREZZARIO_SKU_PREFIX, prezzario_label
-from src.schemas.quote import ManualWorkItem, QuoteAiWarning, QuoteItem, RevisionChange, RevisionRoomSpec
+from src.schemas.quote import (
+    REDUCED_WORKS_KIND,
+    ManualWorkItem,
+    QuoteAiWarning,
+    QuoteItem,
+    RevisionChange,
+    RevisionRoomSpec,
+)
 from src.schemas.room import RoomType
+
+REDUCED_WORKS_MESSAGE = "Lavori del preventivo tolti o ridotti"
 
 
 class LedgerRoom(BaseModel):
@@ -78,9 +87,15 @@ class LearningLedgerEntry(BaseModel):
 
     @field_validator("ai_warnings")
     @classmethod
-    def _without_warning_room_labels(cls, entries: list[QuoteAiWarning]) -> list[QuoteAiWarning]:
-        # The room name is the client's choice and may carry personal data.
-        return [entry.model_copy(update={"room_label": None}) for entry in entries]
+    def _without_client_text_in_warnings(cls, entries: list[QuoteAiWarning]) -> list[QuoteAiWarning]:
+        # The room name is the client's choice and may carry personal data; a reduced work may be
+        # named in the client's own words (a request, a prezzario line): its SKUs are enough here.
+        return [
+            entry.model_copy(update={"room_label": None} | (
+                {"message": REDUCED_WORKS_MESSAGE} if entry.kind == REDUCED_WORKS_KIND else {}
+            ))
+            for entry in entries
+        ]
 
     @field_validator("specs")
     @classmethod

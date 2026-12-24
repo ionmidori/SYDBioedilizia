@@ -81,6 +81,11 @@ class ManualWorkItem(BaseModel):
     origin: ManualWorkOriginType
 
 
+# A quoted work the new draft reduces or drops. Its message names the work, maybe in the client's
+# own words: the learning ledger replaces it (schemas/learning_ledger.py).
+REDUCED_WORKS_KIND = "quoted_work_reduced"
+
+
 class QuoteAiWarning(BaseModel):
     """Something in the AI draft the technician should check."""
     model_config = {"extra": "forbid"}

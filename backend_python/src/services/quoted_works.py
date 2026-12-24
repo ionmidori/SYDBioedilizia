@@ -33,7 +33,7 @@ from src.schemas.intervention_spec import (
     untagged_work,
     work_key,
 )
-from src.schemas.quote import ManualWorkItem, QuoteItem
+from src.schemas.quote import REDUCED_WORKS_KIND, ManualWorkItem, QuoteAiWarning, QuoteItem
 from src.schemas.room import DEFAULT_ROOM_ID
 from src.services.insight_engine import ElementChoice, InsightAnalysis, PackageChoice, SpecMeasure
 from src.services.intervention_expansion import MIN_QTY, Expansion, KeptItem
@@ -404,8 +404,9 @@ def add_quoted_works(
 
 
 def reduced_works(
-    current: CurrentQuote, items: Sequence[QuoteItem], manual_work: Sequence[ManualWorkItem], section_id: str
-) -> str | None:
+    current: CurrentQuote, items: Sequence[QuoteItem], manual_work: Sequence[ManualWorkItem], section_id: str,
+    section_label: str | None,
+) -> QuoteAiWarning | None:
     """The team's check on the quoted works of a section that the new draft reduces or no longer
     has, asked by the client or not: nothing leaves a quote in silence. For "Generale" only the
     lines that go away: its quantities are counted again on the whole home."""
@@ -413,15 +414,19 @@ def reduced_works(
     after = _quantities((i.sku, i.qty) for i in items if i.room_id == section_id)
     descriptions = {i.sku: i.description for i in current.items if i.room_id == section_id}
     general = section_id == DEFAULT_ROOM_ID
-    out = [
-        f"{descriptions[sku]} (da {float(qty):g} a {float(after.get(sku, 0)):g})" for sku, qty in before.items()
+    skus = [
+        sku for sku, qty in before.items()
         if (sku not in after if general else after.get(sku, Decimal(0)) < qty and _cents(after.get(sku, 0)) != _cents(qty))
         and not (general and sku == load_rules().container_sku)
     ]
     still = {work_key(w.work) for w in manual_work if w.room_id == section_id} | {
         work_key(i.description) for i in items if i.room_id == section_id
     }
+    out = [f"{descriptions[sku]} (da {float(before[sku]):g} a {float(after.get(sku, 0)):g})" for sku in skus]
     out += [w.work for w in current.manual_work if w.room_id == section_id and work_key(w.work) not in still]
     if not out:
         return None
-    return f"Rispetto al preventivo attuale tolti o ridotti, verificare con la richiesta del cliente: {'; '.join(out)}"
+    return QuoteAiWarning(
+        kind=REDUCED_WORKS_KIND, room_id=section_id, room_label=section_label, skus=skus,
+        message=f"Rispetto al preventivo attuale tolti o ridotti, verificare con la richiesta del cliente: {'; '.join(out)}",
+    )

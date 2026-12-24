@@ -2019,9 +2019,10 @@ async def suggest_quote_items_wrapper(
                         if r.unit.section_id and (relay or r.unit.quoted is not None)]
             sections += [(DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL)] if relay and sections else []
             reduced = [
-                QuoteAiWarning(kind="admin_check", message=message, room_id=section_id, room_label=label)
-                for section_id, label in sections if current is not None
-                and (message := reduced_works(current, built.quote.items, built.manual_work, section_id)) is not None
+                warning for section_id, label in sections if current is not None
+                and (warning := reduced_works(
+                    current, built.quote.items, built.manual_work, section_id, label
+                )) is not None
             ]
             return replace(built, ai_warnings=[*built.ai_warnings, *reduced, *unassigned]), carried
 
