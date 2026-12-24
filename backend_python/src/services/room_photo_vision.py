@@ -1,9 +1,8 @@
 """
-Measures of a room estimated from its photos when the client picks it.
+Measures of a room estimated from its photos when one is filed or the client picks the room.
 
-Several photos sent at once are filed in their rooms with one line each (prompt rule 2bis);
-the room the client starts from is measured here, in the background, when
-`select_room` makes it active. The reference photo (`reference_photo_id`, else
+A room is measured here, in the background, when `assign_media_to_room` files a photo in
+it or `select_room` makes it active. The reference photo (`reference_photo_id`, else
 the newest) is measured; each other photo is then compared with it, one call at
 a time, for what it adds (a wall, a window, damage). The result is stored with
 the room's private data (`PhotoEstimate`), so it survives a restart: the quote reuses it for
@@ -27,7 +26,7 @@ from src.adk.background import run_in_background
 from src.core.config import settings
 from src.core.exceptions import RoomNotFoundError
 from src.repositories.room_repository import get_room_repository
-from src.schemas.room import DEFAULT_ROOM_ID, PhotoEstimate
+from src.schemas.room import DEFAULT_ROOM_ID, PhotoEstimate, RoomSchema
 from src.services.photo_measurement import measure_photo_once, photo_hash
 from src.utils.data_sanitizer import sanitize_line
 from src.utils.datetime_utils import utc_now
@@ -38,7 +37,7 @@ from src.vision.photo_difference import photo_difference
 logger = logging.getLogger(__name__)
 
 _Key = tuple[str, str]  # (project_id, room_id)
-# Rooms being measured, and those picked again meanwhile (their photos may have
+# Rooms being measured, and those scheduled again meanwhile (their photos may have
 # changed: the running task measures them once more when it ends).
 _running: dict[_Key, asyncio.Task[None]] = {}
 _again: set[_Key] = set()
@@ -81,7 +80,9 @@ async def estimate_room(project_id: str, room_id: str) -> str:
     """Measure the room from its photos and store the estimate; the outcome
     ("ok", "unchanged", "no_photos", "error:<type>"), never an exception."""
     try:
-        return await _estimate(project_id, room_id)
+        while (outcome := await _estimate(project_id, room_id)) is None:
+            pass  # its photos changed meanwhile: from the start, with those of now
+        return outcome
     except (
         TimeoutError, MeasurementError, GoogleAPIError, RoomNotFoundError,
         genai_errors.APIError, httpx.HTTPError, ValidationError,
@@ -89,14 +90,30 @@ async def estimate_room(project_id: str, room_id: str) -> str:
         return f"error:{type(exc).__name__}"
 
 
-async def _estimate(project_id: str, room_id: str) -> str:
+async def _room_images(project_id: str, room_id: str) -> tuple[RoomSchema, list[dict]]:
+    """The room and its images: the reference photo first, then newest first."""
     repo = get_room_repository()
     room, files = await asyncio.gather(
         repo.require_room(project_id, room_id), repo.files_for_room(project_id, room_id)  # newest first
     )
     images = [f for f in files if f.get("type") == "image"]
-    images.sort(key=lambda f: f["id"] != room.reference_photo_id)  # stable: the reference first
+    images.sort(key=lambda f: f["id"] != room.reference_photo_id)  # stable
+    return room, images
+
+
+async def _estimate(project_id: str, room_id: str) -> str | None:
+    """One pass of `estimate_room`; None when a photo was filed in the room or moved
+    away meanwhile: checked before each model call and before storing."""
+    repo = get_room_repository()
+    room, images = await _room_images(project_id, room_id)
+
+    async def changed() -> bool:
+        _, now = await _room_images(project_id, room_id)
+        return [f["id"] for f in now] != [f["id"] for f in images]
+
     photos = await _read_photos(project_id, images)
+    if await changed():
+        return None
     if not photos:
         if room.photo_estimate is not None:
             await repo.update_photo_estimate(project_id, room_id, None)
@@ -109,7 +126,14 @@ async def _estimate(project_id: str, room_id: str) -> str:
 
     (reference, mime, reference_hash), others = photos[0], photos[1:]
     measurements = await measure_photo_once(reference, mime, wait_seconds=None)
-    notes = [note for other in others if (note := await _difference(reference, mime, other))]
+    notes: list[str] = []
+    for other in others:
+        if await changed():
+            return None
+        if note := await _difference(reference, mime, other):
+            notes.append(note)
+    if await changed():
+        return None
     await repo.update_photo_estimate(project_id, room_id, PhotoEstimate(
         source_hash=source_hash, reference_hash=reference_hash, measurements=measurements, notes=notes, at=utc_now(),
         net=True,

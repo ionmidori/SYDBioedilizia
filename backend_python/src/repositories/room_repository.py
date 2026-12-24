@@ -272,10 +272,12 @@ class RoomRepository:
         if not snap.exists:
             raise ProjectFileNotFoundError(project_id, file_id)
         await file_ref.update({FILE_ROOM_FIELD: room_id})
-        # Both rooms have other photos now: their photo estimates no longer hold
-        # (the next pick of the room measures it again).
-        previous = (snap.to_dict() or {}).get(FILE_ROOM_FIELD)
-        for changed in {room_id, previous} - {None} if previous != room_id else ():
+        # Both rooms have other photos now: their photo estimates no longer hold (measured
+        # again when a photo is filed or the room is picked). A render or a video is not measured.
+        data = snap.to_dict() or {}
+        previous = data.get(FILE_ROOM_FIELD)
+        moved = data.get("type") == "image" and previous != room_id
+        for changed in {room_id, previous} - {None} if moved else ():
             if await self.get_room(project_id, changed) is not None:
                 await self.update_photo_estimate(project_id, changed, None)
         logger.info("[Rooms] File assigned", extra={"file_id": file_id, "room_id": room_id})

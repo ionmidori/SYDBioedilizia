@@ -24,7 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   quote: a new send or a revision cancels it.
 
 ### Fixed
-- **Room measures from a photo** take about half the time to estimate.
+- **Room measures from a photo** take about half the time to estimate, and the estimate
+  starts as soon as the photo is filed in its room.
 - **Client messages**: measures written with a fraction ("2½ m") keep their value, and
   ordinary words are no longer removed when the client is called Dan.
 - **Tax bonuses in the chat**: the spending ceiling is 96,000 euros for second homes too, and

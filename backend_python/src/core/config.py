@@ -358,7 +358,7 @@ class Settings(BaseSettings):
     # (it ends in the background, cached for the next draft). Waiting the whole
     # timeout made a quote turn 118 s long, ~100 s of it silent (9 Dec 2026).
     QUOTE_MEASURE_WAIT_SECONDS: float = Field(default=10.0, gt=0)
-    # Photos of a room measured when the client picks it (services/room_photo_vision.py)
+    # Photos of a room measured when one is filed or the client picks it (services/room_photo_vision.py)
     ROOM_VISION_ENABLED: bool = Field(default=True)
     ROOM_VISION_MAX_PHOTOS: int = Field(
         default=4, ge=1, description="Photos read per room: the reference one and the others compared with it."
