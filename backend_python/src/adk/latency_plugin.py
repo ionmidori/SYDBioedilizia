@@ -9,6 +9,7 @@ model time can be derived (`model_ms`).
 """
 from __future__ import annotations
 
+import httpx
 from google.adk.agents.callback_context import CallbackContext
 from google.adk.models.llm_request import LlmRequest
 from google.adk.models.llm_response import LlmResponse
@@ -20,6 +21,14 @@ from src.core.chat_timing import current_turn
 def llm_call_key(callback_context: CallbackContext) -> str:
     """Key shared by the plugin and the guardrails for one in-flight model call."""
     return f"{callback_context.invocation_id}:{callback_context.agent_name}"
+
+
+async def count_model_request(_request: httpx.Request) -> None:
+    """httpx hook of the agents' model clients (`build_adk_model`): runs for every
+    request, so the attempts google-genai repeats by itself are counted."""
+    turn = current_turn()
+    if turn is not None:
+        turn.llm_request_sent()
 
 
 class LatencyPlugin(BasePlugin):
@@ -62,4 +71,13 @@ class LatencyPlugin(BasePlugin):
             thoughts_tokens=usage.thoughts_token_count if usage else None,
             output_tokens=usage.candidates_token_count if usage else None,
         )
+        return None
+
+    async def on_model_error_callback(
+        self, *, callback_context: CallbackContext, llm_request: LlmRequest, error: Exception
+    ) -> LlmResponse | None:
+        """Also called by ADK with a CancelledError when the turn is cancelled."""
+        turn = current_turn()
+        if turn is not None:
+            turn.llm_failed(llm_call_key(callback_context), error)
         return None
