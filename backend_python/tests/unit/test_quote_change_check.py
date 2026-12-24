@@ -17,6 +17,7 @@ from src.services.card_event import CARD_CONFIRMED_TEXT
 from src.services.quote_carry_over import CurrentQuote
 from src.services.quote_change_check import QuoteChange, asks_quote_change
 from src.tools import quote_tools
+from src.tools.quote_rounds import gate_line
 from tests.unit.test_quote_no_change import (
     AGAIN,
     HOME_QUOTED,
@@ -26,7 +27,7 @@ from tests.unit.test_quote_no_change import (
     _kitchen_chat,
     _with,
 )
-from tests.unit.test_room_quote import _quote
+from tests.unit.test_room_quote import _quote, _room
 
 ITEMS = [QuoteItem(sku="CUC-TOP-002", description="Top in quarzo", unit="ml", qty=3, unit_price=100,
                    total=Decimal(300), room_id="cucina1")]
@@ -262,11 +263,11 @@ _CALL_REPLY = {"role": "tool", "tool_call_id": "c1", "content": "Ho preparato la
 _KITCHEN_TALK = {"role": "user", "content": "Vorrei ritinteggiare, colore beige", "room_id": "cucina1"}
 
 
-async def _doubt(*history, verdict=QuoteChange.UNCLEAR, proposed=frozenset(), relay=True):
+async def _doubt(*history, verdict=QuoteChange.UNCLEAR, proposed=frozenset(), relay=True, **more):
     """The quote tool on `history` when the check cannot tell; the quote prices the Bagno only."""
-    project = _kitchen_chat("") | {"history": list(history)}
+    project = _kitchen_chat("") | {"history": list(history)} | more
     known = proposed if isinstance(proposed, AsyncMock) else AsyncMock(return_value=proposed)
-    with _with(BATHROOM_QUOTED, relay=relay, analyses=KITCHEN_WORK, **project) as mocks, \
+    with _with(BATHROOM_QUOTED, relay=relay, **({"analyses": KITCHEN_WORK} | project)) as mocks, \
          patch.object(quote_tools, "proposed_room_ids", known), \
          patch.object(quote_tools, "asks_quote_change", AsyncMock(return_value=verdict)):
         return await _quote(), mocks
@@ -314,3 +315,44 @@ async def test_a_change_that_cannot_be_read_leaves_the_question():
     reply, mocks = await _doubt(_KITCHEN_TALK, proposed=AsyncMock(side_effect=ServiceUnavailable("down")))
     mocks["analyze"].assert_not_awaited()
     assert "dimmi cosa vuoi cambiare" in reply
+
+
+async def test_new_rooms_named_together_without_a_chip_are_analysed():
+    """"cucina e studio" names two rooms: the message belongs to none, but asks works in both."""
+    studio = _room("studio1", "Studio", "altro")
+    _, mocks = await _doubt(
+        {"role": "user", "content": "Vorrei ritinteggiare cucina e studio"},
+        {"role": "user", "content": "Il bagno è a posto", "room_id": "bagno1"},
+        {"role": "user", "content": "Non so le misure"},
+        rooms=[*_kitchen_chat("")["rooms"], studio],
+        analyses={**KITCHEN_WORK, "Bagno": KITCHEN_WORK["Generale"]},
+    )
+    mocks["analyze"].assert_awaited()
+
+
+async def test_a_vague_answer_to_the_question_about_a_new_room_is_analysed():
+    """The last call asked the kitchen's measures: "Non so le misure", without a chip, answers it."""
+    asked = {**_CALL_REPLY, "content": gate_line("Cucina", "Quanti mq?")}
+    _, mocks = await _doubt(_KITCHEN_TALK, _CALL, asked, {"role": "user", "content": "Non so le misure"})
+    mocks["analyze"].assert_awaited()
+
+
+async def test_works_a_failed_call_did_not_read_are_analysed_on_a_retry():
+    failed = {**_CALL_REPLY, "content": quote_tools.ANALYSIS_FAILED_REPLY}
+    _, mocks = await _doubt(_KITCHEN_TALK, _CALL, failed, {"role": "user", "content": "Riprova"})
+    mocks["analyze"].assert_awaited()
+
+
+async def test_a_thank_you_alone_in_a_room_left_out_is_not_analysed():
+    """The last call left the kitchen out for lack of works: "Grazie" typed in its chip asks none."""
+    _, mocks = await _doubt(
+        _KITCHEN_TALK, _CALL, _CALL_REPLY, {"role": "user", "content": "Grazie", "room_id": "cucina1"},
+        verdict=QuoteChange.NO_CHANGE,
+    )
+    mocks["analyze"].assert_not_awaited()
+
+
+async def test_a_change_from_before_the_quote_came_back_holds_no_room():
+    """The quote left the team: a change prepared then can no longer be sent."""
+    _, mocks = await _doubt(_KITCHEN_TALK, proposed=frozenset({"cucina1"}), relay=False)
+    mocks["analyze"].assert_awaited()

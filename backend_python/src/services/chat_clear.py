@@ -103,6 +103,10 @@ async def clear_chat(
     soft_archive = quote_covers_scope(quote_data, room_id)
     mode: ClearChatMode = "soft_archive" if soft_archive else "hard_delete"
 
+    # "La modifica è pronta" must not outlive the talk that asked it, whatever the mode: a room
+    # the change adds is not in the quote yet. First: a failure here leaves the chat as it was.
+    await drop_pending_proposal(db, session_id, room_id=room_id)
+
     # Cancel any in-flight brief summarizer before mutating Firestore so it cannot overwrite the reset.
     invalidate_room_brief_state(session_id, room_id)
 
@@ -122,9 +126,6 @@ async def clear_chat(
     else:
         rooms_reset = await room_repo.reset_all_briefs(session_id)
         await get_spec_store().archive_project_specs(session_id, now=now)
-    # "La modifica è pronta" must not outlive the talk that asked it, whatever the mode: a room
-    # the change adds is not in the quote yet.
-    await drop_pending_proposal(db, session_id, room_id=room_id)
 
     await invalidate_adk_session(user_id, session_id)
     # Only a draft with lines of what was cleared changes (no new revision for nothing).

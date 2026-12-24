@@ -2,8 +2,10 @@
 when the client presses the card's button (decision of 2 Dec 2026): the tool stages
 the proposal, the button sends it."""
 from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
 
 import pytest
+from google.api_core.exceptions import ServiceUnavailable
 from src.core.config import settings
 from src.core.exceptions import ProposalNotPendingError, QuoteNoLongerWithAdminError
 from src.services import quote_followup
@@ -160,3 +162,15 @@ async def test_the_rooms_of_a_change_waiting_or_sent_are_known():
     await quote_followup.send_pending_proposal(db, PID, now=NOW)
     assert await quote_followup.proposed_room_ids(db, PID, version=4) == {"salone1"}
     assert await quote_followup.proposed_room_ids(db, PID, version=5) == frozenset()
+
+
+async def test_an_unreadable_sent_change_is_an_error_not_no_change(monkeypatch):
+    """Read as "nothing sent", the same request would be analysed and offered again."""
+    db = FakeDb()
+    _seed(db)
+    sent = AsyncMock()
+    sent.get.side_effect = ServiceUnavailable("firestore down")
+    monkeypatch.setattr(quote_followup, "proposal_ref", lambda *_: sent)
+
+    with pytest.raises(ServiceUnavailable):
+        await quote_followup.proposed_room_ids(db, PID, version=4)

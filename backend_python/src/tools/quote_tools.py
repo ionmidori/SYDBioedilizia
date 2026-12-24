@@ -94,7 +94,7 @@ from src.tools.quota import (
     quota_denial,
     reserve_quota,
 )
-from src.tools.quote_rounds import LastRound, gate_line, last_quote_call_index, last_round, rooms_talked_about
+from src.tools.quote_rounds import LastRound, client_messages_since, gate_line, last_quote_call_index, last_round
 from src.tools.room_tools import brief_lines, room_of, select_room
 from src.utils.data_sanitizer import sanitize_block, sanitize_line
 from src.utils.datetime_utils import utc_now
@@ -1574,6 +1574,10 @@ def _already_quoted(results: list[_UnitResult], current: CurrentQuote | None) ->
     return [_room_label(r) for r in results]
 
 
+# The quote calls that ended before reading what the client asked.
+_FAILED_CALL_REPLIES = frozenset({ANALYSIS_FAILED_REPLY, UNEXPECTED_ERROR_REPLY, ROOM_SCOPE_FAILED_REPLY})
+
+
 async def _new_room_asked(
     db: Any,
     project_id: str,
@@ -1581,25 +1585,45 @@ async def _new_room_asked(
     all_rooms: Sequence[RoomSchema],
     to_quote: Sequence[RoomSchema],
     current: CurrentQuote,
+    verdict: QuoteChange,
+    *,
+    relay: bool,
 ) -> bool:
-    """The client talked, since the last quote call, about a room the quote does not price and
-    no change already prepared holds: works to analyse, whatever the check made of the latest
-    message alone (24 Dec 2026: two rooms to repaint, then "Non so le misure" was unclear)."""
+    """The client talked, in messages no quote call read yet, about a room the quote does not
+    price and no change already prepared holds: works to analyse, whatever the check made of
+    the latest message alone (24 Dec 2026: two rooms to repaint, then "Non so le misure" was
+    unclear). A "no_change" latest message ("grazie") asks nothing: only the ones before it count."""
+    if not to_quote:
+        return False
     priced = {item.room_id for item in current.items} | {work.room_id for work in current.manual_work}
-    talked = rooms_talked_about(history, message_rooms(history, all_rooms))
-    new = {room.room_id for room in to_quote if room.room_id in talked} - priced
-    if not new:
-        return False
-    try:
-        proposed = await proposed_room_ids(db, project_id, version=current.version or 1)
-    except GoogleAPIError as exc:
-        logger.warning("[QuoteTool] Prepared change not readable: the check's verdict stands.",
-                       extra={"error_type": type(exc).__name__})
-        return False
-    if new <= proposed:
-        return False
-    logger.info("[QuoteTool] Works asked in a room not quoted yet: analysed.", extra={"rooms": sorted(new - proposed)})
-    return True
+    quoting = {room.room_id for room in to_quote}
+    candidates = [
+        room for room in all_rooms
+        if room.room_id != DEFAULT_ROOM_ID and room.room_id not in priced
+        and (room.cleared_at is None or room.room_id in quoting)
+    ]
+    owner = message_rooms(history, all_rooms)
+    round_ = last_round(history, owner)
+    unread = client_messages_since(history, failed=_FAILED_CALL_REPLIES)
+    asked: frozenset[str] = round_.asked if round_ is not None else frozenset()
+    if verdict is QuoteChange.NO_CHANGE:
+        unread, asked = unread[:-1], frozenset()
+    # Named too: "cucina e studio" names two rooms, so the message belongs to neither.
+    new = {
+        room.room_id for room in candidates
+        if room.label in asked
+        or any(owner[id(m)] == room.room_id or _mentioned([room.label], str(m.get("content") or "")) for m in unread)
+    }
+    if new and relay:
+        try:
+            new -= await proposed_room_ids(db, project_id, version=current.version or 1)
+        except GoogleAPIError as exc:
+            logger.warning("[QuoteTool] Prepared change not readable: the check's verdict stands.",
+                           extra={"error_type": type(exc).__name__})
+            return False
+    if new:
+        logger.info("[QuoteTool] Works asked in a room not quoted yet: analysed.", extra={"rooms": sorted(new)})
+    return bool(new)
 
 
 def with_turn_message(history: list[dict[str, Any]], turn_message: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -1667,7 +1691,7 @@ async def suggest_quote_items_wrapper(
                 recent=_earlier_client_words(history), room=chip_room,
             )
             if verdict is not QuoteChange.CHANGE and await _new_room_asked(
-                db, target_project_id, history, all_rooms, to_quote, current_quote
+                db, target_project_id, history, all_rooms, to_quote, current_quote, verdict, relay=relay
             ):
                 verdict = QuoteChange.CHANGE
             priced = _priced_labels(current_quote)

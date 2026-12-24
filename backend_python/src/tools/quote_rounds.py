@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -66,12 +66,17 @@ def last_quote_call_index(history: list[dict[str, Any]]) -> int | None:
     )
 
 
-def rooms_talked_about(history: list[dict[str, Any]], owner: Mapping[int, str | None]) -> frozenset[str | None]:
-    """The rooms (by id) of the client's messages after the last quote call (all of them when
-    there was none). `owner` as in `last_round`."""
-    last = last_quote_call_index(history)
-    since = history if last is None else history[last + 1:]
-    return frozenset(owner.get(id(m)) for m in since if m.get("role") == "user")
+def client_messages_since(history: list[dict[str, Any]], *, failed: Collection[str]) -> list[dict[str, Any]]:
+    """The client's messages the last quote call did not read (all of them when there was none).
+    A call answered with one of the `failed` replies read nothing: the one before it counts."""
+    calls = _quote_call_ids(history)
+    last = next(
+        (i for i in range(len(history) - 1, -1, -1)
+         if history[i].get("role") == "tool" and history[i].get("tool_call_id") in calls
+         and _reply_text(str(history[i].get("content") or "")) not in failed),
+        -1,
+    )
+    return [m for m in history[last + 1:] if m.get("role") == "user"]
 
 
 def last_round(history: list[dict[str, Any]], owner: Mapping[int, str | None]) -> LastRound | None:
@@ -83,5 +88,5 @@ def last_round(history: list[dict[str, Any]], owner: Mapping[int, str | None]) -
     reply = _reply_text(str(history[last].get("content") or ""))
     return LastRound(
         asked=frozenset(_GATE_LINE.findall(reply)),
-        talked=rooms_talked_about(history, owner),
+        talked=frozenset(owner.get(id(m)) for m in history[last + 1:] if m.get("role") == "user"),
     )

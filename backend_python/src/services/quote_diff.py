@@ -38,13 +38,14 @@ def only_drops(
 
 def _room_works(
     items: Iterable[Mapping[str, Any]], manual_work: Iterable[Mapping[str, Any]]
-) -> dict[str | None, Counter[tuple[str, str]]]:
-    """Each room's works as stored: SKU and quantity (to the cent), or the hand-quoted work."""
-    works: defaultdict[str | None, Counter[tuple[str, str]]] = defaultdict(Counter)
+) -> dict[str | None, Counter[tuple[str, ...]]]:
+    """Each room's works as stored: SKU, description and quantity (to the cent), or the hand-quoted work."""
+    works: defaultdict[str | None, Counter[tuple[str, ...]]] = defaultdict(Counter)
     for item in items:
-        works[item.get("room_id")][(str(item.get("sku")), f"{float(item.get('qty') or 0):.2f}")] += 1
+        qty = f"{float(item.get('qty') or 0):.2f}"
+        works[item.get("room_id")][(str(item.get("sku")), str(item.get("description")), qty)] += 1
     for work in manual_work:
-        works[work.get("room_id")][("", str(work.get("work")))] += 1
+        works[work.get("room_id")][(str(work.get("work")),)] += 1
     return dict(works)
 
 

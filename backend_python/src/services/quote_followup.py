@@ -29,14 +29,7 @@ from src.services.email import outbox
 from src.services.email_templates import admin_client_followup_email, digest_from_quote
 from src.services.quote_diff import changed_rooms
 from src.services.quote_drafts import quote_doc_ref
-from src.services.quote_proposal import (
-    ProposalDraft,
-    proposal_digest,
-    proposal_payload,
-    proposal_ref,
-    read_proposal,
-    to_proposal,
-)
+from src.services.quote_proposal import ProposalDraft, proposal_digest, proposal_payload, proposal_ref, to_proposal
 from src.services.quote_state import ai_draft_action, status_label_it
 from src.utils.datetime_utils import utc_now
 
@@ -159,15 +152,20 @@ async def has_pending_proposal(db: Any, project_id: str, *, version: int) -> boo
 async def proposed_room_ids(db: Any, project_id: str, *, version: int) -> frozenset[str]:
     """The rooms with works in a change already analysed on this quote version: waiting for the
     client's button, or sent and not applied yet. The quote does not price them, but the
-    client's request for them is done."""
-    pending_snap, sent = await asyncio.gather(pending_ref(db, project_id).get(), read_proposal(db, project_id))
-    pending: dict[str, Any] = (pending_snap.to_dict() or {}) if pending_snap.exists else {}
-    works: list[Any] = []
-    if pending.get(STAGED_ON_VERSION) == version:
-        works += [w.get("room_id") for w in [*(pending.get("items") or []), *(pending.get("manual_work") or [])]]
-    if sent is not None and sent.applied_at is None and sent.based_on_version == version:
-        works += [w.room_id for w in [*sent.items, *sent.manual_work]]
-    return frozenset(room_id for room_id in works if isinstance(room_id, str))
+    client's request for them is done. Only while the team has the quote ("relay"): the version
+    does not change when the quote leaves it."""
+    # The sent one is read here, not with `read_proposal`: that takes a Firestore error for "none sent".
+    waiting, sent = (
+        (snap.to_dict() or {}) if snap.exists else {}
+        for snap in await asyncio.gather(pending_ref(db, project_id).get(), proposal_ref(db, project_id).get())
+    )
+    changes: list[dict[str, Any]] = []
+    if waiting.get(STAGED_ON_VERSION) == version:
+        changes.append(waiting)
+    if sent.get("based_on_version") == version and sent.get("applied_at") is None:
+        changes.append(sent)
+    works = [work for change in changes for key in ("items", "manual_work") for work in change.get(key) or []]
+    return frozenset(work["room_id"] for work in works if isinstance(work.get("room_id"), str))
 
 
 async def _drop_tx(transaction: Any, db: Any, project_id: str, room_id: str | None) -> bool:

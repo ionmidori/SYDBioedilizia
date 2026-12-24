@@ -549,6 +549,8 @@ async def test_a_full_clear_drops_the_change_waiting_for_the_button(
         ("bagno", [KITCHEN_LINE, BATHROOM_LINE], [], True),  # a room the change adds (not in the quote: hard delete)
         ("cucina", [KITCHEN_LINE, BATHROOM_LINE], [], False),  # its lines are only carried over
         ("cucina", [{**KITCHEN_LINE, "qty": 4}], [], True),  # another quantity
+        # Another description on the same SKU (a prezzario line), beside a new room.
+        ("cucina", [{**KITCHEN_LINE, "description": "Top in gres"}, BATHROOM_LINE], [], True),
         ("cucina", [BATHROOM_LINE], [], True),  # a room the change removes
         ("bagno", [KITCHEN_LINE], [{"room_id": "bagno", "work": "Nicchia"}], True),  # only a work quoted by hand
         ("bagno", [KITCHEN_LINE], [], True),  # same lines everywhere (a finish): no telling whose it is
@@ -565,3 +567,18 @@ async def test_a_room_clear_drops_only_a_change_about_that_room(
     await clear_chat(SID, UID, room_id=room_id)
 
     assert (db.get_data(*PENDING) is None) is dropped
+
+
+async def test_a_change_that_cannot_be_dropped_stops_the_clear_before_it_starts(
+    db: FakeDb, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No half clear: the client sees the error with the chat still there, and tries again."""
+    _seed_pending_change(db, monkeypatch, [KITCHEN_LINE, BATHROOM_LINE])
+    _seed_message(db, SID, "m1", minute=1, content="aggiungi il bagno")
+    monkeypatch.setattr(chat_clear, "drop_pending_proposal", AsyncMock(side_effect=ServiceUnavailable("down")))
+
+    with pytest.raises(ServiceUnavailable):
+        await clear_chat(SID, UID, room_id=None)
+
+    message = db.get_data("sessions", SID, "messages", "m1")
+    assert message is not None and "archived" not in message
