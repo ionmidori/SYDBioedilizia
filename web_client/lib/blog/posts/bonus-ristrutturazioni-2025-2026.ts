@@ -47,11 +47,6 @@ export const bonusRistrutturazioni20252026: BlogPost = {
           title: "Niente Cessione",
           text: "Stop a sconto in fattura e cessione del credito (salvo deroghe sisma).",
         },
-        {
-          icon: "file",
-          title: "Obbligo CILA",
-          text: "Fondamentale presentare la pratica edilizia PRIMA dell'inizio lavori.",
-        },
       ],
     },
     {
