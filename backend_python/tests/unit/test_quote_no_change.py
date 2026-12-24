@@ -137,22 +137,66 @@ def test_a_removal_is_read(words):
                                    "levigatura del parquet", "non serve più altro",
                                    "va bene così, non togliere la cucina", "non cancellare niente",
                                    "non voglio più cambiare nulla in cucina",
-                                   "non facciamo più aspettare nessuno"])
+                                   "non facciamo più aspettare nessuno",
+                                   "la cucina non la facciamo più in legno"])
 def test_no_removal_is_read(words):
     assert not asks_removal(words)
 
 
-@pytest.mark.parametrize("words, whole", [
-    ("Togli la cucina", {"cucina1"}),
-    ("Togli il paraschizzi dalla cucina", set()),  # something of the kitchen
-    ("Togli tutto dalla cucina", {"cucina1"}),
-    ("Togli la vasca, la cucina va bene", set()),
-    ("La cucina, toglila", {"cucina1"}),
-    ("Senza la cucina e il bagno", {"cucina1", "bagno1"}),
+CUCINA_OUT, BOTH_OUT, NONE_OUT = {"cucina1"}, {"cucina1", "bagno1"}, set[str]()
+
+
+@pytest.mark.parametrize("words, out", [
+    ("Togli la cucina", CUCINA_OUT),
+    ("Togli la cucina e rifai anche il pavimento", CUCINA_OUT),
+    ("Per favore togliete anche la cucina dal preventivo", CUCINA_OUT),
+    ("Togli tutti i lavori della cucina", CUCINA_OUT),
+    ("Togli tutto dalla cucina", CUCINA_OUT),
+    ("Togli la cucina e il bagno", BOTH_OUT),
+    ("Togli la cucina, il bagno lascialo", CUCINA_OUT),
+    ("Fai il preventivo senza la cucina e il bagno", BOTH_OUT),
+    ("La cucina, toglila", CUCINA_OUT),
+    ("La cucina, toglietela", CUCINA_OUT),
+    ("La cucina, per favore toglila", CUCINA_OUT),
+    ("La cucina puoi toglierla", CUCINA_OUT),
+    ("La cucina e il bagno, toglili", BOTH_OUT),
+    ("La cucina non la voglio più, grazie", CUCINA_OUT),
+    ("La cucina non la facciamo più", CUCINA_OUT),
+    ("La cucina non mi interessa", CUCINA_OUT),
+    ("Toglila dal preventivo", {"bagno1"}),  # typed in the Bagno chip
+    # Something of a room, something between two, another thing, or the opposite.
+    ("Togli il paraschizzi dalla cucina", NONE_OUT),
+    ("Togli il muro tra la cucina e il bagno", NONE_OUT),
+    ("Togli la porta dalla cucina e bagno", NONE_OUT),
+    ("Togli le piastrelle nella mia cucina", NONE_OUT),
+    ("Togli la cucina vecchia e metti quella nuova", NONE_OUT),
+    ("Togli la vasca, la cucina va bene", NONE_OUT),
+    ("Togli la vasca e lascia la cucina com'è", NONE_OUT),
+    ("Rifai il bagno senza toccare la cucina", NONE_OUT),
+    ("La cucina non la facciamo più in legno", NONE_OUT),
+    ("La cucina non la voglio più bianca", NONE_OUT),
+    ("Non togliere la cucina", NONE_OUT),
+    ("La cucina non toglierla", NONE_OUT),
+    ("Toglila", NONE_OUT),  # the room, or the bathtub SYD just asked about?
 ])
-def test_the_rooms_a_message_takes_out(words, whole):
+def test_the_rooms_a_message_takes_out(words, out):
     history = [{"role": "user", "content": words, "room_id": "bagno1"}]
-    assert quote_tools._rooms_taken_out(history, ROOMS) == whole
+    assert quote_tools._rooms_taken_out(history, ROOMS) == out
+
+
+def _call_reply(text: str) -> list[dict]:
+    return [{"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "name": "suggest_quote_items"}]},
+            {"role": "tool", "tool_call_id": "c1", "content": text}]
+
+
+@pytest.mark.parametrize("reply, out", [
+    (quote_tools._staged_reply("PRV-2026-0042"), NONE_OUT),  # done: the kitchen's chip speaks of new works
+    ("Prima di prepararti un preventivo mi servono i mq", CUCINA_OUT),  # still to do: an answer
+], ids=["done", "asked"])
+def test_new_talk_in_the_chip_takes_back_a_removal_already_done(reply, out):
+    history = [{"role": "user", "content": "Togli la cucina", "room_id": "cucina1"}, *_call_reply(reply),
+               {"role": "user", "content": "Pavimento 8 mq in gres", "room_id": "cucina1"}]
+    assert quote_tools._rooms_taken_out(history, ROOMS) == out
 
 
 async def test_a_removal_with_the_team_is_a_proposal_without_the_section():
@@ -306,15 +350,28 @@ async def test_a_removal_taken_back_keeps_the_room():
     assert "cucina1" in {i.room_id for i in _drafted(mocks, relay=True).items}
 
 
-async def test_the_card_keeps_the_works_of_the_room_that_stays():
-    """An analysis without works never replaces the works stored for the card."""
+@pytest.mark.parametrize("words, room", [("Non so le misure", "cucina1"),
+                                         ("Togli la vasca e metti la doccia", "bagno1")])
+async def test_the_card_keeps_the_works_of_the_room_that_stays(words, room):
+    """An analysis without works never replaces the works stored for the card, nor does a
+    removal in another room."""
     stored = _stored(extra_items=[{"sku": "CUC-TOP-002", "qty": 3}])
     with _with(KITCHEN_ONLY_QUOTED, relay=False, analyses=KITCHEN_IDLE, specs={"cucina1": stored},
-               **_bathroom_and(("Non so le misure", "cucina1"))) as mocks:
+               **_bathroom_and((words, room))) as mocks:
         await _quote()
 
     assert set(mocks["store"].written) == {"bagno1"}
     assert "CUC-TOP-002" in {i.sku for i in _drafted(mocks, relay=False).items if i.room_id == "cucina1"}
+
+
+async def test_the_room_that_stays_follows_a_card_confirmed_during_the_analysis():
+    before = _stored(extra_items=[{"sku": "CUC-TOP-002", "qty": 3}])
+    after = _stored(extra_items=[{"sku": "CUC-TOP-002", "qty": 4}])
+    with _with(KITCHEN_ONLY_QUOTED, relay=False, analyses=KITCHEN_IDLE, specs={"cucina1": before},
+               specs_at_draft={"cucina1": after}, **_bathroom_and(("Non so le misure", "cucina1"))) as mocks:
+        await _quote()
+
+    assert [i.qty for i in _drafted(mocks, relay=False).items if i.sku == "CUC-TOP-002"] == [4]
 
 
 # ── The team taking the quote during the analysis ────────────────────────────

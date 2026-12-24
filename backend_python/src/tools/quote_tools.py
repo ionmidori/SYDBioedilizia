@@ -67,7 +67,7 @@ from src.services.quote_proposal import ProposalDraft
 from src.services.quote_room_scope import MessageScope, RoomScopeKind, RoomScopeUnavailable, classify_room_scope
 from src.services.quote_state import ai_draft_action
 from src.services.quote_step import NEEDS_DETAILS, SEND_BUTTON
-from src.services.reply_reading import asks_removal, is_acknowledgement, removal_clauses
+from src.services.reply_reading import asks_removal, is_acknowledgement, names_taken_out, takes_this_room_out
 from src.services.room_aggregation import load_rules
 from src.services.room_archive import is_archived, last_activity
 from src.services.room_mentions import message_rooms
@@ -1125,11 +1125,12 @@ def _checked(
     return expansion, spec
 
 
-async def _with_late_confirmations(results: list[_UnitResult], project_id: str) -> list[_UnitResult]:
+def _with_late_confirmations(
+    results: list[_UnitResult], latest: Mapping[str, RoomInterventionSpec] | None
+) -> list[_UnitResult]:
     """The units the client confirmed on the card after their spec was saved (another
     room was still analysed): their lines follow the confirmation, so the draft
-    saved next never replaces the card's with the old values."""
-    latest = await _stored_specs(project_id)
+    saved next never replaces the card's with the old values. `latest`: the specs stored now."""
     if latest is None:
         return results
     updated: list[_UnitResult] = []
@@ -1384,43 +1385,33 @@ def _rooms_named(rooms: Sequence[RoomSchema], words: str) -> set[str]:
     return named
 
 
-# "Togli il paraschizzi dalla cucina" removes something of the kitchen, not the kitchen...
-_OF_A_ROOM = frozenset({
-    "in", "nel", "nello", "nella", "nell'", "nell’", "di", "del", "dello", "della", "dell'", "dell’",
-    "da", "dal", "dallo", "dalla", "dall'", "dall’", "al", "allo", "alla", "all'", "all’", "per",
-})
-# ...unless it is all of it: "togli tutti i lavori della cucina".
-_ALL_OF_IT = frozenset({"tutto", "lavori", "lavorazioni", "opere", "sezione", "voci"})
-
-
-def _whole_rooms_named(rooms: Sequence[RoomSchema], clause: str) -> set[str]:
-    """The rooms (by id) the clause names themselves, not as the place of something else;
-    the longest label first, like `_rooms_named`."""
-    whole: set[str] = set()
-    for room in sorted(rooms, key=lambda r: len(r.label), reverse=True):
-        pattern = rf"(?<!\w){re.escape(room.label)}(?!\w)"
-        for match in re.finditer(pattern, clause, re.IGNORECASE):
-            before = clause[:match.start()].lower().split()
-            if not before or before[-1] not in _OF_A_ROOM or before[-2:-1] and before[-2] in _ALL_OF_IT:
-                whole.add(room.room_id)
-        clause = re.sub(pattern, " ", clause, flags=re.IGNORECASE)
-    return whole
+# The replies of a quote call that wrote or prepared what the client had asked.
+_DONE_REPLIES = ("Ho preparato la modifica", "Ho preparato una nuova versione", "Ho registrato la tua", "Ho tolto ")
 
 
 def _rooms_taken_out(history: list[dict[str, Any]], rooms: Sequence[RoomSchema]) -> set[str]:
     """The rooms (by id) the client asked to take out of the quote, in any message: the
-    request may come before the answer that lets the quote be prepared. A later message that
-    names the room without removing it takes the request back."""
+    request may come before the answer that lets the quote be prepared, and a prepared change
+    is made again from the team's quote. A later message that names the room takes it back, and
+    so does new talk in the room's chip once a quote call did it."""
     named_rooms = [room for room in rooms if room.room_id != DEFAULT_ROOM_ID]
-    taken_out: set[str] = set()
+    by_label = {room.label: room.room_id for room in named_rooms}
+    owner = message_rooms(history, rooms)
+    asked: set[str] = set()
+    done: set[str] = set()
     for m in history:
+        words = str(m.get("content") or "")
+        if m.get("role") == "tool" and any(reply in words for reply in _DONE_REPLIES):
+            done |= asked
         if m.get("role") != "user":
             continue
-        words = str(m.get("content") or "")
-        taken_out -= _rooms_named(named_rooms, words)
-        for clause in removal_clauses(words):
-            taken_out |= _whole_rooms_named(named_rooms, clause)
-    return taken_out
+        asked -= _rooms_named(named_rooms, words) | ({owner[id(m)]} & done)
+        done &= asked
+        out = {by_label[label] for label in names_taken_out(words, list(by_label))}
+        if takes_this_room_out(words) and m.get("room_id") in by_label.values():
+            out.add(str(m["room_id"]))
+        asked |= out
+    return asked
 
 
 def _named_in(labels: Sequence[str], words: str) -> list[str]:
@@ -1794,9 +1785,12 @@ async def suggest_quote_items_wrapper(
             if verdict is QuoteChange.UNCLEAR:
                 return _which_change_reply(rooms_named, quote_number)
         taken_out = _rooms_taken_out(history, all_rooms)
-        # The rooms whose stored works an analysis without works may replace: any, when the
-        # latest message removes something ("toglila" names no room).
-        may_empty = {room.room_id for room in all_rooms} if asks_removal(words) else taken_out
+        # The rooms whose stored works an analysis without works may replace: also the ones the
+        # latest message is about, when it removes something ("toglila" in the room's chip).
+        may_empty = set(taken_out)
+        if asks_removal(words):
+            chip = _turn_room(history, all_rooms)
+            may_empty |= _rooms_named(all_rooms, words) | {r.room_id for r in all_rooms if r.label == chip}
         unassigned: list[QuoteAiWarning] = []
         if to_quote and stored_specs is not None:
             stored_specs, unassigned = _with_chat_confirmations(stored_specs, to_quote)
@@ -1870,7 +1864,10 @@ async def suggest_quote_items_wrapper(
             )
             # Nothing written, nothing relayed: the team hears of a change only with its proposal.
             return ANALYSIS_FAILED_REPLY
-        results = await _with_late_confirmations(results, target_project_id)
+        latest = await _stored_specs(target_project_id)
+        results = _with_late_confirmations(results, latest)
+        if stored_specs is not None and latest is not None:
+            stored_specs = latest  # the rooms the draft keeps follow the card too
         leaving = _leaving(results, current_quote, taken_out)
         results, left_out = _without_idle_rooms(results, round_)
         # Sections the quote prices for which the analysis found no work: a removal if the
@@ -1969,9 +1966,8 @@ async def suggest_quote_items_wrapper(
                 return _staged_reply(relayed.quote_number)
             # The status changed during the analysis: draft as usual (the save
             # re-checks it), with the specs the card shows saved now.
-            results = await _with_late_confirmations(
-                await _saved_for_the_card(results, target_project_id, stored_specs, may_empty), target_project_id
-            )
+            results = await _saved_for_the_card(results, target_project_id, stored_specs, may_empty)
+            results = _with_late_confirmations(results, await _stored_specs(target_project_id))
             # The quote went back to the client: the draft keeps what the client still has (no D8).
             relay = False
             built, carried = draft(results, current_quote)
