@@ -28,7 +28,7 @@ function openPage(initialProps: Props) {
     return renderHook(
         ({ projectId = 'p1', rooms = ROOMS, history = [], messages = [], status = 'ready' }: Props) => {
             const active = useActiveRoom(projectId, rooms);
-            useFollowChatRoom({ projectId, rooms, history, messages, status });
+            useFollowChatRoom({ projectId, rooms, pickedAt: active.pickedAt, history, messages, status });
             const filter = useRoomFilter({ projectId, rooms, onSelectActiveRoom: active.setActiveRoomId });
             return { ...active, ...filter };
         },
@@ -36,13 +36,20 @@ function openPage(initialProps: Props) {
     );
 }
 
-beforeEach(() => localStorage.clear());
+const at = (minute: number) => jest.setSystemTime(new Date(`2026-12-24T21:${minute}:00.000Z`));
+
+beforeEach(() => {
+    localStorage.clear();
+    jest.useFakeTimers();
+    at(50);
+});
+afterEach(() => jest.useRealTimers());
 
 describe('useFollowChatRoom', () => {
     it('opens on the last room used in the chat, not on the one this device remembers', () => {
         localStorage.setItem('active_room:p1', 'r_soggiorno');
-        const page = openPage({ history: [saved('m1', 41, 'r_cucina'), saved('m2', 42, 'r_bagno', 'assistant')] });
-        expect(page.result.current.activeRoomId).toBe('r_bagno');
+        const history = [saved('m1', 41, 'r_cucina'), saved('t1', 42, 'r_cucina', 'tool'), saved('a1', 43, 'r_bagno', 'assistant')];
+        expect(openPage({ history }).result.current.activeRoomId).toBe('r_bagno');
     });
 
     it('follows a message written on another device while the page is open, filter included', () => {
@@ -50,9 +57,12 @@ describe('useFollowChatRoom', () => {
         const page = openPage({ history: first });
         act(() => page.result.current.selectFilter('r_soggiorno'));
 
-        page.rerender({ history: [...first, saved('m2', 42, 'r_bagno')] });
+        page.rerender({ history: [...first, saved('m2', 51, 'r_bagno')] });
         expect(page.result.current.activeRoomId).toBe('r_bagno');
         expect(page.result.current.roomFilter).toBe('r_bagno');
+        // Another one right after, sent before the first arrived here.
+        page.rerender({ history: [...first, saved('m2', 51, 'r_bagno'), saved('m3', 52, 'r_cucina')] });
+        expect(page.result.current.activeRoomId).toBe('r_cucina');
     });
 
     it('keeps the chip picked here until the chat moves on, also after a reload', () => {
@@ -66,25 +76,29 @@ describe('useFollowChatRoom', () => {
         expect(openPage({ history }).result.current.activeRoomId).toBe('r_bagno');
     });
 
-    it('keeps the chip picked while SYD was answering this page', () => {
-        const page = openPage({ messages: [shown('u1')], status: 'submitted' });
-        page.rerender({ messages: [shown('u1'), shown('a1', 'assistant')], status: 'streaming' });
-        act(() => page.result.current.setActiveRoomId('r_cucina'));
+    it('keeps the chip picked before the history loads or while SYD answers another device', () => {
+        const page = openPage({});
+        act(() => page.result.current.setActiveRoomId('r_bagno'));
 
-        const history = [saved('u1', 41, 'r_bagno'), saved('a1', 42, 'r_bagno', 'assistant')];
-        page.rerender({ messages: [shown('u1'), shown('a1', 'assistant')], status: 'ready', history });
-        expect(page.result.current.activeRoomId).toBe('r_cucina');
-
-        page.unmount();
-        expect(openPage({ history }).result.current.activeRoomId).toBe('r_cucina');
+        const reply = saved('a1', 52, 'r_cucina', 'assistant');
+        page.rerender({ history: [reply] });
+        page.rerender({ history: [saved('m1', 49, 'r_cucina'), reply] });
+        expect(page.result.current.activeRoomId).toBe('r_bagno');
     });
 
-    it('recognises its own reply when its id comes with the end of the turn', () => {
-        const page = openPage({ messages: [shown('u1')], status: 'submitted' });
-        act(() => page.result.current.setActiveRoomId('r_cucina'));
-        page.rerender({ messages: [shown('u1'), shown('a1', 'assistant')], status: 'ready' });
-        page.rerender({ history: [saved('a1', 42, 'r_bagno', 'assistant')] });
-        expect(page.result.current.activeRoomId).toBe('r_cucina');
+    it('does not follow the turns made on this page', () => {
+        const messages = [shown('u1')];
+        const page = openPage({ messages, status: 'submitted' });
+        act(() => {
+            window.dispatchEvent(new CustomEvent('adk-active-room', { detail: { roomId: 'r_soggiorno' } }));
+        });
+        // SYD's reply about several rooms has no room: only the client's message has one.
+        const history = [saved('u1', 51, 'r_bagno'), saved('a1', 52, undefined, 'assistant')];
+        page.rerender({ messages, status: 'ready', history });
+        expect(page.result.current.activeRoomId).toBe('r_soggiorno');
+
+        page.unmount();
+        expect(openPage({ history }).result.current.activeRoomId).toBe('r_soggiorno');
     });
 
     it('does not go back to an older room when messages are cleared', () => {
@@ -94,15 +108,11 @@ describe('useFollowChatRoom', () => {
         expect(page.result.current.activeRoomId).toBe('r_cucina');
     });
 
-    it('waits for a room the listener has not delivered yet, and skips tool results', () => {
-        const history = [saved('m1', 41, 'r_bagno'), saved('t1', 42, 'r_cucina', 'tool')];
+    it('waits for a room the listener has not delivered yet', () => {
+        const history = [saved('m1', 41, 'r_soggiorno')];
         const page = openPage({ rooms: [KITCHEN, BATH], history });
         expect(page.result.current.activeRoomId).toBe('r_bagno');
-
-        const longer = [...history, saved('m2', 43, 'r_soggiorno')];
-        page.rerender({ rooms: [KITCHEN, BATH], history: longer });
-        expect(page.result.current.activeRoomId).toBe('r_bagno');
-        page.rerender({ rooms: ROOMS, history: longer });
+        page.rerender({ rooms: ROOMS, history });
         expect(page.result.current.activeRoomId).toBe('r_soggiorno');
     });
 });

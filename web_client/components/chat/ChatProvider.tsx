@@ -76,7 +76,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     // Only the signed-in user's chat has rooms the client can read (owner-only
     // rules on projects/{id}); a guest chat gets no chips.
     const { rooms } = useProjectRooms(userChatId);
-    const { activeRoomId, setActiveRoomId } = useActiveRoom(userChatId, rooms);
+    const { activeRoomId, setActiveRoomId, pickedAt } = useActiveRoom(userChatId, rooms);
 
     // -- AI SDK v7 TRANSPORT (auth headers + request body enrichment) --
     const transport = useChatTransport({ sessionId, activeRoomId });
@@ -170,6 +170,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     useFollowChatRoom({
         projectId: loadedForSessionId === userChatId ? userChatId : null,
         rooms,
+        pickedAt,
         history: historyMessages,
         messages,
         status,
