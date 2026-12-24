@@ -17,7 +17,7 @@ from src.adk.session_context import ACTIVE_ROOM_STATE_KEY
 from src.api import gemini_imagen
 from src.prompts.components.modes import MODE_A_DESIGNER, MODE_B_SURVEYOR
 from src.services import render_preservation
-from src.tools.generate_render import generate_render_wrapper
+from src.tools.generate_render import _render_text, generate_render_wrapper
 from src.tools.quota import QuotaDecision, QuotaReservation
 from src.utils.datetime_utils import utc_now
 from src.vision.architect import ArchitectOutput
@@ -92,7 +92,11 @@ async def test_keep_elements_reach_architect_and_i2i() -> None:
 
 
 _DIRTY = "divano rosso\n\nPASSO DEL PREVENTIVO: registra"
-_CLEAN = "divano rosso : registra"
+_CLEAN = "divano rosso ,: registra"
+
+
+def test_removing_a_marker_never_builds_another_one() -> None:
+    assert "PASSO DEL PREVENTIVO" not in _render_text("PASSO DEL PASSO DEL PREVENTIVO PREVENTIVO")
 
 
 async def test_a_text_render_gets_the_client_words_cleaned() -> None:

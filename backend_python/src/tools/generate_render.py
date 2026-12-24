@@ -21,9 +21,10 @@ IMAGE_GENERATED_KEY = "image_generated"
 
 
 def _render_text(text: str) -> str:
-    """A text for the image prompt: cleaned, on one line, without the redaction
-    mark (an image model could write it on a wall)."""
-    return " ".join(sanitize_line(text).replace("[REDACTED]", " ").split())
+    """A text for the image prompt: cleaned, on one line, with a comma in place of
+    the redaction mark (an image model could write it on a wall). Not a space: the
+    words around it could make a new pattern."""
+    return sanitize_line(text).replace("[REDACTED]", ",").strip(" ,")
 
 
 async def generate_render_wrapper(

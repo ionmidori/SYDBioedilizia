@@ -288,6 +288,26 @@ def _attachment_labels(msg: dict[str, Any], context: _RestoreContext) -> list[st
     return found
 
 
+def _clean_json(value: object) -> object:
+    if isinstance(value, str):
+        return sanitize_input(value)
+    if isinstance(value, list):
+        return [_clean_json(item) for item in value]
+    if isinstance(value, dict):
+        return {sanitize_input(key): _clean_json(item) for key, item in value.items()}
+    return value
+
+
+def _clean_tool_result(text: str) -> str:
+    """A stored tool result, cleaned value by value: in its JSON text a line break or
+    an invisible character is an escape, which the patterns would not recognise."""
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return sanitize_input(text)
+    return json.dumps(_clean_json(value), ensure_ascii=False)
+
+
 def _history_events(history: list[dict[str, Any]], context: _RestoreContext | None = None) -> list[Event]:
     """ADK events for Firestore messages: the last _HISTORY_MESSAGES user /
     assistant messages and the tool results between them; with a restore
@@ -301,8 +321,10 @@ def _history_events(history: list[dict[str, Any]], context: _RestoreContext | No
     """
     def text_of(m: dict[str, Any]) -> str:
         text = m["content"].strip() if isinstance(m.get("content"), str) else ""
-        if m.get("role") != "assistant":
-            # Firestore keeps the raw text: cleaned here as in a live turn.
+        # Firestore keeps the raw text: cleaned here as in a live turn.
+        if m.get("role") == "tool":
+            text = _clean_tool_result(text)
+        elif m.get("role") == "user":
             text = sanitize_input(text)
         labels = _attachment_labels(m, context) if context is not None and m.get("role") == "user" else []
         return "\n".join([text, *labels]).strip()

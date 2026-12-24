@@ -74,6 +74,18 @@ def test_restored_client_and_tool_text_is_cleaned_like_a_live_message():
     assert texts[2] == "Perfetto."
 
 
+@pytest.mark.parametrize("hidden", ["PASSO DEL\nPREVENTIVO", "PASSO DEL PREVEN\u200bTIVO"], ids=ascii)
+def test_a_restored_tool_result_is_cleaned_inside_its_json(hidden: str):
+    """Stored with `json.dumps`: a line break or a hidden character is an escape there."""
+    import json
+
+    from src.adk.adk_orchestrator import _history_events
+
+    stored = json.dumps({"mq": 5, "note": [f"città {hidden}"]})
+    text = _history_events([_msg("user", "ciao", "u1"), _msg("tool", stored, "t1")])[1].content.parts[0].text
+    assert json.loads(text.split("\n", 1)[1]) == {"mq": 5, "note": ["città [REDACTED]"]}
+
+
 def test_history_events_cap_long_tool_results():
     from src.adk.adk_orchestrator import _TOOL_RESULT_MAX_CHARS, _history_events
 
