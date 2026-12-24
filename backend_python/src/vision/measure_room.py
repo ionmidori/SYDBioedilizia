@@ -166,6 +166,19 @@ RICORDA: Misura SOLO superfici fisiche della stanza. NON includere mobili o arre
 
 # ── Agent ─────────────────────────────────────────────────────────────────────
 
+def _cap_walls(measured: RoomMeasurements) -> RoomMeasurements:
+    """The net walls cannot exceed perimeter × height: the model does the product by
+    itself, and a wrong one would raise the quantities of the quote."""
+    gross = round(measured.estimated_perimeter_ml * measured.estimated_height_m, 1)
+    if gross <= 0 or measured.estimated_walls_mq <= gross:
+        return measured
+    logger.warning(
+        "[MeasureRoom] Walls larger than perimeter × height: capped.",
+        extra={"walls_mq": measured.estimated_walls_mq, "gross_mq": gross},
+    )
+    return measured.model_copy(update={"estimated_walls_mq": gross})
+
+
 async def measure_room_from_photo(
     image_bytes: bytes,
     mime_type: str = "image/jpeg",
@@ -212,7 +225,7 @@ async def measure_room_from_photo(
     if not raw:
         raise MeasurementError("Could not extract JSON from Gemini response.")
 
-    result = RoomMeasurements.model_validate(raw)
+    result = _cap_walls(RoomMeasurements.model_validate(raw))
 
     logger.info(
         "[MeasureRoom] Measurement complete.",
