@@ -319,6 +319,7 @@ def build_draft_keeping(
     rest_of_home_quoted: bool,
     stored_specs: Mapping[str, RoomInterventionSpec] | None = None,
     removed_room_ids: Collection[str] = (),
+    team_lines: Sequence[QuoteItem] = (),
 ) -> tuple[BuiltDraft, CarriedSections]:
     """`build_draft` keeping the sections of `current` the units do not replace
     (src/services/quote_carry_over.py): the draft and what was carried. Shared by
@@ -331,7 +332,8 @@ def build_draft_keeping(
 
     A quoted room whose unit has no works is untouched too: a section leaves the quote only
     when the client asked it (`removed_room_ids`), never because an analysis found nothing
-    (24 Dec 2026: a priced kitchen dropped in silence next to a new room's works)."""
+    (24 Dec 2026: a priced kitchen dropped in silence next to a new room's works).
+    `team_lines`: the lines the team edited in the rooms `units` replace, kept as they are."""
     if not to_quote or current is None:
         return build_draft(project_id, user_id, units, rooms, to_quote=to_quote), NOTHING_CARRIED
 
@@ -343,7 +345,11 @@ def build_draft_keeping(
     reexpanded = _reexpand_carried_units(units, rooms, current, archived_room_ids, keep_archived, stored_specs)
     reexpanded_ids = {u.section_id for u in reexpanded if u.section_id}
     all_units = [*units, *reexpanded]
-    overrides = [i for i in current.items if i.room_id in reexpanded_ids and i.manual_override]
+    unit_ids = {u.section_id for u in units}
+    overrides = [
+        *(i for i in current.items if i.room_id in reexpanded_ids and i.manual_override),
+        *(i for i in team_lines if i.room_id in unit_ids),
+    ]
 
     built = build_draft(project_id, user_id, all_units, rooms, to_quote=True, manual_overrides=overrides)
     live_room_ids = {room.room_id for room in rooms}

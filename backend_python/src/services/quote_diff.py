@@ -19,6 +19,16 @@ def _works(items: Iterable[QuoteItem]) -> Counter[tuple[str | None, str, str]]:
     return Counter((item.room_id, item.sku, f"{item.qty:.2f}") for item in items)
 
 
+def adds_works(
+    before: Iterable[QuoteItem], after: Iterable[QuoteItem],
+    before_manual: Iterable[ManualWorkItem] = (), after_manual: Iterable[ManualWorkItem] = (),
+) -> bool:
+    """`after` has a line (room, SKU, quantity: a new quantity is a new work) or a
+    hand-quoted work that `before` has not."""
+    old_manual = {(work.room_id, work.work) for work in before_manual}
+    return bool(_works(after) - _works(before)) or any((w.room_id, w.work) not in old_manual for w in after_manual)
+
+
 def only_drops(
     before: Iterable[QuoteItem], after: Iterable[QuoteItem],
     before_manual: Iterable[ManualWorkItem] = (), after_manual: Iterable[ManualWorkItem] = (),

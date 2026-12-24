@@ -344,6 +344,13 @@ def resolve_measures(
     return {name: value for name, (value, _) in _resolved(analysis, brief, photo).items()}
 
 
+def measure_sources(
+    analysis: InsightAnalysis, brief: RoomBrief | None, photo: RoomMeasurements | None = None
+) -> dict[str, StoredMeasureSource]:
+    """Where each measure `resolve_measures` gives comes from."""
+    return {name: source for name, (_, source) in _resolved(analysis, brief, photo).items()}
+
+
 def calculated_notes(
     analysis: InsightAnalysis,
     brief: RoomBrief | None,
