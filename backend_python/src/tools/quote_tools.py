@@ -1,17 +1,21 @@
 import asyncio
 import logging
 import re
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from textwrap import shorten
 from typing import Any
 
+import httpx
 from google.api_core.exceptions import GoogleAPIError
 from google.auth.exceptions import GoogleAuthError
 from google.cloud.storage.exceptions import DataCorruption
+from google.genai import errors as genai_errors
 from google.genai import types as genai_types
 from pydantic import BaseModel, Field, ValidationError
+from src.core.chat_timing import record_genai_usage
 from src.core.config import settings
 from src.core.models import ModelRole, get_genai_client, get_model_id
 from src.core.money import to_decimal
@@ -109,6 +113,8 @@ _QUOTE_HISTORY_MESSAGES = 150
 _QUOTE_MEDIA_MAX = 8
 # After a slow photo, how long the quote reads the room's others to find one already measured.
 _KNOWN_LOOKUP_SECONDS = 3.0
+# How long the quote waits for the comparison of a photo with its render.
+_DELTA_TIMEOUT_SECONDS = 20.0
 
 
 class SuggestQuoteItemsInput(BaseModel):
@@ -426,61 +432,73 @@ async def _run_render_structural_vision(
 
 
 async def _structural_delta(photo_ref: str, render_ref: str, session_id: str) -> str:
-    """The structural works between a photo and a render of the same room ("" if none)."""
+    """The structural works between a photo and a render of the same room ("" if none, or
+    when the comparison fails or takes too long: the quote goes on without it)."""
     try:
-        (photo_bytes, photo_mime), (render_bytes, render_mime) = await asyncio.gather(
-            download_session_media(photo_ref, session_id),
-            download_session_media(render_ref, session_id),
-        )
-
-        if not photo_mime.startswith("image/") or not render_mime.startswith("image/"):
-            logger.warning("[StructuralVision] Non-image content-type, skipping.")
-            return ""
-
-        client = get_genai_client()
-        response = await client.aio.models.generate_content(
-            model=get_model_id(ModelRole.VISION),
-            contents=genai_types.Content(role="user",
-                parts=[
-                    genai_types.Part(text=_STRUCTURAL_VISION_PROMPT),
-                    genai_types.Part(
-                        inline_data=genai_types.Blob(
-                            mime_type=photo_mime, data=photo_bytes
-                        )
-                    ),
-                    genai_types.Part(
-                        inline_data=genai_types.Blob(
-                            mime_type=render_mime, data=render_bytes
-                        )
-                    ),
-                ]
-            ),
-            config=genai_types.GenerateContentConfig(temperature=0.1),
-        )
-
-        text = ""
-        content = response.candidates[0].content if response.candidates else None
-        parts = content.parts if content else None
-        if parts:
-            for part in parts:
-                if part.text:
-                    text += part.text
-
-        if not text.strip():
-            return ""
-
-        logger.info("[StructuralVision] Structural delta extracted from render vs photo comparison.")
-        return (
-            "\n\n## Delta Strutturale: Foto Originale vs Render (Agentic Vision)\n"
-            "Analisi comparativa Gemini — lavori edili necessari per realizzare il render:\n\n"
-            + sanitize_block(text).strip()
-            + "\n\nUSO: Usa SOLO questi lavori strutturali per il preventivo. "
-            "NON quotare arredi, mobili o complementi visibili nel render."
-        )
-
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("[StructuralVision] Structural delta failed: %s", exc)
+        async with asyncio.timeout(_DELTA_TIMEOUT_SECONDS):
+            return await _compare_with_render(photo_ref, render_ref, session_id)
+    except (
+        MediaUnavailableError, GoogleAPIError, GoogleAuthError, DataCorruption,
+        genai_errors.APIError, httpx.HTTPError,
+        OSError, ValueError,  # also TimeoutError, and a reply the SDK cannot read
+    ) as exc:
+        logger.warning("[StructuralVision] Structural delta failed.", extra={"error_type": type(exc).__name__})
         return ""
+
+
+async def _compare_with_render(photo_ref: str, render_ref: str, session_id: str) -> str:
+    (photo_bytes, photo_mime), (render_bytes, render_mime) = await asyncio.gather(
+        download_session_media(photo_ref, session_id),
+        download_session_media(render_ref, session_id),
+    )
+
+    if not photo_mime.startswith("image/") or not render_mime.startswith("image/"):
+        logger.warning("[StructuralVision] Non-image content-type, skipping.")
+        return ""
+
+    client = get_genai_client()
+    model = get_model_id(ModelRole.VISION)
+    started = time.perf_counter()
+    response = await client.aio.models.generate_content(
+        model=model,
+        contents=genai_types.Content(role="user",
+            parts=[
+                genai_types.Part(text=_STRUCTURAL_VISION_PROMPT),
+                genai_types.Part(
+                    inline_data=genai_types.Blob(
+                        mime_type=photo_mime, data=photo_bytes
+                    )
+                ),
+                genai_types.Part(
+                    inline_data=genai_types.Blob(
+                        mime_type=render_mime, data=render_bytes
+                    )
+                ),
+            ]
+        ),
+        config=genai_types.GenerateContentConfig(temperature=0.1),
+    )
+    record_genai_usage("structural_delta", model, (time.perf_counter() - started) * 1000, response)
+
+    text = ""
+    content = response.candidates[0].content if response.candidates else None
+    parts = content.parts if content else None
+    if parts:
+        for part in parts:
+            if part.text:
+                text += part.text
+
+    if not text.strip():
+        return ""
+
+    logger.info("[StructuralVision] Structural delta extracted from render vs photo comparison.")
+    return (
+        "\n\n## Delta Strutturale: Foto Originale vs Render (Agentic Vision)\n"
+        "Analisi comparativa Gemini — lavori edili necessari per realizzare il render:\n\n"
+        + sanitize_block(text).strip()
+        + "\n\nUSO: Usa SOLO questi lavori strutturali per il preventivo. "
+        "NON quotare arredi, mobili o complementi visibili nel render."
+    )
 
 
 # ── One quote, a section per room (Phase 138) ─────────────────────────────────

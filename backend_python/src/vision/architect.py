@@ -2,6 +2,7 @@ import asyncio
 import io
 import json
 import logging
+import time
 
 import httpx
 from fastapi.concurrency import run_in_threadpool
@@ -10,6 +11,7 @@ from google.genai import errors as genai_errors
 from google.genai import types as genai_types
 from PIL import Image, ImageOps
 from pydantic import BaseModel
+from src.core.chat_timing import record_genai_usage
 from src.core.models import ModelRole, build_thinking_config, get_genai_client, get_model_id
 from src.utils.image_limits import open_image
 
@@ -196,6 +198,7 @@ async def generate_architectural_prompt(
             _downscale_for_architect_sync, image_bytes, mime_type
         )
 
+        started = time.perf_counter()
         response = await asyncio.wait_for(
             client.aio.models.generate_content(
                 model=model_name,
@@ -218,6 +221,7 @@ async def generate_architectural_prompt(
             ),
             timeout=_ARCHITECT_TIMEOUT_SECONDS,
         )
+        record_genai_usage("architect", model_name, (time.perf_counter() - started) * 1000, response)
 
         raw_output = response.text or ""
         if not raw_output:
