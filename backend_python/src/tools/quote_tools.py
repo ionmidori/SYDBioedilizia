@@ -1,8 +1,6 @@
 import asyncio
-import hashlib
 import logging
 import re
-from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
@@ -10,6 +8,8 @@ from textwrap import shorten
 from typing import Any
 
 from google.api_core.exceptions import GoogleAPIError
+from google.auth.exceptions import GoogleAuthError
+from google.cloud.storage.exceptions import DataCorruption
 from google.genai import types as genai_types
 from pydantic import BaseModel, Field, ValidationError
 from src.core.config import settings
@@ -41,6 +41,13 @@ from src.services.intervention_expansion import (
     repeated_packages,
     resolve_measures,
     spec_from_analysis,
+)
+from src.services.photo_measurement import (
+    MeasurementFailedError,
+    MeasurementPendingError,
+    MeasurementTimedOutError,
+    measure_photo_once,
+    photo_hash,
 )
 from src.services.prezzario_fallback import price_unmapped
 from src.services.pricing_service import PricingService
@@ -87,12 +94,7 @@ from src.tools.room_tools import brief_lines, room_of, select_room
 from src.utils.data_sanitizer import sanitize_block, sanitize_line
 from src.utils.datetime_utils import utc_now
 from src.utils.download import MediaUnavailableError, download_session_media, session_media_path
-from src.vision.measure_room import (
-    MeasurementError,
-    RoomMeasurements,
-    format_measurements_for_insight,
-    measure_room_from_photo,
-)
+from src.vision.measure_room import RoomMeasurements, format_measurements_for_insight
 
 logger = logging.getLogger(__name__)
 
@@ -226,14 +228,6 @@ def _extract_vision_context(history: list[dict[str, Any]]) -> str:
     return ""
 
 
-# Measurements per photo (sha256 of the image bytes → formatted block). A photo
-# does not change, but every regeneration of the draft used to re-measure it
-# (40–143 s each). In-process LRU: Cloud Run session affinity keeps a chat on
-# one instance. The key is the content hash, so a hit requires having read the
-# bytes from one of the session's own files first.
-_MEASURE_CACHE_MAX = 128
-
-
 @dataclass(frozen=True)
 class _Measurement:
     """A photo measurement: the block the InsightEngine reads, and the net measures
@@ -243,7 +237,6 @@ class _Measurement:
 
 
 NO_MEASUREMENT = _Measurement("", None)
-_measure_cache: OrderedDict[str, _Measurement] = OrderedDict()
 
 
 def _net_estimate(stored: PhotoEstimate | None) -> PhotoEstimate | None:
@@ -253,86 +246,6 @@ def _net_estimate(stored: PhotoEstimate | None) -> PhotoEstimate | None:
 
 def _stored_measurement(stored: PhotoEstimate) -> _Measurement:
     return _Measurement(photo_estimate_block(stored), stored.measurements)
-
-
-def _cached_measurement(key: str) -> _Measurement | None:
-    value = _measure_cache.get(key)
-    if value is not None:
-        _measure_cache.move_to_end(key)
-    return value
-
-
-def _remember_measurement(key: str, value: _Measurement) -> None:
-    _measure_cache[key] = value
-    _measure_cache.move_to_end(key)
-    while len(_measure_cache) > _MEASURE_CACHE_MAX:
-        _measure_cache.popitem(last=False)
-
-
-# Photos the quote is measuring (content hash → task). The measurement takes
-# 40–143 s (Gemini + code execution): the quote waits for it only a little, and
-# it goes on here, held until it ends, so the next draft finds it in the cache.
-# Two drafts never measure the same photo at once (room_photo_vision measures
-# the room's reference photo on its own, in the background).
-_measuring: dict[str, asyncio.Task[_Measurement]] = {}
-# A measurement that failed: the next photo is tried.
-_MEASURE_FAILED = _Measurement("", None)
-
-
-class _MeasurementTimedOut(MeasurementError):
-    """The measurement ran out of `MEASURE_ROOM_TIMEOUT_SECONDS`: the next photo
-    would be as slow, so no other is tried."""
-
-
-async def _measure_photo(cache_key: str, content: bytes, mime_type: str) -> _Measurement:
-    try:
-        async with asyncio.timeout(settings.MEASURE_ROOM_TIMEOUT_SECONDS) as deadline:
-            measurements = await measure_room_from_photo(content, mime_type)
-    except TimeoutError:
-        if not deadline.expired():
-            raise  # a timeout inside the call (network), not our limit
-        raise _MeasurementTimedOut(f"timed out after {settings.MEASURE_ROOM_TIMEOUT_SECONDS:g} s") from None
-    measured = _Measurement(format_measurements_for_insight(measurements), measurements)
-    _remember_measurement(cache_key, measured)
-    return measured
-
-
-def _measurement_done(cache_key: str, task: asyncio.Task[_Measurement]) -> None:
-    """Forget the running task and log its failure, once, whoever waited for it."""
-    if _measuring.get(cache_key) is task:
-        del _measuring[cache_key]
-    if task.cancelled() or (exc := task.exception()) is None:
-        return
-    # Never log the URL: the history holds signed URLs (bearer credentials).
-    logger.warning(
-        "[MeasureRoom] Measurement failed.",
-        extra={"error_type": type(exc).__name__, "error": str(exc)[:200] if isinstance(exc, MeasurementError) else ""},
-    )
-
-
-async def _await_measurement(cache_key: str, content: bytes, mime_type: str) -> _Measurement:
-    """The photo's measurement if it ends within `QUOTE_MEASURE_WAIT_SECONDS`;
-    NO_MEASUREMENT when it is still running (it goes on in the background) or
-    timed out, _MEASURE_FAILED when it failed (the next photo is tried)."""
-    task = _measuring.get(cache_key)
-    if task is None:
-        task = asyncio.create_task(_measure_photo(cache_key, content, mime_type), name="quote_measure_room")
-        _measuring[cache_key] = task
-        task.add_done_callback(lambda t: _measurement_done(cache_key, t))
-    # `wait` never cancels the task: a quote that moves on, or is itself
-    # cancelled (the client left), leaves the measurement running.
-    await asyncio.wait({task}, timeout=settings.QUOTE_MEASURE_WAIT_SECONDS)
-    if not task.done():
-        logger.info(
-            "[MeasureRoom] Still measuring: the quote goes on without it.",
-            extra={"wait_s": settings.QUOTE_MEASURE_WAIT_SECONDS},
-        )
-        return NO_MEASUREMENT
-    if task.cancelled():
-        return _MEASURE_FAILED
-    if (exc := task.exception()) is not None:
-        return NO_MEASUREMENT if isinstance(exc, _MeasurementTimedOut) else _MEASURE_FAILED
-    return task.result()
 
 
 def _is_render_path(path: str) -> bool:
@@ -373,29 +286,35 @@ async def _run_measurement_vision(
             if not mime_type.startswith("image/"):
                 continue
 
-            # Keyed by the image CONTENT, never by its path/URL: the same photo
-            # re-uploaded is measured once, and a cached measurement is only
-            # returned for bytes this session actually holds.
-            cache_key = hashlib.sha256(content).hexdigest()
-            cached = _cached_measurement(cache_key)
-            if cached is None and stored is not None and stored.reference_hash == cache_key:
-                cached = _stored_measurement(stored)
-                _remember_measurement(cache_key, cached)
-            if cached is not None:
-                logger.info("[MeasureRoom] Reusing the measurement of this photo.")
-                return cached
+            # By the image CONTENT, never by its path/URL: the same photo re-uploaded
+            # is the same photo. The stored estimate also says what the other photos add.
+            if stored is not None and stored.reference_hash == photo_hash(content):
+                logger.info("[MeasureRoom] Reusing the room's stored estimate.")
+                return _stored_measurement(stored)
 
-            measured = await _await_measurement(cache_key, content, mime_type)
-            if measured is _MEASURE_FAILED:
-                continue  # logged by `_measurement_done`; try the next photo
-            return measured
+            measurements = await measure_photo_once(
+                content, mime_type, wait_seconds=settings.QUOTE_MEASURE_WAIT_SECONDS
+            )
+            return _Measurement(format_measurements_for_insight(measurements), measurements)
 
-        except Exception as exc:  # noqa: BLE001
+        except MeasurementPendingError:
+            logger.info(
+                "[MeasureRoom] Still measuring: the quote goes on without it.",
+                extra={"wait_s": settings.QUOTE_MEASURE_WAIT_SECONDS},
+            )
+            return NO_MEASUREMENT
+        except MeasurementTimedOutError:
+            return NO_MEASUREMENT  # the next photo would be as slow
+        except MeasurementFailedError:
+            continue  # logged by photo_measurement; try the next photo
+        except (MediaUnavailableError, GoogleAPIError, GoogleAuthError, DataCorruption, OSError) as exc:
             # Never log the URL: the history holds signed URLs (bearer credentials).
-            msg = str(exc) if isinstance(exc, (MeasurementError, MediaUnavailableError)) else ""
             logger.warning(
-                "[MeasureRoom] Measurement failed.",
-                extra={"error_type": type(exc).__name__, "error": msg[:200]},
+                "[MeasureRoom] Photo not readable.",
+                extra={
+                    "error_type": type(exc).__name__,
+                    "error": str(exc)[:200] if isinstance(exc, MediaUnavailableError) else "",
+                },
             )
             continue
 

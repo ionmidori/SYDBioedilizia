@@ -18,6 +18,7 @@ from src.db import transactions
 from src.repositories import room_repository
 from src.repositories.room_repository import RoomRepository
 from src.schemas.room import DEFAULT_ROOM_ID, PhotoEstimate, RoomCreate, RoomSchema
+from src.services import photo_measurement
 from src.services import room_photo_vision as vision
 from src.tools import quote_tools
 from src.tools.room_tools import brief_lines
@@ -93,7 +94,7 @@ def env(monkeypatch):
         )
         monkeypatch.setattr(vision, "get_room_repository", lambda: repo)
         monkeypatch.setattr(vision, "download_session_media", calls.read)
-        monkeypatch.setattr(vision, "measure_room_from_photo", calls.measure)
+        monkeypatch.setattr(photo_measurement, "measure_room_from_photo", calls.measure)
         monkeypatch.setattr(vision, "photo_difference", calls.difference)
         return calls
     return setup
@@ -298,41 +299,68 @@ async def test_the_quote_reuses_the_stored_estimate(monkeypatch):
     monkeypatch.setattr(quote_tools.settings, "FIREBASE_STORAGE_BUCKET", "b")
     monkeypatch.setattr(quote_tools, "session_media_path", lambda ref, sid: ref)
     monkeypatch.setattr(quote_tools, "download_session_media", _read)
-    quote_tools._measure_cache.clear()
     measure = AsyncMock(return_value=MEASURES)
-    monkeypatch.setattr(quote_tools, "measure_room_from_photo", measure)
+    monkeypatch.setattr(photo_measurement, "measure_room_from_photo", measure)
     stored = _estimate("0" * 64, notes=["parete con finestra"])
     measured = await quote_tools._run_measurement_vision([f"projects/{PROJECT}/f1.jpg"], PROJECT, stored=stored)
     measure.assert_not_awaited()
     assert "18.0 mq" in measured.block and "parete con finestra" in measured.block
     assert measured.measurements == MEASURES
-    quote_tools._measure_cache.clear()
 
 
 async def test_gross_stored_estimate_is_not_reused(monkeypatch):
     """P0.3: an estimate stored before the fix (+5%) is measured again, never reused."""
     monkeypatch.setattr(quote_tools, "session_media_path", lambda ref, sid: ref)
     monkeypatch.setattr(quote_tools, "download_session_media", _read)
-    quote_tools._measure_cache.clear()
     measure = AsyncMock(return_value=MEASURES)
-    monkeypatch.setattr(quote_tools, "measure_room_from_photo", measure)
+    monkeypatch.setattr(photo_measurement, "measure_room_from_photo", measure)
     stored = _estimate("0" * 64, net=False)
     measured = await quote_tools._run_measurement_vision([f"projects/{PROJECT}/f1.jpg"], PROJECT, stored=stored)
     measure.assert_awaited_once()
     assert measured.measurements == MEASURES
-    quote_tools._measure_cache.clear()
 
 
 async def test_the_quote_measures_when_the_stored_estimate_is_of_another_photo(monkeypatch):
     monkeypatch.setattr(quote_tools, "session_media_path", lambda ref, sid: ref)
     monkeypatch.setattr(quote_tools, "download_session_media", _read)
-    quote_tools._measure_cache.clear()
     measure = AsyncMock(return_value=MEASURES)
-    monkeypatch.setattr(quote_tools, "measure_room_from_photo", measure)
+    monkeypatch.setattr(photo_measurement, "measure_room_from_photo", measure)
     stored = _estimate("0" * 64, reference="f9")
     await quote_tools._run_measurement_vision([f"projects/{PROJECT}/f1.jpg"], PROJECT, stored=stored)
     measure.assert_awaited_once()
-    quote_tools._measure_cache.clear()
+
+
+async def test_the_quote_and_the_room_estimate_share_one_measurement(env, monkeypatch):
+    """9 Dec 2026: a draft and the room's estimate measured the same photo at the same time."""
+    release = asyncio.Event()
+
+    async def slow(*_args):
+        await release.wait()
+        return MEASURES
+
+    calls = env(_room(), [_file("f1")], measure=AsyncMock(side_effect=slow))
+    monkeypatch.setattr(quote_tools, "session_media_path", lambda ref, sid: ref)
+    monkeypatch.setattr(quote_tools, "download_session_media", _read)
+    both = asyncio.gather(
+        vision.estimate_room(PROJECT, ROOM),
+        quote_tools._run_measurement_vision([f"projects/{PROJECT}/f1.jpg"], PROJECT),
+    )
+    await asyncio.sleep(0.01)
+    release.set()
+    outcome, measured = await both
+    assert outcome == "ok" and measured.measurements == MEASURES
+    calls.measure.assert_awaited_once()
+
+
+async def test_the_other_photos_notes_reach_the_quote_after_a_measurement(env, monkeypatch):
+    """The stored estimate of this photo says more than the bare measurement in memory."""
+    env(_room(), [_file("f1")])
+    monkeypatch.setattr(quote_tools, "session_media_path", lambda ref, sid: ref)
+    monkeypatch.setattr(quote_tools, "download_session_media", _read)
+    photo = [f"projects/{PROJECT}/f1.jpg"]
+    await quote_tools._run_measurement_vision(photo, PROJECT)
+    stored = _estimate("0" * 64, notes=["parete con finestra"])
+    assert "parete con finestra" in (await quote_tools._run_measurement_vision(photo, PROJECT, stored=stored)).block
 
 
 def test_the_brief_shows_the_estimate_as_an_estimate():
