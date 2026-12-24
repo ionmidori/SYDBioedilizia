@@ -14,8 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   renders carry "Immagine generata con IA" in the chat, in the house and room pages and enlarged.
 
 ### Changed
-- **Slow replies in the chat**: after 3 seconds of silence SYD says "Ci sto ancora
-  lavorando…" while it goes on with the answer.
+- **Slow replies in the chat**: when SYD has not started writing after 3 seconds of
+  silence, it says "Ci sto ancora lavorando…" while it goes on with the answer.
 - **Several photos in one message**: SYD now files them in their rooms and
   describes each in one line in the same reply.
 - **Sending a quote again (admin)** waits until the previous email has left; a message
