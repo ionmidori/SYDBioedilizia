@@ -74,7 +74,7 @@ from src.services.quote_proposal import ProposalDraft
 from src.services.quote_room_scope import MessageScope, RoomScopeKind, RoomScopeUnavailable, classify_room_scope
 from src.services.quote_state import ai_draft_action
 from src.services.quote_step import NEEDS_DETAILS, SEND_BUTTON
-from src.services.quoted_works import QuotedWorks, add_quoted_works, quoted_works, works_block
+from src.services.quoted_works import QuotedWorks, add_quoted_works, quoted_works, reduced_works, works_block
 from src.services.reply_reading import (
     asks_removal,
     is_acknowledgement,
@@ -625,7 +625,7 @@ class _UnitResult:
     @property
     def quotable(self) -> bool:
         """Something for the quote: price-book lines or works the technician quotes by hand."""
-        return bool(self.expansion.lines or self.expansion.manual_work)
+        return bool(self.expansion.lines or self.expansion.manual_work or self.analysed.team_lines)
 
     @property
     def proposed_lines(self) -> bool:
@@ -1693,20 +1693,24 @@ def _quoted_in(
     if current is None or room.room_id in taken_out or (room.cleared_at is not None and not relay):
         return None
     library, book_units = load_library(), price_book_units()
-    expansion = (
-        expand_stored_spec(spec, library, book_units, room_type=room.room_type)
-        if spec is not None and library is not None else None
+
+    def expand_spec(stored: RoomInterventionSpec) -> Expansion:
+        return expand_stored_spec(stored, library or _NO_LIBRARY, book_units, room_type=room.room_type)
+
+    quoted = quoted_works(
+        current, room.room_id, spec if library is not None else None, expand_spec, book_units.keys(),
+        use_prezzario=settings.PREZZARIO_FALLBACK_ENABLED,
     )
-    quoted = quoted_works(current, room.room_id, spec, expansion, library, book_units.keys())
     return None if quoted.empty else quoted
 
 
 def _leaving(results: list[_UnitResult], current: CurrentQuote | None, taken_out: Collection[str]) -> list[_UnitResult]:
-    """The rooms the quote prices, without works now, that the client asked to take out."""
+    """The rooms the quote prices, without works now, that the client asked to take out, whole
+    or by the only works they had."""
     priced = _priced_ids(current)
     return [
         r for r in results
-        if r.unit.section_id in priced and r.unit.section_id in taken_out
+        if r.unit.section_id in priced and (r.unit.section_id in taken_out or r.analysed.drops_works)
         and not (r.proposed_lines or r.quotable or r.needs_info)
     ]
 
@@ -2010,7 +2014,16 @@ async def suggest_quote_items_wrapper(
                 removed_room_ids={r.unit.section_id for r in leaving if r.unit.section_id},
                 team_lines=[line for r in units for line in r.analysed.team_lines],
             )
-            return replace(built, ai_warnings=[*built.ai_warnings, *unassigned]), carried
+            # Nothing leaves the quote in silence (a room the client cleared starts again in its draft).
+            sections = [(r.unit.section_id, _section_label(r)) for r in units
+                        if r.unit.section_id and (relay or r.unit.quoted is not None)]
+            sections += [(DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL)] if relay and sections else []
+            reduced = [
+                QuoteAiWarning(kind="admin_check", message=message, room_id=section_id, room_label=label)
+                for section_id, label in sections if current is not None
+                and (message := reduced_works(current, built.quote.items, built.manual_work, section_id)) is not None
+            ]
+            return replace(built, ai_warnings=[*built.ai_warnings, *reduced, *unassigned]), carried
 
         built, carried = draft(results, current_quote)
         # A room left out for lack of works that keeps its section from the quote is not "left out".
@@ -2023,6 +2036,8 @@ async def suggest_quote_items_wrapper(
         unread_removal = (
             current_quote is not None and asks_removal(words) and not leaving
             and any(r.analysed.keeps_works for r in results) and not any(r.analysed.drops_works for r in results)
+            # An element the client keeps takes its lines out: the removal was read.
+            and not adds_works(built.quote.items, current_quote.items, built.manual_work, current_quote.manual_work)
         )
         if unread_removal and current_quote is not None and not adds_works(
             current_quote.items, built.quote.items, current_quote.manual_work, built.manual_work
@@ -2049,7 +2064,8 @@ async def suggest_quote_items_wrapper(
             """The proposal only drops lines of the team's quote and the client asked no
             removal, or it is the same only because the lines the model left out were kept:
             the model's slip, not a request (30 Nov 2026, MUR-004)."""
-            if current_quote is None or drops_works or asks_removal(words):
+            # A quantity a kept package hides is a request too: its check goes to the team.
+            if current_quote is None or drops_works or asks_removal(words) or any(r.analysed.work_notes for r in results):
                 return False
             before_after = (current_quote.items, built.quote.items, current_quote.manual_work, built.manual_work)
             return only_drops(*before_after) or (

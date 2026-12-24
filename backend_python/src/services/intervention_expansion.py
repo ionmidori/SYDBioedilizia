@@ -629,6 +629,11 @@ def _out_of_room(suggestion: SKUItemSuggestion, room_type: str, notes: Mapping[s
     ))
 
 
+class KeptItem(SKUItemSuggestion):
+    """A line the quote already has, kept beside the new works (`quoted_works`). Not in the
+    model's response schema: only the code makes one."""
+
+
 def _add_extras(
     suggestions: Sequence[SKUItemSuggestion],
     covered: set[str],
@@ -642,15 +647,17 @@ def _add_extras(
     cover (`covered`: their lines before the element choices) is dropped: the
     package line wins, and a line an element choice removed stays removed.
     An unknown SKU is left out (quote_tools reports it). A SKU of another room
-    (`room_type`, `room_sku_domain`) becomes work quoted by hand."""
+    (`room_type`, `room_sku_domain`) becomes work quoted by hand. A `KeptItem` is another
+    work than the packages': it is added to theirs, whatever the room."""
     for suggestion in suggestions:
-        if suggestion.sku in covered:
+        kept = isinstance(suggestion, KeptItem)
+        if suggestion.sku in covered and not kept:
             logger.info("[Expansion] Extra line already in a package: dropped.", extra={"sku": suggestion.sku})
             continue
         if suggestion.sku not in price_book_units:
             logger.info("[Expansion] Extra line not in the price book: dropped.", extra={"sku": suggestion.sku})
             continue
-        if room_type is not None and not sku_allowed(suggestion.sku, room_type):
+        if not kept and room_type is not None and not sku_allowed(suggestion.sku, room_type):
             _out_of_room(suggestion, room_type, notes or {}, draft)
             continue
         value = to_decimal(suggestion.qty)
@@ -859,7 +866,9 @@ def spec_from_analysis(
             for element, action in requested_actions(analysis).items()
             if action != "replace"
         ],
-        extra_items=[StoredExtraItem(sku=item.sku, qty=item.qty) for item in analysis.suggestions],
+        extra_items=[
+            StoredExtraItem(sku=item.sku, qty=item.qty, kept=isinstance(item, KeptItem)) for item in analysis.suggestions
+        ],
         unmapped_work_requests=[r.strip() for r in analysis.unmapped_work_requests if r.strip()],
         prezzario_lines=list(prezzario),
         library_version=library_version,
