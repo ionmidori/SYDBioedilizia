@@ -157,12 +157,12 @@ jobs:
           cache: 'npm'
 
       # The Firestore emulator is a JVM binary. The Playwright image has no JDK,
-      # so install one (Temurin, downloaded from Adoptium — not apt), then
+      # so install one (Azul Zulu, downloaded from Azul — not apt), then
       # assert it is on PATH so a setup change fails loudly instead of mid-suite.
       - name: 'Set up Java (Firestore emulator runtime)'
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
-          distribution: 'temurin'
+          distribution: 'zulu'
           java-version: '21'
 
       - name: 'Verify Java is available (Firestore emulator runtime)'
