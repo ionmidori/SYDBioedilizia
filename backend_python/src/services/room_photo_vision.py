@@ -11,7 +11,8 @@ the same reference photo, and the brief shows it as an estimate, never as the
 client's value.
 
 Nothing here reaches the reply: errors are logged and the chat goes on; the
-quote measures the photo itself when no estimate fits.
+quote asks for the measurement itself when no estimate fits. Both go through
+`photo_measurement`: one call per photo, also when they ask at the same time.
 """
 import asyncio
 import hashlib
@@ -27,10 +28,11 @@ from src.core.config import settings
 from src.core.exceptions import RoomNotFoundError
 from src.repositories.room_repository import get_room_repository
 from src.schemas.room import DEFAULT_ROOM_ID, PhotoEstimate
+from src.services.photo_measurement import measure_photo_once, photo_hash
 from src.utils.data_sanitizer import sanitize_line
 from src.utils.datetime_utils import utc_now
 from src.utils.download import MediaUnavailableError, download_session_media
-from src.vision.measure_room import MeasurementError, format_measurements_for_insight, measure_room_from_photo
+from src.vision.measure_room import MeasurementError, format_measurements_for_insight
 from src.vision.photo_difference import photo_difference
 
 logger = logging.getLogger(__name__)
@@ -106,9 +108,7 @@ async def _estimate(project_id: str, room_id: str) -> str:
         return "unchanged"
 
     (reference, mime, reference_hash), others = photos[0], photos[1:]
-    measurements = await asyncio.wait_for(
-        measure_room_from_photo(reference, mime), timeout=settings.MEASURE_ROOM_TIMEOUT_SECONDS
-    )
+    measurements = await measure_photo_once(reference, mime, wait_seconds=None)
     notes = [note for other in others if (note := await _difference(reference, mime, other))]
     await repo.update_photo_estimate(project_id, room_id, PhotoEstimate(
         source_hash=source_hash, reference_hash=reference_hash, measurements=measurements, notes=notes, at=utc_now(),
@@ -129,7 +129,7 @@ async def _read_photos(project_id: str, images: list[dict]) -> list[_Photo]:
         except MediaUnavailableError:
             continue
         if mime.startswith("image/"):
-            photos.append((content, mime, hashlib.sha256(content).hexdigest()))
+            photos.append((content, mime, photo_hash(content)))
     return photos
 
 

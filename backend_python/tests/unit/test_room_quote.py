@@ -210,6 +210,8 @@ async def test_measures_start_from_the_room_reference_photo_and_the_delta_uses_t
         await _quote()
 
     measured = sorted(call.args[0] for call in mocks["measure"].await_args_list)
+    # Only a room's own photos may lend each other their measures.
+    assert all(call.kwargs["same_room"] for call in mocks["measure"].await_args_list)
     assert [_path("f_bagno_old"), _path("f_bagno")] in measured  # reference photo first
     assert [_path("f_cucina")] in measured
     # Only the kitchen has a render: compared with the photo it was made from.

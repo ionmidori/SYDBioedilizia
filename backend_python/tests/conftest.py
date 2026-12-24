@@ -193,6 +193,17 @@ def _reset_adk_session_sync():
 
 
 
+@pytest.fixture(autouse=True)
+def _reset_photo_measurements():
+    """Measurements, running calls and pauses are process state, keyed by the photo's
+    bytes: many tests share the same fake photo. Cleared only when the module is loaded."""
+    yield
+    measurement = sys.modules.get("src.services.photo_measurement")
+    if measurement is not None:
+        for state in (measurement._measured, measurement._measuring, measurement._paused):
+            state.clear()
+
+
 @pytest.fixture
 def mock_env_development(monkeypatch):
     """Set environment to development mode (bypasses quotas)."""
