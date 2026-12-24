@@ -7,7 +7,9 @@ import asyncio
 import logging
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
+from google.genai import errors as genai_errors
 from src.services import photo_measurement
 from src.services.photo_measurement import (
     MeasurementFailedError,
@@ -111,6 +113,36 @@ async def test_a_failed_photo_is_tried_again_only_after_the_pause(
     clock[0] += 2
     assert await measure_photo_once(PHOTO, "image/jpeg", wait_seconds=None) == MEASURES
     assert model.await_count == 2
+
+
+@pytest.mark.parametrize("error", [
+    genai_errors.ServerError(503, {"error": {"message": "overloaded"}}),
+    genai_errors.ClientError(429, {"error": {"message": "rate limit"}}),
+    httpx.ConnectError("connection lost"),
+    TimeoutError("read timeout"),
+])
+async def test_a_passing_error_pauses_the_photo_for_a_minute_only(
+    monkeypatch: pytest.MonkeyPatch, clock: list[float], error: Exception
+) -> None:
+    model = _model(monkeypatch, error, MEASURES)
+    with pytest.raises(MeasurementFailedError):
+        await measure_photo_once(PHOTO, "image/jpeg", wait_seconds=None)
+    clock[0] += 59
+    with pytest.raises(MeasurementFailedError):
+        await measure_photo_once(PHOTO, "image/jpeg", wait_seconds=None)
+    assert model.await_count == 1
+    clock[0] += 2
+    assert await measure_photo_once(PHOTO, "image/jpeg", wait_seconds=None) == MEASURES
+
+
+async def test_a_refused_photo_waits_the_whole_pause(monkeypatch: pytest.MonkeyPatch, clock: list[float]) -> None:
+    """A 400 (a photo the model rejects) comes back the same a minute later."""
+    model = _model(monkeypatch, genai_errors.ClientError(400, {"error": {"message": "bad image"}}))
+    for _ in range(2):
+        with pytest.raises(MeasurementFailedError):
+            await measure_photo_once(PHOTO, "image/jpeg", wait_seconds=None)
+        clock[0] += 61
+    assert model.await_count == 1
 
 
 async def test_a_timeout_pauses_the_photo_and_is_told_apart(

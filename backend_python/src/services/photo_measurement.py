@@ -15,13 +15,20 @@ import logging
 from collections import OrderedDict
 from time import monotonic
 
+import httpx
+from google.auth.exceptions import GoogleAuthError
+from google.genai import errors as genai_errors
+
 from src.core.config import settings
 from src.vision.measure_room import MeasurementError, RoomMeasurements, measure_room_from_photo
 
 logger = logging.getLogger(__name__)
 
 _CACHE_MAX = 128
+# A slow photo or an unusable reply would most likely come back the same; a network
+# or server error passes.
 _FAILURE_PAUSE_SECONDS = 600.0
+_PASSING_ERROR_PAUSE_SECONDS = 60.0
 
 
 class MeasurementPendingError(MeasurementError):
@@ -47,17 +54,24 @@ def photo_hash(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
 
 
+def known_measurement(content: bytes) -> RoomMeasurements | None:
+    """The photo's measures if it was already measured: never a model call, never a wait."""
+    key = photo_hash(content)
+    if (known := _measured.get(key)) is not None:
+        _measured.move_to_end(key)
+        logger.info("[MeasureRoom] Reusing the measurement of this photo.")
+    return known
+
+
 async def measure_photo_once(content: bytes, mime_type: str, *, wait_seconds: float | None) -> RoomMeasurements:
     """The photo's measures, from the cache, from the call already running or from a
     new one, waited for at most `wait_seconds` (None: until it ends).
 
     Raises MeasurementPendingError, MeasurementTimedOutError or MeasurementFailedError.
     """
-    key = photo_hash(content)
-    if (known := _measured.get(key)) is not None:
-        _measured.move_to_end(key)
-        logger.info("[MeasureRoom] Reusing the measurement of this photo.")
+    if (known := known_measurement(content)) is not None:
         return known
+    key = photo_hash(content)
     if (reason := _pause_reason(key)) is not None:
         logger.info("[MeasureRoom] Failed a short time ago: not measured again yet.")
         raise reason("not measured again yet after a failure")
@@ -93,6 +107,15 @@ def _failure_kind(exc: BaseException) -> type[MeasurementError]:
     return MeasurementTimedOutError if isinstance(exc, MeasurementTimedOutError) else MeasurementFailedError
 
 
+def _pause_seconds(exc: BaseException) -> float:
+    if isinstance(exc, genai_errors.APIError):
+        passing = exc.code in (408, 429) or exc.code >= 500
+    else:
+        # OSError: also ConnectionError and the TimeoutError of the call itself.
+        passing = isinstance(exc, httpx.TransportError | GoogleAuthError | OSError)
+    return _PASSING_ERROR_PAUSE_SECONDS if passing else _FAILURE_PAUSE_SECONDS
+
+
 def _finished(key: str, task: asyncio.Task[RoomMeasurements]) -> None:
     """Keep the result, or pause the photo and log the failure: once, whoever waited."""
     if _measuring.get(key) is task:
@@ -107,7 +130,7 @@ def _finished(key: str, task: asyncio.Task[RoomMeasurements]) -> None:
     now = monotonic()
     for old in [k for k, (until, _) in _paused.items() if until <= now]:
         del _paused[old]
-    _paused[key] = (now + _FAILURE_PAUSE_SECONDS, _failure_kind(exc))
+    _paused[key] = (now + _pause_seconds(exc), _failure_kind(exc))
     # Never the text of a foreign error: it may hold a signed URL.
     logger.warning(
         "[MeasureRoom] Measurement failed.",

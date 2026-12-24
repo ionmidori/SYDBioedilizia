@@ -9,8 +9,10 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from google.genai import types
+from src.schemas.room import PhotoEstimate
 from src.services import photo_measurement
 from src.tools import quote_tools
+from src.utils.datetime_utils import utc_now
 from src.utils.download import MediaUnavailableError
 from src.vision.measure_room import RoomMeasurements, response_text
 
@@ -90,6 +92,66 @@ async def test_a_timed_out_measurement_does_not_try_the_next_photo(monkeypatch):
     with patch.object(photo_measurement, "measure_room_from_photo", new=never_ends):
         assert await quote_tools._run_measurement_vision([URL, other], "s1") == quote_tools.NO_MEASUREMENT
     assert calls == 1
+
+
+def _photos_by_name(monkeypatch) -> tuple[str, str]:
+    """Two photos whose bytes are their file names; the first one is the slow one."""
+    async def read(path, session_id, **_):
+        return path.rsplit("/", 1)[-1].encode(), "image/jpeg"
+
+    monkeypatch.setattr(quote_tools, "download_session_media", read)
+    return URL.replace("photo.jpg", "slow.jpg"), URL.replace("photo.jpg", "known.jpg")
+
+
+@pytest.mark.parametrize("limit", ["MEASURE_ROOM_TIMEOUT_SECONDS", "QUOTE_MEASURE_WAIT_SECONDS"])
+async def test_a_slow_photo_does_not_hide_the_measures_of_another(monkeypatch, limit):
+    """Timed out or still running: another photo already measured costs no model call."""
+    slow, known = _photos_by_name(monkeypatch)
+    calls: list[bytes] = []
+
+    async def measure(content, mime_type):
+        calls.append(content)
+        if content == b"slow.jpg":
+            await asyncio.sleep(10)
+        return MEASURES
+
+    with patch.object(photo_measurement, "measure_room_from_photo", new=measure):
+        await quote_tools._run_measurement_vision([known], "s1")
+        monkeypatch.setattr(quote_tools.settings, limit, 0.05)
+        for _ in range(2):  # the second time the photo is paused, or still running
+            assert (await quote_tools._run_measurement_vision([slow, known], "s1")).measurements == MEASURES
+    assert calls == [b"known.jpg", b"slow.jpg"]
+
+
+async def test_a_slow_photo_does_not_hide_the_stored_estimate_of_another(monkeypatch):
+    monkeypatch.setattr(quote_tools.settings, "MEASURE_ROOM_TIMEOUT_SECONDS", 0.05)
+    slow, known = _photos_by_name(monkeypatch)
+    stored = PhotoEstimate(
+        source_hash="0" * 64, reference_hash=photo_measurement.photo_hash(b"known.jpg"),
+        measurements=MEASURES, notes=["parete con finestra"], at=utc_now(), net=True,
+    )
+
+    async def never_ends(*_args):
+        await asyncio.sleep(10)
+
+    with patch.object(photo_measurement, "measure_room_from_photo", new=never_ends):
+        measured = await quote_tools._run_measurement_vision([slow, known], "s1", stored=stored)
+    assert measured.measurements == MEASURES and "parete con finestra" in measured.block
+
+
+async def test_after_a_slow_photo_only_a_few_others_are_read(monkeypatch):
+    """The quote already waited: a chat with dozens of photos must not be read whole."""
+    monkeypatch.setattr(quote_tools.settings, "MEASURE_ROOM_TIMEOUT_SECONDS", 0.05)
+    read = AsyncMock(side_effect=lambda path, *_: (path.encode(), "image/jpeg"))
+    monkeypatch.setattr(quote_tools, "download_session_media", read)
+
+    async def never_ends(*_args):
+        await asyncio.sleep(10)
+
+    urls = [URL.replace("photo.jpg", f"{i}.jpg") for i in range(30)]
+    with patch.object(photo_measurement, "measure_room_from_photo", new=never_ends):
+        assert await quote_tools._run_measurement_vision(urls, "s1") == quote_tools.NO_MEASUREMENT
+    assert read.await_count == 1 + quote_tools._QUOTE_MEDIA_MAX
 
 
 async def test_a_network_timeout_inside_the_call_tries_the_next_photo(monkeypatch, caplog):

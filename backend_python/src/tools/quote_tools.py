@@ -46,6 +46,7 @@ from src.services.photo_measurement import (
     MeasurementFailedError,
     MeasurementPendingError,
     MeasurementTimedOutError,
+    known_measurement,
     measure_photo_once,
     photo_hash,
 )
@@ -264,61 +265,87 @@ async def _run_measurement_vision(
     Returns the measurements block for the InsightEngine context and the net
     measures for the resolver, or NO_MEASUREMENT on failure (non-fatal — the
     InsightEngine falls back to defaults). A new measurement is waited for at
-    most `QUOTE_MEASURE_WAIT_SECONDS`: past that the quote goes on without it
-    and the measurement ends in the background, for the next draft.
+    most `QUOTE_MEASURE_WAIT_SECONDS`: past that it ends in the background, for
+    the next draft, and the quote takes what is already known of the next photos.
 
     Photos are read by Storage path (download_session_media): only this session's
     files, and still readable after the signed URL in the history has expired.
     """
     stored = _net_estimate(stored)
-    for url in media_urls:
-        path = session_media_path(url, session_id)
-        if path is None:
-            logger.warning("[MeasureRoom] Skipping media outside the session's files.")
+    for index, url in enumerate(media_urls, start=1):
+        photo = await _read_photo(url, session_id)
+        if photo is None:
             continue
-
-        # Skip renders (they're the target, not the source photo)
-        if _is_render_path(path):
-            continue
-
+        content, mime_type = photo
+        if (known := _known_measurement(content, stored)) is not None:
+            return known
         try:
-            content, mime_type = await download_session_media(path, session_id)
-            if not mime_type.startswith("image/"):
-                continue
-
-            # By the image CONTENT, never by its path/URL: the same photo re-uploaded
-            # is the same photo. The stored estimate also says what the other photos add.
-            if stored is not None and stored.reference_hash == photo_hash(content):
-                logger.info("[MeasureRoom] Reusing the room's stored estimate.")
-                return _stored_measurement(stored)
-
             measurements = await measure_photo_once(
                 content, mime_type, wait_seconds=settings.QUOTE_MEASURE_WAIT_SECONDS
             )
-            return _Measurement(format_measurements_for_insight(measurements), measurements)
-
-        except MeasurementPendingError:
-            logger.info(
-                "[MeasureRoom] Still measuring: the quote goes on without it.",
-                extra={"wait_s": settings.QUOTE_MEASURE_WAIT_SECONDS},
-            )
-            return NO_MEASUREMENT
-        except MeasurementTimedOutError:
-            return NO_MEASUREMENT  # the next photo would be as slow
         except MeasurementFailedError:
             continue  # logged by photo_measurement; try the next photo
-        except (MediaUnavailableError, GoogleAPIError, GoogleAuthError, DataCorruption, OSError) as exc:
-            # Never log the URL: the history holds signed URLs (bearer credentials).
-            logger.warning(
-                "[MeasureRoom] Photo not readable.",
-                extra={
-                    "error_type": type(exc).__name__,
-                    "error": str(exc)[:200] if isinstance(exc, MediaUnavailableError) else "",
-                },
+        except (MeasurementPendingError, MeasurementTimedOutError) as exc:
+            # The next photo would be as slow: no other call, only what is already known.
+            logger.info(
+                "[MeasureRoom] Slow photo: the quote goes on without measuring it.",
+                extra={"reason": type(exc).__name__},
             )
-            continue
+            return await _first_known_measurement(media_urls[index:], session_id, stored)
+        return _new_measurement(measurements)
 
     return NO_MEASUREMENT  # No accessible image found — InsightEngine uses defaults
+
+
+async def _read_photo(url: str, session_id: str) -> tuple[bytes, str] | None:
+    """A client photo of this session (bytes, mime type); None for a render, a video,
+    another session's media or a file that cannot be read."""
+    path = session_media_path(url, session_id)
+    if path is None:
+        logger.warning("[MeasureRoom] Skipping media outside the session's files.")
+        return None
+    if _is_render_path(path):  # the target, not the source photo
+        return None
+    try:
+        content, mime_type = await download_session_media(path, session_id)
+    except (MediaUnavailableError, GoogleAPIError, GoogleAuthError, DataCorruption, OSError) as exc:
+        # Never log the URL: the history holds signed URLs (bearer credentials).
+        logger.warning(
+            "[MeasureRoom] Photo not readable.",
+            extra={
+                "error_type": type(exc).__name__,
+                "error": str(exc)[:200] if isinstance(exc, MediaUnavailableError) else "",
+            },
+        )
+        return None
+    return (content, mime_type) if mime_type.startswith("image/") else None
+
+
+def _new_measurement(measurements: RoomMeasurements) -> _Measurement:
+    return _Measurement(format_measurements_for_insight(measurements), measurements)
+
+
+def _known_measurement(content: bytes, stored: PhotoEstimate | None) -> _Measurement | None:
+    """What is already known of a photo, with no model call. By the image CONTENT, never
+    by its path/URL: the same photo re-uploaded is the same photo. The room's stored
+    estimate comes first: it also says what the other photos add."""
+    if stored is not None and stored.reference_hash == photo_hash(content):
+        logger.info("[MeasureRoom] Reusing the room's stored estimate.")
+        return _stored_measurement(stored)
+    measurements = known_measurement(content)
+    return _new_measurement(measurements) if measurements is not None else None
+
+
+async def _first_known_measurement(
+    media_urls: list[str], session_id: str, stored: PhotoEstimate | None
+) -> _Measurement:
+    """The first of these photos already measured. Only a few are read: the quote has
+    already waited for a slow one."""
+    for url in media_urls[:_QUOTE_MEDIA_MAX]:
+        photo = await _read_photo(url, session_id)
+        if photo is not None and (known := _known_measurement(photo[0], stored)) is not None:
+            return known
+    return NO_MEASUREMENT
 
 
 _STRUCTURAL_VISION_PROMPT = (
