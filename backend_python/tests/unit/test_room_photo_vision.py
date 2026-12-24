@@ -326,6 +326,34 @@ async def test_photos_filed_together_measure_only_the_reference(env):
     assert calls.repo.update_photo_estimate.await_args.args[2].notes == ["nota f1"]
 
 
+async def test_a_photo_moved_away_while_measured_leaves_no_estimate(env):
+    """"Non è il bagno, è la cucina": the old room must not get the kitchen's measures."""
+    calls = env(_room(), [_file("f1")])
+
+    async def measure(*_args):
+        calls.repo.files_for_room.return_value = []
+        return MEASURES
+
+    calls.measure.side_effect = measure
+    assert await vision.estimate_room(PROJECT, ROOM) == "no_photos"
+    calls.repo.update_photo_estimate.assert_not_awaited()
+
+
+async def test_a_newer_photo_filed_while_measuring_becomes_the_reference_at_once(env):
+    """No comparison with the old reference, and no estimate of it stored."""
+    calls = env(_room(), [_file("f2"), _file("f1")])
+
+    async def measure(*_args):
+        calls.repo.files_for_room.return_value = [_file("f3"), _file("f2"), _file("f1")]
+        return MEASURES
+
+    calls.measure.side_effect = measure
+    assert await vision.estimate_room(PROJECT, ROOM) == "ok"
+    ref = _bytes(f"projects/{PROJECT}/f3.jpg")
+    assert [c.args[0] for c in calls.difference.await_args_list] == [ref, ref]
+    calls.repo.update_photo_estimate.assert_awaited_once()
+
+
 # ── Reuse: quote and brief ──────────────────────────────────────────────────
 
 async def test_the_quote_reuses_the_stored_estimate(monkeypatch):
@@ -455,6 +483,20 @@ async def test_moving_a_photo_clears_the_estimate_of_both_rooms(monkeypatch):
         await repo.assign_file_to_room(PROJECT, "f1", living.room_id)
         rooms = [await repo.get_room(PROJECT, r.room_id) for r in (living, bath)]
     assert [r.photo_estimate for r in rooms if r is not None] == [None, None]
+
+
+@pytest.mark.parametrize("file_type", ["render", "video"])
+async def test_filing_a_render_or_a_video_keeps_the_estimate(monkeypatch, file_type):
+    monkeypatch.setattr(transactions, "run_transaction", run_fake_transaction)
+    db = FakeDb()
+    with patch.object(room_repository, "get_async_firestore_client", return_value=db):
+        repo = RoomRepository()
+        room = await repo.create_room(PROJECT, RoomCreate(label="Bagno", room_type="bagno"))
+        await repo.update_photo_estimate(PROJECT, room.room_id, _estimate("0" * 64))
+        db.put("projects", PROJECT, "files", "m1", {"type": file_type})
+        await repo.assign_file_to_room(PROJECT, "m1", room.room_id)
+        stored = await repo.get_room(PROJECT, room.room_id)
+    assert stored is not None and stored.photo_estimate is not None
 
 
 async def test_the_quote_brief_leaves_the_estimate_to_the_measures_block():
