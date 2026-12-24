@@ -20,7 +20,7 @@ from textwrap import shorten
 from typing import Literal
 
 from src.core.logger import get_logger
-from src.core.money import round_half_up, to_decimal
+from src.core.money import round_half_up, sum_quantities, to_decimal
 from src.schemas.assembly_library import (
     MEASURE_LABELS,
     Assembly,
@@ -683,12 +683,38 @@ def _library_notes(library: AssemblyLibrary) -> dict[str, str]:
     return notes
 
 
-def _apply_rules(library: AssemblyLibrary, measures: Mapping[str, Decimal], draft: _Draft) -> None:
+def _measured_by(library: AssemblyLibrary, sku: str) -> str | None:
+    """The measure whose value is the quantity of the line in every package (the floor's m²
+    for its demolition), if there is one."""
+    formulas = {
+        i.qty_formula.strip() for a in library.assemblies for phase in a.phases for i in phase.skus if i.sku == sku
+    }
+    formula = formulas.pop() if len(formulas) == 1 else ""
+    return formula if formula.isidentifier() else None
+
+
+def _with_kept_measures(
+    library: AssemblyLibrary, measures: Mapping[str, Decimal], triggers: Collection[str], kept: Collection[str], draft: _Draft
+) -> Mapping[str, Decimal]:
+    """The measures, with the ones a kept line of the quote tells: its debris needs no question."""
+    if not triggers or not set(triggers) <= set(kept):
+        return measures
+    known = {
+        name: sum_quantities(line.qty for line in draft.lines if line.sku == sku)
+        for sku in triggers if (name := _measured_by(library, sku)) is not None
+    }
+    return {**known, **measures}
+
+
+def _apply_rules(
+    library: AssemblyLibrary, measures: Mapping[str, Decimal], draft: _Draft, kept: Collection[str] = ()
+) -> None:
     """Dependency rules on the lines found so far.
 
     Exclusions first, so an excluded line triggers nothing. Then every rule whose
     trigger is present fires once: required lines are added (and may trigger
-    other rules, in any order), structural checks are flagged to the admin."""
+    other rules, in any order), structural checks are flagged to the admin.
+    `kept`: the SKUs only `KeptItem`s give."""
     rules = library.dependency_rules
     present = {line.sku for line in draft.lines}
     excluded = {sku for rule in rules if present.intersection(rule.triggers_sku) for sku in rule.excludes_sku}
@@ -705,14 +731,15 @@ def _apply_rules(library: AssemblyLibrary, measures: Mapping[str, Decimal], draf
                 continue
             fired.add(index)
             progress = True
+            known = _with_kept_measures(library, measures, present.intersection(rule.triggers_sku), kept, draft)
             for sku in rule.requires_sku:
                 if sku in present or sku in excluded or rule.requires_qty_formula is None:
                     continue
-                qty = _line_quantity(rule.requires_qty_formula, measures, sku, draft)
+                qty = _line_quantity(rule.requires_qty_formula, known, sku, draft)
                 if qty is not None:
                     draft.lines.append(ExpandedLine(
                         sku=sku, qty=qty, origin="rule", note=notes.get(sku, rule.rule),
-                        reasoning=f"{rule.rule} ({_measures_text(rule.requires_qty_formula, measures)})",
+                        reasoning=f"{rule.rule} ({_measures_text(rule.requires_qty_formula, known)})",
                         measures=_formula_measures(rule.requires_qty_formula),
                     ))
                     present.add(sku)
@@ -795,7 +822,10 @@ def expand(
     _add_extras(
         analysis.suggestions, covered, price_book_units, draft, room_type=room_type, notes=_library_notes(library)
     )
-    _apply_rules(library, measures, draft)
+    kept = {s.sku for s in analysis.suggestions if isinstance(s, KeptItem)} - covered - {
+        s.sku for s in analysis.suggestions if not isinstance(s, KeptItem)
+    }
+    _apply_rules(library, measures, draft, kept)
     _check_price_book(library, price_book_units, draft)
     _add_requests(analysis.unmapped_work_requests, prezzario, draft)
     return replace(draft.freeze(), conflicts=conflicts)

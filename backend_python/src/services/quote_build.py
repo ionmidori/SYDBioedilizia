@@ -173,14 +173,18 @@ def expand_stored_spec(
     return replace(expansion, warnings=[*expansion.warnings, *checks])
 
 
-def _apply_manual_overrides(items: list[QuoteItem], overrides: Sequence[QuoteItem]) -> list[QuoteItem]:
-    """Overlay team-edited lines (`manual_override=True`) onto re-expanded carried rooms."""
+def _apply_manual_overrides(
+    items: list[QuoteItem], overrides: Sequence[QuoteItem], beside: Collection[tuple[str | None, str]] = ()
+) -> list[QuoteItem]:
+    """Overlay team-edited lines (`manual_override=True`) onto re-expanded carried rooms.
+    `beside`: the (room, SKU) the quote has as a line of its own too: the team's is another one."""
     out = list(items)
     for override in overrides:
         match = next(
             (
                 idx for idx, item in enumerate(out)
                 if item.room_id == override.room_id and item.sku == override.sku and not item.manual_override
+                and (item.room_id, item.sku) not in beside
             ),
             None,
         )
@@ -249,6 +253,7 @@ def build_draft(
     to_quote: bool,
     carried: CarriedSections = NOTHING_CARRIED,
     manual_overrides: Sequence[QuoteItem] = (),
+    beside: Collection[tuple[str | None, str]] = (),
 ) -> BuiltDraft:
     """The AI draft of `units`: one section per room when `to_quote` (the project
     has rooms to quote), `rooms` naming them; a quote without sections otherwise.
@@ -267,7 +272,7 @@ def build_draft(
         labels = {r.room_id: r.label for r in rooms} | {LEGACY_SECTION_ID: LEGACY_SECTION_LABEL}
         items = aggregate_rooms([*quote.items, *joined], labels)
         if manual_overrides:
-            items = _apply_manual_overrides(items, manual_overrides)
+            items = _apply_manual_overrides(items, manual_overrides, beside)
         sections = room_sections(rooms, items)
         if not carried.empty:
             items = [*items, *kept]
@@ -351,7 +356,8 @@ def build_draft_keeping(
         *(i for i in team_lines if i.room_id in unit_ids),
     ]
 
-    built = build_draft(project_id, user_id, all_units, rooms, to_quote=True, manual_overrides=overrides)
+    beside = {(i.room_id, i.sku) for i in current.items if not i.manual_override}
+    built = build_draft(project_id, user_id, all_units, rooms, to_quote=True, manual_overrides=overrides, beside=beside)
     live_room_ids = {room.room_id for room in rooms}
     replaced_ids = {room.room_id for room in built.quote.rooms} | {u.section_id for u in all_units if u.section_id}
 
@@ -387,7 +393,8 @@ def build_draft_keeping(
         built
         if fallback is NOTHING_CARRIED
         else build_draft(
-            project_id, user_id, all_units, rooms, to_quote=True, carried=fallback, manual_overrides=overrides
+            project_id, user_id, all_units, rooms, to_quote=True, carried=fallback, manual_overrides=overrides,
+            beside=beside,
         )
     )
 

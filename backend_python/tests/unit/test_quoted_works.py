@@ -462,3 +462,121 @@ async def test_the_kept_lines_survive_a_second_change_and_the_card():
     quoted = CurrentQuote(items=built.quote.items, rooms=built.quote.rooms, manual_work=built.manual_work, version=2)
     works = _works(await _proposal(NEW_FLOOR, current=quoted, spec=spec, relay=False))
     assert works[PAINT] == 21.5 and works[WINDOW] == 1 and works[FLOOR] == 13.65
+
+
+# ── Second review (25 Dec 2026) ───────────────────────────────────────────────
+
+@pytest.mark.parametrize("relay", [True, False], ids=["with_the_team", "client_draft"])
+async def test_the_only_work_leaves_and_the_team_line_stays(relay):
+    """The team's line made the emptied room look like one the analysis found nothing for."""
+    current = CurrentQuote(items=[*WINDOW_ONLY.items, _line("TEAM-1", 2, manual_override=True)],
+                           rooms=WINDOW_ONLY.rooms, manual_work=WINDOW_ONLY.manual_work, version=11)
+    with _asked(_analysis(dropped=("ASM-INFISSI",)), relay=relay, current=current, spec=WINDOW_SPEC,
+                words="Togli la finestra") as mocks:
+        await _quote()
+
+    built = mocks["built"]()
+    assert _works(built) == {"TEAM-1": 2} and built.manual_work == []
+    if not relay:  # or the card's next recalculation would quote the window again
+        assert mocks["store"].written["camera1"].packages == []
+
+
+async def test_a_whole_bathroom_takes_in_a_floor_no_spec_tells_of():
+    current = CurrentQuote(items=[_line(s, q, "bagno1") for s, q in (("DEM-002", 5), ("PAV-004", 5), (FLOOR, 5.25))],
+                           rooms=[], manual_work=[], version=1)
+    built = await _proposal(_analysis("ASM-BAGNO-FULL", measures={"mq": 5}), current=current, spec=None, room=BAGNO,
+                            words="Rifacciamo tutto il bagno")
+    works = _works(built, "bagno1")
+    assert (works["DEM-002"], works["PAV-004"], works[FLOOR]) == (5, 5, 5.25)
+
+
+# A quote no spec tells of: walls (38 m²) and one window.
+NO_SPEC = _quoted(_line("MUR-005", 38), _line(PAINT, 39.5), _line("DEM-004"), _line("MUR-004", 0.5), _line(WINDOW))
+
+
+@pytest.mark.parametrize("windows,paint", [(1, 39.5), (2, 41)])
+async def test_a_package_asked_again_takes_only_its_part_of_a_shared_line(windows, paint):
+    built = await _proposal(_analysis("ASM-INFISSI", measures={"n_finestre": windows}), current=NO_SPEC, spec=None,
+                            words="La finestra con il doppio vetro")
+    assert _works(built) == {"MUR-005": 38, PAINT: paint, "DEM-004": windows, "MUR-004": windows / 2, WINDOW: windows}
+
+
+async def test_a_package_asked_again_is_not_doubled_when_the_team_took_out_a_line():
+    current = _quoted(_line("DEM-004"), _line(WINDOW), _line(PAINT, 1.5))
+    works = _works(await _proposal(_analysis("ASM-INFISSI", "ASM-PAVIMENTO", measures={"n_finestre": 1, "mq": 13}),
+                                   current=current, spec=None))
+    assert (works["DEM-004"], works[WINDOW], works[PAINT]) == (1, 1, 1.5)
+
+
+async def test_a_smaller_floor_replaces_the_quoted_one():
+    current = _quoted(_line("DEM-002", 6), _line("PAV-004", 6), _line(FLOOR, 6.3), manual=("Battiscopa",))
+    works = _works(await _proposal(_analysis("ASM-PAVIMENTO", measures={"mq": 5}), current=current, spec=None,
+                                   words="Il pavimento è di 5 metri"))
+    assert (works["DEM-002"], works["PAV-004"], works[FLOOR]) == (5, 5, 5.25)
+
+
+async def test_the_walls_asked_again_keep_the_touch_up_of_the_window():
+    works = _works(await _proposal(_analysis("ASM-PARETI-BIANCHE", measures={"mq_pareti": 30}), current=NO_SPEC, spec=None,
+                                   words="Le pareti sono 30 metri"))
+    assert works["MUR-005"] == 30 and works[PAINT] == 31.5 and works[WINDOW] == 1
+
+
+async def test_a_new_ceiling_adds_to_the_quoted_walls():
+    current = _quoted(_line("MUR-005", 38), _line(PAINT, 38), manual=("Stuccatura angoli e cornici",))
+    works = _works(await _proposal(_analysis("ASM-SOFFITTO", measures={"mq": 13}), current=current, spec=None,
+                                   words="Anche il soffitto"))
+    assert works["MUR-005"] == 51 and works[PAINT] == 51
+
+
+async def test_new_walls_leave_the_works_of_a_whole_bathroom():
+    first = await _proposal(_analysis("ASM-BAGNO-FULL", measures={"mq": 5}), room=BAGNO, spec=None,
+                            current=CurrentQuote(items=[], rooms=[], manual_work=[], version=1), words="Rifacciamo il bagno")
+    quoted = CurrentQuote(items=first.quote.items, rooms=first.quote.rooms, manual_work=first.manual_work, version=2)
+    built = await _proposal(_analysis("ASM-PARETI-BIANCHE", measures={"mq_pareti": 10}), room=BAGNO, spec=None,
+                            current=quoted, words="Nel bagno anche la pittura")
+    before, after = _works(first, "bagno1"), _works(built, "bagno1")
+    assert after == before | {"MUR-005": 10, PAINT: 10}
+
+
+PANEL = "IMP-EL-002"
+PANEL_SPEC = _stored(extra_items=[{"sku": PAINT, "qty": 20}, {"sku": PANEL, "qty": 1}])
+
+
+def _with_panel(*others: QuoteItem, **fields: Any) -> CurrentQuote:
+    return CurrentQuote(items=[_line(PAINT, 20), _line(PANEL, 1, "generale", **fields), *others],
+                        rooms=[*QUOTED.rooms, QuoteRoom(room_id="cucina1", room_label="Cucina", room_type="cucina")],
+                        manual_work=[], version=1)
+
+
+@pytest.mark.parametrize("current", [
+    _with_panel(), _with_panel(_line("CUC-TOP-002", 3, "cucina1")), _with_panel(manual_override=True),
+], ids=["alone", "beside_a_room_no_spec_tells_of", "edited_by_the_team"])
+async def test_a_home_line_of_the_room_can_be_taken_out(current):
+    with _asked(_analysis(dropped=(PANEL,)), current=current, spec=PANEL_SPEC, others=(ROOMS[2],),
+                words="Togli il quadro elettrico nuovo") as mocks:
+        await _quote()
+
+    built = mocks["built"]()
+    assert f"- {PANEL}: " in mocks["analyze"].await_args_list[0].args[0][0]["content"]
+    assert PANEL not in {i.sku for i in built.quote.items} and _works(built)[PAINT] == 20
+    assert _warned(built, PANEL)
+
+
+async def test_a_home_line_the_team_edited_is_not_doubled():
+    built = await _proposal(NEW_FLOOR, current=_with_panel(manual_override=True), spec=PANEL_SPEC)
+    assert [i.qty for i in built.quote.items if i.sku == PANEL] == [1]
+
+
+async def test_a_quoted_floor_does_not_ask_its_measure_for_another_work():
+    current = _quoted(_line("DEM-002", 13), _line("PAV-004", 13), _line(FLOOR, 13.65))
+    current.items.append(_line("SMAL-001", 1, "generale"))
+    built = await _proposal(_analysis(suggestions=(_s("IMP-EL-001", 2),)), current=current, spec=None,
+                            words="Aggiungi due prese")
+    assert _works(built) == {"DEM-002": 13, "PAV-004": 13, FLOOR: 13.65, "IMP-EL-001": 2}
+    assert [i.qty for i in built.quote.items if i.sku == "SMAL-001"] == [1]
+
+
+async def test_a_line_the_team_added_stays_beside_the_same_quoted_one():
+    current = _quoted(_line(PAINT, 39.5), _line(PAINT, 10, manual_override=True))
+    built = await _proposal(NEW_FLOOR, current=current, spec=None)
+    assert sorted(i.qty for i in built.quote.items if i.sku == PAINT) == [10, 39.5]

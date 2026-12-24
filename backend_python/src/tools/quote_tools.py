@@ -604,6 +604,7 @@ class _Analysed:
     team_lines: tuple[QuoteItem, ...] = ()
     drops_works: bool = False
     keeps_works: bool = False
+    home_drops: frozenset[str] = frozenset()  # its lines in "Generale" the client takes out
 
 
 @dataclass(frozen=True)
@@ -626,6 +627,13 @@ class _UnitResult:
     def quotable(self) -> bool:
         """Something for the quote: price-book lines or works the technician quotes by hand."""
         return bool(self.expansion.lines or self.expansion.manual_work or self.analysed.team_lines)
+
+    @property
+    def emptied(self) -> bool:
+        """The client took out every work of the room (a line the team edited may stay)."""
+        return self.analysed.drops_works and not (
+            self.expansion.lines or self.expansion.manual_work or self.expansion.missing_measures
+        )
 
     @property
     def proposed_lines(self) -> bool:
@@ -1124,7 +1132,12 @@ async def _analyse(
     merged = None
     if unit.quoted is not None:
         sources = measure_sources(validated, unit.room.brief if unit.room else None, unit.photo)
-        merged = add_quoted_works(validated, unit.quoted, library, sources, prezzario)
+        brief, confirmed = unit.room.brief if unit.room else None, stored_specs.get(unit.spec_key) if stored_specs else None
+
+        def lines_of(part: InsightAnalysis) -> list[ExpandedLine]:
+            return _expansion(part, resolve_measures(part, brief, unit.photo), library, confirmed, room_type).lines
+
+        merged = add_quoted_works(validated, unit.quoted, library, sources, lines_of, prezzario)
     if merged is not None:
         validated, prezzario = merged.analysis, merged.prezzario
     work_notes = merged.notes if merged is not None else ()
@@ -1152,6 +1165,7 @@ async def _analyse(
         work_notes=work_notes, team_lines=merged.team_lines if merged is not None else (),
         drops_works=merged is not None and merged.dropped,
         keeps_works=merged is not None and merged.kept,
+        home_drops=merged.home_drops if merged is not None else frozenset(),
     )
     expansion, spec = _checked(analysed, expansion, stored, spec)
     return _UnitResult(
@@ -1998,6 +2012,7 @@ async def suggest_quote_items_wrapper(
             analysis did not touch (a quote with the team keeps the archived rooms
             too, D8) but the ones the client takes out; the confirmations no section
             took are a check for the team."""
+            home_drops = {sku for r in units for sku in r.analysed.home_drops}
             units = [*units, *(r for r in leaving if all(r.unit.section_id != u.unit.section_id for u in units))]
             built, carried = build_draft_keeping(
                 target_project_id,
@@ -2006,12 +2021,14 @@ async def suggest_quote_items_wrapper(
                  for r in units],
                 all_rooms,
                 to_quote=bool(to_quote),
-                current=current,
+                current=replace(current, items=[
+                    i for i in current.items if i.room_id != DEFAULT_ROOM_ID or i.sku not in home_drops
+                ]) if current is not None and home_drops else current,
                 archived_room_ids=archived_room_ids,
                 keep_archived=relay,
                 rest_of_home_quoted=rest_of_home_quoted,
                 stored_specs=stored_specs,
-                removed_room_ids={r.unit.section_id for r in leaving if r.unit.section_id},
+                removed_room_ids={r.unit.section_id for r in [*leaving, *(u for u in units if u.emptied)] if r.unit.section_id},
                 team_lines=[line for r in units for line in r.analysed.team_lines],
             )
             # Nothing leaves the quote in silence (a room the client cleared starts again in its draft).
@@ -2047,8 +2064,9 @@ async def suggest_quote_items_wrapper(
         if unread_removal:
             unassigned.append(QuoteAiWarning(kind="admin_check", message=_REMOVAL_TO_CHECK))
             built, carried = draft(results, current_quote)
-        if leaving and not relay and stored_specs is not None:
-            await _empty_the_card(leaving, target_project_id)
+        off_card = [*leaving, *(r for r in results if r.emptied and all(r is not o for o in leaving))]
+        if off_card and not relay and stored_specs is not None:
+            await _empty_the_card(off_card, target_project_id)
         if removed:
             summary = headline = f"Da togliere dal preventivo: {', '.join(removed)}"
         elif to_quote:
@@ -2094,7 +2112,7 @@ async def suggest_quote_items_wrapper(
             # The status changed during the analysis: draft as usual (the save
             # re-checks it), with the specs the card shows saved now.
             results = await _saved_for_the_card(results, target_project_id, stored_specs, priced_ids)
-            await _empty_the_card(leaving, target_project_id)
+            await _empty_the_card(off_card, target_project_id)
             results = _with_late_confirmations(results, await _stored_specs(target_project_id))
             # The quote went back to the client: the draft keeps what the client still has (no D8).
             relay = False
