@@ -84,6 +84,7 @@ from src.tools.quota import (
 )
 from src.tools.quote_rounds import LastRound, gate_line, last_quote_call_index, last_round
 from src.tools.room_tools import brief_lines, room_of, select_room
+from src.utils.data_sanitizer import sanitize_block
 from src.utils.datetime_utils import utc_now
 from src.utils.download import MediaUnavailableError, download_session_media, session_media_path
 from src.vision.measure_room import (
@@ -119,7 +120,7 @@ def build_chat_summary(history: list[dict[str, Any]], limit_chars: int = 500) ->
     lines = []
     for msg in history:
         role = msg.get("role", "user")
-        content = str(msg.get("content", ""))
+        content = sanitize_block(str(msg.get("content", "")))
         if len(content) > limit_chars:
             content = content[:limit_chars] + "..."
         lines.append(f"{role.upper()}: {content}")
@@ -211,7 +212,7 @@ def _extract_vision_context(history: list[dict[str, Any]]) -> str:
         # Detect the structured analysis written by MODE_A_DESIGNER Phase 1
         if "Ho analizzato la tua foto" in content or "Tipo stanza" in content:
             # Take the first 1200 chars to avoid token bloat while preserving key fields
-            vision_block_lines.append(content[:1200])
+            vision_block_lines.append(sanitize_block(content[:1200]))
             break  # Only the first vision analysis matters (original photo)
     if vision_block_lines:
         return (
@@ -518,7 +519,7 @@ async def _structural_delta(photo_ref: str, render_ref: str, session_id: str) ->
         return (
             "\n\n## Delta Strutturale: Foto Originale vs Render (Agentic Vision)\n"
             "Analisi comparativa Gemini — lavori edili necessari per realizzare il render:\n\n"
-            + text.strip()
+            + sanitize_block(text).strip()
             + "\n\nUSO: Usa SOLO questi lavori strutturali per il preventivo. "
             "NON quotare arredi, mobili o complementi visibili nel render."
         )
