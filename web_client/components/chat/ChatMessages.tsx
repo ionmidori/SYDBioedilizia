@@ -6,7 +6,8 @@ import { Message } from '@/types/chat'; // ✅ Message interface compatible with
 import { ReasoningStep } from '@/types/reasoning'; // 🔥 CoT Types
 import { ThinkingIndicator } from '@/components/chat/ThinkingIndicator';
 import type { ChatEvent } from '@/lib/chat/hidden-message';
-import { hasVisibleText } from '@/lib/chat/message-text';
+import { useQuietReply } from '@/hooks/useQuietReply';
+import { getVisibleText } from '@/lib/chat/message-text';
 import { lastQuoteToolIndex } from '@/lib/chat/tool-invocations';
 
 interface ChatMessagesProps {
@@ -82,12 +83,15 @@ const ChatMessagesComponent = ({
 
 
     // With token streaming the reply itself shows progress: hide the "thinking"
-    // indicator as soon as the assistant message has visible text.
+    // indicator as soon as the assistant message has visible text, and bring it
+    // back while that text stands still (a slow model or a tool halfway).
     const lastMessage = messages[messages.length - 1];
-    const assistantIsWriting =
-        lastMessage?.role === 'assistant' &&
-        hasVisibleText(lastMessage.parts as { type: string; text?: unknown; data?: unknown }[] | undefined);
-    const showThinking = isLoading && !assistantIsWriting;
+    const replyText = lastMessage?.role === 'assistant'
+        ? getVisibleText(lastMessage.parts as { type: string; text?: unknown; data?: unknown }[] | undefined).trim()
+        : '';
+    const isWriting = isLoading && replyText.length > 0;
+    const isQuiet = useQuietReply(isWriting ? `${lastMessage?.id}:${replyText.length}` : null);
+    const showThinking = isLoading && (!isWriting || isQuiet);
 
     // Replies streamed live in this tab (not restored from history) get the
     // progressive reveal. State adjusted during render (React's documented
@@ -153,27 +157,28 @@ const ChatMessagesComponent = ({
                         ))}
                     </AnimatePresence>
                 )}
-            </div>
 
-            {/* AI Processing State - Dynamic Status */}
-            {/* 🔒 FIX: Strict Loading Gate - Only show when actually loading */}
-            {showThinking && (
-                <motion.div
-                    initial={{ opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, scale: 0.9 }}
-                    className="flex gap-2.5 items-end"
-                >
-                    <ArchitectAvatar className="w-8 h-8 mb-0.5 shrink-0" />
-                    <div className="pl-2">
-                        <ThinkingIndicator
-                            message={typingMessage || undefined}
-                            statusMessage={statusMessage || undefined}
-                            reasoningData={latestReasoning}
-                        />
-                    </div>
-                </motion.div>
-            )}
+                {/* AI Processing State - Dynamic Status */}
+                {/* 🔒 FIX: Strict Loading Gate - Only show when actually loading */}
+                {/* Inside the div useChatScroll follows: when it comes back under a long reply it stays in view. */}
+                {showThinking && (
+                    <motion.div
+                        initial={{ opacity: 0, y: 10 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, scale: 0.9 }}
+                        className="flex gap-2.5 items-end"
+                    >
+                        <ArchitectAvatar className="w-8 h-8 mb-0.5 shrink-0" />
+                        <div className="pl-2">
+                            <ThinkingIndicator
+                                message={typingMessage || undefined}
+                                statusMessage={statusMessage || undefined}
+                                reasoningData={latestReasoning}
+                            />
+                        </div>
+                    </motion.div>
+                )}
+            </div>
 
             <div ref={messagesEndRef} />
         </div>

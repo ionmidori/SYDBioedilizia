@@ -22,7 +22,7 @@ import { useTypingIndicator } from '@/hooks/useTypingIndicator';
 import { useAuth } from '@/hooks/useAuth';
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence, useDragControls, PanInfo } from 'framer-motion';
-import { useStatusQueue } from '@/hooks/useStatusQueue';
+import { useStreamStatus } from '@/hooks/useStreamStatus';
 import { useStreamNotice } from '@/hooks/useStreamNotice';
 import { useRoomFilter } from '@/hooks/useRoomFilter';
 import { ChatAlert } from '@/components/chat/ChatAlert';
@@ -46,7 +46,7 @@ import { openRoomSheet, useRoomSheetParam } from '@/lib/room-sheet-url';
  * - Removed `useChat` hook (now consumes `ChatContext`).
  * - Removed `useChatHistory` (handled by `ChatProvider`).
  * - Simplified state synchronization (driven by `ChatContext`).
- * - Maintains `useStatusQueue` for visual feedback using `data` from context.
+ * - Shows the turn status with `useStreamStatus`, using `data` from context.
  * - Always shows the chat of the provider: the user's one chat, or the guest's
  *   (Phase 139); there is no chat to pick.
  */
@@ -251,22 +251,8 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
         return () => window.removeEventListener('keydown', handleKeyDown);
     }, [isInline, isOpen, selectedImage, clearDialogOpen, isRoomSheetOpen]);
 
-    // 4. Status Queue (Visuals)
-    const { currentStatus, addStatus, clearQueue } = useStatusQueue();
-
-    // Watch 'data' from context for status updates
-    useEffect(() => {
-        if (!data || data.length === 0) return;
-
-        const latest = data[data.length - 1];
-        // Protocol: 2:[{"type": "status", "message": "..."}]
-        if (latest && typeof latest === 'object') {
-            const typedLatest = latest as { type?: string; message?: string; data?: unknown };
-            if (typedLatest.type === 'status' && typedLatest.message) {
-                addStatus(typedLatest.message);
-            }
-        }
-    }, [data, addStatus]);
+    // 4. Status of the turn in progress (tools, "still working")
+    const { currentStatus, clearStatus } = useStreamStatus(data, isLoading);
 
     // Notices about the turn that are not errors (e.g. an attached video that
     // could not be read): the reply still arrives.
@@ -275,14 +261,14 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
     // Clear queue, error and notice when the chat changes (login, logout, a
     // chat merged into the user's)
     useEffect(() => {
-        clearQueue();
+        clearStatus();
         const timerId = setTimeout(() => {
             setErrorMessage(null);
             setIsRetryableError(false);
             dismissNotice();
         }, 0);
         return () => clearTimeout(timerId);
-    }, [sessionId, clearQueue, dismissNotice]);
+    }, [sessionId, clearStatus, dismissNotice]);
 
     // 5. Unified Upload Hook
     const { uploads, addFiles, removeFile, retryUpload, clearAll, isUploading, successfulUploads } = useUpload({ sessionId: sessionId ?? undefined, roomId: activeRoomId });
@@ -349,7 +335,7 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
                     return changed ? next : prev;
                 });
             }
-            clearQueue();
+            clearStatus();
             dismissNotice();
             setErrorMessage(null);
             setIsRetryableError(false);
@@ -365,7 +351,7 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
                 setIsClearing(false);
             }
         }
-    }, [sessionId, clearChat, roomFilter, activeRoomLabel, clearQueue, dismissNotice]);
+    }, [sessionId, clearChat, roomFilter, activeRoomLabel, clearStatus, dismissNotice]);
     // 🔥 FIX: Enable keyboard tracking for both floating and inline variants
     const { isMobile, keyboardHeight } = useMobileViewport(isOpen, chatContainerRef, isInline);
     const [composerRef, composerSpace, measureComposer] = useSpaceBelow<HTMLDivElement>();
