@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MutableRefObject } from 'react';
 import { ChatMessages } from '../ChatMessages';
 
@@ -195,6 +195,76 @@ describe('ChatMessages', () => {
             render(<ChatMessages {...defaultProps} isLoading={true} messages={streaming as never} />);
 
             expect(screen.queryByTestId('thinking-indicator')).not.toBeInTheDocument();
+        });
+
+        describe('when the reply stops halfway', () => {
+            const replyWith = (text: string) => [
+                { id: '1', role: 'user' as const, content: 'Quanto costa?' },
+                { id: '2', role: 'assistant' as const, content: '', parts: [{ type: 'text' as const, text }] },
+            ];
+            const chat = (text: string, isLoading = true, replyId = '2') => (
+                <ChatMessages
+                    {...defaultProps}
+                    isLoading={isLoading}
+                    replyId={replyId}
+                    messages={replyWith(text)}
+                    statusMessage="Ci sto ancora lavorando…"
+                />
+            );
+
+            beforeEach(() => {
+                jest.useFakeTimers();
+            });
+
+            afterEach(() => {
+                jest.useRealTimers();
+            });
+
+            it('shows the status again after a few seconds without new text', () => {
+                render(chat('Un attimo, preparo il preventivo.'));
+
+                act(() => jest.advanceTimersByTime(3_000));
+                expect(screen.queryByText('Ci sto ancora lavorando…')).not.toBeInTheDocument();
+
+                act(() => jest.advanceTimersByTime(1_000));
+                expect(screen.getByText('Ci sto ancora lavorando…')).toBeInTheDocument();
+            });
+
+            it('hides it as soon as the text goes on', () => {
+                const { rerender } = render(chat('Un attimo.'));
+                act(() => jest.advanceTimersByTime(4_000));
+
+                rerender(chat('Un attimo. Ecco'));
+
+                expect(screen.queryByTestId('thinking-indicator')).not.toBeInTheDocument();
+            });
+
+            it('never shows it while the text keeps coming', () => {
+                const { rerender } = render(chat('a'));
+                for (let length = 2; length < 8; length++) {
+                    act(() => jest.advanceTimersByTime(2_000));
+                    rerender(chat('a'.repeat(length)));
+                    expect(screen.queryByTestId('thinking-indicator')).not.toBeInTheDocument();
+                }
+            });
+
+            it('never shows it under an old reply of another room', () => {
+                // The room tab open now is not the one being answered.
+                render(chat('Risposta di ieri.', true, 'reply-of-another-room'));
+
+                act(() => jest.advanceTimersByTime(10_000));
+
+                expect(screen.queryByTestId('thinking-indicator')).not.toBeInTheDocument();
+            });
+
+            it('hides it when the turn ends', () => {
+                const { rerender } = render(chat('Fatto.'));
+                act(() => jest.advanceTimersByTime(4_000));
+
+                rerender(chat('Fatto.', false));
+
+                expect(screen.queryByTestId('thinking-indicator')).not.toBeInTheDocument();
+            });
         });
 
         it('renders no indicator once the turn is over', () => {

@@ -1,6 +1,6 @@
 import { test, expect } from './fixtures/authed-test';
 import { SEEDED_MESSAGES } from './fixtures/constants';
-import { chatStreamHandler } from './fixtures/ui-message-stream';
+import { chatStreamHandler, pauseChatHalfway } from './fixtures/ui-message-stream';
 
 /**
  * Authenticated chat, covering the SDK <-> Firestore reconciliation that
@@ -44,6 +44,25 @@ test.describe('authenticated chat', () => {
     const last = page.getByTestId('chat-message').last();
     await expect(last).toContainText(reply);
     await expect(last).toHaveAttribute('data-message-role', 'assistant');
+  });
+
+  test('says that it is still working when the reply stops halfway', async ({ page }) => {
+    const status = 'Ci sto ancora lavorando…';
+    await pauseChatHalfway(page, { text: 'Un attimo, preparo il preventivo.', status, rest: ' Ecco le voci.', silenceMs: 6_000 });
+    const indicator = page.getByTestId('thinking-indicator');
+    const last = page.getByTestId('chat-message').last();
+
+    await page.getByLabel('Messaggio chat').fill('Quanto costa rifare il bagno?');
+    await page.getByRole('button', { name: 'Invia messaggio' }).click();
+
+    // The text hides the indicator, which comes back in view while it stands still.
+    await expect(last).toContainText('Un attimo, preparo il preventivo.');
+    await expect(indicator).toHaveCount(0);
+    await expect(indicator).toContainText(status);
+    await expect(indicator).toBeInViewport({ ratio: 1 });
+
+    await expect(last).toContainText('Ecco le voci.');
+    await expect(indicator).toHaveCount(0);
   });
 
   test('an unreadable attached video costs the video, not the reply', async ({ page }) => {

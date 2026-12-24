@@ -8,10 +8,13 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from google.adk.agents import LlmAgent
 from google.adk.agents.run_config import ToolThreadPoolConfig
+from google.adk.tools import BaseTool
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
 from src.adk import adk_orchestrator
+from src.adk.agents import syd_orchestrator
 from src.adk.filters import StreamingOutputGuard
 from src.core import tracing
 from src.core.chat_timing import start_turn
@@ -36,6 +39,26 @@ def test_suggest_quote_items_has_dedicated_italian_status_message():
     msg = adk_orchestrator._tool_status_message("suggest_quote_items")
     assert "suggest_quote_items" not in msg
     assert "preventivo" in msg.lower()
+
+
+def _tool_names(agent: LlmAgent) -> set[str]:
+    """Names of the tools of `agent` and of its sub-agents."""
+    names = {tool.name for tool in agent.tools if isinstance(tool, BaseTool)}
+    return names.union(*(_tool_names(sub) for sub in agent.sub_agents if isinstance(sub, LlmAgent)))
+
+
+def test_every_tool_of_the_agents_has_its_own_status_message():
+    """The client reads the status for as long as the tool runs."""
+    names = _tool_names(syd_orchestrator)
+    assert "select_room" in names
+    assert names - adk_orchestrator._TOOL_STATUS_MESSAGES.keys() == set()
+
+
+@pytest.mark.parametrize("name", ["select_room", "a_tool_added_tomorrow"])
+def test_the_status_never_shows_the_name_of_a_function(name: str):
+    message = adk_orchestrator._tool_status_message(name)
+    assert name not in message
+    assert message.startswith("Syd ")
 
 
 def test_streaming_guard_uses_short_holdback_on_clean_text_and_safe_holdback_on_suspicious_tail():
