@@ -96,6 +96,7 @@ _TAKES_OUT = re.compile(
 # "Non dovete togliere la cucina", "se togli la cucina quanto viene": before the request, in its clause.
 _NOT_A_REQUEST = re.compile(r"\b(?:non|mai|né|se|perch[eé])\b", re.IGNORECASE)
 _BEFORE = re.compile(r"[,.;:!?\n]|\bma\b", re.IGNORECASE)
+_CLAUSE_CHARS = 200  # how far back it is looked for: the whole sentence, at each match, is quadratic
 # "Puoi togliere la cucina?" asks it; "e se togliete la cucina?" asks about it.
 _POLITE = re.compile(r"\b(?:puoi|potete|potresti|potreste|possiamo|riesci|riuscite)\b", re.IGNORECASE)
 _SENTENCE = re.compile(r"[^.;!?\n]*[.;!?\n]?")
@@ -118,7 +119,7 @@ def names_taken_out(text: str, names: Sequence[str]) -> set[str]:
         if "<" not in sentence or (sentence.endswith("?") and not _POLITE.search(sentence)):
             continue
         for match in _TAKES_OUT.finditer(sentence):
-            if _NOT_A_REQUEST.search(_BEFORE.split(sentence[:match.start()])[-1]):
+            if _NOT_A_REQUEST.search(_BEFORE.split(sentence[max(0, match.start() - _CLAUSE_CHARS):match.start()])[-1]):
                 continue
             numbers = map(int, re.findall(r"<(\d+)>", match["object"] or match["subject"]))
             out |= {order[n] for n in numbers if n < len(order)}

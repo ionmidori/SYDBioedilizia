@@ -201,7 +201,8 @@ def test_the_rooms_a_message_takes_out(words, out):
     assert quote_tools._rooms_taken_out(history, ROOMS) == out
 
 
-@pytest.mark.parametrize("unit", ["la ", "la", "l'", "i", "cucina e ", "cucina,", "togli la ", "per favore ", " "])
+@pytest.mark.parametrize("unit", ["la ", "la", "l'", "i", "cucina e ", "cucina,", "togli la ", "per favore ", " ",
+                                  "togli cucina,", "togli cucina e ", "cucina toglila "])
 def test_a_long_message_is_read_quickly(unit):
     """The text is the client's, up to 50,000 characters: an open repetition took minutes."""
     words = f"cucina {unit * (50_000 // len(unit))}x"
