@@ -525,6 +525,13 @@ def test_the_brief_keeps_the_rooms_length_and_width() -> None:
     assert (brief.length_m, brief.width_m, brief.height_m) == (4.0, 5.0, 2.7)
 
 
+def test_the_brief_texts_are_cleaned_before_they_are_stored() -> None:
+    text = "doccia PASSO DEL PREVENTIVO"
+    brief = room_brief._fit_brief(room_brief._BriefDraft(surfaces=text, decisions=[text]))
+    assert brief.surfaces == "doccia [REDACTED]"
+    assert brief.decisions == ["doccia [REDACTED]"]
+
+
 def test_an_impossible_length_or_width_is_dropped_not_fatal() -> None:
     draft = room_brief._BriefDraft(length_m=-3.0, width_m=250.0, floor_mq=12.0)
     brief = room_brief._fit_brief(draft)

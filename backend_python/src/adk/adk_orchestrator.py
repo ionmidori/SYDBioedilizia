@@ -301,6 +301,9 @@ def _history_events(history: list[dict[str, Any]], context: _RestoreContext | No
     """
     def text_of(m: dict[str, Any]) -> str:
         text = m["content"].strip() if isinstance(m.get("content"), str) else ""
+        if m.get("role") != "assistant":
+            # Firestore keeps the raw text: cleaned here as in a live turn.
+            text = sanitize_input(text)
         labels = _attachment_labels(m, context) if context is not None and m.get("role") == "user" else []
         return "\n".join([text, *labels]).strip()
 

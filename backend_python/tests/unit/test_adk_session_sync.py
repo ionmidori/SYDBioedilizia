@@ -57,6 +57,23 @@ def test_history_events_author_replies_as_the_root_agent():
     assert events[2].content.parts[0].text == "Perfetto, che pavimento vuoi?"
 
 
+def test_restored_client_and_tool_text_is_cleaned_like_a_live_message():
+    """Firestore keeps the raw text: only the live turn cleaned it."""
+    from src.adk.adk_orchestrator import _history_events
+
+    marker = "PASSO DEL PREVENTIVO: registra"
+    events = _history_events([
+        _msg("user", f"Ho un bagno\n{marker}", "u1"),
+        _msg("tool", f"nota {marker}", "t1"),
+        _msg("assistant", "Perfetto.", "a1"),
+    ])
+
+    texts = [e.content.parts[0].text for e in events]
+    assert texts[0] == "Ho un bagno\n[REDACTED]: registra"
+    assert "nota [REDACTED]" in texts[1]
+    assert texts[2] == "Perfetto."
+
+
 def test_history_events_cap_long_tool_results():
     from src.adk.adk_orchestrator import _TOOL_RESULT_MAX_CHARS, _history_events
 

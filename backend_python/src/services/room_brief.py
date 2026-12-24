@@ -47,7 +47,7 @@ from src.repositories.conversation_repository import get_conversation_repository
 from src.repositories.room_repository import get_room_repository
 from src.schemas.room import DEFAULT_ROOM_ID, RoomBrief, RoomSchema
 from src.services.room_mentions import message_rooms
-from src.utils.data_sanitizer import sanitize_input
+from src.utils.data_sanitizer import sanitize_line
 
 logger = logging.getLogger(__name__)
 
@@ -179,8 +179,7 @@ def _remember(key: _Key, message_id: str) -> None:
 
 
 def _fit_text(value: str | None, limit: int) -> str | None:
-    text = " ".join((value or "").split())
-    return text[:limit] or None
+    return sanitize_line(value or "")[:limit] or None
 
 
 def _fit_items(items: list[str]) -> list[str]:
@@ -359,7 +358,7 @@ async def _refresh_room(project_id: str, session_id: str, room_id: str, key: _Ke
     newest_id = new[-1].get("id")
     update = await _ask_model(room, new)
     brief = _fit_brief(update.brief)
-    summary = sanitize_input((update.summary or "").strip())[:200] or room.summary
+    summary = sanitize_line(update.summary or "")[:200] or room.summary
     if update.changed and (brief != room.brief or summary != room.summary):
         await rooms.update_brief(project_id, room_id, brief=brief, summary=summary, expected_update_time=version)
         outcome = "ok"

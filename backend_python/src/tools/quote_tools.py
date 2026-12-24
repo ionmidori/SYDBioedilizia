@@ -84,7 +84,7 @@ from src.tools.quota import (
 )
 from src.tools.quote_rounds import LastRound, gate_line, last_quote_call_index, last_round
 from src.tools.room_tools import brief_lines, room_of, select_room
-from src.utils.data_sanitizer import sanitize_block
+from src.utils.data_sanitizer import sanitize_block, sanitize_line
 from src.utils.datetime_utils import utc_now
 from src.utils.download import MediaUnavailableError, download_session_media, session_media_path
 from src.vision.measure_room import (
@@ -115,12 +115,13 @@ class SuggestQuoteItemsInput(BaseModel):
 def build_chat_summary(history: list[dict[str, Any]], limit_chars: int = 500) -> str:
     """
     Extracts a readable summary from chat history, truncating long messages.
+    One line per message: a message cannot hold a line that looks like another role's.
     Pattern: QUANTITY_SURVEYOR.md
     """
     lines = []
     for msg in history:
         role = msg.get("role", "user")
-        content = sanitize_block(str(msg.get("content", "")))
+        content = sanitize_line(str(msg.get("content", "")))
         if len(content) > limit_chars:
             content = content[:limit_chars] + "..."
         lines.append(f"{role.upper()}: {content}")
