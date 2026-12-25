@@ -4,7 +4,9 @@ Rooms live in `projects/{project_id}/rooms/{room_id}`, with their backend-only d
 apart (`repositories/room_private.py`); a file of
 `projects/{project_id}/files` belongs to a room through its top-level `roomId`
 field. Ownership is the caller's job (REST routes check the project owner,
-agent tools use the trusted session): this layer only reads and writes.
+agent tools use the trusted session): this layer only reads and writes. What the client
+changes (a room, the room of a file) is refused in a frozen chat (ChatFrozen, 409), also
+to a reply still running; what the backend works out by itself (briefs, estimates) is not.
 """
 import uuid
 from datetime import datetime
@@ -19,6 +21,7 @@ from src.db import transactions
 from src.db.batching import BatchWriter
 from src.db.firebase_client import get_async_firestore_client
 from src.db.projects.constants import FILE_ROOM_FIELD
+from src.db.projects.freeze import ensure_not_frozen
 from src.repositories import room_private
 from src.schemas.room import (
     DEFAULT_ROOM_ID,
@@ -136,6 +139,7 @@ class RoomRepository:
         The first room of a project that already has files (created before
         rooms existed) comes with "Generale" holding them, as on a first listing.
         """
+        await ensure_not_frozen(self._db(), project_id)
         rooms_ref = self._project(project_id).collection(ROOMS)
         count = (await rooms_ref.count().get())[0][0].value
         if count == 0 and await self._file_unfiled_media(project_id):
@@ -153,6 +157,7 @@ class RoomRepository:
 
     async def update_room(self, project_id: str, room_id: str, data: RoomUpdate) -> RoomSchema:
         """Rename and/or retype a room; RoomNotFoundError (404) if it does not exist."""
+        await ensure_not_frozen(self._db(), project_id)
         room = await self.require_room(project_id, room_id)
         changes: dict[str, Any] = data.model_dump(exclude_none=True)
         changes["updated_at"] = utc_now()
@@ -266,6 +271,7 @@ class RoomRepository:
 
     async def assign_file_to_room(self, project_id: str, file_id: str, room_id: str) -> None:
         """Move a project file to a room of the same project (404 if either is missing)."""
+        await ensure_not_frozen(self._db(), project_id)
         await self.require_room(project_id, room_id)
         file_ref = self._project(project_id).collection(FILES).document(file_id)
         snap = await file_ref.get()

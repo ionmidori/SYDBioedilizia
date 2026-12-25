@@ -36,6 +36,7 @@ from google.api_core.exceptions import GoogleAPIError
 from google.cloud.firestore_v1 import DELETE_FIELD, async_transactional
 from pydantic import ValidationError
 
+from src.db.projects.freeze import ensure_not_frozen
 from src.schemas.price_range import PriceEstimate
 from src.schemas.quote import (
     ManualWorkItem,
@@ -185,7 +186,9 @@ async def apply_ai_draft(
 
     `specs`: what the AI lines were expanded from, kept on the AI revision.
     `editable_only`: only create or update a draft (NOT_EDITABLE otherwise).
-    `guard`: read in the transaction before any write; False → STALE, nothing written."""
+    `guard`: read in the transaction before any write; False → STALE, nothing written.
+    ChatFrozen, nothing written: the client opened another chat (a reply still running)."""
+    await ensure_not_frozen(db, project_id, transaction=transaction)
     dossier = dossier or DossierInputs()
     ref = quote_doc_ref(db, project_id)
     snap = await ref.get(transaction=transaction)

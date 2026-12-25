@@ -126,6 +126,14 @@ class ArchivedRoom(BaseModel):
     cleared_at: datetime
 
 
+class ClientQuoteRef(BaseModel):
+    """Another quote of the same client (one chat = one quote)."""
+    project_id: str
+    quote_number: str | None = None
+    status: QuoteStatusType
+    updated_at: datetime | None = None
+
+
 class QuoteDossier(BaseModel):
     project_id: str
     project_name: str | None = None
@@ -138,6 +146,9 @@ class QuoteDossier(BaseModel):
     deliveries: list[DeliverySummary] = Field(default_factory=list)
     proposal: QuoteProposal | None = None
     archived_rooms: list[ArchivedRoom] = Field(default_factory=list)
+    # The client opened another chat: this quote is closed to them, not to the team.
+    chat_frozen: bool = False
+    other_quotes: list[ClientQuoteRef] = Field(default_factory=list)
 
 
 AdminChatRole = Literal["user", "assistant"]

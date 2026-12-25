@@ -316,6 +316,8 @@ export const quoteListItemSchema = z.object({
   item_count: z.number().min(0).default(0),
   updated_at: z.string().default(''),
   pdf_available: z.boolean().default(false),
+  // The client opened another chat: readable, not editable until its chat is opened again
+  chat_frozen: z.boolean().default(false),
 });
 export type QuoteListItem = z.infer<typeof quoteListItemSchema>;
 

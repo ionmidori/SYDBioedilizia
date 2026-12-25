@@ -34,6 +34,7 @@ from pydantic import ValidationError
 from src.core.logger import get_logger
 from src.db import transactions
 from src.db.firebase_client import get_async_firestore_client
+from src.db.projects.freeze import ensure_not_frozen
 from src.repositories import room_private
 from src.repositories.room_repository import PROJECTS, ROOMS
 from src.schemas.intervention_spec import RoomInterventionSpec
@@ -158,7 +159,8 @@ class SpecStore:
         `guard` runs first in the transaction and raises to write nothing (the card:
         the quote is still the client's when the spec is written, not only when read).
 
-        A room id that is no room raises NotFound (a GoogleAPIError)."""
+        A room id that is no room raises NotFound (a GoogleAPIError); ChatFrozen when the
+        client opened another chat, also to the quote tool of a reply still running."""
         db = get_async_firestore_client()
         project_specs = self._project_specs(db, project_id)
         room = None if section_key == CHAT_SPEC_KEY else self._project(db, project_id).collection(ROOMS).document(section_key)
@@ -166,6 +168,7 @@ class SpecStore:
         async def body(transaction: Any) -> RoomInterventionSpec | None:
             if guard is not None:
                 await guard(transaction)
+            await ensure_not_frozen(db, project_id, transaction=transaction)
             # Every read before the first write (Firestore transactions).
             room_snap = await room.get(transaction=transaction) if room is not None else None
             room_data = (room_snap.to_dict() or {}) if room_snap is not None and room_snap.exists else None

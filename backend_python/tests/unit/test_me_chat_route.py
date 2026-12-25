@@ -1,4 +1,6 @@
 """GET /api/me/chat: the signed-in user's chat id, assigned by the backend (Phase 139)."""
+from datetime import UTC, datetime
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -9,10 +11,11 @@ from src.core.exceptions import AppException
 from src.core.rate_limit import limiter
 from src.db import transactions
 from src.schemas.internal import UserSession
-from src.services.user_chat import service
+from src.services.user_chat import chats, service
 from tests.unit.firestore_fakes import FakeDb, FakeTransaction
 
 USER = "user-uid-1"
+NOW = datetime(2026, 12, 25, tzinfo=UTC)
 REGISTERED = UserSession(uid=USER, email="u@test.com", is_authenticated=True)
 ANONYMOUS = UserSession(uid="anon-uid-1", is_authenticated=True, is_anonymous=True)
 
@@ -26,7 +29,8 @@ def db(monkeypatch):
 
     monkeypatch.setattr(transactions, "run_transaction", transact)
     monkeypatch.setattr(routes, "get_async_firestore_client", lambda: fake)
-    monkeypatch.setattr(service, "emit_audit_event", lambda *args, **kwargs: None)
+    for module in (service, chats):
+        monkeypatch.setattr(module, "emit_audit_event", lambda *args, **kwargs: None)
     limiter.reset()
     return fake
 
@@ -83,3 +87,45 @@ def test_is_rate_limited(db):
 
     assert statuses[:60] == [200] * 60
     assert statuses[60] == 429
+
+
+def test_new_chat_there_and_back(db):
+    db.put("sessions", "a", {"userId": USER, "messageCount": 1})
+    db.put("sessions", "a", "messages", "m", {"role": "user", "content": "Rifare il bagno", "timestamp": NOW})
+    client = _client(REGISTERED)
+    client.get("/api/me/chat")
+
+    new = client.post("/api/me/chats", json={"from_chat_id": "a"})
+    again = client.post("/api/me/chats", json={"from_chat_id": "a"})
+    listed = client.get("/api/me/chats").json()["chats"]
+    back = client.post("/api/me/chats/a/open")
+
+    assert new.status_code == 200 and new.json()["created"] is True
+    assert again.json() == {"chat_id": new.json()["chat_id"], "created": False}
+    assert [(c["chat_id"], c["title"], c["active"]) for c in listed] == [
+        (new.json()["chat_id"], "Nuova chat", True), ("a", "Rifare il bagno", False),
+    ]
+    assert back.json() == {"chat_id": "a", "created": False}
+    assert client.get("/api/me/chat").json()["chat_id"] == "a"
+
+
+@pytest.mark.parametrize(("method", "url", "body"), [
+    ("GET", "/api/me/chats", None),
+    ("POST", "/api/me/chats", {"from_chat_id": "a"}),
+    ("POST", "/api/me/chats/a/open", None),
+])
+def test_the_chats_are_for_registered_users(db, method, url, body):
+    guest = _client(ANONYMOUS).request(method, url, json=body)
+
+    assert (guest.status_code, guest.json()["error_code"]) == (403, "USER_CHAT_SIGN_IN_REQUIRED")
+    assert _client(None).request(method, url, json=body).status_code == 401
+    assert db.docs == {}
+
+
+def test_a_chat_of_another_user_is_not_found(db):
+    db.put("sessions", "b", {"userId": "someone-else"})
+
+    resp = _client(REGISTERED).post("/api/me/chats/b/open")
+
+    assert resp.status_code == 404
+    assert db.get_data("users", USER) is None

@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterator
 from datetime import timedelta
+from typing import Any
 
 from firebase_admin import firestore, storage
 from src.utils.download import session_media_path, session_storage_prefixes
@@ -27,22 +28,23 @@ class ProjectNotFoundError(ProjectAccessError):
     """The project document does not exist."""
 
 
-def project_owner(session_id: str) -> str | None:
-    """Owner uid of the project (None when no owner field is set).
-
-    Raises ProjectNotFoundError when the project does not exist.
-    """
+def project_document(session_id: str) -> dict[str, Any]:
+    """The `projects/{id}` document. Raises ProjectNotFoundError when it does not exist."""
     snap = firestore.client().collection("projects").document(session_id).get()
     if not snap.exists:
         raise ProjectNotFoundError("Project not found")
-    data = snap.to_dict() or {}
-    return next((data[f] for f in _OWNER_FIELDS if data.get(f)), None)
+    return snap.to_dict() or {}
+
+
+def project_owner(project: dict[str, Any]) -> str | None:
+    """Owner uid of a project document (None when no owner field is set)."""
+    return next((project[f] for f in _OWNER_FIELDS if project.get(f)), None)
 
 
 def assert_project_owner(session_id: str, user_id: str) -> None:
     if not user_id:
         raise ProjectAccessError("User not authenticated")
-    if project_owner(session_id) != user_id:
+    if project_owner(project_document(session_id)) != user_id:
         # No ids in the log: a session id is an access token (CodeQL py/clear-text-logging).
         logger.warning("[Tool] Project access denied (caller is not the owner)")
         raise ProjectAccessError("Access Denied")

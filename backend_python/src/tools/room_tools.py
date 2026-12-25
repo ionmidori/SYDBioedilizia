@@ -10,7 +10,7 @@ from typing import Any, cast
 
 from google.api_core.exceptions import GoogleAPIError
 from pydantic import ValidationError
-from src.core.exceptions import ProjectFileNotFoundError, RoomLimitError, RoomNotFoundError
+from src.core.exceptions import ChatFrozen, ProjectFileNotFoundError, RoomLimitError, RoomNotFoundError
 from src.core.logger import get_logger
 from src.db.projects.constants import FILE_ROOM_FIELD
 from src.repositories.room_repository import get_room_repository
@@ -116,6 +116,8 @@ async def select_room(project_id: str, name: str, room_type: str) -> tuple[dict[
             room = await repo.create_room(project_id, request)
             # Re-read: the first room of a project with files also brings "Generale".
             rooms = await repo.list_rooms(project_id)
+    except ChatFrozen as exc:
+        return _error(exc.message), []
     except RoomLimitError:
         return _error("Il progetto ha già il numero massimo di stanze: usa una stanza esistente."), []
     except (GoogleAPIError, ValidationError) as e:
@@ -159,6 +161,8 @@ async def rename_room(
             return _error(f"Esiste già la stanza {taken.label}: usa un altro nome o quella stanza."), []
         room = await repo.update_room(project_id, room_id, change)
         rooms = await repo.list_rooms(project_id)
+    except ChatFrozen as exc:
+        return _error(exc.message), []
     except RoomNotFoundError:
         return _error("Stanza non trovata in questo progetto: usa un id da STANZE DEL PROGETTO."), []
     except (GoogleAPIError, ValidationError) as e:
@@ -179,6 +183,8 @@ async def assign_media(project_id: str, file_id: str, room_id: str) -> dict[str,
         return _error("Id del file o della stanza non valido.")
     try:
         await get_room_repository().assign_file_to_room(project_id, file_id, room_id)
+    except ChatFrozen as exc:
+        return _error(exc.message)
     except RoomNotFoundError:
         return _error("Stanza non trovata in questo progetto: usa un id da STANZE DEL PROGETTO.")
     except ProjectFileNotFoundError:

@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to remove one (it asks for a recent sign-in).
 - **AI transparency**: SYD presents itself as an AI assistant and says so when asked, and the
   renders carry "Immagine generata con IA" in the chat, in the house and room pages and enlarged.
+- **One chat, one quote (backend)**: a client can start a new chat, which keeps only the address and
+  the house data, and go back to an earlier one with its messages, rooms, photos and quote. The chat
+  they leave is closed to them and to SYD until they open it again; the team goes on with its quote.
 
 ### Changed
 - **Slow replies in the chat**: when SYD writes nothing for a few seconds, also halfway

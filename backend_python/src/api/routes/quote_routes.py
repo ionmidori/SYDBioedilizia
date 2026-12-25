@@ -36,6 +36,7 @@ from src.core.exceptions import IdempotencyKeyRequiredError, PermissionDenied
 from src.core.money import Money, to_cents
 from src.core.rate_limit import limiter
 from src.db.firebase_client import get_async_firestore_client
+from src.db.projects.freeze import ensure_not_frozen, is_frozen
 from src.schemas.internal import UserSession
 from src.schemas.quote import QuoteHistoryItem, QuoteHistoryResponse, QuoteSchema, RevisionInProgress
 from src.services.client_quote_view import (
@@ -81,6 +82,9 @@ class QuoteListItemResponse(BaseModel):
     item_count: int
     updated_at: str
     pdf_available: bool = False
+    # The client opened another chat: they can read this quote, and change it once they
+    # open its chat again (POST /api/me/chats/{project_id}/open).
+    chat_frozen: bool = False
 
 
 class QuoteSubmitResponse(BaseModel):
@@ -270,6 +274,7 @@ async def list_user_quotes(
                     updated_at=str(updated),
                     pdf_available=bool(qdata.get("pdf_blob_path") or qdata.get("pdf_url"))
                     and (is_admin or quote_status in ("approved", "sent")),
+                    chat_frozen=is_frozen(proj_data),
                 )
             )
 
@@ -504,9 +509,11 @@ async def delete_quote(
     """
     Soft-delete a quote document (sets status='deleted' for audit trail).
     Only drafts in 'draft' or 'pending_review' status can be deleted.
-    Caller must own the project or be admin.
+    Caller must own the project or be admin. In a frozen chat only an admin can.
     """
     await _verify_project_ownership(project_id, user_session)
+    if not has_admin_role(user_session):
+        await ensure_not_frozen(get_async_firestore_client(), project_id)
 
     ref = _quote_doc_ref(project_id)
     doc = await ref.get()

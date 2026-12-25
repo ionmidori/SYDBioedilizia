@@ -4,17 +4,19 @@ from typing import Any
 
 from google.api_core.exceptions import AlreadyExists
 from google.cloud import firestore as async_firestore
-from google.cloud.firestore_v1 import FieldFilter
+from google.cloud.firestore_v1 import DELETE_FIELD, FieldFilter
 from pydantic import BaseModel
 
-from src.core.exceptions import ChatMerged, PermissionDenied, ResourceNotFound, SessionUnavailable
+from src.core.exceptions import ChatFrozen, ChatMerged, PermissionDenied, ResourceNotFound, SessionUnavailable
 from src.db import transactions
 from src.db.batching import BatchWriter
 from src.db.firebase_client import get_async_firestore_client, get_firestore_client
 from src.db.projects import sync_project_cover
-from src.db.projects.constants import ARCHIVED_AT, FILE_ROOM_FIELD, HISTORY_REVISION, MERGED_INTO
+from src.db.projects.constants import ARCHIVED_AT, FILE_ROOM_FIELD, HISTORY_REVISION, MERGED_INTO, USED_AT
+from src.db.projects.freeze import is_frozen
 from src.db.session_retention import clear_session_expiry, expiry_fields, needs_permanence
 from src.models.project import DEFAULT_CHAT_TITLE
+from src.utils.datetime_utils import utc_now
 from src.utils.download import storage_path_from_url
 
 logger = logging.getLogger(__name__)
@@ -391,6 +393,8 @@ class ConversationRepository:
                 HISTORY_REVISION: async_firestore.Increment(1),
                 'updatedAt': async_firestore.SERVER_TIMESTAMP,
             }
+            if not soft_archive and room_id is None:
+                session_update[USED_AT] = DELETE_FIELD
             if not soft_archive and writer.written > 0:
                 current_count = int((snap.to_dict() or {}).get('messageCount') or 0)
                 session_update['messageCount'] = max(0, current_count - writer.written)
@@ -417,7 +421,8 @@ class ConversationRepository:
     async def assert_session_access(
         self, session_id: str, user_id: str, *, require_existing: bool = False
     ) -> None:
-        """Raise PermissionDenied if the session exists and belongs to another user.
+        """Raise PermissionDenied if the session exists and belongs to another user,
+        ChatFrozen if it is the caller's but they opened another chat.
 
         Read-only. A missing session is allowed (the caller is about to create
         it) unless `require_existing`: then it is a ResourceNotFound (404).
@@ -425,7 +430,10 @@ class ConversationRepository:
         db = self._get_async_db()
         doc = await db.collection('sessions').document(session_id).get()
         if doc.exists:
-            _check_session_owner(session_id, (doc.to_dict() or {}).get('userId', ''), user_id)
+            data = doc.to_dict() or {}
+            _check_session_owner(session_id, data.get('userId', ''), user_id)
+            if is_frozen(data):
+                raise ChatFrozen()
         elif require_existing:
             raise ResourceNotFound("Questa chat non esiste.")
 
@@ -446,6 +454,7 @@ class ConversationRepository:
         Raises:
             PermissionDenied: the session belongs to another user.
             ChatMerged: the chat was merged into the user's chat.
+            ChatFrozen: the user opened another chat.
             SessionUnavailable: Firestore failed on the session doc.
         """
         expiry_update: dict[str, Any] = {}
@@ -465,6 +474,7 @@ class ConversationRepository:
                     'createdAt': async_firestore.SERVER_TIMESTAMP,
                     'updatedAt': async_firestore.SERVER_TIMESTAMP,
                     'messageCount': 0,
+                    USED_AT: utc_now(),
                     **expiry_fields(is_guest=is_guest),
                 })
                 if created:
@@ -479,9 +489,14 @@ class ConversationRepository:
                 # written here would never reach the chat the user now reads.
                 if session_data.get(MERGED_INTO):
                     raise ChatMerged()
+                # Another device opened another chat after the turn's first check.
+                if is_frozen(session_data):
+                    raise ChatFrozen()
 
                 # After the ownership check: a foreign session is never touched.
                 update_data: dict[str, Any] = expiry_fields(is_guest=is_guest)
+                if not session_data.get(USED_AT):
+                    update_data[USED_AT] = utc_now()
                 # An ownerless session gets its first writer as owner (like save_message).
                 if user_id and not current_owner:
                     update_data['userId'] = user_id
@@ -489,10 +504,10 @@ class ConversationRepository:
                     await session_ref.update(update_data)
                     logger.info("[Repo] Session ownership transferred")
                 else:
-                    # The owner is already there: refreshing the expiry is not
+                    # The owner is already there: refreshing the expiry and the mark is not
                     # worth refusing the turn (done below, best effort).
                     expiry_update = update_data
-        except (PermissionDenied, ChatMerged):
+        except (PermissionDenied, ChatMerged, ChatFrozen):
             raise
         except Exception as e:
             logger.error("[Repo] Error ensuring session", exc_info=True)

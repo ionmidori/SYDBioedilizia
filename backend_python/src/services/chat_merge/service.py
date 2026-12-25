@@ -40,6 +40,7 @@ from src.db.projects.constants import (
     MERGED_INTO,
     PROJECTS_COLLECTION,
 )
+from src.db.projects.freeze import is_frozen
 from src.db.session_retention import EXPIRE_AT, is_soft_deleted
 from src.repositories import room_private
 from src.repositories.room_repository import FILES, MAX_ROOMS_PER_PROJECT, ROOMS
@@ -144,6 +145,9 @@ async def _check(db: Any, source_id: str, dest_id: str) -> tuple[dict[str, Any],
         return None
     if source.get(MERGED_INTO):
         raise ChatMergeError("The source was merged into another chat")
+    # A claim sent again after the user opened a new chat: the chat they left stays whole.
+    if is_frozen(source) or is_frozen(dest):
+        raise ChatMergeError("A frozen chat cannot be merged")
     quote = await quote_doc_ref(db, source_id).get()
     if quote.exists and (quote.to_dict() or {}).get("status") != QuoteStatus.DELETED:
         raise ChatMergeError("The source chat has a quote")

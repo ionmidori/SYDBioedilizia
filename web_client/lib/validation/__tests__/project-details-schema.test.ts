@@ -63,6 +63,12 @@ describe('projectDetailsSchema', () => {
         expect(projectDetailsSchema.safeParse(saved).success).toBe(false);
     });
 
+    it.each([null, undefined])('reads a house without a budget (%s), which the form still asks', (budget_cap) => {
+        const saved = { ...validDetails, budget_cap };
+        expect(savedProjectDetailsSchema.parse(saved).budget_cap).toBeUndefined();
+        expect(projectDetailsSchema.safeParse(saved).success).toBe(false);
+    });
+
     it.each([
         ['a zero footage', { footage_sqm: 0 }],
         ['a negative footage', { footage_sqm: -5 }],

@@ -62,6 +62,7 @@ _WEAK_ACCOUNT_ROUTES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("GET", re.compile(r"/api/quote/[^/]+/history")),
     ("POST", re.compile(r"/api/guest-claim")),
     ("GET", re.compile(r"/api/me/chat")),
+    ("GET", re.compile(r"/api/me/chats")),
     ("GET", re.compile(r"/api/passkey/credentials")),
     ("DELETE", re.compile(r"/api/passkey/credentials/[^/]+")),
 )

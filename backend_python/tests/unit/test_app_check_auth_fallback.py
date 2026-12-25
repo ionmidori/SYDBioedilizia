@@ -118,6 +118,7 @@ async def test_cheap_identities_do_not_get_the_account_tier(decoded):
         ("GET", "/api/quote/0a1b2c3d-1111-2222-3333-444455556666/history"),
         ("POST", "/api/guest-claim"),
         ("GET", "/api/me/chat"),
+        ("GET", "/api/me/chats"),
         ("GET", "/api/passkey/credentials"),
         ("DELETE", "/api/passkey/credentials/AbC_123-x"),
     ],
@@ -130,6 +131,7 @@ async def test_an_unverified_account_still_reads_its_dashboard(method, path):
 @pytest.mark.parametrize(("method", "path"), [
     ("POST", "/chat/stream"), ("POST", "/api/upload/image"), ("POST", "/api/passkey/register/options"),
     ("DELETE", "/api/passkey/credentials"), ("DELETE", "/api/users/me"),
+    ("POST", "/api/me/chats"), ("POST", "/api/me/chats/abc/open"),
 ])
 async def test_an_unverified_account_gets_nothing_more(method, path):
     """An email/password account is as cheap to make as a guest until the email is verified."""

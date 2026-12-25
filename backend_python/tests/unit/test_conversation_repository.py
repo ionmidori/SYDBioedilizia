@@ -467,12 +467,11 @@ class TestConcurrentFirstRequests:
     @pytest.mark.asyncio
     async def test_the_session_of_the_same_user_is_kept(self, repo, monkeypatch):
         db = FakeDb()
-        self._appears_after_first_read(
-            monkeypatch, db, "sessions", {"userId": "u1", "title": "Bagno", "messageCount": 2}
-        )
+        first = {"userId": "u1", "title": "Bagno", "messageCount": 2, "used_at": "earlier"}
+        self._appears_after_first_read(monkeypatch, db, "sessions", first)
         await self._ensure(repo, db, "u1")
 
-        assert db.get_data("sessions", "s1") == {"userId": "u1", "title": "Bagno", "messageCount": 2}
+        assert db.get_data("sessions", "s1") == first
         assert db.get_data("projects", "s1")["userId"] == "u1"
 
     @pytest.mark.asyncio
@@ -699,13 +698,13 @@ class TestEnsureSession:
 
     @pytest.mark.asyncio
     async def test_owner_keeps_access_to_own_session(self, repo, mock_db, mock_fs):
-        sess_doc = _doc({"userId": "owner-uid"}, exists=True)
+        sess_doc = _doc({"userId": "owner-uid", "used_at": "earlier"}, exists=True)
         sess_ref, _ = self._build_collections(mock_db, sess_doc, _doc({}, exists=True))
 
         with patch(f"{_MODULE}.get_firestore_client", return_value=mock_db),              patch(f"{_MODULE}.get_async_firestore_client", return_value=mock_db),              patch(f"{_MODULE}.async_firestore", mock_fs):
             await repo.ensure_session("sess1", user_id="owner-uid", is_guest=False)
 
-        # Nothing changes for the owner of a permanent session: no write at all.
+        # Nothing changes for the owner of a permanent session after its first turn: no write at all.
         sess_ref.update.assert_not_called()
 
     @pytest.mark.asyncio
@@ -895,7 +894,7 @@ class TestGuestOnlyExpiry:
     async def test_upgraded_account_makes_its_session_permanent(self, repo, mock_db, mock_fs):
         # Anonymous account upgraded with the same uid: same owner, now registered.
         sess_ref, _ = TestEnsureSession()._build_collections(
-            mock_db, _doc({"userId": "uid-1", EXPIRE_AT: "old"}), _doc({}, exists=True)
+            mock_db, _doc({"userId": "uid-1", EXPIRE_AT: "old", "used_at": "earlier"}), _doc({}, exists=True)
         )
         clear = AsyncMock(return_value=7)
         p1, p2, p3, p4 = self._patches(mock_db, mock_fs, clear)
