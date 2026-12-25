@@ -134,6 +134,28 @@ async def test_the_prompt_carries_the_recent_talk_with_its_rooms():
     assert "<conversazione_recente>\n- [nessuna stanza] il pavimento\n- [Cucina] in cucina\n</conversazione_recente>" in prompt
 
 
+async def _prompt_of(messages: list[str], **talk: object) -> str:
+    client = _client(_answer(*({"index": i, "kind": "info"} for i in range(len(messages)))))
+    with patch.object(quote_room_scope, "get_genai_client", return_value=client):
+        await classify_room_scope(messages, ROOMS, **talk)
+    return client.aio.models.generate_content.await_args.kwargs["contents"][0].parts[0].text
+
+
+async def test_the_prompt_says_which_rooms_the_photos_of_a_message_show():
+    prompt = await _prompt_of(["Buongiorno", "Voglio ridipingere"], photo_rooms=[[], ["Bagno<x>", "Cucina"]])
+    assert "<stanze_foto>\n- messaggio 1: Bagno‹x›, Cucina\n</stanze_foto>" in prompt
+
+
+async def test_the_prompt_has_no_photo_section_without_photos():
+    assert "stanze_foto" not in await _prompt_of(["Voglio ridipingere"], photo_rooms=[[]])
+
+
+def test_the_instruction_reads_the_words_before_the_chip_and_the_photos():
+    text = quote_room_scope._INSTRUCTION
+    assert "<stanze_foto>" in text and "vale il testo" in text
+    assert '"Voglio ridipingere"' in text  # the case of 24 Dec 2026
+
+
 async def test_the_log_has_the_kinds_but_no_client_text(caplog):
     caplog.set_level(logging.INFO)
     await _classify(_client(_answer({"index": 0, "kind": "rooms", "rooms": ["Cucina"]})), ["la cucina col gres"])

@@ -489,6 +489,70 @@ async def test_an_unclear_work_asks_which_room_and_analyses_nothing():
     mocks["saved"].assert_not_awaited()
 
 
+# 24 Dec 2026: "Voglio ridipingere" with a photo of each bedroom, the works named later from the
+# living room's chip, then "non so le misure": SYD asked which room the first message was about.
+VAGUE = "Voglio ridipingere"
+BEDROOMS = [_room(DEFAULT_ROOM_ID, "Generale", "altro"), _room("camera1", "Camera da letto", "camera"),
+            _room("camera2", "Camera ospiti", "camera"), _room("sogg1", "Soggiorno", "soggiorno")]
+BEDROOM_FILES = [_file("f_camera1", "camera1"), _file("f_camera2", "camera2")]
+BEDROOM_ANALYSES = {
+    "Camera da letto": InsightAnalysis(summary="Camera", completeness_score=0.9, suggestions=[_s("PIT-001", 40)]),
+    "Camera ospiti": InsightAnalysis(summary="Ospiti", completeness_score=0.9, suggestions=[_s("PIT-001", 30)]),
+    "Soggiorno": InsightAnalysis(summary="Nulla", completeness_score=0.9, suggestions=[]),
+}
+
+
+def _repaint(*photos: str) -> list[dict[str, Any]]:
+    return [
+        {"role": "user", "content": VAGUE, "attachments": {"images": [_path(p) for p in photos], "videos": []}},
+        {"role": "assistant", "content": "È giusto? Da quale stanza partiamo?"},
+        {"role": "user", "content": "Partiamo da camera da letto", "room_id": "camera1"},
+        {"role": "assistant", "content": "Cosa vuoi conservare?"},
+        {"role": "user", "content": "Aggiungi al preventivo la tinteggiatura delle due camere", "room_id": "sogg1"},
+        {"role": "assistant", "content": "Quali sono le misure?"},
+        {"role": "user", "content": "non so le misure", "room_id": "sogg1"},
+    ]
+
+
+def _bedrooms(files: list[dict[str, Any]], *photos: str, rooms: list[RoomSchema] = BEDROOMS):
+    return _project(rooms=rooms, files=files, history=_repaint(*photos), analyses=BEDROOM_ANALYSES)
+
+
+async def test_a_vague_work_goes_to_the_rooms_of_its_photos_without_a_question():
+    with _bedrooms(BEDROOM_FILES, "f_camera1", "f_camera2") as mocks, \
+         _scoped({VAGUE: MessageScope(RoomScopeKind.UNCLEAR)}) as check:
+        reply = await _quote()
+
+    assert "In quale stanza" not in reply
+    calls = _calls_by_room(mocks["analyze"])
+    assert VAGUE in _own_talk(calls["Camera da letto"][0]) and VAGUE in _own_talk(calls["Camera ospiti"][0])
+    assert "Soggiorno" not in calls or VAGUE not in _own_talk(calls["Soggiorno"][0])
+    assert check.await_args.kwargs["photo_rooms"] == [["Camera da letto", "Camera ospiti"]]
+
+
+async def test_what_the_check_understands_wins_over_the_photos():
+    """The client said it is one room only: the photo of the other does not add it."""
+    with _bedrooms(BEDROOM_FILES, "f_camera1", "f_camera2") as mocks, \
+         _scoped({VAGUE: MessageScope(RoomScopeKind.ROOMS, ("Camera da letto",))}):
+        await _quote()
+
+    calls = _calls_by_room(mocks["analyze"])
+    assert VAGUE in _own_talk(calls["Camera da letto"][0]) and VAGUE not in _own_talk(calls["Camera ospiti"][0])
+
+
+@pytest.mark.parametrize("room_id", [None, DEFAULT_ROOM_ID, "sogg_cleared"])
+async def test_a_photo_in_no_usable_room_still_asks(room_id: str | None):
+    """One photo without a room, in Generale or in a room the client cleared: no room is guessed."""
+    cleared = _room("sogg_cleared", "Studio", "altro").model_copy(update={"cleared_at": utc_now()})
+    files = [_file("f_camera1", "camera1"), _file("f_camera2", room_id)]
+    with _bedrooms(files, "f_camera1", "f_camera2", rooms=[*BEDROOMS, cleared]) as mocks, \
+         _scoped({VAGUE: MessageScope(RoomScopeKind.UNCLEAR)}):
+        reply = await _quote()
+
+    assert reply.startswith("In quale stanza va questo lavoro: «Voglio ridipingere»")
+    mocks["analyze"].assert_not_awaited()
+
+
 async def test_a_room_that_cannot_be_created_is_asked_about():
     failed = ({"status": "error", "message": "Il progetto ha già il numero massimo di stanze"}, [])
     history = [*HISTORY, {"role": "user", "content": CORRIDOR}]

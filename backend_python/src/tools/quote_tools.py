@@ -101,6 +101,7 @@ from src.services.spec_confirmation import (
     same_confirmations,
     unassigned_note,
 )
+from src.tools.message_photos import rooms_by_media_path, rooms_of_media
 from src.tools.quota import (
     QuotaExceededError,
     QuotaNotAvailableError,
@@ -1614,12 +1615,15 @@ async def _route_unassigned(
     owner: Mapping[int, str | None],
     all_rooms: list[RoomSchema],
     to_quote: Sequence[RoomSchema],
+    project_files: Mapping[str, dict[str, Any]],
+    session_id: str,
     project_id: str,
 ) -> _Routed | str:
     """The client's messages sent without a room and naming no single room, read by the
     room-scope check: given to the rooms they are about (a place a new message names
     becomes a room), to every room for the whole home (asked once which other rooms) or
-    the whole site, or a question when their room cannot be told (asked once). Only the
+    the whole site, or a question when their room cannot be told (asked once). A message
+    the check cannot place is about the rooms its photos are filed in, if any. Only the
     messages after the last quote call are asked about or create rooms. A room the client
     cleared is never brought back. Returns the client reply instead when it asks."""
     candidates = [
@@ -1640,13 +1644,22 @@ async def _route_unassigned(
         for m in history if m.get("role") == "user"
     ]
     last_reply = _last_reply(history)
+    room_by_path = rooms_by_media_path(project_files.values())
+    photo_rooms = [
+        [r.label for r in rooms_of_media(_extract_media_urls([m]), room_by_path, rooms, session_id)]
+        for m in candidates
+    ]
     try:
         scopes: list[MessageScope] = await classify_room_scope(
             [str(m.get("content")) for m in candidates], [r.label for r in rooms],
-            last_reply=last_reply, recent=recent,
+            last_reply=last_reply, recent=recent, photo_rooms=photo_rooms,
         )
     except RoomScopeUnavailable:
         return ROOM_SCOPE_FAILED_REPLY
+    scopes = [
+        MessageScope(RoomScopeKind.ROOMS, tuple(shown)) if s.kind is RoomScopeKind.UNCLEAR and shown else s
+        for s, shown in zip(scopes, photo_rooms, strict=True)
+    ]
     pairs = list(zip(candidates, scopes, fresh, strict=True))
     unclear = [str(m.get("content")) for m, s, f in pairs if f and s.kind is RoomScopeKind.UNCLEAR]
     if unclear and WHICH_ROOM_QUESTION not in last_reply:
@@ -1920,7 +1933,9 @@ async def suggest_quote_items_wrapper(
                         named.setdefault(owner[id(m)], []).append(m)
                 # Works always go to rooms (30 Nov 2026): a message without a room is given to the
                 # rooms it is about, a place it names becomes a room, a doubt is asked.
-                routed = await _route_unassigned(history, owner, all_rooms, to_quote, target_project_id)
+                routed = await _route_unassigned(
+                    history, owner, all_rooms, to_quote, project_files, session_id, target_project_id
+                )
                 if isinstance(routed, str):
                     return routed
                 all_rooms = routed.rooms

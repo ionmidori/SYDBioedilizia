@@ -6,6 +6,7 @@ photo/video in its room, read a room's brief and media. The ADK tools in
 are short dicts the model reads, failures are returned as `status: error`.
 """
 import re
+from collections.abc import Mapping
 from typing import Any, cast
 
 from google.api_core.exceptions import GoogleAPIError
@@ -229,6 +230,6 @@ async def room_context(project_id: str, room_id: str) -> dict[str, Any]:
     }
 
 
-def room_of(file_doc: dict[str, Any] | None) -> str | None:
+def room_of(file_doc: Mapping[str, Any] | None) -> str | None:
     """Room id of a `files` document, if filed."""
     return (file_doc or {}).get(FILE_ROOM_FIELD)
