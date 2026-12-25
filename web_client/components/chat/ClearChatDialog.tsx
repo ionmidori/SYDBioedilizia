@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import {
     Dialog,
@@ -11,6 +10,7 @@ import {
     DialogFooter,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { useRestoreOpenerFocus } from '@/hooks/use-restore-opener-focus';
 
 export interface ClearChatDialogProps {
     open: boolean;
@@ -49,30 +49,7 @@ export function ClearChatDialog({
     const confirmIdleLabel = scopedRoomLabel ? 'Ricomincia stanza' : 'Pulisci chat';
     const confirmLabel = isClearing ? 'Pulizia in corso…' : confirmIdleLabel;
 
-    const openerRef = useRef<HTMLElement | null>(null);
-    const wasOpenRef = useRef(false);
-
-    // Controlled Radix Dialog without <DialogTrigger> leaves Radix's internal triggerRef null,
-    // so capture the opener before FocusScope moves focus in and restore it after FocusScope
-    // tears down its focusin trap when the modal closes.
-    useLayoutEffect(() => {
-        if (open && !wasOpenRef.current) {
-            openerRef.current =
-                document.activeElement instanceof HTMLElement ? document.activeElement : null;
-        }
-        wasOpenRef.current = open;
-    }, [open]);
-
-    useEffect(() => {
-        if (!open) return;
-        return () => {
-            const opener = openerRef.current;
-            openerRef.current = null;
-            if (opener && opener.isConnected) {
-                opener.focus();
-            }
-        };
-    }, [open]);
+    useRestoreOpenerFocus(open);
 
     const handleOpenChange = (next: boolean) => {
         if (!isClearing) {

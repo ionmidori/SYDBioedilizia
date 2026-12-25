@@ -64,7 +64,7 @@ export interface ChatContextType {
     /**
      * A notice about the chat that is not an error: a turn refused for a chat
      * that is no longer the user's, given back to them to attach its photos
-     * again (Phase 139). `null` when there is none.
+     * again (Phase 139), or the chat just changed. `null` when there is none.
      */
     chatNotice: string | null;
 
@@ -143,4 +143,19 @@ export interface ChatContextType {
      * an active quote covers the scope, otherwise hard-deleting).
      */
     clearChat: (roomId?: string | null) => Promise<ClearChatResponse>;
+
+    /** The user is moving to another chat: nothing can be sent until it is open. */
+    isSwitchingChat: boolean;
+
+    /**
+     * Leave the user's chat for an empty one (signed-in users only). The chat left stays in
+     * the list with its rooms, photos and quote. Rejects while a reply is being written.
+     */
+    startNewChat: () => Promise<void>;
+
+    /** Go back to an earlier chat of the user; nothing to confirm, it can be left again. */
+    openUserChat: (chatId: string) => Promise<void>;
+
+    /** The composer says when files are uploading: they belong to the chat on screen, which cannot change meanwhile. */
+    setUploadsInProgress: (inProgress: boolean) => void;
 }

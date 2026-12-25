@@ -515,4 +515,25 @@ describe('useUpload', () => {
         });
         expect(MockXHR.instances).toHaveLength(0);
     });
+
+    it('does not upload, nor bring back, a photo removed while it is being compressed', async () => {
+        const compressionUtils = jest.requireMock('@/lib/compression-utils') as {
+            shouldCompress: jest.Mock;
+            compressImage: jest.Mock;
+        };
+        let compressed!: (blob: Blob) => void;
+        compressionUtils.shouldCompress.mockReturnValueOnce(true);
+        compressionUtils.compressImage.mockReturnValueOnce(new Promise((resolve) => { compressed = resolve; }));
+        const { result } = renderHook(() => useUpload({ sessionId: 'sess-left' }));
+        await act(async () => {
+            await result.current.addFiles([new File(['x'], 'bagno.jpg', { type: 'image/jpeg' })]);
+        });
+        await waitFor(() => expect(Object.values(result.current.uploads)[0]?.status).toBe('compressing'));
+
+        act(() => result.current.clearAll());
+        await act(async () => { compressed(new Blob(['small'], { type: 'image/jpeg' })); });
+
+        expect(result.current.uploads).toEqual({});
+        expect(MockXHR.instances).toHaveLength(0);
+    });
 });

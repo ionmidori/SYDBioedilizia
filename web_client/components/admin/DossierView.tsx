@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { ChevronsDownUp, ChevronsUpDown, Search } from 'lucide-react';
 
 import { ArchivedRooms } from '@/components/admin/dossier/ArchivedRooms';
+import { ClientOtherQuotes } from '@/components/admin/dossier/ClientOtherQuotes';
 import { ClientCard, RequestCard } from '@/components/admin/dossier/DossierCards';
 import { DeliveryLog } from '@/components/admin/dossier/DeliveryLog';
 import { DossierActionBar } from '@/components/admin/dossier/DossierActionBar';
@@ -136,6 +137,8 @@ export function DossierView({ projectId }: { projectId: string }) {
         onReload={actions.reload}
         onJumpToChat={() => outline.setSectionOpen('chat', true)}
       />
+
+      <ClientOtherQuotes chatFrozen={data.chat_frozen} quotes={data.other_quotes} />
 
       <DossierActionBar
         status={status}

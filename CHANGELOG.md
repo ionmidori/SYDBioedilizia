@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **One chat, one quote (backend)**: a client can start a new chat, which keeps only the address and
   the house data, and go back to an earlier one with its messages, rooms, photos and quote. The chat
   they leave is closed to them and to SYD until they open it again; the team goes on with its quote.
+- **One chat, one quote (site)**: the chat menu has "Inizia nuova chat", in place of clearing the whole
+  chat, and "Le tue chat", the list to go back to an earlier one with one click. "Preventivi" shows the
+  quotes of the other chats, drafts included, with their photos. The team sees when the client has
+  opened another chat and the client's other quotes.
 
 ### Changed
 - **Slow replies in the chat**: when SYD writes nothing for a few seconds, also halfway

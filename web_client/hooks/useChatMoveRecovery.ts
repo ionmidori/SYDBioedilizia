@@ -28,7 +28,7 @@ interface UseChatMoveRecoveryOptions {
 
 const MEDIA_FIELDS = ['mediaUrls', 'imageUrls', 'videoFileUris'] as const;
 
-function hasMedia({ attachments, data }: SentTurn): boolean {
+export function hasMedia({ attachments, data }: SentTurn): boolean {
     if (attachments?.length) return true;
     return MEDIA_FIELDS.some((field) => {
         const value = data?.[field];

@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Minimize2, MoreVertical, RotateCcw } from 'lucide-react';
+import { MessagesSquare, Minimize2, MoreVertical, RotateCcw, SquarePen } from 'lucide-react';
 import ArchitectAvatar from '@/components/ArchitectAvatar';
 import { cn } from '@/lib/utils';
 
@@ -12,6 +12,22 @@ export interface ChatHeaderProps {
     clearActionLabel?: string;
     canClear?: boolean;
     onRequestClear?: () => void;
+    /** Signed-in users: leave this chat for an empty one, and the list of their chats. */
+    onNewChat?: () => void;
+    onShowChats?: () => void;
+    /** False while a reply is being written or the chat is changing. */
+    canChangeChat?: boolean;
+}
+
+interface MenuAction {
+    label: string;
+    icon: React.ReactNode;
+    enabled: boolean;
+    onSelect: () => void;
+}
+
+function enabledItems(menu: HTMLElement | null): HTMLButtonElement[] {
+    return menu ? Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')) : [];
 }
 
 const HEADER_DRAG_HANDLE = (
@@ -21,6 +37,8 @@ const HEADER_ICON_BUTTON_CLASS =
     'w-11 h-11 md:w-8 md:h-8 text-ink-muted hover:text-primary-ink hover:bg-primary-subtle rounded-full transition-colors cursor-pointer touch-manipulation select-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring';
 const MORE_VERTICAL_ICON = <MoreVertical className="w-4 h-4" aria-hidden="true" />;
 const ROTATE_CCW_ICON = <RotateCcw className="w-4 h-4 shrink-0 text-ink-muted" aria-hidden="true" />;
+const NEW_CHAT_ICON = <SquarePen className="w-4 h-4 shrink-0 text-ink-muted" aria-hidden="true" />;
+const CHATS_ICON = <MessagesSquare className="w-4 h-4 shrink-0 text-ink-muted" aria-hidden="true" />;
 const MINIMIZE_ICON = <Minimize2 className="w-4 h-4" aria-hidden="true" />;
 
 /**
@@ -33,20 +51,30 @@ function ChatHeaderComponent({
     clearActionLabel,
     canClear = true,
     onRequestClear,
+    onNewChat,
+    onShowChats,
+    canChangeChat = true,
 }: ChatHeaderProps) {
     const [menuOpen, setMenuOpen] = useState(false);
     const menuId = useId();
     const menuContainerRef = useRef<HTMLDivElement>(null);
+    const menuRef = useRef<HTMLDivElement>(null);
     const triggerRef = useRef<HTMLButtonElement>(null);
-    const itemRef = useRef<HTMLButtonElement>(null);
 
-    const showClearMenu = Boolean(onRequestClear && clearActionLabel);
+    const actions: MenuAction[] = [];
+    if (onNewChat) {
+        actions.push({ label: 'Inizia nuova chat', icon: NEW_CHAT_ICON, enabled: canChangeChat, onSelect: onNewChat });
+    }
+    if (onShowChats) {
+        actions.push({ label: 'Le tue chat', icon: CHATS_ICON, enabled: canChangeChat, onSelect: onShowChats });
+    }
+    if (onRequestClear && clearActionLabel) {
+        actions.push({ label: clearActionLabel, icon: ROTATE_CCW_ICON, enabled: canClear, onSelect: onRequestClear });
+    }
 
     useEffect(() => {
         if (!menuOpen) return;
-        if (canClear) {
-            itemRef.current?.focus();
-        }
+        enabledItems(menuRef.current)[0]?.focus();
         const handlePointerDownOutside = (event: PointerEvent) => {
             if (menuContainerRef.current && !menuContainerRef.current.contains(event.target as Node)) {
                 setMenuOpen(false);
@@ -56,7 +84,7 @@ function ChatHeaderComponent({
         return () => {
             document.removeEventListener('pointerdown', handlePointerDownOutside);
         };
-    }, [menuOpen, canClear]);
+    }, [menuOpen]);
 
     const stopPointerDown = useCallback((e: React.PointerEvent<HTMLButtonElement>) => {
         e.stopPropagation();
@@ -66,12 +94,12 @@ function ChatHeaderComponent({
         setMenuOpen((prev) => !prev);
     }, []);
 
-    const handleSelectClear = useCallback(() => {
-        if (!canClear || !onRequestClear) return;
+    const handleSelect = (action: MenuAction) => {
+        if (!action.enabled) return;
         triggerRef.current?.focus();
         setMenuOpen(false);
-        onRequestClear();
-    }, [canClear, onRequestClear]);
+        action.onSelect();
+    };
 
     const handleMenuKeyDown = useCallback(
         (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -84,19 +112,20 @@ function ChatHeaderComponent({
             } else if (e.key === 'Tab') {
                 triggerRef.current?.focus();
                 setMenuOpen(false);
-            } else if (
-                e.key === 'ArrowDown' ||
-                e.key === 'ArrowUp' ||
-                e.key === 'Home' ||
-                e.key === 'End'
-            ) {
+            } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
                 e.preventDefault();
-                if (canClear) {
-                    itemRef.current?.focus();
-                }
+                const items = enabledItems(menuRef.current);
+                if (items.length === 0) return;
+                const at = items.indexOf(document.activeElement as HTMLButtonElement);
+                const next =
+                    e.key === 'Home' ? 0
+                    : e.key === 'End' ? items.length - 1
+                    : e.key === 'ArrowDown' ? (at + 1) % items.length
+                    : (at <= 0 ? items.length : at) - 1;
+                items[next].focus();
             }
         },
-        [menuOpen, canClear],
+        [menuOpen],
     );
 
     return (
@@ -137,7 +166,7 @@ function ChatHeaderComponent({
 
                 {/* Right: Actions */}
                 <div className="flex items-center gap-1 shrink-0">
-                    {showClearMenu ? (
+                    {actions.length > 0 ? (
                         <div
                             ref={menuContainerRef}
                             className="relative"
@@ -160,23 +189,26 @@ function ChatHeaderComponent({
                             </Button>
                             {menuOpen ? (
                                 <div
+                                    ref={menuRef}
                                     id={menuId}
                                     role="menu"
                                     aria-orientation="vertical"
                                     aria-label="Azioni chat"
                                     className="absolute right-0 top-full mt-2 z-[70] min-w-[230px] rounded-2xl bg-surface border border-line shadow-2 py-1"
                                 >
-                                    <button
-                                        ref={itemRef}
-                                        type="button"
-                                        role="menuitem"
-                                        disabled={!canClear}
-                                        onClick={handleSelectClear}
-                                        className="flex w-full items-center gap-2.5 min-h-[44px] px-4 py-2.5 text-left text-sm font-medium text-ink hover:bg-surface-muted focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-                                    >
-                                        {ROTATE_CCW_ICON}
-                                        <span>{clearActionLabel}</span>
-                                    </button>
+                                    {actions.map((action) => (
+                                        <button
+                                            key={action.label}
+                                            type="button"
+                                            role="menuitem"
+                                            disabled={!action.enabled}
+                                            onClick={() => handleSelect(action)}
+                                            className="flex w-full items-center gap-2.5 min-h-[44px] px-4 py-2.5 text-left text-sm font-medium text-ink hover:bg-surface-muted focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                                        >
+                                            {action.icon}
+                                            <span>{action.label}</span>
+                                        </button>
+                                    ))}
                                 </div>
                             ) : null}
                         </div>

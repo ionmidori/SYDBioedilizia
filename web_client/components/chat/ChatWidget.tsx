@@ -6,6 +6,7 @@ import { ChatMessages } from '@/components/chat/ChatMessages';
 import { ChatInput } from '@/components/chat/ChatInput';
 import { RoomChips } from '@/components/chat/RoomChips';
 import { ChatToggleButton } from '@/components/chat/ChatToggleButton';
+import { ChatListDialog } from '@/components/chat/ChatListDialog';
 import { ClearChatDialog } from '@/components/chat/ClearChatDialog';
 import { ImageLightbox } from '@/components/chat/ImageLightbox';
 import { RoomSheetHost } from '@/components/rooms/RoomSheetHost';
@@ -47,8 +48,8 @@ import { openRoomSheet, useRoomSheetParam } from '@/lib/room-sheet-url';
  * - Removed `useChatHistory` (handled by `ChatProvider`).
  * - Simplified state synchronization (driven by `ChatContext`).
  * - Shows the turn status with `useStreamStatus`, using `data` from context.
- * - Always shows the chat of the provider: the user's one chat, or the guest's
- *   (Phase 139); there is no chat to pick.
+ * - Always shows the chat of the provider: the one the user has open, or the guest's.
+ *   A signed-in user starts a new one or goes back to an earlier one from the header menu.
  */
 import type { Message as FirestoreMessage } from '@/types/chat';
 import type { VideoRange } from '@/types/media';
@@ -103,6 +104,10 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
         chatNotice,
         dismissChatNotice,
         clearChat,
+        isSwitchingChat,
+        startNewChat,
+        openUserChat,
+        setUploadsInProgress,
     } = useChatContext();
 
     // 2. State & Refs
@@ -110,6 +115,8 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
     const [selectedImage, setSelectedImage] = useState<string | null>(null);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
     const [isRetryableError, setIsRetryableError] = useState(false);
+    const [canReopenChat, setCanReopenChat] = useState(false);
+    const [chatListOpen, setChatListOpen] = useState(false);
     const [clearDialogOpen, setClearDialogOpen] = useState(false);
     const [isClearing, setIsClearing] = useState(false);
     const [clearError, setClearError] = useState<string | null>(null);
@@ -193,9 +200,6 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
         [messages, historyById, optimisticRoomById],
     );
 
-    const clearActionLabel = activeRoomLabel
-        ? `Ricomincia chat di ${activeRoomLabel}`
-        : 'Pulisci tutta la chat';
     const hasClearableMessages = filteredMessages.some((m) => m.id !== 'welcome-msg');
     const canClear = Boolean(sessionId) && !isLoading && hasClearableMessages;
 
@@ -207,6 +211,11 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
     const { isInitialized, user } = useAuth();
     // The room sheet is read through the backend, which refuses guests (their project id is an access token).
     const isSignedIn = !!user && !user.isAnonymous;
+    // A signed-in user starts from an empty chat with a new one, which keeps this one with its
+    // quote; a guest has a single chat, and empties it.
+    const clearActionLabel = activeRoomLabel
+        ? `Ricomincia chat di ${activeRoomLabel}`
+        : isSignedIn ? undefined : 'Pulisci tutta la chat';
     const openSheetRoomId = useRoomSheetParam();
     const isRoomSheetOpen =
         isSignedIn &&
@@ -240,6 +249,7 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
                 event.isComposing ||
                 selectedImage ||
                 clearDialogOpen ||
+                chatListOpen ||
                 isRoomSheetOpen
             ) {
                 return;
@@ -249,7 +259,7 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [isInline, isOpen, selectedImage, clearDialogOpen, isRoomSheetOpen]);
+    }, [isInline, isOpen, selectedImage, clearDialogOpen, chatListOpen, isRoomSheetOpen]);
 
     // 4. Status of the turn in progress (tools, "still working")
     const { currentStatus, clearStatus } = useStreamStatus(data, isLoading);
@@ -265,6 +275,7 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
         const timerId = setTimeout(() => {
             setErrorMessage(null);
             setIsRetryableError(false);
+            setCanReopenChat(false);
             dismissNotice();
         }, 0);
         return () => clearTimeout(timerId);
@@ -272,6 +283,22 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
 
     // 5. Unified Upload Hook
     const { uploads, addFiles, removeFile, retryUpload, clearAll, isUploading, successfulUploads } = useUpload({ sessionId: sessionId ?? undefined, roomId: activeRoomId });
+
+    const canChangeChat = Boolean(userChatId) && !isLoading && !isSwitchingChat && !isUploading;
+
+    // Whoever changes chat, from any page, waits for the uploads.
+    useEffect(() => {
+        setUploadsInProgress(isUploading);
+        return () => setUploadsInProgress(false);
+    }, [isUploading, setUploadsInProgress]);
+
+    // Files not sent yet are stored under the chat left: the backend takes none of them in another one.
+    const uploadsChatRef = useRef(userChatId);
+    useEffect(() => {
+        const from = uploadsChatRef.current;
+        uploadsChatRef.current = userChatId;
+        if (from && userChatId && from !== userChatId) clearAll();
+    }, [userChatId, clearAll]);
 
     // 6. Scroll & Viewport
     // We filter messages to show welcome message vs real messages
@@ -298,6 +325,22 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
         setClearAnnouncement(null);
         setClearDialogOpen(true);
     }, []);
+
+    // An action goes with its own error: "Riapri" is only for the chat in pause.
+    const showPlainError = useCallback((message: string | null) => {
+        setErrorMessage(message);
+        setIsRetryableError(false);
+        setCanReopenChat(false);
+    }, []);
+    const handleNewChat = useCallback(() => {
+        showPlainError(null);
+        startNewChat().catch((err: unknown) => showPlainError(describeApiError(err)));
+    }, [startNewChat, showPlainError]);
+    const handleShowChats = useCallback(() => setChatListOpen(true), []);
+    const handleOpenChat = useCallback(async (chatId: string) => {
+        await openUserChat(chatId);
+        showPlainError(null);
+    }, [openUserChat, showPlainError]);
 
     const handleClearDialogOpenChange = useCallback(
         (nextOpen: boolean) => {
@@ -398,7 +441,7 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
         } catch (err: unknown) {
             setInFlightRoomId(null);
             const error = err as Error;
-            setErrorMessage(error.message || "Invio fallito.");
+            showPlainError(error.message || "Invio fallito.");
         }
     };
 
@@ -419,7 +462,7 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
     }, [activeRoomId, scrollToBottom, sendSignal]);
 
     const handleQuickPrompt = useCallback(async (prompt: string) => {
-        if (isLoading || !isInitialized || !sessionId) return;
+        if (isLoading || isSwitchingChat || !isInitialized || !sessionId) return;
         scrollToBottom('smooth');
         if (activeRoomId) setInFlightRoomId(activeRoomId);
         try {
@@ -427,17 +470,18 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
         } catch (err: unknown) {
             setInFlightRoomId(null);
             const errObj = err as Error;
-            setErrorMessage(errObj.message || "Invio fallito.");
+            showPlainError(errObj.message || "Invio fallito.");
         }
-    }, [isLoading, isInitialized, sessionId, activeRoomId, scrollToBottom, sendMessage]);
+    }, [isLoading, isSwitchingChat, isInitialized, sessionId, activeRoomId, scrollToBottom, sendMessage, showPlainError]);
 
     // Error Handling — map backend error codes to user-friendly Italian messages
     useEffect(() => {
         if (error) {
             const timerId = setTimeout(() => {
-                const { message, retryable } = mapErrorToMessage(error.message);
+                const { message, retryable, canReopen = false } = mapErrorToMessage(error.message);
                 setErrorMessage(message);
                 setIsRetryableError(retryable);
+                setCanReopenChat(canReopen);
             }, 0);
             return () => clearTimeout(timerId);
         }
@@ -495,7 +539,7 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
 
                     {chatNotice && (
                         <ChatAlert
-                            variant="warning"
+                            variant="info"
                             message={chatNotice}
                             onDismiss={dismissChatNotice}
                             dismissLabel="Chiudi avviso"
@@ -506,9 +550,14 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
                         <ChatAlert
                             variant="error"
                             message={errorMessage}
-                            onDismiss={() => { setErrorMessage(null); setIsRetryableError(false); }}
+                            onDismiss={() => showPlainError(null)}
                             dismissLabel="Chiudi errore"
-                            action={isRetryableError ? {
+                            action={canReopenChat && sessionId ? {
+                                label: 'Riapri',
+                                ariaLabel: 'Riapri questa chat',
+                                // Still in pause when it fails: the action stays.
+                                onClick: () => { handleOpenChat(sessionId).catch((err: unknown) => setErrorMessage(describeApiError(err))); },
+                            } : isRetryableError ? {
                                 label: 'Riprova',
                                 ariaLabel: 'Riprova ultimo messaggio',
                                 onClick: () => { setErrorMessage(null); setIsRetryableError(false); reload(); },
@@ -528,7 +577,7 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
                         onSelectFilter={handleSelectFilter}
                         onOpenRoom={isSignedIn ? openRoomSheet : undefined}
                         hidden={isMobile && isRoomSheetOpen}
-                        suppressEscape={isRoomSheetOpen || clearDialogOpen || Boolean(selectedImage)}
+                        suppressEscape={isRoomSheetOpen || clearDialogOpen || chatListOpen || Boolean(selectedImage)}
                     />
                 )}
 
@@ -546,7 +595,7 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
                     onScrollToBottom={() => scrollToBottom('smooth')}
                     fileInputRef={fileInputRef}
                     // Disabled until the chat id is known (the user's chat is being asked for)
-                    authLoading={!sessionId}
+                    authLoading={!sessionId || isSwitchingChat}
                 />
                 </div>
             </>
@@ -600,7 +649,10 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
                                 <ChatHeader
                                     clearActionLabel={clearActionLabel}
                                     canClear={canClear}
-                                    onRequestClear={handleOpenClearDialog}
+                                    onRequestClear={clearActionLabel ? handleOpenClearDialog : undefined}
+                                    onNewChat={isSignedIn ? handleNewChat : undefined}
+                                    onShowChats={isSignedIn ? handleShowChats : undefined}
+                                    canChangeChat={canChangeChat}
                                 />
                                 {renderChatContent()}
                             </div>
@@ -643,7 +695,10 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
                                     onPointerDown={handleHeaderPointerDown}
                                     clearActionLabel={clearActionLabel}
                                     canClear={canClear}
-                                    onRequestClear={handleOpenClearDialog}
+                                    onRequestClear={clearActionLabel ? handleOpenClearDialog : undefined}
+                                    onNewChat={isSignedIn ? handleNewChat : undefined}
+                                    onShowChats={isSignedIn ? handleShowChats : undefined}
+                                    canChangeChat={canChangeChat}
                                 />
                                 {renderChatContent()}
                             </motion.div>
@@ -663,6 +718,13 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
                     bottomInset={composerSpace}
                 />
             )}
+
+            <ChatListDialog
+                open={chatListOpen}
+                onOpenChange={setChatListOpen}
+                currentChatId={userChatId}
+                onOpenChat={handleOpenChat}
+            />
 
             <ClearChatDialog
                 open={clearDialogOpen}

@@ -39,6 +39,8 @@ test.describe('chat file upload', () => {
     await page.goto('/', { waitUntil: 'load' });
     await page.getByRole('button', { name: 'Apri chat' }).click();
     await expect(page.getByTestId('chat-window')).toBeVisible();
+    // The composer takes files only once the user's chat is known.
+    await expect(page.getByLabel('Messaggio chat')).toBeEnabled();
   });
 
   test('uploads an image and attaches it to the next message', async ({ page }) => {

@@ -2,11 +2,16 @@ import React from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 
 import { DossierView } from '../DossierView';
+import { confirmLeave } from '@/lib/admin/unsaved-guard';
 import * as hooks from '@/hooks/admin/use-admin';
 import type { QuoteDossier } from '@/types/admin-quote';
 import { quoteRequestSchema } from '@/types/quote';
 
 jest.mock('@/hooks/admin/use-admin');
+jest.mock('@/lib/admin/unsaved-guard', () => {
+  const actual = jest.requireActual<typeof import('@/lib/admin/unsaved-guard')>('@/lib/admin/unsaved-guard');
+  return { ...actual, confirmLeave: jest.fn(actual.confirmLeave) };
+});
 jest.mock('next/link', () => ({
   __esModule: true,
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => (
@@ -873,5 +878,25 @@ describe('DossierView — enterprise shell & skeleton polish', () => {
     const approveBtn = screen.getByTestId('btn-approve');
     expect(approveBtn.className).toContain('min-h-11');
     expect(approveBtn.className).toContain('touch-manipulation');
+  });
+
+  it('says the client moved to another chat, links their other quotes and locks nothing', () => {
+    const { unmount } = setup(dossier());
+    expect(screen.queryByTestId('client-other-quotes')).not.toBeInTheDocument();
+    const enabled = screen.getAllByRole('button').filter((button) => !button.hasAttribute('disabled')).length;
+    unmount();
+
+    setup(dossier({
+      chat_frozen: true,
+      other_quotes: [{ project_id: 'p2', quote_number: 'PRV-2026-0009', status: 'sent', updated_at: '2026-12-01T10:00:00Z' }],
+    }));
+
+    expect(screen.getByTestId('client-other-quotes')).toHaveTextContent("Il cliente ha aperto un'altra chat.");
+    expect(screen.getByRole('link', { name: 'PRV-2026-0009' })).toHaveAttribute('href', '/admin/quotes/p2');
+    expect(screen.getAllByRole('button').filter((button) => !button.hasAttribute('disabled'))).toHaveLength(enabled);
+
+    // The edits not saved yet live in this page: the link asks first, like the other ways out.
+    jest.mocked(confirmLeave).mockReturnValueOnce(false);
+    expect(fireEvent.click(screen.getByRole('link', { name: 'PRV-2026-0009' }))).toBe(false);
   });
 });

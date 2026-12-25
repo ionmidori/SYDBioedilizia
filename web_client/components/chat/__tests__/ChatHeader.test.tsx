@@ -325,4 +325,61 @@ describe('ChatHeader', () => {
         });
         expect(trigger).toHaveFocus();
     });
+
+    describe('new chat and list of chats', () => {
+        const all = {
+            onNewChat: jest.fn(),
+            onShowChats: jest.fn(),
+            onRequestClear: jest.fn(),
+            clearActionLabel: 'Ricomincia chat di Bagno',
+        };
+
+        it('offers them in the menu where the chat is cleared', async () => {
+            const user = userEvent.setup();
+            render(<ChatHeader {...defaultProps} {...all} />);
+
+            await user.click(screen.getByRole('button', { name: 'Altre azioni chat' }));
+            expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+                'Inizia nuova chat', 'Le tue chat', 'Ricomincia chat di Bagno',
+            ]);
+
+            await user.click(screen.getByRole('menuitem', { name: 'Inizia nuova chat' }));
+            expect(all.onNewChat).toHaveBeenCalledTimes(1);
+            expect(all.onRequestClear).not.toHaveBeenCalled();
+            expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+
+            await user.click(screen.getByRole('button', { name: 'Altre azioni chat' }));
+            await user.click(screen.getByRole('menuitem', { name: 'Le tue chat' }));
+            expect(all.onShowChats).toHaveBeenCalledTimes(1);
+        });
+
+        it('moves through the items with the arrows, Home and End, skipping a disabled one', async () => {
+            const user = userEvent.setup();
+            render(<ChatHeader {...defaultProps} {...all} />);
+            await user.click(screen.getByRole('button', { name: 'Altre azioni chat' }));
+            const [first, second, third] = screen.getAllByRole('menuitem');
+
+            expect(first).toHaveFocus();
+            await user.keyboard('{ArrowDown}');
+            expect(second).toHaveFocus();
+            await user.keyboard('{End}');
+            expect(third).toHaveFocus();
+            await user.keyboard('{ArrowDown}');
+            expect(first).toHaveFocus();
+            await user.keyboard('{ArrowUp}');
+            expect(third).toHaveFocus();
+            await user.keyboard('{Home}');
+            expect(first).toHaveFocus();
+        });
+
+        it('cannot change chat while SYD replies', async () => {
+            const user = userEvent.setup();
+            render(<ChatHeader {...defaultProps} {...all} canChangeChat={false} />);
+            await user.click(screen.getByRole('button', { name: 'Altre azioni chat' }));
+
+            expect(screen.getByRole('menuitem', { name: 'Inizia nuova chat' })).toBeDisabled();
+            expect(screen.getByRole('menuitem', { name: 'Le tue chat' })).toBeDisabled();
+            expect(screen.getByRole('menuitem', { name: 'Ricomincia chat di Bagno' })).toHaveFocus();
+        });
+    });
 });

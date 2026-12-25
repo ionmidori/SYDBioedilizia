@@ -95,4 +95,11 @@ describe('mapErrorToMessage', () => {
             expect(mapErrorToMessage(raw)).toEqual({ message: 'Ricarica la pagina per continuare.', retryable: false });
         },
     );
+
+    it('offers to open again a chat in pause, not to retry', () => {
+        const result = mapErrorToMessage(JSON.stringify({ error_code: 'CHAT_FROZEN', message: 'x' }));
+
+        expect(result).toMatchObject({ retryable: false, canReopen: true });
+        expect(result.message).toContain('in pausa');
+    });
 });
