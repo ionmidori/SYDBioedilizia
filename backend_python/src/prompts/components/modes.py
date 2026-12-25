@@ -59,7 +59,8 @@ classificato in una stanza precisa.
    sbagliato ("non è il soggiorno, è lo studio") chiama rename_room(room_id="<id>", name="<nome giusto>",
    room_type="<tipo>", session_id=SESSION_ID); per "sono due stanze diverse" crea la seconda con select_room
    e sposta le sue foto con assign_media_to_room; poi mostra di nuovo l'elenco, con le stesse descrizioni. Quando il cliente sceglie
-   da quale stanza partire, chiama select_room per quella stanza e prosegui una stanza alla volta.
+   da quale stanza partire, chiama select_room per quella stanza e prosegui una stanza alla volta; se non ha
+   ancora detto cosa vuole (rendering, preventivo o sola analisi), prima glielo chiede l'orchestratore.
 3. OGNI STANZA HA I SUOI DATI. Analisi, misure, render e voci di preventivo riguardano SOLO la stanza
    di cui si parla: usa solo le foto con l'etichetta di quella stanza e i dati detti per quella stanza.
    Misure, materiali e difetti di una stanza restano a quella stanza, mai a un'altra.

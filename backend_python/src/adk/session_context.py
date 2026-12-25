@@ -37,6 +37,7 @@ The prompt is not the control: premium tools re-check login server side
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any, Literal
 
 from google.adk.agents.readonly_context import ReadonlyContext
@@ -127,10 +128,11 @@ def session_context_delta(*, is_guest: bool, phone_on_file: bool, session_id: st
     }
 
 
-def turn_message_entry(message_id: str | None, room_id: str | None) -> dict[str, str | None]:
-    """The turn's message as kept in the session state: its Firestore id and the
-    room it was sent with (None for none)."""
-    return {"id": message_id, "room_id": room_id}
+def turn_message_entry(message_id: str | None, room_id: str | None, photos: Sequence[str] = ()) -> dict[str, Any]:
+    """The turn's message as kept in the session state: its Firestore id, the room it
+    was sent with (None for none) and its photos, if any."""
+    entry: dict[str, Any] = {"id": message_id, "room_id": room_id}
+    return {**entry, "photos": list(photos)} if photos else entry
 
 
 def room_index_entry(room_id: str, label: str, room_type: str, summary: str | None = None) -> dict[str, str]:

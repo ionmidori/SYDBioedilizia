@@ -78,6 +78,15 @@ async def test_the_adk_tool_passes_the_turn_words_and_room():
     assert w.await_args.kwargs["turn_message"] == TURN
 
 
+async def test_the_adk_tool_passes_the_turn_photos():
+    content = types.Content(role="user", parts=[types.Part(text="###\nVoglio ridipingere\n###")])
+    ctx = _context(content, {TURN_MESSAGE_STATE_KEY: turn_message_entry("m2", None, ["user-uploads/s1/a.jpg"])})
+    with patch.object(tools, "is_anonymous_user", new=AsyncMock(return_value=False)), \
+         patch("src.tools.quote_tools.suggest_quote_items_wrapper", new=AsyncMock(return_value="ok")) as w:
+        await tools.suggest_quote_items(session_id="s1", tool_context=ctx)
+    assert w.await_args.kwargs["turn_message"]["photos"] == ["user-uploads/s1/a.jpg"]
+
+
 async def test_a_turn_without_words_passes_no_turn_message():
     ctx = _context(None, {TURN_MESSAGE_STATE_KEY: {"id": "m2", "room_id": None}})
     with patch.object(tools, "is_anonymous_user", new=AsyncMock(return_value=False)), \

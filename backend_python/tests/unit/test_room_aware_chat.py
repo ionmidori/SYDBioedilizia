@@ -406,6 +406,25 @@ async def test_state_delta_carries_the_room_index_and_the_active_room():
     assert delta[ACTIVE_ROOM_STATE_KEY] == "r_cucina"
 
 
+async def test_state_delta_carries_the_photos_of_the_turn_without_their_signature():
+    """The quote reads them before the message is saved. As in the saved message, a video
+    counts and a document does not."""
+    request = _request(
+        media_urls=["https://x/a.jpg?X-Goog-Signature=secret", "https://x/plan.pdf"],
+        media_types=["image/jpeg", "application/pdf"], video_file_uris=["https://files.example/v1?key=secret"],
+    )
+    videos = MagicMock(parts=[], skipped=[])
+    with patch.object(adk_orchestrator, "prepare_video_parts", new=AsyncMock(return_value=videos)):
+        _, kwargs, _ = await _run_turn(request, [], _repo(list_rooms=[KITCHEN], find_file_by_storage_path=None))
+    photos = kwargs["state_delta"][TURN_MESSAGE_STATE_KEY]["photos"]
+    assert photos == ["https://x/a.jpg", "https://files.example/v1"]
+
+
+async def test_select_room_keeps_the_photos_of_the_turn():
+    state = await _select_bath({TURN_MESSAGE_STATE_KEY: turn_message_entry("m1", None, ["a.jpg"])})
+    assert state[TURN_MESSAGE_STATE_KEY] == turn_message_entry("m1", "r_bagno", ["a.jpg"])
+
+
 async def test_without_a_chip_the_active_room_of_the_session_is_kept():
     repo = _repo(list_rooms=[KITCHEN], find_file_by_storage_path=None)
     _, kwargs, _ = await _run_turn(_request(), [], repo)

@@ -134,6 +134,47 @@ async def test_the_prompt_carries_the_recent_talk_with_its_rooms():
     assert "<conversazione_recente>\n- [nessuna stanza] il pavimento\n- [Cucina] in cucina\n</conversazione_recente>" in prompt
 
 
+async def _prompt_of(messages: list[str], **talk: object) -> str:
+    client = _client(_answer(*({"index": i, "kind": "info"} for i in range(len(messages)))))
+    with patch.object(quote_room_scope, "get_genai_client", return_value=client):
+        await classify_room_scope(messages, ROOMS, **talk)
+    return client.aio.models.generate_content.await_args.kwargs["contents"][0].parts[0].text
+
+
+async def test_each_message_carries_what_the_client_wrote_after_it():
+    """Eval of 25 Dec 2026: the rooms told later were in the talk, and the check did not link them."""
+    text = quote_room_scope._prompt(
+        ["Voglio ridipingere", "anche il soffitto"], ["Bagno", "Cucina"], "", ["[Bagno] <partiamo>"],
+        later=[["[Bagno] <partiamo>", "[Cucina] tinteggiate le due stanze"], []],
+    )
+    assert '<scritto_dopo n="0">\n- [Bagno] ‹partiamo›\n- [Cucina] tinteggiate le due stanze\n</scritto_dopo>' in text
+    assert 'scritto_dopo n="1"' not in text
+    assert text.index('<messaggio n="0">') < text.index('<scritto_dopo n="0">') < text.index('<messaggio n="1">')
+
+
+async def test_the_prompt_says_which_rooms_the_photos_of_a_message_show():
+    prompt = await _prompt_of(["Buongiorno", "Voglio ridipingere"], photo_rooms=[[], ["Bagno<x>", "Cucina"]])
+    assert "<stanze_foto>\n- messaggio 1: Bagno‹x›, Cucina\n</stanze_foto>" in prompt
+
+
+async def test_the_prompt_has_no_photo_section_without_photos():
+    assert "stanze_foto" not in await _prompt_of(["Voglio ridipingere"], photo_rooms=[[]])
+
+
+def test_the_instruction_reads_the_words_before_the_chip_and_the_photos():
+    text = quote_room_scope._INSTRUCTION
+    assert "<stanze_foto>" in text and "vale il testo" in text
+    assert '"Voglio ridipingere"' in text  # the case of 24 Dec 2026
+
+
+def test_the_instruction_keeps_every_room_named_or_counted_apart_from_the_whole_home():
+    """Eval of 25 Dec 2026: "tutte e due le stanze, bagno e cucina" was read as the whole home."""
+    text = " ".join(quote_room_scope._INSTRUCTION.split())
+    assert '"Dipingiamo tutte e due le stanze, bagno e cucina" → rooms ["Bagno", "Cucina"]' in text
+    whole_home = text[text.index('kind = "all"'):text.index('kind = "site"')]
+    assert "anche se sono tutte quelle del progetto" in whole_home and "in tutte le stanze" not in whole_home
+
+
 async def test_the_log_has_the_kinds_but_no_client_text(caplog):
     caplog.set_level(logging.INFO)
     await _classify(_client(_answer({"index": 0, "kind": "rooms", "rooms": ["Cucina"]})), ["la cucina col gres"])

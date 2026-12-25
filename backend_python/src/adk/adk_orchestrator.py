@@ -49,6 +49,7 @@ from src.adk.session_context import (
     session_context_delta,
     turn_message_entry,
 )
+from src.adk.turn_reading import RESTORED_CONTEXT_PREFIX, RESTORED_TOOL_PREFIX
 from src.adk.video_attachments import (
     UNREADABLE_VIDEOS_STATE_KEY,
     is_media_rejection,
@@ -72,6 +73,7 @@ from src.repositories.room_repository import get_room_repository
 from src.schemas.room import RoomSchema
 from src.services.base_orchestrator import BaseOrchestrator
 from src.services.card_event import CARD_EVENT_TEXTS
+from src.services.chat_attachments import turn_photos
 from src.services.confirmation_service import confirmation_state
 from src.services.model_armor.document_scan import ensure_pdf_is_safe
 from src.services.quote_drafts import read_quote_status
@@ -277,7 +279,7 @@ def _restore_note(context: _RestoreContext, history: list[dict[str, Any]]) -> st
     )
     active = by_id.get(active_id or "")
     lines = [
-        "[Contesto ripristinato: la conversazione riprende dopo una pausa del servizio]",
+        f"{RESTORED_CONTEXT_PREFIX}: la conversazione riprende dopo una pausa del servizio]",
         "Stanze del progetto: " + ", ".join(f"{sanitize_line(r.label)} ({r.room_id})" for r in context.rooms),
         f"Stanza attiva: {sanitize_line(active.label)}" if active else "Stanza attiva: nessuna",
     ]
@@ -357,7 +359,7 @@ def _history_events(history: list[dict[str, Any]], context: _RestoreContext | No
         else:
             author = role = "user"
             if kind == "tool":
-                text = f"[Risultato di uno strumento usato in precedenza]\n{text[:_TOOL_RESULT_MAX_CHARS]}"
+                text = f"{RESTORED_TOOL_PREFIX} usato in precedenza]\n{text[:_TOOL_RESULT_MAX_CHARS]}"
         events.append(Event(
             invocation_id=f"history_restore_{stamp}_{idx}",
             author=author,
@@ -776,7 +778,8 @@ class ADKOrchestrator(BaseOrchestrator):
         # Written every turn: None clears the last turn's signal.
         context_delta[CARD_EVENT_STATE_KEY] = event if event in CARD_EVENT_TEXTS else None
         context_delta[TURN_MESSAGE_STATE_KEY] = turn_message_entry(
-            request.messages[-1].id if getattr(request, "messages", None) else None, room_id
+            request.messages[-1].id if getattr(request, "messages", None) else None, room_id,
+            turn_photos(request, session_id),
         )
         if quote_task is not None:
             # None when unreadable: written anyway, so last turn's status does not linger.

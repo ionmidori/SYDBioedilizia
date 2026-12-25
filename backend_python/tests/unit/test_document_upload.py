@@ -282,8 +282,8 @@ def test_attachment_labels_includes_documents(monkeypatch):
     assert labels == ["[Documento doc1 · Cucina]"]
 
 
-def test_extract_chat_attachments_splits_documents_and_keeps_backward_compat():
-    from main import _extract_chat_attachments
+def test_chat_attachments_splits_documents_and_keeps_backward_compat():
+    from src.services.chat_attachments import chat_attachments
 
     req_img_only = MagicMock(
         media_urls=["https://example.com/a.jpg"],
@@ -291,7 +291,7 @@ def test_extract_chat_attachments_splits_documents_and_keeps_backward_compat():
         media_metadata={},
         video_file_uris=[],
     )
-    assert _extract_chat_attachments(req_img_only) == {
+    assert chat_attachments(req_img_only) == {
         "images": ["https://example.com/a.jpg"],
         "videos": [],
     }
@@ -302,7 +302,7 @@ def test_extract_chat_attachments_splits_documents_and_keeps_backward_compat():
         media_metadata={},
         video_file_uris=["gs://bucket/clip.mp4"],
     )
-    assert _extract_chat_attachments(req_mixed) == {
+    assert chat_attachments(req_mixed) == {
         "images": ["https://example.com/a.jpg"],
         "videos": ["gs://bucket/clip.mp4"],
         "documents": ["https://example.com/plan.pdf?X-Goog-Signature=sig"],

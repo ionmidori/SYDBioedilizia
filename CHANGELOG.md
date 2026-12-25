@@ -46,6 +46,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one each device remembered.
 - **New rooms in a quote**: works asked in a room the quote does not have yet are prepared,
   instead of being answered with "dimmi cosa vuoi cambiare".
+- **"In quale stanza?"** is asked only when nothing says it: the photos of the message and what the
+  client wrote later count too.
+- **"Voglio ridipingere"** no longer starts a rendering by itself: SYD first asks whether the client
+  wants a rendering, a quote or only an analysis.
 - **Client messages**: measures written with a fraction ("2½ m") keep their value, and
   ordinary words are no longer removed when the client is called Dan.
 - **Tax bonuses in the chat**: the spending ceiling is 96,000 euros for second homes too, and

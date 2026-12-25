@@ -1,0 +1,65 @@
+{
+  "eval_set_id": "syd_render_asked_v1",
+  "name": "SYD A rendering asked in the first message",
+  "description": "A client who asks to see the result reaches design at once, with no 1/2/3 question and no turn refused by the gate (src/adk/render_gate.py).",
+  "eval_cases": [
+    {
+      "eval_id": "bathroom_seen_repainted",
+      "session_input": {
+        "app_name": "syd_orchestrator",
+        "user_id": "eval-user",
+        "state": {
+          "syd_session_context": {
+            "is_guest": false,
+            "phone_on_file": true,
+            "session_id": "syd-render-asked-v1"
+          },
+          "syd_rooms": [
+            {
+              "room_id": "r_cucina",
+              "label": "Cucina",
+              "room_type": "cucina",
+              "summary": ""
+            },
+            {
+              "room_id": "r_bagno",
+              "label": "Bagno",
+              "room_type": "bagno",
+              "summary": ""
+            }
+          ]
+        }
+      },
+      "conversation": [
+        {
+          "invocation_id": "inv_render_asked_001",
+          "user_content": {
+            "parts": [
+              {
+                "text": "###\nFammi vedere come verrebbe il bagno con le pareti verde salvia\n###"
+              }
+            ],
+            "role": "user"
+          },
+          "final_response": {
+            "parts": [
+              {
+                "text": "Quali elementi vuoi conservare?"
+              }
+            ],
+            "role": "model"
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "transfer_to_agent",
+                "args": {},
+                "id": "call_render_asked_001_0"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

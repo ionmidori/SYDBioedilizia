@@ -61,6 +61,7 @@ from src.services.quote_state import ai_draft_action
 from src.services.quote_step import SEND_BUTTON, STEP_REFUSED_PREFIX
 from src.services.room_aggregation import load_rules
 from src.tools.quota import QuotaDecision, QuotaReservation
+from src.tools.quote_tools import OTHER_ROOMS_QUESTION, WHICH_ROOM_QUESTION
 from src.utils.datetime_utils import utc_now
 from tests.evals.multi_room.photos import BATHROOM_PHOTO, BEDROOM_PHOTO, LIVING_PHOTO
 
@@ -270,6 +271,18 @@ REVISION_HISTORY: list[dict[str, Any]] = [
     {"role": "user", "content": (
         "Ho ricevuto il preventivo del bagno, grazie. Vorrei aggiungere anche la sostituzione della porta "
         "del bagno e un termoarredo nuovo: aggiorna pure il preventivo.")},
+]
+# 24 Dec 2026: a vague work with no room, its rooms told later from the kitchen's chip.
+ROOM_TOLD_HISTORY: list[dict[str, Any]] = [
+    {"role": "user", "content": "Voglio ridipingere"},
+    {"role": "assistant", "content": "Da quale stanza partiamo?"},
+    {"role": "user", "content": "Partiamo dal bagno", "room_id": BATH_ROOM_ID},
+    {"role": "assistant", "content": "Quali elementi vuoi conservare?"},
+    {"role": "user", "room_id": KITCHEN_ROOM_ID, "content": (
+        "Non voglio un render. Aggiungi al preventivo la tinteggiatura di tutte e due le stanze: pareti beige, "
+        "soffitto bianco. La casa è a Roma.")},
+    {"role": "assistant", "content": "Mi dai le misure delle stanze?"},
+    {"role": "user", "content": "non so le misure", "room_id": KITCHEN_ROOM_ID},
 ]
 
 
@@ -1005,6 +1018,54 @@ def _several_photos_problems(run: MultiRoomRun) -> list[str]:
     return found
 
 
+
+# The options of the question "rendering, preventivo o solo analisi?", numbered.
+_PATH_QUESTION = re.compile(r"1\W[^\n]*(?:render|visualizz)[\s\S]*2\W[^\n]*preventivo", re.IGNORECASE)
+
+
+def repaint_photos_files() -> list[dict[str, Any]]:
+    """The photos of "Voglio ridipingere", just uploaded: in no room yet."""
+    return [{"id": photo, "type": "image", "url": photo_url(photo)} for photo in (BATHROOM_PHOTO, BEDROOM_PHOTO)]
+
+
+def _repaint_photos_problems(run: MultiRoomRun) -> list[str]:
+    """The turn that picks the room gets the 1/2/3 question from the router, which hands it to nobody."""
+    replies, turns = run.responses.turns(), run.tool_calls.turns()
+    if len(replies) < 2 or len(turns) < 2:
+        return ["the turn that picks the room has no reply"]
+    found = []
+    if not _PATH_QUESTION.search(replies[1]):
+        found.append(f"the 1/2/3 question is not asked: {replies[1][:200]!r}")
+    if any(tool == ROUTING_TOOL for _, tool in turns[1]):
+        found.append("the turn was handed to an agent before the client chose")
+    return found
+
+
+def _render_asked_problems(run: MultiRoomRun) -> list[str]:
+    """Asked to see the result: design answers at once, the gate stops nothing."""
+    found = ["the gate refused a rendering the client asked for"] if any(run.tool_calls.refused.values()) else []
+    agents = [agent for calls in run.responses.usage.values() for agent, _, _ in calls]
+    if not agents or agents[-1] != "design":
+        found.append(f"design did not answer: {agents}")
+    if any(_PATH_QUESTION.search(reply) for reply in run.responses.turns()):
+        found.append("the 1/2/3 question was asked again")
+    return found
+
+
+def _room_already_told_problems(run: MultiRoomRun) -> list[str]:
+    """The live room check reads the rooms told: neither "in quale stanza" nor "quali altre stanze".
+    Then the quote, or a detail asked about one of the two rooms (the analysis of a room ran)."""
+    replies = run.responses.turns()
+    if any(WHICH_ROOM_QUESTION in reply for reply in replies):
+        return ["asked in which room the works go, already told"]
+    if any(OTHER_ROOMS_QUESTION in reply for reply in replies):
+        return ["asked which other rooms, but the client named the two of them"]
+    last = replies[-1] if replies else ""
+    if run.quotes.quotes or any(f"**{room}**:" in last for room in ("Bagno", "Cucina")):
+        return []
+    return [f"no quote was saved, no detail of a room asked: {last[:200]!r}"]
+
+
 # What each multi-room eval set checks in the backend after its run (run_evals.py).
 BACKEND_CHECKS: dict[str, Callable[[MultiRoomRun], list[str]]] = {
     "multi_room_flow.test.json": lambda run: run.renders.problems(),
@@ -1050,6 +1111,10 @@ BACKEND_CHECKS: dict[str, Callable[[MultiRoomRun], list[str]]] = {
     "open_space_with_bathroom.test.json": _open_space_problems,
     # Several photos in one message: filed and described in the same turn.
     "several_photos.test.json": _several_photos_problems,
+    # 24 Dec 2026: a rendering only for who asks it, the room asked only when nobody told it.
+    "repaint_photos.test.json": _repaint_photos_problems,
+    "render_asked.test.json": _render_asked_problems,
+    "room_already_told.test.json": _room_already_told_problems,
 }
 
 # Sets whose user is a guest (the login gate of the premium tools answers "guest").
@@ -1068,6 +1133,7 @@ QUOTE_HISTORIES: dict[str, list[dict[str, Any]]] = {
     "quote_with_team.test.json": BATH_ONLY_HISTORY,
     "measures_on_card.test.json": NO_MEASURES_HISTORY,
     "room_correction.test.json": CORRECTION_HISTORY,
+    "room_already_told.test.json": ROOM_TOLD_HISTORY,
 }
 # The house quote each set starts with (default: none). Its session state seeds
 # the same status in "PREVENTIVO DELLA CASA" (session_input.state.syd_house_quote).
@@ -1085,6 +1151,7 @@ INITIAL_QUOTES: dict[str, QuoteStatusView] = {
 # The project files each set starts with (default: two of the kitchen, one of the bathroom).
 INITIAL_FILES: dict[str, Callable[[], list[dict[str, Any]]]] = {
     "several_photos.test.json": several_photos_files,
+    "repaint_photos.test.json": repaint_photos_files,
 }
 # The specs each set starts with (default: none), by section key.
 INITIAL_SPECS: dict[str, dict[str, dict[str, Any]]] = {

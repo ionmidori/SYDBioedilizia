@@ -38,6 +38,7 @@ from src.tools.quote_tools import (
     _CARD_MEASURES_NOTE,
     _ROOM_ANALYSIS_CONCURRENCY,
     MEASURES_TO_REPORT,
+    WHICH_ROOM_QUESTION,
     suggest_quote_items_wrapper,
 )
 from src.utils.datetime_utils import utc_now
@@ -487,6 +488,126 @@ async def test_an_unclear_work_asks_which_room_and_analyses_nothing():
                      "stanze) e preparo il preventivo.")
     mocks["analyze"].assert_not_awaited()
     mocks["saved"].assert_not_awaited()
+
+
+# 24 Dec 2026: "Voglio ridipingere" with a photo of each bedroom, the works named later from the
+# living room's chip, then "non so le misure": SYD asked which room the first message was about.
+VAGUE = "Voglio ridipingere"
+BEDROOMS = [_room(DEFAULT_ROOM_ID, "Generale", "altro"), _room("camera1", "Camera da letto", "camera"),
+            _room("camera2", "Camera ospiti", "camera"), _room("sogg1", "Soggiorno", "soggiorno")]
+BEDROOM_FILES = [_file("f_camera1", "camera1"), _file("f_camera2", "camera2")]
+BEDROOM_ANALYSES = {
+    "Camera da letto": InsightAnalysis(summary="Camera", completeness_score=0.9, suggestions=[_s("PIT-001", 40)]),
+    "Camera ospiti": InsightAnalysis(summary="Ospiti", completeness_score=0.9, suggestions=[_s("PIT-001", 30)]),
+    "Soggiorno": InsightAnalysis(summary="Nulla", completeness_score=0.9, suggestions=[]),
+}
+
+
+def _repaint(*photos: str) -> list[dict[str, Any]]:
+    return [
+        {"role": "user", "content": VAGUE, "attachments": {"images": [_path(p) for p in photos], "videos": []}},
+        {"role": "assistant", "content": "È giusto? Da quale stanza partiamo?"},
+        {"role": "user", "content": "Partiamo da camera da letto", "room_id": "camera1"},
+        {"role": "assistant", "content": "Cosa vuoi conservare?"},
+        {"role": "user", "content": "Aggiungi al preventivo la tinteggiatura delle due camere", "room_id": "sogg1"},
+        {"role": "assistant", "content": "Quali sono le misure?"},
+        {"role": "user", "content": "non so le misure", "room_id": "sogg1"},
+    ]
+
+
+def _bedrooms(files: list[dict[str, Any]], *photos: str, rooms: list[RoomSchema] = BEDROOMS):
+    return _project(rooms=rooms, files=files, history=_repaint(*photos), analyses=BEDROOM_ANALYSES)
+
+
+async def test_a_vague_work_goes_to_the_rooms_of_its_photos_without_a_question():
+    with _bedrooms(BEDROOM_FILES, "f_camera1", "f_camera2") as mocks, \
+         _scoped({VAGUE: MessageScope(RoomScopeKind.UNCLEAR)}) as check:
+        reply = await _quote()
+
+    assert "In quale stanza" not in reply
+    calls = _calls_by_room(mocks["analyze"])
+    assert VAGUE in _own_talk(calls["Camera da letto"][0]) and VAGUE in _own_talk(calls["Camera ospiti"][0])
+    assert "Soggiorno" not in calls or VAGUE not in _own_talk(calls["Soggiorno"][0])
+    assert check.await_args.kwargs["photo_rooms"] == [["Camera da letto", "Camera ospiti"]]
+
+
+async def test_what_the_check_understands_wins_over_the_photos():
+    """The client said it is one room only: the photo of the other does not add it."""
+    with _bedrooms(BEDROOM_FILES, "f_camera1", "f_camera2") as mocks, \
+         _scoped({VAGUE: MessageScope(RoomScopeKind.ROOMS, ("Camera da letto",))}):
+        await _quote()
+
+    calls = _calls_by_room(mocks["analyze"])
+    assert VAGUE in _own_talk(calls["Camera da letto"][0]) and VAGUE not in _own_talk(calls["Camera ospiti"][0])
+
+
+async def test_the_photo_s_own_room_gets_the_work_when_two_share_a_name():
+    twin = _room("camera_bis", "Camera da letto", "camera")
+    analyses = {"Camera da letto": BEDROOM_ANALYSES["Camera da letto"], "Soggiorno": BEDROOM_ANALYSES["Soggiorno"]}
+    history = [m for m in _repaint("f_camera1") if m.get("room_id") != "camera1"]
+    files = [_file("f_camera1", "camera1"), _file("f_bis", "camera_bis")]
+    with _project(rooms=[*BEDROOMS[:2], twin, BEDROOMS[3]], files=files, history=history, analyses=analyses) as mocks, \
+         _scoped({VAGUE: MessageScope(RoomScopeKind.UNCLEAR)}):
+        await _quote()
+
+    bedrooms = [c.args[0][0]["content"] for c in mocks["analyze"].await_args_list if "Stanza da quotare: Camera" in c.args[0][0]["content"]]
+    media = [c.args[1] for c in mocks["analyze"].await_args_list if "Stanza da quotare: Camera" in c.args[0][0]["content"]]
+    told = [any("f_camera1" in ref for ref in refs) for talk, refs in zip(bedrooms, media, strict=True) if VAGUE in _own_talk(talk)]
+    assert told == [True]
+
+
+@pytest.mark.parametrize("photos, asked", [(["f_camera2"], False), (["f_camera2", "f_new"], True), ([], True)])
+async def test_the_photos_of_this_turn_tell_the_room_too(photos: list[str], asked: bool):
+    """The turn's message is not in Firestore yet: its photos come with it."""
+    turn = {"id": "m9", "role": "user", "content": VAGUE, "photos": [_path(p) for p in photos]}
+    history = [{"role": "user", "content": "Pareti bianche", "room_id": "camera1"}]
+    files = [*BEDROOM_FILES, _file("f_new", None)]
+    with _project(rooms=BEDROOMS, files=files, history=history, analyses=BEDROOM_ANALYSES) as mocks, \
+         _scoped({VAGUE: MessageScope(RoomScopeKind.UNCLEAR)}):
+        reply = await suggest_quote_items_wrapper(session_id=PID, project_id=PID, user_id="u1", turn_message=turn)
+
+    assert (WHICH_ROOM_QUESTION in reply) is asked
+    if not asked:
+        calls = _calls_by_room(mocks["analyze"])
+        assert VAGUE in _own_talk(calls["Camera ospiti"][0]) and VAGUE not in _own_talk(calls["Camera da letto"][0])
+
+
+async def test_the_room_check_reads_what_the_client_wrote_after_each_message():
+    with _bedrooms(BEDROOM_FILES), _scoped({VAGUE: MessageScope(RoomScopeKind.INFO)}) as scope:
+        await _quote()
+
+    at = scope.await_args.args[0].index(VAGUE)
+    later = scope.await_args.kwargs["later"][at]
+    assert later[0] == "[Camera da letto] Partiamo da camera da letto" and len(later) == 3
+    assert not any(VAGUE in line for line in later)
+
+
+async def test_a_vague_work_stays_with_its_rooms_in_the_next_call():
+    """The first call only asked for details: the work must not fall back to the background."""
+    history = [
+        *_repaint("f_camera1", "f_camera2"),
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "name": "suggest_quote_items"}]},
+        {"role": "tool", "tool_call_id": "c1", "content": "**Camera ospiti**: quale colore?"},
+        {"role": "user", "content": "beige", "room_id": "camera2"},
+    ]
+    with _project(rooms=BEDROOMS, files=BEDROOM_FILES, history=history, analyses=BEDROOM_ANALYSES) as mocks, \
+         _scoped({VAGUE: MessageScope(RoomScopeKind.UNCLEAR)}):
+        await _quote()
+
+    assert VAGUE in _own_talk(_calls_by_room(mocks["analyze"])["Camera ospiti"][0])
+
+
+@pytest.mark.parametrize("room_id", [None, DEFAULT_ROOM_ID, "sogg_cleared"])
+async def test_a_photo_in_no_usable_room_still_asks(room_id: str | None):
+    """One photo without a room, in Generale or in a room the client cleared: no room is guessed."""
+    cleared = _room("sogg_cleared", "Studio", "altro").model_copy(update={"cleared_at": utc_now()})
+    files = [_file("f_camera1", "camera1"), _file("f_camera2", room_id)]
+    with _bedrooms(files, "f_camera1", "f_camera2", rooms=[*BEDROOMS, cleared]) as mocks, \
+         _scoped({VAGUE: MessageScope(RoomScopeKind.UNCLEAR)}):
+        reply = await _quote()
+
+    assert reply.startswith("In quale stanza va questo lavoro: «Voglio ridipingere»")
+    mocks["analyze"].assert_not_awaited()
 
 
 async def test_a_room_that_cannot_be_created_is_asked_about():
