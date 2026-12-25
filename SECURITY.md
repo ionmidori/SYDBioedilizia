@@ -22,7 +22,7 @@ Our architecture follows a strict **3-tier boundary** that minimizes the attack 
 ### 2. Authorization
 
 - **Role-based access control** through verified custom claims on every administrative route; account deletion requires a recent sign-in.
-- **Firestore and Storage security rules**: owner-only access to personal data, projects and project media. Data the backend manages (user profiles and preferences, projects, file metadata, rooms) is not writable by clients.
+- **Firestore and Storage security rules**: owner-only access to personal data, projects and project media. Data the backend manages (user profiles, projects, file metadata, rooms) is not writable by clients.
 - Every route that receives a resource id checks that the caller owns it.
 
 ---

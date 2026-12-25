@@ -2,9 +2,8 @@
 Users API Router.
 
 Provides REST endpoints for user management:
-- Get user preferences
-- Update user preferences
 - Delete account (GDPR Art. 17 Right to Erasure)
+- Sign out of every device
 """
 import logging
 
@@ -14,8 +13,7 @@ from src.auth.jwt_handler import verify_token
 from src.core.config import settings
 from src.core.exceptions import ErasureIncompleteError, RecentLoginRequiredError
 from src.core.trust_tiers import signed_in_recently
-from src.db import users as users_db
-from src.models.user import RevokeSessionsResponse, UserPreferences, UserPreferencesUpdate
+from src.models.user import RevokeSessionsResponse
 from src.schemas.internal import UserSession
 from src.services.auth_gateway import FirebaseAuthGateway
 from src.services.erasure.models import ErasureMode, ErasureStatus
@@ -24,45 +22,6 @@ from src.services.erasure.service import get_user_erasure_service
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/users", tags=["users"])
-
-@router.get("/preferences", response_model=UserPreferences)
-async def get_preferences(
-    user_session: UserSession = Depends(verify_token)
-) -> UserPreferences:
-    """
-    Get user preferences.
-    """
-    try:
-        user_id = user_session.uid
-        preferences = await users_db.get_user_preferences(user_id)
-        return preferences
-    except Exception as e:
-        logger.error(f"[API] Error in get_preferences: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Impossibile caricare le preferenze"
-        ) from e
-
-@router.patch("/preferences", response_model=dict)
-async def update_preferences(
-    updates: UserPreferencesUpdate,
-    user_session: UserSession = Depends(verify_token)
-) -> dict:
-    """
-    Update user preferences.
-    """
-    user_id = user_session.uid
-
-    success = await users_db.update_user_preferences(user_id, updates)
-
-    if not success:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Impossibile aggiornare le preferenze"
-        )
-
-    return {"success": True}
-
 
 @router.delete("/me", status_code=204)
 async def erase_my_account(

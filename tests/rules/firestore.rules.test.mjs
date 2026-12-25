@@ -129,8 +129,8 @@ const cases = [
   ['new user creates its doc with a chat', false, () => setDoc(doc(other, 'users/attacker'), { chat_id: 'chat-old' })],
   ['new user creates its doc', false, () => setDoc(doc(other, 'users/attacker'), { displayName: 'Eve' })],
   ['other reads the user doc', false, () => getDoc(doc(other, 'users/owner'))],
-  // users/{uid}/preferences: owner reads live, writes go through the backend
-  ['owner reads its preferences', true, () => getDoc(doc(owner, 'users/owner/preferences/general'))],
+  // users/{uid}/preferences: no longer used; the ones saved before are closed to everyone
+  ['owner reads its preferences', false, () => getDoc(doc(owner, 'users/owner/preferences/general'))],
   ['owner writes its preferences', false, () => setDoc(doc(owner, 'users/owner/preferences/general'), { language: 'it' })],
   ['other reads the preferences', false, () => getDoc(doc(other, 'users/owner/preferences/general'))],
   // chat messages: only through a parent session the user owns (no more
