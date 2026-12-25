@@ -34,6 +34,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Quote notifications switch in the profile**: it saved a choice that no email took into account.
 
 ### Fixed
+- **House details**: the form stays open, with what is being written and the outcome of the save,
+  when the house cannot be read again. The fields not being edited follow newer data, instead of
+  overwriting it on save, and "Ripristina Campi" goes back to the last save.
 - **Room measures from a photo** take about half the time to estimate, and the estimate
   starts as soon as the photo is filed in its room.
 - **Clearing the chat** on one device also clears it on the others: a browser that had the

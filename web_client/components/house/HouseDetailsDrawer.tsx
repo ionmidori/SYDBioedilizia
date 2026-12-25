@@ -13,9 +13,7 @@ import { useProject } from '@/hooks/use-project';
  */
 export function HouseDetailsDrawer({ chatId }: { chatId: string }) {
     const { houseDetailsOpen, closeAll } = useDashboardDrawers();
-    const { data: project, isLoading, isFetching, error } = useProject(houseDetailsOpen ? chatId : '');
-    // A missing house is asked for again on opening: until the answer it is loading, not an error.
-    const waiting = isLoading || (isFetching && !project);
+    const { data: project, isFetching } = useProject(houseDetailsOpen ? chatId : '');
 
     return (
         <ResponsiveDrawer
@@ -28,13 +26,21 @@ export function HouseDetailsDrawer({ chatId }: { chatId: string }) {
             className="max-h-[90dvh] overflow-hidden sm:max-w-2xl"
         >
             <div className="max-h-[70dvh] overflow-y-auto overscroll-contain pr-1 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
-                {waiting ? (
+                {/* First: a house that cannot be read again stays on screen, with what the client is writing
+                    and the outcome of the save. */}
+                {project ? (
+                    <ConstructionDetailsForm
+                        sessionId={chatId}
+                        initialData={project.construction_details}
+                    />
+                ) : isFetching ? (
+                    // Also a missing house, asked for again on opening: not an error until the answer.
                     <div className="space-y-4 py-2">
                         <Skeleton className="h-12 w-full rounded-xl" />
                         <Skeleton className="h-12 w-full rounded-xl" />
                         <Skeleton className="h-24 w-full rounded-xl" />
                     </div>
-                ) : error || !project ? (
+                ) : (
                     <div
                         role="alert"
                         className="flex items-center gap-3 rounded-2xl border border-danger/20 bg-danger-subtle p-4"
@@ -44,11 +50,6 @@ export function HouseDetailsDrawer({ chatId }: { chatId: string }) {
                             Non riusciamo a leggere i dettagli della tua casa. Ricarica la pagina per riprovare.
                         </p>
                     </div>
-                ) : (
-                    <ConstructionDetailsForm
-                        sessionId={chatId}
-                        initialData={project.construction_details}
-                    />
                 )}
             </div>
         </ResponsiveDrawer>
