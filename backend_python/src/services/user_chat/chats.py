@@ -52,6 +52,7 @@ logger = logging.getLogger(__name__)
 _DETAILS = "constructionDetails"
 # Of the house; budget, technical notes and constraints are of the works in the chat left.
 _HOUSE_FIELDS = ("address", "footage_sqm", "property_type")
+_JOB_FIELDS = ("budget_cap", "technical_notes", "renovation_constraints")
 # The newest chats shown, and how much of a chat its title is read from.
 MAX_LISTED_CHATS = 50
 _TITLE_LENGTH = 60
@@ -78,9 +79,13 @@ async def _user_sessions(db: Any, uid: str, transaction: Any) -> list[_Doc]:
 
 
 async def _is_empty(db: Any, chat_id: str, session: dict[str, Any], transaction: Any) -> bool:
-    """Nothing in it yet: no turn, message, file, quote (a deleted one counts) or room.
+    """Nothing in it yet: no turn, message, file, quote (a deleted one counts), room or
+    house form filled in there (it has a budget; the house of the chat before has none).
     "Generale" is no content: listing the rooms of a new chat creates it."""
     if session.get(USED_AT) or session.get("messageCount"):
+        return False
+    details = session.get(_DETAILS)
+    if isinstance(details, dict) and any(details.get(key) for key in _JOB_FIELDS):
         return False
     project = _project_ref(db, chat_id)
     for contents in (session_ref(db, chat_id).collection("messages"), project.collection("files")):

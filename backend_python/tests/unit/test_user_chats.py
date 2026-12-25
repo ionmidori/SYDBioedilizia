@@ -344,14 +344,28 @@ class TestReviewFindings:
         assert third.chat_id not in ("a", new.chat_id)
 
     async def test_an_empty_chat_used_again_keeps_its_house_data(self, db):
-        _chat(db, "empty", messages=0, frozen_at=NOW, constructionDetails=HOUSE)
+        house = {key: HOUSE[key] for key in ("id", "footage_sqm", "property_type", "address")}
+        _chat(db, "empty", messages=0, frozen_at=NOW, constructionDetails=house)
         _chat(db, "b")
         _point(db, "b")
 
         chat = await start_new_chat(db, USER, "b", now=NOW)
 
         assert chat.chat_id == "empty"
-        assert db.get_data("sessions", "empty")["constructionDetails"] == HOUSE
+        assert db.get_data("sessions", "empty")["constructionDetails"] == house
+
+    async def test_a_chat_with_the_house_form_filled_in_is_not_empty(self, db):
+        """The form always has a budget; the house data taken from another chat never has."""
+        _chat(db, "form", messages=0, frozen_at=NOW, constructionDetails=HOUSE)
+        _chat(db, "b", constructionDetails={**HOUSE, "footage_sqm": 55})
+        _point(db, "b")
+
+        listed = {chat.chat_id for chat in await list_chats(db, USER)}
+        chat = await start_new_chat(db, USER, "b", now=NOW)
+
+        assert listed == {"form", "b"}
+        assert chat.created is True
+        assert db.get_data("sessions", "form")["constructionDetails"] == HOUSE
 
     async def test_opening_a_chat_leaves_no_other_one_open(self, db):
         """The pointer names a chat merged into "t": "t" is the one the user was in."""
