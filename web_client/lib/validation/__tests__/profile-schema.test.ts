@@ -1,4 +1,4 @@
-import { profileUpdateSchema, userPreferencesSchema } from '../profile-schema';
+import { profileUpdateSchema } from '../profile-schema';
 
 describe('profileUpdateSchema', () => {
     it('accepts a plain Italian display name with accents', () => {
@@ -35,35 +35,5 @@ describe('profileUpdateSchema', () => {
         expect(
             profileUpdateSchema.safeParse({ photoURL: 'https://example.com/me.png' }).success
         ).toBe(true);
-    });
-});
-
-describe('userPreferencesSchema', () => {
-    it('fills every default from an empty object', () => {
-        const result = userPreferencesSchema.safeParse({});
-        expect(result.success).toBe(true);
-        if (result.success) {
-            expect(result.data.notifications).toEqual({ email: true, quoteReady: true });
-            expect(result.data.ui).toBeUndefined();
-        }
-    });
-
-    it('defaults sidebarCollapsed inside a provided ui object', () => {
-        const result = userPreferencesSchema.safeParse({ ui: { theme: 'dark' } });
-        expect(result.success).toBe(true);
-        if (result.success) {
-            expect(result.data.ui).toEqual({ theme: 'dark', sidebarCollapsed: false });
-        }
-    });
-
-    it('rejects an unknown theme', () => {
-        expect(userPreferencesSchema.safeParse({ ui: { theme: 'sepia' } }).success).toBe(false);
-    });
-
-    it('rejects a non-boolean notification flag', () => {
-        expect(
-            userPreferencesSchema.safeParse({ notifications: { email: 'yes', quoteReady: true } })
-                .success
-        ).toBe(false);
     });
 });

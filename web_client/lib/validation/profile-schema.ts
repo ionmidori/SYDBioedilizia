@@ -19,25 +19,5 @@ export const profileUpdateSchema = z.object({
         .optional(),
 });
 
-/**
- * User Preferences Schema
- * Validates notification and UI preferences
- */
-export const userPreferencesSchema = z.object({
-    notifications: z.object({
-        email: z.boolean().default(true),
-        quoteReady: z.boolean().default(true),
-    }).default({
-        email: true,
-        quoteReady: true,
-    }),
-
-    ui: z.object({
-        theme: z.enum(["light", "dark"]).optional(),
-        sidebarCollapsed: z.boolean().default(false),
-    }).optional(),
-});
-
 // Type exports for TypeScript
 export type ProfileUpdateData = z.infer<typeof profileUpdateSchema>;
-export type UserPreferences = z.infer<typeof userPreferencesSchema>;
