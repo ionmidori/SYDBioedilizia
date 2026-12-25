@@ -572,6 +572,16 @@ async def test_the_photos_of_this_turn_tell_the_room_too(photos: list[str], aske
         assert VAGUE in _own_talk(calls["Camera ospiti"][0]) and VAGUE not in _own_talk(calls["Camera da letto"][0])
 
 
+async def test_the_room_check_reads_what_the_client_wrote_after_each_message():
+    with _bedrooms(BEDROOM_FILES), _scoped({VAGUE: MessageScope(RoomScopeKind.INFO)}) as scope:
+        await _quote()
+
+    at = scope.await_args.args[0].index(VAGUE)
+    later = scope.await_args.kwargs["later"][at]
+    assert later[0] == "[Camera da letto] Partiamo da camera da letto" and len(later) == 3
+    assert not any(VAGUE in line for line in later)
+
+
 async def test_a_vague_work_stays_with_its_rooms_in_the_next_call():
     """The first call only asked for details: the work must not fall back to the background."""
     history = [

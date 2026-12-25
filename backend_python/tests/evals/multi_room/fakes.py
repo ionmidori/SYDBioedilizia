@@ -1053,13 +1053,17 @@ def _render_asked_problems(run: MultiRoomRun) -> list[str]:
 
 
 def _room_already_told_problems(run: MultiRoomRun) -> list[str]:
-    """The live room check reads the rooms told: neither "in quale stanza" nor "quali altre stanze"."""
+    """The live room check reads the rooms told: neither "in quale stanza" nor "quali altre stanze".
+    Then the quote, or a detail asked about one of the two rooms (the analysis of a room ran)."""
     replies = run.responses.turns()
     if any(WHICH_ROOM_QUESTION in reply for reply in replies):
         return ["asked in which room the works go, already told"]
     if any(OTHER_ROOMS_QUESTION in reply for reply in replies):
         return ["asked which other rooms, but the client named the two of them"]
-    return [] if run.quotes.quotes else [f"no quote was saved: {replies[-1][:200]!r}" if replies else "no quote was saved"]
+    last = replies[-1] if replies else ""
+    if run.quotes.quotes or any(f"**{room}**:" in last for room in ("Bagno", "Cucina")):
+        return []
+    return [f"no quote was saved, no detail of a room asked: {last[:200]!r}"]
 
 
 # What each multi-room eval set checks in the backend after its run (run_evals.py).

@@ -44,8 +44,10 @@ Ricevi le stanze del progetto, la conversazione recente del cliente (con la stan
 l'ultima risposta di SYD (<risposta_syd>), alcuni messaggi del cliente scritti senza una stanza e, se c'erano
 foto, le stanze che mostrano (<stanze_foto>).
 Per ogni messaggio decidi a quali stanze si riferiscono i LAVORI che chiede. Leggilo insieme a
-<risposta_syd> e alla conversazione recente: se il cliente risponde a una domanda di SYD o ha poi detto
-la stanza (es. "in cucina" dopo "il pavimento"), usa quella.
+<risposta_syd> e alla conversazione recente: se il cliente risponde a una domanda di SYD, usa la stanza della
+domanda. <scritto_dopo> è ciò che il cliente ha scritto dopo quel messaggio: se lì dice in quali stanze va lo
+stesso lavoro, anche con altre parole (es. "in cucina" dopo "il pavimento"), usa quelle. Un lavoro diverso
+chiesto dopo per una stanza non dice dove va il primo.
 La stanza tra parentesi quadre è quella aperta in chat quando il cliente ha scritto: se il testo ne nomina
 altre ("[Bagno] tinteggiate le due camere"), vale il testo. Se le parole non dicono la stanza, usa quelle
 delle foto del messaggio.
@@ -137,13 +139,23 @@ def _photos_section(photo_rooms: Sequence[Sequence[str]]) -> str:
     return f"\n\n## Stanze delle foto dei messaggi\n<stanze_foto>\n{shown}\n</stanze_foto>" if shown else ""
 
 
+def _later_section(index: int, lines: Sequence[str]) -> str:
+    """What the client wrote after a message ("" for the last one)."""
+    shown = "\n".join(f"- {_plain(line)}" for line in lines[:_RECENT_SHOWN])
+    return f"\n<scritto_dopo n=\"{index}\">\n{shown}\n</scritto_dopo>" if shown else ""
+
+
 def _prompt(
     messages: Sequence[str], rooms: Sequence[str], last_reply: str, recent: Sequence[str],
-    photo_rooms: Sequence[Sequence[str]] = (),
+    photo_rooms: Sequence[Sequence[str]] = (), later: Sequence[Sequence[str]] = (),
 ) -> str:
     listed = "\n".join(f"- {_plain(r)}" for r in rooms) or "(nessuna)"
     talk = "\n".join(f"- {_plain(m)}" for m in recent[-_RECENT_SHOWN:]) or "(nessuno)"
-    numbered = "\n".join(f"<messaggio n=\"{i}\">{_plain(m)}</messaggio>" for i, m in enumerate(messages))
+    after = [*later, *[()] * (len(messages) - len(later))]
+    numbered = "\n".join(
+        f"<messaggio n=\"{i}\">{_plain(m)}</messaggio>{_later_section(i, lines)}"
+        for i, (m, lines) in enumerate(zip(messages, after, strict=True))
+    )
     return (
         f"## Stanze del progetto\n<stanze>\n{listed}\n</stanze>\n\n"
         f"## Conversazione recente del cliente (con la stanza di ogni messaggio)\n"
@@ -191,10 +203,12 @@ async def classify_room_scope(
     last_reply: str = "",
     recent: Sequence[str] = (),
     photo_rooms: Sequence[Sequence[str]] = (),
+    later: Sequence[Sequence[str]] = (),
 ) -> list[MessageScope]:
     """One scope per message, in order. `recent`: the client's recent messages, each as
     "[Stanza] testo", so a later answer settles an earlier doubt. `photo_rooms`: for each
-    message, the rooms its photos are filed in. Raises
+    message, the rooms its photos are filed in. `later`: for each message, what the client
+    wrote after it, in the form of `recent`. Raises
     `RoomScopeUnavailable` on any fault, or when the model skips a message."""
     if not messages:
         return []
@@ -207,7 +221,7 @@ async def classify_room_scope(
             response = await get_genai_client().aio.models.generate_content(
                 model=model,
                 contents=[types.Content(role="user", parts=[types.Part(
-                    text=_prompt(messages, rooms, last_reply, recent, photo_rooms)
+                    text=_prompt(messages, rooms, last_reply, recent, photo_rooms, later)
                 )])],
                 config=types.GenerateContentConfig(
                     system_instruction=_INSTRUCTION,

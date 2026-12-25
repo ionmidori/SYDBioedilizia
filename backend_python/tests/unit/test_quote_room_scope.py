@@ -141,6 +141,17 @@ async def _prompt_of(messages: list[str], **talk: object) -> str:
     return client.aio.models.generate_content.await_args.kwargs["contents"][0].parts[0].text
 
 
+async def test_each_message_carries_what_the_client_wrote_after_it():
+    """Eval of 25 Dec 2026: the rooms told later were in the talk, and the check did not link them."""
+    text = quote_room_scope._prompt(
+        ["Voglio ridipingere", "anche il soffitto"], ["Bagno", "Cucina"], "", ["[Bagno] <partiamo>"],
+        later=[["[Bagno] <partiamo>", "[Cucina] tinteggiate le due stanze"], []],
+    )
+    assert '<scritto_dopo n="0">\n- [Bagno] ‹partiamo›\n- [Cucina] tinteggiate le due stanze\n</scritto_dopo>' in text
+    assert 'scritto_dopo n="1"' not in text
+    assert text.index('<messaggio n="0">') < text.index('<scritto_dopo n="0">') < text.index('<messaggio n="1">')
+
+
 async def test_the_prompt_says_which_rooms_the_photos_of_a_message_show():
     prompt = await _prompt_of(["Buongiorno", "Voglio ridipingere"], photo_rooms=[[], ["Bagno<x>", "Cucina"]])
     assert "<stanze_foto>\n- messaggio 1: Bagno‹x›, Cucina\n</stanze_foto>" in prompt

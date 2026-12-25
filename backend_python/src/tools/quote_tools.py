@@ -1639,8 +1639,8 @@ async def _route_unassigned(
     position = {id(m): i for i, m in enumerate(history)}
     fresh = [last_call is None or position[id(m)] > last_call for m in candidates]
     labels = {r.room_id: r.label for r in all_rooms}
-    recent = [
-        f"[{labels.get(owner.get(id(m)) or '', 'nessuna stanza')}] {m.get('content')}"
+    told = [
+        (position[id(m)], f"[{labels.get(owner.get(id(m)) or '', 'nessuna stanza')}] {m.get('content')}")
         for m in history if m.get("role") == "user"
     ]
     last_reply = _last_reply(history)
@@ -1652,7 +1652,9 @@ async def _route_unassigned(
     try:
         scopes: list[MessageScope] = await classify_room_scope(
             [str(m.get("content")) for m in candidates], [r.label for r in rooms],
-            last_reply=last_reply, recent=recent, photo_rooms=[[r.label for r in shown] for shown in photo_rooms],
+            last_reply=last_reply, recent=[line for _, line in told],
+            photo_rooms=[[r.label for r in shown] for shown in photo_rooms],
+            later=[[line for at, line in told if at > position[id(m)]] for m in candidates],
         )
     except RoomScopeUnavailable:
         return ROOM_SCOPE_FAILED_REPLY

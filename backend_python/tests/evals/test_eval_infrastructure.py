@@ -474,6 +474,8 @@ class TestPathAndRoomEvals:
             {"replies": ["In quale stanza va questo lavoro: «Voglio ridipingere»?"]}, {"replies": ["ok"], "quotes": 0},
             {"replies": ["Oltre a Cucina e Bagno, quali altre stanze coinvolge?"], "quotes": 0},
         ]),
+        # The rooms are understood and one lacks a detail: right too, the set is about the rooms.
+        ("room_already_told", {"replies": ["Un dettaglio in più:\n\n**Bagno**: pareti intonacate o piastrellate?"], "quotes": 0}, []),
     ])
     def test_each_check_passes_on_the_right_reply_and_reports_the_wrong_ones(
         self, name: str, good: dict, bad: list[dict]
