@@ -118,7 +118,7 @@ Frontend checks, backend tests, E2E smoke, Firestore + Storage rules tests, secu
 ## Deployment
 
 - **Frontend**: Vercel, from `web_client/`.
-- **Backend**: Google Cloud Run (`syd-brain`, `europe-west1`), built by Cloud Build on push to `main`; health check at `/health`. Runtime settings, the email outbox infrastructure and the alerts are applied by the scripts in `backend_python/deploy/` (see [its README](backend_python/deploy/README.md)).
+- **Backend**: Google Cloud Run (`syd-brain`, `europe-west1`), built by Cloud Build on pushes to `main` that change `backend_python/`; health check at `/health`. Runtime settings, the email outbox infrastructure and the alerts are applied by the scripts in `backend_python/deploy/` (see [its README](backend_python/deploy/README.md)).
 
 ---
 
