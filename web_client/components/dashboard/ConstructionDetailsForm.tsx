@@ -7,7 +7,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { PROJECT_QUERY_KEY } from "@/hooks/use-project";
 import { projectsApi } from "@/lib/projects-api";
 import { projectDetailsSchema, type ProjectDetailsFormData } from "@/lib/validation/project-details-schema";
-import type { ProjectDetails } from "@/types/projects";
+import type { Project, ProjectDetails } from "@/types/projects";
 import { CheckCircle2, XCircle } from "lucide-react";
 import { SydLoader } from "@/components/ui/SydLoader";
 
@@ -80,7 +80,11 @@ export default function ConstructionDetailsForm({
                 await projectsApi.updateProjectDetails(sessionId, data);
                 // "Ripristina Campi" goes back to what is saved; what was written meanwhile stays.
                 reset(data, { keepValues: true, keepDirtyValues: false });
-                // What the dashboard shows of the house is a cached query, not the page.
+                // What the dashboard shows of the house is a cached query, not the page. The saved details
+                // go there first: if the house cannot be read again, reopening the form must not start
+                // from the old ones.
+                queryClient.setQueryData<Project | null>(PROJECT_QUERY_KEY(sessionId), (project) =>
+                    project && { ...project, construction_details: { ...data, technical_notes: data.technical_notes } });
                 await queryClient.invalidateQueries({ queryKey: PROJECT_QUERY_KEY(sessionId) });
                 setSubmitMessage({ type: "success", text: "Dettagli della casa aggiornati." });
                 setTimeout(() => setSubmitMessage(null), 5000);

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { PROJECT_QUERY_KEY } from '@/hooks/use-project';
@@ -47,8 +47,7 @@ const house = (changes: Partial<Details> = {}): House => ({
     construction_details: { ...DETAILS, ...changes },
 });
 
-function open() {
-    const client = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } });
+function open(client = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } })) {
     render(
         <QueryClientProvider client={client}>
             <HouseDetailsDrawer chatId="chat-1" />
@@ -160,6 +159,23 @@ describe('HouseDetailsDrawer after a save', () => {
         await user.click(screen.getByRole('button', { name: 'Ripristina Campi' }));
 
         expect(notes()).toHaveValue('Salvata');
+    });
+
+    it('opens again with what was saved, even if the house cannot be read again', async () => {
+        const user = userEvent.setup();
+        updateProjectDetails.mockResolvedValue(undefined);
+        const client = await openThenFailReads();
+        const budget = () => screen.getByLabelText(/Budget/);
+        await user.clear(budget());
+        await user.type(budget(), '80000');
+        await user.click(screen.getByRole('button', { name: 'Salva Configurazione' }));
+        await readFailed(client);
+        await screen.findByRole('status');
+
+        cleanup();
+        open(client);
+
+        expect(budget()).toHaveValue(80000);
     });
 
     it('lets a saved field follow newer data again', async () => {
