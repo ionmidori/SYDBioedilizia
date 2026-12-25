@@ -6,6 +6,7 @@
  * `error`: the turn failed (assertive `role="alert"`, optional retry action).
  * `warning`: the reply arrives, but something was left out — e.g. an attached
  * video that could not be read (polite `role="status"`).
+ * `info`: something about the chat itself, e.g. a new one was opened (polite too).
  */
 import { motion } from 'framer-motion';
 import { cn } from '@/lib/utils';
@@ -17,7 +18,7 @@ interface ChatAlertAction {
 }
 
 interface ChatAlertProps {
-    variant: 'error' | 'warning';
+    variant: 'error' | 'warning' | 'info';
     message: string;
     onDismiss: () => void;
     dismissLabel: string;
@@ -36,6 +37,12 @@ const styles = {
         dot: 'bg-warning',
         button: 'bg-warning-subtle hover:bg-warning/20',
         close: 'hover:bg-warning-subtle',
+    },
+    info: {
+        box: 'bg-info-subtle border-info/30 text-info-ink',
+        dot: 'bg-info',
+        button: 'bg-info-subtle hover:bg-info/20',
+        close: 'hover:bg-info-subtle',
     },
 } as const;
 

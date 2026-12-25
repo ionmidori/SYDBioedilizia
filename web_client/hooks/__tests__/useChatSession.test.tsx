@@ -13,10 +13,12 @@ jest.mock('@/hooks/useAuth', () => ({
     useAuth: () => ({ user: mockUser, isInitialized: true }),
 }));
 jest.mock('@/lib/user-chat-api', () => ({
-    userChatApi: { getMyChat: jest.fn() },
+    userChatApi: { getMyChat: jest.fn(), startNewChat: jest.fn(), openChat: jest.fn() },
 }));
 
 const getMyChat = userChatApi.getMyChat as jest.Mock;
+const startNewChat = userChatApi.startNewChat as jest.Mock;
+const openChat = userChatApi.openChat as jest.Mock;
 const GUEST_KEY = 'chatSessionId';
 
 let queryClient: QueryClient;
@@ -37,6 +39,8 @@ beforeEach(() => {
     localStorage.clear();
     mockUser = null;
     getMyChat.mockReset();
+    startNewChat.mockReset();
+    openChat.mockReset();
     guestClaimStore.reset();
     queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 });
@@ -122,6 +126,54 @@ describe('useChatSession — the signed-in user’s chat (Phase 139)', () => {
         expect(refreshed).toBe('merged-into');
         // The query observers hear of the new answer on the next tick.
         await waitFor(() => expect(result.current.sessionId).toBe('merged-into'));
+    });
+});
+
+describe('useChatSession — changing chat', () => {
+    async function signedIn() {
+        mockUser = { uid: 'u-1', isAnonymous: false };
+        getMyChat.mockResolvedValue({ chat_id: 'bath', created: false });
+        const rendered = renderSession();
+        await waitFor(() => expect(rendered.result.current.sessionId).toBe('bath'));
+        return rendered;
+    }
+
+    it('moves to a new chat and back to the first one', async () => {
+        const { result } = await signedIn();
+        const invalidate = jest.spyOn(queryClient, 'invalidateQueries');
+
+        startNewChat.mockResolvedValue({ chat_id: 'empty', created: true });
+        await act(async () => { await result.current.startNewChat('bath'); });
+        expect(startNewChat).toHaveBeenCalledWith('bath');
+        await waitFor(() => expect(result.current.sessionId).toBe('empty'));
+        expect(result.current.userChatId).toBe('empty');
+        // The quotes page and the list say which chat is in pause.
+        expect(invalidate).toHaveBeenCalledWith({ queryKey: ['quotes'] });
+        expect(invalidate).toHaveBeenCalledWith({ queryKey: ['me', 'chats'] });
+
+        openChat.mockResolvedValue({ chat_id: 'bath', created: false });
+        await act(async () => { await result.current.openUserChat('bath'); });
+        await waitFor(() => expect(result.current.sessionId).toBe('bath'));
+        expect(getMyChat).toHaveBeenCalledTimes(1);
+    });
+
+    it('stays where it is when the backend refuses', async () => {
+        const { result } = await signedIn();
+        openChat.mockRejectedValue({ error_code: 'CHAT_NOT_OPENABLE', message: 'No' });
+
+        await act(async () => {
+            await expect(result.current.openUserChat('gone')).rejects.toMatchObject({ error_code: 'CHAT_NOT_OPENABLE' });
+        });
+
+        expect(result.current.sessionId).toBe('bath');
+    });
+
+    it('is not for guests', async () => {
+        mockUser = { uid: 'anon-1', isAnonymous: true };
+        const { result } = renderSession();
+
+        await expect(result.current.startNewChat('x')).rejects.toThrow('Accedi per avere più chat.');
+        expect(startNewChat).not.toHaveBeenCalled();
     });
 });
 

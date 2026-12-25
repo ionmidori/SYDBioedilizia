@@ -1,16 +1,24 @@
 'use client';
 
-import { useCallback, useMemo, useState } from 'react';
-import { Download, Loader2 } from 'lucide-react';
+import { useCallback, useId, useMemo, useState } from 'react';
+import { Download, Images, Loader2, MessageSquare } from 'lucide-react';
+import { OptimizedGalleryViewer } from '@/components/gallery/OptimizedGalleryViewer';
 import { HouseQuotePanel } from '@/components/house/HouseQuotePanel';
 import { WithHouseChat } from '@/components/house/WithHouseChat';
+import { Skeleton } from '@/components/ui/skeleton';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { useChatContext } from '@/hooks/useChatContext';
 import { useQuotes } from '@/hooks/use-quotes';
+import { useHouseFiles } from '@/hooks/useHouseFiles';
+import { describeApiError } from '@/lib/api-client';
+import { openChat } from '@/lib/chat-events';
 import { getQuoteStatusMeta } from '@/lib/house-readiness';
 import { logger } from '@/lib/logger';
 import { quotesApi } from '@/lib/quotes-api';
 import type { QuoteListItem } from '@/types/quote';
+
+const SECONDARY_BUTTON =
+    'inline-flex min-h-11 items-center gap-2 rounded-xl border border-line bg-surface px-3.5 text-sm font-medium text-ink hover:bg-surface-muted transition-colors disabled:opacity-50 touch-manipulation select-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary';
 
 export function formatDate(iso: string): string {
     if (!iso) return '';
@@ -23,10 +31,54 @@ export function formatEuro(value: number): string {
     return value.toLocaleString('it-IT', { style: 'currency', currency: 'EUR' });
 }
 
-/** A quote request with its review status; the total and the PDF once approved. */
+/** Opens the chat of a quote again: it can be changed there, and its chat goes on. */
+function OpenChatButton({ projectId }: { projectId: string }) {
+    const { openUserChat, isSwitchingChat, isLoading } = useChatContext();
+    const [openError, setOpenError] = useState<string | null>(null);
+
+    const handleOpen = async () => {
+        setOpenError(null);
+        try {
+            await openUserChat(projectId);
+            openChat();
+        } catch (error) {
+            setOpenError(describeApiError(error));
+        }
+    };
+
+    return (
+        <>
+            <button
+                type="button"
+                onClick={() => void handleOpen()}
+                disabled={isSwitchingChat || isLoading}
+                className={SECONDARY_BUTTON}
+            >
+                <MessageSquare className="w-4 h-4" aria-hidden="true" />
+                Apri chat
+            </button>
+            {openError && <p role="alert" className="w-full text-xs text-danger-ink">{openError}</p>}
+        </>
+    );
+}
+
+/** The photos and renders of the chat of an earlier quote, to look at only. */
+function PastPhotos({ projectId }: { projectId: string }) {
+    const { assets, loaded, error } = useHouseFiles(projectId);
+    if (!loaded) return <Skeleton className="h-24 w-full rounded-xl" />;
+    if (error) return <p role="alert" className="text-xs text-danger-ink">{error}</p>;
+    const visual = assets.filter((asset) => asset.type === 'image' || asset.type === 'render');
+    if (visual.length === 0) return <p className="text-xs text-ink-muted">Nessuna foto in questa chat.</p>;
+    return <OptimizedGalleryViewer images={visual} title="" enableVirtualization={false} />;
+}
+
+/** A quote request with its review status; the total and the PDF once approved. A quote of a chat
+ *  in pause also opens its chat again and shows its photos. */
 export function QuoteCard({ quote }: { quote: QuoteListItem }) {
     const [downloading, setDownloading] = useState(false);
     const [downloadError, setDownloadError] = useState<string | null>(null);
+    const [photosOpen, setPhotosOpen] = useState(false);
+    const photosId = useId();
 
     const isApproved = quote.status === 'approved' || quote.status === 'sent';
 
@@ -44,7 +96,7 @@ export function QuoteCard({ quote }: { quote: QuoteListItem }) {
         }
     }, [quote.project_id]);
 
-    if (quote.status === 'draft') return null;
+    if (quote.status === 'draft' && !quote.chat_frozen) return null;
 
     const statusMeta = getQuoteStatusMeta(quote.status);
 
@@ -105,10 +157,31 @@ export function QuoteCard({ quote }: { quote: QuoteListItem }) {
                 </div>
             ) : (
                 <p className="text-xs text-ink-muted">
-                    {quote.status === 'rejected'
+                    {quote.status === 'draft'
+                        ? 'Bozza non ancora inviata: apri la chat per continuare o inviarla.'
+                        : quote.status === 'rejected'
                         ? 'SYD Bioedilizia ti contatterà per un preventivo personalizzato.'
                         : 'SYD Bioedilizia sta preparando il preventivo: lo riceverai via email e lo troverai qui appena pronto.'}
                 </p>
+            )}
+
+            {quote.chat_frozen && (
+                <div className="space-y-3 border-t border-line pt-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                        <OpenChatButton projectId={quote.project_id} />
+                        <button
+                            type="button"
+                            onClick={() => setPhotosOpen((shown) => !shown)}
+                            aria-expanded={photosOpen}
+                            aria-controls={photosId}
+                            className={SECONDARY_BUTTON}
+                        >
+                            <Images className="w-4 h-4" aria-hidden="true" />
+                            {photosOpen ? 'Nascondi foto' : 'Vedi foto e render'}
+                        </button>
+                    </div>
+                    <div id={photosId}>{photosOpen && <PastPhotos projectId={quote.project_id} />}</div>
+                </div>
             )}
 
             {downloadError && (
@@ -122,7 +195,8 @@ export function QuoteCard({ quote }: { quote: QuoteListItem }) {
 
 /**
  * Unified `/dashboard/quotes` page: renders the active house quote (`HouseQuotePanel`)
- * as the primary section, plus deduplicated `Altre richieste` below (`project_id !== chatId`).
+ * as the primary section, plus deduplicated `Altre richieste` below (`project_id !== chatId`):
+ * the quotes of the chats in pause, drafts included.
  */
 export function QuoteListClient() {
     const { userChatId } = useChatContext();
@@ -132,7 +206,7 @@ export function QuoteListClient() {
         () =>
             quotes.filter(
                 (q) =>
-                    q.status !== 'draft' && (userChatId === null || q.project_id !== userChatId),
+                    (q.status !== 'draft' || q.chat_frozen) && (userChatId === null || q.project_id !== userChatId),
             ),
         [quotes, userChatId],
     );

@@ -12,6 +12,8 @@ import { APP_CHECK_FAILED_MESSAGE } from '@/lib/app-check-message';
 export interface MappedChatError {
     message: string;
     retryable: boolean;
+    /** The chat on screen is in pause: the user can open it again. */
+    canReopen?: boolean;
 }
 
 /** Body of an error from the /api/chat proxy: `{ error_code, message }`. */
@@ -35,6 +37,9 @@ export function readErrorBody(raw: string | undefined): ChatErrorBody | null {
  *  as it is gets the same refusal. */
 export const CHAT_MOVED_CODES: ReadonlySet<string> = new Set(['CHAT_MERGED', 'USER_CHAT_MISMATCH']);
 
+/** The user opened another chat: this one is in pause until they open it again. */
+export const CHAT_FROZEN_CODE = 'CHAT_FROZEN';
+
 /** A daily allowance used up (SYD-SEC-03: chat messages a day): the backend's text
  *  says what and when it renews ("Riprova domani dopo le 09:10"), never "a minute". */
 const DAILY_LIMIT_CODE = 'QUOTA_EXCEEDED';
@@ -45,6 +50,9 @@ export function mapErrorToMessage(rawMessage: string | undefined): MappedChatErr
     const body = readErrorBody(rawMessage);
     if (body?.message && body.error_code && CHAT_MOVED_CODES.has(body.error_code)) {
         return { message: body.message, retryable: false };
+    }
+    if (body?.error_code === CHAT_FROZEN_CODE) {
+        return { message: 'Hai aperto un\'altra chat: questa è in pausa. Riaprila per continuare qui.', retryable: false, canReopen: true };
     }
     if (body?.message && body.error_code === DAILY_LIMIT_CODE) {
         return { message: body.message, retryable: false };

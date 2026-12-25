@@ -22,9 +22,11 @@ import { GlobalAuthListener } from '@/components/auth/GlobalAuthListener';
 import { logger } from '@/lib/logger';
 import { chatClearApi } from '@/lib/chat-clear-api';
 import { markChatFinish, markChatFirstText, markChatSend } from '@/lib/chat/latency';
+import { isChatFrozenError } from '@/lib/chat/chat-moved';
 import { hasVisibleText } from '@/lib/chat/message-text';
 import { WELCOME_MESSAGE } from '@/lib/chat/messages';
 import { HIDDEN_METADATA, SIGNAL_TEXT, withoutHidden, type ChatEvent } from '@/lib/chat/hidden-message';
+import { ChatSwitchError } from '@/lib/chat/chat-switch-error';
 import type { ClearChatResponse } from '@/types/chat-clear';
 
 /**
@@ -54,6 +56,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         userChatId,
         userChatError,
         refreshUserChat,
+        startNewChat: startSessionChat,
+        openUserChat: openSessionChat,
         resetToNewGuestSession,
     } = useChatSession();
     const sessionIdRef = useRef<string | null>(sessionId);
@@ -320,6 +324,22 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         setInput(turn.content);
         setChatNotice('La tua chat è stata aggiornata: allega di nuovo le foto o i video e invia il messaggio.');
     }, []);
+    // -- CHAT IN PAUSE: the user opened another chat (tab, device) and wrote in this one. The turn
+    // was not saved: its text goes back to the input, to send once they open this chat again --
+    const frozenErrorRef = useRef<Error | null>(null);
+    useEffect(() => {
+        if (!sdkError || frozenErrorRef.current === sdkError || !isChatFrozenError(sdkError)) return;
+        frozenErrorRef.current = sdkError;
+        const turn = lastTurnRef.current;
+        if (!turn) return;
+        lastTurnRef.current = null;
+        setTimeout(() => {
+            setMessages((prev) => (prev.at(-1)?.role === 'user' ? prev.slice(0, -1) : prev));
+            setInput((typed) => typed || turn.content);
+            if (turn.attachments?.length) setChatNotice('Quando riapri la chat, allega di nuovo le foto o i video.');
+        }, 0);
+    }, [sdkError, setMessages]);
+
     const { visibleError } = useChatMoveRecovery({
         error: sdkError,
         sessionId,
@@ -396,6 +416,36 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         return result;
     }, [sessionId, setMessages, refreshHouseQuote, refreshConfirmations]);
 
+    // -- CHANGE CHAT: a new one, or an earlier one --
+    const [isSwitchingChat, setIsSwitchingChat] = useState(false);
+    const switchChat = useCallback(async (change: () => Promise<string>) => {
+        // The turn in progress belongs to the chat on screen: its reply would be lost from view.
+        if (isLoading) throw new ChatSwitchError('Aspetta che SYD finisca di rispondere, poi cambia chat.');
+        setIsSwitchingChat(true);
+        try {
+            const notice = await change();
+            // Nothing of the chat left may start by itself in the other one.
+            lastTurnRef.current = null;
+            lastSignalRef.current = null;
+            pendingSignalRef.current = null;
+            setChatNotice(notice);
+        } finally {
+            setIsSwitchingChat(false);
+        }
+    }, [isLoading]);
+    const startNewChat = useCallback(() => switchChat(async () => {
+        if (!userChatId) throw new ChatSwitchError('La tua chat non è ancora pronta. Riprova tra poco.');
+        const chat = await startSessionChat(userChatId);
+        if (chat.chat_id === userChatId) return 'Questa chat è già vuota: scrivi pure qui.';
+        return chat.created
+            ? 'Nuova chat aperta. Quella di prima è salvata in «Le tue chat».'
+            : 'Questa è la chat aperta ora. Le altre sono in «Le tue chat».';
+    }), [switchChat, startSessionChat, userChatId]);
+    const openUserChat = useCallback((chatId: string) => switchChat(async () => {
+        await openSessionChat(chatId);
+        return 'Chat riaperta: puoi continuare da qui.';
+    }), [switchChat, openSessionChat]);
+
     // -- CONTEXT VALUE --
     const value = useMemo<ChatContextType>(() => ({
         sessionId,
@@ -421,6 +471,9 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         activeRoomId,
         setActiveRoomId,
         clearChat,
+        isSwitchingChat,
+        startNewChat,
+        openUserChat,
     }), [
         sessionId,
         userChatId,
@@ -446,6 +499,9 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         activeRoomId,
         setActiveRoomId,
         clearChat,
+        isSwitchingChat,
+        startNewChat,
+        openUserChat,
     ]);
     return (
         <ChatContext.Provider value={value}>

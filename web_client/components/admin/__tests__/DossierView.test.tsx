@@ -874,4 +874,20 @@ describe('DossierView — enterprise shell & skeleton polish', () => {
     expect(approveBtn.className).toContain('min-h-11');
     expect(approveBtn.className).toContain('touch-manipulation');
   });
+
+  it('says the client moved to another chat, links their other quotes and locks nothing', () => {
+    const { unmount } = setup(dossier());
+    expect(screen.queryByTestId('client-other-quotes')).not.toBeInTheDocument();
+    const enabled = screen.getAllByRole('button').filter((button) => !button.hasAttribute('disabled')).length;
+    unmount();
+
+    setup(dossier({
+      chat_frozen: true,
+      other_quotes: [{ project_id: 'p2', quote_number: 'PRV-2026-0009', status: 'sent', updated_at: '2026-12-01T10:00:00Z' }],
+    }));
+
+    expect(screen.getByTestId('client-other-quotes')).toHaveTextContent("Il cliente ha aperto un'altra chat.");
+    expect(screen.getByRole('link', { name: 'PRV-2026-0009' })).toHaveAttribute('href', '/admin/quotes/p2');
+    expect(screen.getAllByRole('button').filter((button) => !button.hasAttribute('disabled'))).toHaveLength(enabled);
+  });
 });

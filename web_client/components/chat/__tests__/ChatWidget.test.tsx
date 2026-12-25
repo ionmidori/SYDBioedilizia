@@ -46,6 +46,9 @@ const mockIsLoading: { current: boolean } = { current: false };
 const mockSetActiveRoomId = jest.fn();
 const mockDismissChatNotice = jest.fn();
 const mockClearChat = jest.fn();
+const mockStartNewChat = jest.fn();
+const mockOpenUserChat = jest.fn();
+const mockError: { current: Error | undefined } = { current: undefined };
 const mockSendSignal = jest.fn();
 jest.mock('@/hooks/useChatContext', () => ({
     useChatContext: () => ({
@@ -61,8 +64,11 @@ jest.mock('@/hooks/useChatContext', () => ({
         activeRoomId: mockActiveRoomId.current,
         setActiveRoomId: mockSetActiveRoomId,
         clearChat: mockClearChat,
+        isSwitchingChat: false,
+        startNewChat: mockStartNewChat,
+        openUserChat: mockOpenUserChat,
         input: '',
-        error: undefined,
+        error: mockError.current,
         data: mockChatData.current,
         handleInputChange: jest.fn(),
         submitMessage: jest.fn(),
@@ -75,8 +81,15 @@ jest.mock('@/hooks/useChatContext', () => ({
     }),
 }));
 
+// The list of chats reads the backend: ChatListDialog.test.tsx covers it.
+jest.mock('../ChatListDialog', () => ({
+    ChatListDialog: ({ open }: { open: boolean }) => (open ? <div role="dialog" aria-label="Le tue chat" /> : null),
+}));
+
+// Stable, as the real one: the widget clears its error when these change.
+const mockStatusQueue = { statusMessage: null, clearQueue: jest.fn(), addToQueue: jest.fn() };
 jest.mock('@/hooks/useStatusQueue', () => ({
-    useStatusQueue: () => ({ statusMessage: null, clearQueue: jest.fn(), addToQueue: jest.fn() }),
+    useStatusQueue: () => mockStatusQueue,
 }));
 
 jest.mock('@ai-sdk/react', () => ({
@@ -639,6 +652,11 @@ describe('ChatWidget', () => {
     });
 
     describe('clear and restart chat wiring', () => {
+        // Clearing the whole chat is the guest's: a signed-in user starts a new one.
+        beforeEach(() => {
+            mockUseAuth.mockReturnValue({ user: { uid: 'g', isAnonymous: true }, isInitialized: true });
+        });
+
         test('passes Pulisci tutta la chat and derives canClear from non-welcome messages and isLoading', () => {
             mockMessages.current = [
                 { id: 'welcome-msg', role: 'assistant', parts: [{ type: 'text', text: 'Ciao!' }] },
@@ -928,6 +946,93 @@ describe('ChatWidget', () => {
             view.rerender(<ChatWidget variant="inline" />);
 
             expect(screen.queryByRole('status')).not.toBeInTheDocument();
+        });
+    });
+
+    describe('several chats (signed-in users)', () => {
+        const signedIn = { user: { uid: 'u1', isAnonymous: false }, isInitialized: true };
+        const lastHeader = () => MockChatHeader.mock.calls.at(-1)?.[0] as unknown as {
+            clearActionLabel?: string;
+            onRequestClear?: () => void;
+            onNewChat?: () => void;
+            onShowChats?: () => void;
+            canChangeChat?: boolean;
+        };
+
+        beforeEach(() => {
+            mockUserChatId.current = 'bath';
+            mockSessionId.current = 'bath';
+            mockError.current = undefined;
+            mockStartNewChat.mockResolvedValue(undefined);
+            mockOpenUserChat.mockResolvedValue(undefined);
+        });
+        afterEach(() => {
+            mockUserChatId.current = null;
+            mockError.current = undefined;
+        });
+
+        test('a new chat takes the place of clearing the whole chat', async () => {
+            mockUseAuth.mockReturnValue(signedIn);
+            render(<ChatWidget variant="inline" />);
+
+            expect(lastHeader().clearActionLabel).toBeUndefined();
+            expect(lastHeader().onRequestClear).toBeUndefined();
+            expect(lastHeader().canChangeChat).toBe(true);
+            await act(async () => { lastHeader().onNewChat?.(); });
+            expect(mockStartNewChat).toHaveBeenCalledTimes(1);
+
+            act(() => { lastHeader().onShowChats?.(); });
+            expect(screen.getByRole('dialog', { name: 'Le tue chat' })).toBeInTheDocument();
+        });
+
+        test('a guest keeps one chat, to clear', () => {
+            mockUseAuth.mockReturnValue({ user: { uid: 'g', isAnonymous: true }, isInitialized: true });
+            render(<ChatWidget variant="inline" />);
+
+            expect(lastHeader().clearActionLabel).toBe('Pulisci tutta la chat');
+            expect(lastHeader().onNewChat).toBeUndefined();
+            expect(lastHeader().onShowChats).toBeUndefined();
+        });
+
+        test('says why a new chat did not start', async () => {
+            mockUseAuth.mockReturnValue(signedIn);
+            mockStartNewChat.mockRejectedValue({ message: 'Servizio non disponibile.' });
+            render(<ChatWidget variant="inline" />);
+            // The widget clears the errors of the chat before, once, right after it opens.
+            await act(async () => { await new Promise((resolve) => setTimeout(resolve)); });
+
+            await act(async () => { lastHeader().onNewChat?.(); });
+
+            expect(await screen.findByRole('alert')).toHaveTextContent('Servizio non disponibile.');
+        });
+
+        test('a chat in pause is opened again from the refusal of the message', async () => {
+            const user = userEvent.setup();
+            mockUseAuth.mockReturnValue(signedIn);
+            mockError.current = new Error(JSON.stringify({ error_code: 'CHAT_FROZEN', message: 'x' }));
+            render(<ChatWidget variant="inline" />);
+
+            await user.click(await screen.findByRole('button', { name: 'Riapri questa chat' }));
+
+            expect(mockOpenUserChat).toHaveBeenCalledWith('bath');
+            await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+        });
+
+        test('files not sent yet do not follow into the other chat', () => {
+            const clearAll = jest.fn();
+            mockUseUpload.mockReturnValue({
+                uploads: {}, addFiles: jest.fn(), removeFile: jest.fn(), retryUpload: jest.fn(),
+                clearAll, isUploading: false, successfulUploads: [],
+            });
+            mockUseAuth.mockReturnValue(signedIn);
+            const view = render(<ChatWidget variant="inline" />);
+            expect(clearAll).not.toHaveBeenCalled();
+
+            mockUserChatId.current = 'kitchen';
+            mockSessionId.current = 'kitchen';
+            view.rerender(<ChatWidget variant="inline" />);
+
+            expect(clearAll).toHaveBeenCalledTimes(1);
         });
     });
 });

@@ -2,9 +2,14 @@ import { useCallback, useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/hooks/useAuth';
 import { useGuestClaim } from '@/hooks/use-guest-claim';
-import { fetchUserChat, userChatQuery } from '@/hooks/use-user-chat';
+import { CONFIRMATIONS_QUERY_KEY } from '@/hooks/use-confirmations';
+import { HOUSE_QUOTE_QUERY_KEY } from '@/hooks/use-house-quote';
+import { QUOTES_QUERY_KEY } from '@/hooks/use-quotes';
+import { fetchUserChat, USER_CHATS_QUERY_KEY, userChatQuery } from '@/hooks/use-user-chat';
 import { guestClaimStore } from '@/lib/auth/guest-claim-store';
 import { GUEST_SESSION_KEY } from '@/lib/chat-session-keys';
+import { userChatApi } from '@/lib/user-chat-api';
+import type { UserChatResponse } from '@/types/user-chat';
 
 interface UseChatSessionReturn {
     /**
@@ -22,6 +27,10 @@ interface UseChatSessionReturn {
      * longer theirs (merged, or a stale id). Resolves to the chat it gives now.
      */
     refreshUserChat: () => Promise<string | null>;
+    /** Leave the user's chat for an empty one; it stays in the list of their chats. */
+    startNewChat: (fromChatId: string) => Promise<UserChatResponse>;
+    /** Go back to an earlier chat of the user. */
+    openUserChat: (chatId: string) => Promise<UserChatResponse>;
     /**
      * Mint a fresh guest session id.
      *
@@ -34,7 +43,7 @@ interface UseChatSessionReturn {
 }
 
 /**
- * Own the chat session identity (Phase 139: one chat per user).
+ * Own the chat session identity (one chat = one quote, one chat open at a time).
  *
  * - A signed-in user always chats in the chat the backend gives
  *   (GET /api/me/chat): the client never picks or remembers an id of its own.
@@ -94,6 +103,25 @@ export function useChatSession(): UseChatSessionReturn {
         return (await fetchUserChat(queryClient, registeredUid)).chat_id;
     }, [queryClient, registeredUid]);
 
+    /** The answer is the user's chat from now on: every reader of it moves together. */
+    const moveTo = useCallback(async (ask: () => Promise<UserChatResponse>): Promise<UserChatResponse> => {
+        if (!registeredUid) throw new Error('Accedi per avere più chat.');
+        const { queryKey } = userChatQuery(registeredUid);
+        const chat = await ask();
+        await queryClient.cancelQueries({ queryKey });
+        queryClient.setQueryData(queryKey, chat);
+        // Which quotes are of a chat in pause, and the draft of a chat the team worked on meanwhile.
+        for (const key of [USER_CHATS_QUERY_KEY, QUOTES_QUERY_KEY, HOUSE_QUOTE_QUERY_KEY, CONFIRMATIONS_QUERY_KEY]) {
+            void queryClient.invalidateQueries({ queryKey: key });
+        }
+        return chat;
+    }, [queryClient, registeredUid]);
+    const startNewChat = useCallback(
+        (fromChatId: string) => moveTo(() => userChatApi.startNewChat(fromChatId)),
+        [moveTo],
+    );
+    const openUserChat = useCallback((chatId: string) => moveTo(() => userChatApi.openChat(chatId)), [moveTo]);
+
     const resetToNewGuestSession = useCallback(() => {
         const freshId = crypto.randomUUID();
         // Persist it: AuthProvider.logout() has just removed the key, so without
@@ -115,6 +143,8 @@ export function useChatSession(): UseChatSessionReturn {
         userChatId,
         userChatError: registeredUid ? userChat.error : null,
         refreshUserChat,
+        startNewChat,
+        openUserChat,
         resetToNewGuestSession,
     };
 }

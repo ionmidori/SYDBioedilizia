@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { QuoteListClient } from '../QuoteListClient';
+import { CHAT_EVENTS } from '@/lib/chat-events';
 import { quotesApi } from '@/lib/quotes-api';
 
 jest.mock('next/navigation', () => ({
@@ -14,13 +15,20 @@ jest.mock('@/hooks/useAuth', () => ({
     useAuth: () => ({ user: { uid: 'u1' }, isAnonymous: false }),
 }));
 
+const mockOpenUserChat = jest.fn();
 jest.mock('@/hooks/useChatContext', () => ({
     useChatContext: () => ({
         userChatId: 'chat-1',
         error: undefined,
         reload: jest.fn(),
+        isLoading: false,
+        isSwitchingChat: false,
+        openUserChat: mockOpenUserChat,
     }),
 }));
+
+const mockUseHouseFiles = jest.fn();
+jest.mock('@/hooks/useHouseFiles', () => ({ useHouseFiles: (chatId: string) => mockUseHouseFiles(chatId) }));
 
 jest.mock('@/components/ui/responsive-drawer', () => ({
     ResponsiveDrawer: ({ open, title, children }: { open?: boolean; title?: string; children: React.ReactNode }) =>
@@ -153,5 +161,70 @@ describe('QuoteListClient — unified active house quote + deduplicated addition
         await waitFor(() => expect(getQuotePdfUrl).toHaveBeenCalledWith('chat-1', 2));
         expect(openSpy).toHaveBeenCalledWith('https://signed/rev2.pdf', '_blank', 'noopener,noreferrer');
         openSpy.mockRestore();
+    });
+
+    describe('quotes of the chats in pause', () => {
+        const paused = {
+            project_id: 'bath', project_name: '', quote_number: 'PRV-2026-0003', status: 'draft', grand_total: 0,
+            item_count: 2, updated_at: '2026-11-10T09:00:00Z', pdf_available: false, chat_frozen: true,
+        };
+
+        beforeEach(() => {
+            getQuote.mockResolvedValue(null);
+            mockOpenUserChat.mockResolvedValue(undefined);
+        });
+
+        it('shows them, drafts included, and opens their chat', async () => {
+            const user = userEvent.setup();
+            listUserQuotes.mockResolvedValue([paused, { ...paused, project_id: 'x', chat_frozen: false }]);
+            const opened = jest.fn();
+            window.addEventListener(CHAT_EVENTS.open, opened);
+            try {
+                renderQuotesPage();
+
+                const cards = await screen.findAllByTestId('quote-card');
+                expect(cards).toHaveLength(1);
+                expect(cards[0]).toHaveTextContent('Bozza non ancora inviata');
+
+                await user.click(screen.getByRole('button', { name: 'Apri chat' }));
+                expect(mockOpenUserChat).toHaveBeenCalledWith('bath');
+                await waitFor(() => expect(opened).toHaveBeenCalledTimes(1));
+            } finally {
+                window.removeEventListener(CHAT_EVENTS.open, opened);
+            }
+        });
+
+        it('says why the chat did not open', async () => {
+            const user = userEvent.setup();
+            listUserQuotes.mockResolvedValue([paused]);
+            mockOpenUserChat.mockRejectedValue({ message: 'Riprova tra poco.' });
+            renderQuotesPage();
+
+            await user.click(await screen.findByRole('button', { name: 'Apri chat' }));
+
+            expect(await screen.findByRole('alert')).toHaveTextContent('Riprova tra poco.');
+        });
+
+        it('shows the photos of that chat, with nothing to delete, only when asked', async () => {
+            const user = userEvent.setup();
+            listUserQuotes.mockResolvedValue([paused]);
+            mockUseHouseFiles.mockReturnValue({
+                loaded: true, error: null,
+                assets: [
+                    { id: 'f1', url: 'https://x/f1.jpg', title: 'Doccia', type: 'image' },
+                    { id: 'f2', url: 'https://x/f2.pdf', title: 'Pianta', type: 'quote' },
+                ],
+            });
+            renderQuotesPage();
+
+            const toggle = await screen.findByRole('button', { name: 'Vedi foto e render' });
+            expect(mockUseHouseFiles).not.toHaveBeenCalledWith('bath');
+            await user.click(toggle);
+
+            expect(mockUseHouseFiles).toHaveBeenCalledWith('bath');
+            expect(screen.getByRole('button', { name: 'Apri Doccia' })).toBeInTheDocument();
+            expect(screen.queryByRole('button', { name: /Pianta/ })).not.toBeInTheDocument();
+            expect(screen.queryByRole('button', { name: /elimina/i })).not.toBeInTheDocument();
+        });
     });
 });

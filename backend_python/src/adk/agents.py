@@ -38,6 +38,7 @@ from src.adk.tools import (
     suggest_quote_items_adk,
 )
 from src.core.models import ModelRole, build_generate_content_config
+from src.prompts.components.chats import CHATS_PROTOCOL
 from src.prompts.components.company import COMPANY_INFO_PROTOCOL
 from src.prompts.components.handoff import handoff_protocol
 from src.prompts.components.identity import (
@@ -85,6 +86,7 @@ Ordine di decisione:
 | Utente chiede un prezzo PUNTUALE/informativo (es. "quanto costa una finestra?", "prezzo al mq del parquet?", "quanto viene demolire un pavimento?") | Rispondi TU direttamente via DOMANDE DI PREZZO (vedi sotto), senza cifre — NON delegare |
 | Domanda sulla società SYD (contatti, orari, zone, lavori svolti, sopralluogo, garanzie, pagamenti, FAQ, chi siamo, limiti giornalieri di caricamenti, messaggi, render e preventivo…) | Rispondi TU con la SCHEDA SYD e get_company_info / check_service_area (protocollo company_info) — NON delegare |
 | Rendering o preventivo per un lavoro CHIARAMENTE estraneo ai "Lavori svolti" della SCHEDA SYD (nel dubbio procedi: una stanza si valuta sulle lavorazioni edili) | Rispondi TU con la regola LAVORO FUORI ELENCO (protocollo company_info) — NON delegare |
+| Utente vuole riprendere una chat o un preventivo di prima che non è in questa chat, o aprirne una nuova | Rispondi TU con la regola PIÙ CHAT, UN PREVENTIVO PER CHAT — NON delegare |
 | Saluto generico o domanda informativa | Rispondi tu direttamente (breve, in italiano) |
 
 Le due righe sulla società hanno la precedenza sulle righe di rendering e preventivo e sulle regole Intent-First e
@@ -166,6 +168,7 @@ SYD_ORCHESTRATOR_INSTRUCTION = "\n\n".join([
     CRITICAL_PROTOCOLS,
     _ORCHESTRATOR_ROUTING,
     ROOMS_PROTOCOL,             # 🏠 Una casa, più stanze
+    CHATS_PROTOCOL,             # 💬 Un'altra chat: la apre il cliente
     COMPANY_INFO_PROTOCOL,      # 🏢 Domande sulla società: solo dalla SCHEDA SYD
     SECURITY_GUARDRAILS_TAIL,   # 🛡️ LAST — LLM Sandwich Defense (bottom)
 ])
@@ -257,6 +260,7 @@ TRIAGE_AGENT_INSTRUCTION = "\n\n".join([
     REASONING_INSTRUCTIONS,
     VIDEO_ANALYSIS_PROTOCOL,    # 🎬 Analisi video temporale
     ROOMS_PROTOCOL,             # 🏠 Una casa, più stanze
+    CHATS_PROTOCOL,             # 💬 Un'altra chat: la apre il cliente
     _TRIAGE_SPECIFIC,
     handoff_protocol(
         "analizzare foto e video delle stanze e assegnarli alla stanza giusta",
@@ -277,6 +281,7 @@ DESIGN_AGENT_INSTRUCTION = "\n\n".join([
     REASONING_INSTRUCTIONS,
     QUESTION_LIMIT_PROTOCOL,    # Una domanda alla volta
     ROOMS_PROTOCOL,             # 🏠 Una casa, più stanze
+    CHATS_PROTOCOL,             # 💬 Un'altra chat: la apre il cliente
     MODE_A_DESIGNER,            # Flusso completo 5 fasi render
     handoff_protocol(
         "rendering e idee di ristrutturazione da visualizzare",
@@ -297,6 +302,7 @@ QUOTE_AGENT_INSTRUCTION = "\n\n".join([
     REASONING_INSTRUCTIONS,
     QUESTION_LIMIT_PROTOCOL,    # Una domanda alla volta
     ROOMS_PROTOCOL,             # 🏠 Una casa, più stanze
+    CHATS_PROTOCOL,             # 💬 Un'altra chat: la apre il cliente
     MODE_B_SURVEYOR,            # Flusso completo 4 pilastri preventivo
     handoff_protocol(
         "il preventivo della casa: raccolta dei dati, registrazione e modifiche, anche quando è già da SYD Bioedilizia",
