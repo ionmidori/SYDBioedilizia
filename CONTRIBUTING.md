@@ -61,8 +61,8 @@ runs cheap checks before tests and the build, and prints one line per step. For 
 failure it shows only the tail of the output plus the path of the full log. It also
 warns about things CI cannot see: uncommitted files, secrets in the diff, a package
 lock written by an npm older than Node 24's npm 11, a Pydantic model changed without its TypeScript
-type, and agent/prompt changes whose evals (`npm run eval:run`, needs
-`GOOGLE_API_KEY` or Vertex AI ADC) CI never runs. When Docker is available locally and
+type, and agent/prompt changes whose evals (`npm run eval:run`, on
+Vertex AI only) CI never runs. When Docker is available locally and
 image inputs changed, it also builds the backend image; Playwright E2E is left
 to CI. `npm run test:preflight` checks the script against the workflows and fails
 when their commands drift apart.
@@ -134,7 +134,8 @@ always hold the same number, and the backend reads its own from `pyproject.toml`
 | MINOR | At least one new feature (`feat`) |
 | PATCH | Everything else: `fix`, `perf`, `refactor`, dependency updates |
 
-**When.** Every merge to `main` deploys, but a merge is not a release: PRs only
+**When.** A merge to `main` deploys what it changes (the backend only when
+`backend_python/` changes), but a merge is not a release: PRs only
 add their line under `## [Unreleased]` in the changelog and never touch the
 number. Cut a release when a feature phase is finished, and in any case at the
 start of the month if `[Unreleased]` is not empty.
