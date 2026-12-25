@@ -12,8 +12,11 @@ Run them from the repository root with `gcloud` authenticated on the
 
 ## How a release reaches production
 
-A push to `main` starts a Cloud Build trigger that builds the image from
-`backend_python/Dockerfile` and runs `gcloud run services update --image=...`.
+A push to `main` that changes `backend_python/**` starts a Cloud Build trigger
+that builds the image from `backend_python/Dockerfile` and runs
+`gcloud run services update --image=...`. Any other push starts no build (the
+trigger's `includedFiles` filter), so a failed build is not retried by a later
+frontend-only merge: run the trigger again by hand.
 That command keeps every other setting of the service, so the runtime
 configuration below is applied by these scripts and not by the pipeline.
 
