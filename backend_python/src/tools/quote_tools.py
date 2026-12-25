@@ -1645,7 +1645,10 @@ async def _route_unassigned(
     ]
     last_reply = _last_reply(history)
     room_by_path = rooms_by_media_path(project_files.values())
-    photo_rooms = [rooms_of_media(_extract_media_urls([m]), room_by_path, rooms, session_id) for m in candidates]
+    # `photos`: the ones of this turn's message, whose attachments are not saved yet.
+    photo_rooms = [
+        rooms_of_media(m.get("photos") or _extract_media_urls([m]), room_by_path, rooms, session_id) for m in candidates
+    ]
     try:
         scopes: list[MessageScope] = await classify_room_scope(
             [str(m.get("content")) for m in candidates], [r.label for r in rooms],

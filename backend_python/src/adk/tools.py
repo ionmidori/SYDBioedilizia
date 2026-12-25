@@ -492,7 +492,7 @@ def _tag_turn_message(tool_context: Any, rooms: Sequence[RoomSchema]) -> None:
     message = _turn_message(tool_context)
     room_id = room_named_by(message["content"], rooms) if message is not None else None
     if room_id != entry.get("room_id"):
-        state[TURN_MESSAGE_STATE_KEY] = turn_message_entry(entry.get("id"), room_id)
+        state[TURN_MESSAGE_STATE_KEY] = turn_message_entry(entry.get("id"), room_id, entry.get("photos") or ())
 
 
 def _room_index(rooms) -> list[dict[str, str]]:
@@ -610,6 +610,8 @@ def _turn_message(tool_context: Any) -> dict[str, Any] | None:
     message: dict[str, Any] = {"id": entry.get("id"), "role": "user", "content": words}
     if isinstance(entry.get("room_id"), str):
         message["room_id"] = entry["room_id"]
+    if entry.get("photos"):
+        message["photos"] = entry["photos"]
     return message
 
 

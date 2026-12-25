@@ -38,6 +38,7 @@ from src.tools.quote_tools import (
     _CARD_MEASURES_NOTE,
     _ROOM_ANALYSIS_CONCURRENCY,
     MEASURES_TO_REPORT,
+    WHICH_ROOM_QUESTION,
     suggest_quote_items_wrapper,
 )
 from src.utils.datetime_utils import utc_now
@@ -553,6 +554,22 @@ async def test_the_photo_s_own_room_gets_the_work_when_two_share_a_name():
     media = [c.args[1] for c in mocks["analyze"].await_args_list if "Stanza da quotare: Camera" in c.args[0][0]["content"]]
     told = [any("f_camera1" in ref for ref in refs) for talk, refs in zip(bedrooms, media, strict=True) if VAGUE in _own_talk(talk)]
     assert told == [True]
+
+
+@pytest.mark.parametrize("photos, asked", [(["f_camera2"], False), (["f_camera2", "f_new"], True), ([], True)])
+async def test_the_photos_of_this_turn_tell_the_room_too(photos: list[str], asked: bool):
+    """The turn's message is not in Firestore yet: its photos come with it."""
+    turn = {"id": "m9", "role": "user", "content": VAGUE, "photos": [_path(p) for p in photos]}
+    history = [{"role": "user", "content": "Pareti bianche", "room_id": "camera1"}]
+    files = [*BEDROOM_FILES, _file("f_new", None)]
+    with _project(rooms=BEDROOMS, files=files, history=history, analyses=BEDROOM_ANALYSES) as mocks, \
+         _scoped({VAGUE: MessageScope(RoomScopeKind.UNCLEAR)}):
+        reply = await suggest_quote_items_wrapper(session_id=PID, project_id=PID, user_id="u1", turn_message=turn)
+
+    assert (WHICH_ROOM_QUESTION in reply) is asked
+    if not asked:
+        calls = _calls_by_room(mocks["analyze"])
+        assert VAGUE in _own_talk(calls["Camera ospiti"][0]) and VAGUE not in _own_talk(calls["Camera da letto"][0])
 
 
 async def test_a_vague_work_stays_with_its_rooms_in_the_next_call():

@@ -73,6 +73,7 @@ from src.repositories.room_repository import get_room_repository
 from src.schemas.room import RoomSchema
 from src.services.base_orchestrator import BaseOrchestrator
 from src.services.card_event import CARD_EVENT_TEXTS
+from src.services.chat_attachments import turn_photos
 from src.services.confirmation_service import confirmation_state
 from src.services.model_armor.document_scan import ensure_pdf_is_safe
 from src.services.quote_drafts import read_quote_status
@@ -777,7 +778,8 @@ class ADKOrchestrator(BaseOrchestrator):
         # Written every turn: None clears the last turn's signal.
         context_delta[CARD_EVENT_STATE_KEY] = event if event in CARD_EVENT_TEXTS else None
         context_delta[TURN_MESSAGE_STATE_KEY] = turn_message_entry(
-            request.messages[-1].id if getattr(request, "messages", None) else None, room_id
+            request.messages[-1].id if getattr(request, "messages", None) else None, room_id,
+            turn_photos(request, session_id),
         )
         if quote_task is not None:
             # None when unreadable: written anyway, so last turn's status does not linger.

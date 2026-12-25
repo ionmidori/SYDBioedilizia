@@ -54,6 +54,8 @@ def test_the_answer_to_the_question_is_read_with_it(menu: str, words: str, choic
 
 @pytest.mark.parametrize(("reply", "words", "choice"), [
     (OFFER, "Sì, procedi pure con la generazione", PathChoice.RENDER), (OFFER, "Genera", PathChoice.RENDER),
+    (OFFER, "va bene così, niente render", None), (OFFER, "ok, ma niente rendering", None), (OFFER, "Ok no, lasciamo stare", None),
+    (OFFER, "Va bene così, grazie", None), (OFFER, "Certo che no", None), (OFFER, "Sì, non vedo l'ora", PathChoice.RENDER),
     (OFFER, "Sì, volentieri", PathChoice.RENDER), (OFFER, "ok", PathChoice.RENDER), (OFFER, "no grazie", None),
     ("Il render è pronto. Da quale stanza partiamo?", "sì", None),
     ("Vuoi un rendering o un preventivo?", "sì", None),
@@ -66,6 +68,23 @@ def test_the_latest_choice_counts_and_a_work_does_not_change_it():
     talk = [("", "Fammi un render del bagno"), ("Ecco il render.", "Voglio ridipingere")]
     assert path_choice(talk) is PathChoice.RENDER
     assert path_choice([*talk, ("Ok.", "Preparami il preventivo")]) is PathChoice.QUOTE
+
+
+@pytest.mark.parametrize("words", [
+    "Posso vedere quanto costa?", "Quando posso vedere un tecnico?", "Voglio ridipingere, fatemi vedere i prezzi",
+    "mostrami i costi", "vorrei vedere gli operai al lavoro",
+])
+def test_something_else_to_see_keeps_the_quote(words: str):
+    assert path_choice([("", "Voglio il preventivo"), ("Certo.", words)]) is PathChoice.QUOTE
+
+
+def test_the_result_and_its_price_is_still_a_rendering():
+    assert _choice("fammi vedere il bagno e quanto costa") is PathChoice.RENDER
+
+
+def test_a_yes_that_refuses_the_rendering_takes_the_choice_back():
+    talk = [("", "Fammi un render del bagno"), (OFFER, "va bene così, niente render")]
+    assert path_choice(talk) is None
 
 
 @pytest.mark.parametrize("words", [

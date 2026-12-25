@@ -19,8 +19,11 @@ class PathChoice(StrEnum):
     ANALYSIS = "analysis"
 
 
-# "Vorrei vedere i vostri lavori", "mostrami il preventivo": something else to see.
-_OTHER_OBJECT = r"(?!(?:\W+\w+){0,3}?\W+(?:preventiv|vostr|lavori\b|galleria|portfolio|scheda\b|esempi\b))"
+# "Vorrei vedere i vostri lavori", "mostrami i prezzi": something else to see. Not "vedere il bagno e quanto costa".
+_OTHER_OBJECT = (
+    r"(?!(?:\W+(?!e\b)\w+){0,3}?\W+(?:preventiv|vostr|lavori\b|galleria|portfolio|scheda\b|esempi\b"
+    r"|quanto\b|prezz|cost[oi]\b|tecnic[oi]\b|operai|sopralluog))"
+)
 # The client asks to see or imagine the result. Not "immagino sia da rifare", nor "ecco le immagini".
 _RENDER = re.compile(
     r"\brender\w*|\bvisualizz\w*|\bimmagin(?:ar\w*|iamo)\b|\banteprim\w*|\b3d\b|\bredesign\b"
@@ -51,8 +54,9 @@ _MENU_ANSWER = re.compile(
     r"(?:\W*$|(?<=\d)[,.;:)]\s|\W+(?:opzione|grazie|per favore)\b)",
     re.IGNORECASE,
 )
+# Not "ok no", "certo che no", nor "va bene così", which declines the offer.
 _YES = re.compile(
-    r"\W*(?:s[iì]|ok(?:ay)?|certo|volentieri|va bene|perfetto|procedi(?:amo)?|vai|d['’]accordo|genera(?:lo)?|fallo)\b",
+    r"\W*(?:s[iì]|ok(?:ay)?|certo|volentieri|va bene(?!\s+così)|perfetto|procedi(?:amo)?|vai|d['’]accordo|genera(?:lo)?|fallo)\b(?!\W+(?:che\s+)?no\b)",
     re.IGNORECASE,
 )
 
@@ -81,7 +85,9 @@ def _answered(reply: str, words: str) -> PathChoice | None:
         choice = PathChoice(answer.lastgroup) if answer and answer.lastgroup else None
         # The question without a photo has two options.
         return None if choice is PathChoice.ANALYSIS and not _ANALYSIS.search(reply) else choice
-    return PathChoice.RENDER if _YES.match(words) and _offers_render(reply) else None
+    # A rendering named here is one refused: "ok, ma niente render".
+    accepted = _YES.match(words) and not _RENDER.search(words)
+    return PathChoice.RENDER if accepted and _offers_render(reply) else None
 
 
 def path_choice(talk: Iterable[tuple[str, str]]) -> PathChoice | None:
