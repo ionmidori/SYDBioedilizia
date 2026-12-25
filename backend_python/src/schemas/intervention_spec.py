@@ -68,6 +68,9 @@ class StoredExtraItem(BaseModel):
 
     sku: str
     qty: float = Field(ge=0)
+    # A line of the quote kept beside new works (`quoted_works`): added even when a package has
+    # the same SKU. Left out of a dump when false, like `admin_checks` below.
+    kept: bool = Field(default=False, exclude_if=lambda kept: not kept)
 
 
 # Source of a line priced from the regional prezzario (user decision, 3 Dec 2026): the

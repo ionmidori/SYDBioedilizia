@@ -502,7 +502,8 @@ async def test_a_line_dropped_on_request_reaches_the_team():
     """"Togli il top": the same dropped line, asked by the client, is a change."""
     current = await _built_for(KITCHEN_WORK, **AGAIN)
     without_top = {**KITCHEN_WORK, "Cucina": ANALYSES["Cucina"].model_copy(update={
-        "suggestions": [s for s in ANALYSES["Cucina"].suggestions if s.sku != "CUC-TOP-002"]})}
+        "suggestions": [s for s in ANALYSES["Cucina"].suggestions if s.sku != "CUC-TOP-002"],
+        "dropped_works": ["CUC-TOP-002"]})}
     with _with(current, relay=True, analyses=without_top, **_kitchen_chat("togli il top dalla cucina")) as mocks:
         await _quote()
 

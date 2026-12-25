@@ -131,6 +131,13 @@ class InsightAnalysis(BaseModel):
         default_factory=list,
         description="Quantity and unit of the unmapped_work_requests the room's measures give (none otherwise)",
     )
+    dropped_works: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Works of the list \"Lavori già nel preventivo di questa stanza\" (their code, or their text) the client "
+            "asks to take out or to replace. Empty when there is no such list or the client asks none"
+        ),
+    )
     summary: str = Field(..., description="Brief summary of the identified project requirements.")
     completeness_score: float = Field(
         default=1.0,

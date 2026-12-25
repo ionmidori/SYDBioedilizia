@@ -22,10 +22,11 @@ from src.schemas.intervention_spec import (
     StoredMeasure,
     StoredMeasureSource,
 )
-from src.services.insight_engine import ElementChoice, InsightAnalysis
+from src.services.insight_engine import ElementChoice, InsightAnalysis, SKUItemSuggestion
 from src.services.intervention_expansion import (
     ACTION_LABELS,
     STORED_EXTRA_REASONING,
+    KeptItem,
     conflict_check,
     requested_actions,
 )
@@ -325,15 +326,18 @@ def analysis_from_spec(spec: RoomInterventionSpec, summary: str) -> InsightAnaly
     """The analysis `expand` reads, rebuilt from a stored spec (no model call). Its
     measures are not in it: `expand` takes them from `spec_measures`."""
     # Validated from data: the response-schema models declare their defaults positionally.
-    return InsightAnalysis.model_validate({
+    analysis = InsightAnalysis.model_validate({
         "summary": summary,
         "packages": [{"assembly_id": p.assembly_id, "conditions": list(p.conditions)} for p in spec.packages],
         "element_choices": [{"element": c.element, "action": c.action} for c in spec.element_choices],
-        "suggestions": [
-            {"sku": item.sku, "qty": item.qty, "ai_reasoning": STORED_EXTRA_REASONING} for item in spec.extra_items
-        ],
         "unmapped_work_requests": list(spec.unmapped_work_requests),
     })
+    return analysis.model_copy(update={"suggestions": [
+        (KeptItem if item.kept else SKUItemSuggestion).model_validate(
+            {"sku": item.sku, "qty": item.qty, "ai_reasoning": STORED_EXTRA_REASONING}
+        )
+        for item in spec.extra_items
+    ]})
 
 
 def spec_measures(spec: RoomInterventionSpec) -> dict[str, Decimal]:

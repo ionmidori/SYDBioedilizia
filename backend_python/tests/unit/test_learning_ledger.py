@@ -8,10 +8,12 @@ import pytest
 from pydantic import ValidationError
 from src.schemas.intervention_spec import PrezzarioLine, RoomInterventionSpec, StoredPackage
 from src.schemas.learning_ledger import LearningLedgerEntry
-from src.schemas.quote import QuoteFinancials, QuoteItem, QuoteRoom, RevisionRoomSpec
+from src.schemas.quote import ManualWorkItem, QuoteFinancials, QuoteItem, QuoteRoom, RevisionRoomSpec
 from src.services import learning_ledger as ledger
+from src.services.quote_carry_over import CurrentQuote
 from src.services.quote_diff import diff_items
 from src.services.quote_drafts import build_revision
+from src.services.quoted_works import reduced_works
 
 NOW = datetime(2026, 11, 12, 9, 0, tzinfo=UTC)
 AI_AT = NOW - timedelta(days=1)
@@ -197,6 +199,27 @@ def test_a_prezzario_line_the_team_repriced_still_leaves_no_client_text():
     assert entry is not None
     assert "Mario Rossi" not in json.dumps(entry.model_dump(), default=str)
     assert {i.description for i in entry.approved_items} == {"Prezzario Regionale Lazio 2023 · art. A 3.01.15.f."}
+
+
+def test_a_reduced_work_leaves_no_client_text_in_the_entry():
+    """The team's check names the works that leave the quote, a client's request or prezzario line included."""
+    current = CurrentQuote(
+        items=[QuoteItem(**_item("PRZ A 3.01.15.f.") | {"description": "Vespaio di Mario Rossi"})],
+        rooms=[QuoteRoom(room_id="bagno1", room_label="Bagno di Mario Rossi", room_type="bagno")],
+        manual_work=[ManualWorkItem(work="Spostare citofono di Mario Rossi", room_id="bagno1", origin="client_request")],
+        version=1,
+    )
+    warning = reduced_works(current, [], [], "bagno1", "Bagno di Mario Rossi")
+    assert warning is not None and "Vespaio di Mario Rossi" in warning.message and "citofono" in warning.message
+    quote = _quote([_item("PIT-001")])
+    quote["request"]["ai_warnings"].append(warning.model_dump(exclude_none=True))
+
+    entry = _build(quote, _ai_revision([_item("PIT-001")]))
+    assert entry is not None
+    text = json.dumps(entry.model_dump(), default=str)
+    assert "Mario Rossi" not in text and "citofono" not in text and "Vespaio" not in text
+    assert entry.ai_warnings[-1].skus == ["PRZ A 3.01.15.f."]
+    assert entry.ai_warnings[0].message == "Controlla i mq"
 
 
 def test_the_entry_rejects_a_field_it_does_not_know():
