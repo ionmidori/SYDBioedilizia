@@ -420,6 +420,26 @@ class UserChatMismatch(AppException):
         super().__init__(message="La tua chat è cambiata. Ricarica la pagina per continuare.")
 
 
+class ChatFrozen(AppException):
+    """The client opened another chat: this one stays as it was left until they open it
+    again (src/db/projects/freeze.py)."""
+    status_code = 409
+    error_code = "CHAT_FROZEN"
+
+    def __init__(self) -> None:
+        super().__init__(message="Questa chat è in pausa: riaprila dall'elenco delle chat per continuare.")
+
+
+class ChatNotOpenable(AppException):
+    """The chat cannot become the user's again: in the bin, merged into another one, or
+    its quote was deleted."""
+    status_code = 409
+    error_code = "CHAT_NOT_OPENABLE"
+
+    def __init__(self) -> None:
+        super().__init__(message="Questa chat non si può riaprire.")
+
+
 # ─── Confirmation card (Phase 140, step 3) ────────────────────────────────────
 
 class ConfirmationSectionNotFoundError(ResourceNotFound):

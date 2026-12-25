@@ -12,7 +12,8 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from src.auth.jwt_handler import get_current_user_id
 from src.core.exceptions import PermissionDenied, ResourceNotFound, ServiceError
 from src.core.logger import get_logger
-from src.db.firebase_client import get_storage_client
+from src.db.firebase_client import get_async_firestore_client, get_storage_client
+from src.db.projects.freeze import ensure_not_frozen
 from src.schemas.room import RoomType
 from src.tools.project_storage import ProjectNotFoundError, project_owner
 from src.utils.download import media_prefixes
@@ -95,6 +96,7 @@ async def update_file_metadata(
             # No ids in the log: a project id is a session id (an access token).
             logger.warning("[UpdateMetadata] Refused: caller is not the project owner")
             raise PermissionDenied("You don't have permission to edit this project's files")
+        await ensure_not_frozen(get_async_firestore_client(), request.project_id)
 
         if not await run_in_threadpool(_patch_blob_metadata, request.file_path, update):
             raise ResourceNotFound("File not found in storage")

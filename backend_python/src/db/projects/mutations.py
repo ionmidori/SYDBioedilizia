@@ -5,8 +5,10 @@ import logging
 from datetime import datetime
 from typing import Any
 
+from src.core.exceptions import ChatFrozen
 from src.db.firebase_client import get_async_firestore_client
 from src.db.projects.constants import FILE_ROOM_FIELD, FILES_PARENT_COLLECTION, PROJECTS_COLLECTION
+from src.db.projects.freeze import is_frozen
 from src.models.project import ProjectDetails, ProjectStatus
 from src.utils.datetime_utils import utc_now
 from src.utils.download import storage_path_from_url
@@ -61,7 +63,7 @@ async def update_project_details(session_id: str, user_id: str, details: Project
         details: Construction site details to store.
 
     Returns:
-        True if updated, False if not found or unauthorized.
+        True if updated, False if not found or unauthorized. ChatFrozen (409) in a frozen chat.
     """
     try:
         db = get_async_firestore_client()
@@ -77,6 +79,8 @@ async def update_project_details(session_id: str, user_id: str, details: Project
         if (doc.to_dict() or {}).get("userId") != user_id:
             logger.warning("[Projects] User not authorized to update details", extra={"actor_uid": user_id})
             return False
+        if is_frozen(doc.to_dict()):
+            raise ChatFrozen()
 
         # Convert Pydantic model to dict for Firestore
         details_dict = {
@@ -101,6 +105,8 @@ async def update_project_details(session_id: str, user_id: str, details: Project
         logger.info("[Projects] Updated construction details")
         return True
 
+    except ChatFrozen:
+        raise
     except Exception as e:
         logger.error(f"[Projects] Error updating project details: {str(e)}", exc_info=True)
         return False
@@ -126,6 +132,7 @@ async def save_project_file_metadata(session_id: str, user_id: str, file_metadat
 
     Returns:
         True if saved successfully, False if project not found or unauthorized.
+        ChatFrozen (409) in a frozen chat.
     """
     try:
         db = get_async_firestore_client()
@@ -141,6 +148,8 @@ async def save_project_file_metadata(session_id: str, user_id: str, file_metadat
         if (doc.to_dict() or {}).get("userId") != user_id:
             logger.warning("[Projects] User not authorized to save file", extra={"actor_uid": user_id})
             return False
+        if is_frozen(doc.to_dict()):
+            raise ChatFrozen()
 
         file_id = file_metadata.get("file_id")
         if not file_id:
@@ -180,6 +189,8 @@ async def save_project_file_metadata(session_id: str, user_id: str, file_metadat
         logger.info(f"[Projects] Saved file metadata {file_id}")
         return True
 
+    except ChatFrozen:
+        raise
     except Exception as e:
         logger.error(f"[Projects] Error saving file metadata: {str(e)}", exc_info=True)
         return False

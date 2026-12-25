@@ -23,7 +23,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from firebase_admin import storage
@@ -41,7 +41,7 @@ from src.core.exceptions import (
     RevisionNotRestorableError,
 )
 from src.core.money import line_total, to_cents
-from src.schemas.admin_quote import ArchivedRoom
+from src.schemas.admin_quote import ArchivedRoom, ClientQuoteRef
 from src.schemas.quote import QuoteFinancials, QuoteItem, QuoteRevision, QuoteRoom
 from src.services import learning_ledger
 from src.services.email import outbox
@@ -651,6 +651,25 @@ async def archived_rooms(db: Any, project_id: str) -> list[ArchivedRoom]:
         async for doc in rooms.select(["label", "cleared_at", "created_at"]).stream()
         if (data := doc.to_dict() or {}).get("cleared_at") is not None
     ]
+
+
+async def other_quotes(db: Any, project_id: str, owner: str) -> list[ClientQuoteRef]:
+    """The quotes of the client's other chats, newest first (a client who starts a new
+    chat leaves the quote of the earlier one with the team)."""
+    if not owner:
+        return []
+    projects = db.collection("projects").where(filter=FieldFilter("userId", "==", owner)).select([])
+    ids = [snap.id async for snap in projects.stream() if snap.id != project_id]
+    found: list[ClientQuoteRef] = []
+    for other, snap in zip(ids, await asyncio.gather(*(quote_doc_ref(db, i).get() for i in ids)), strict=True):
+        data = (snap.to_dict() or {}) if snap.exists else {}
+        if snap.exists and data.get("status") != QuoteStatus.DELETED:
+            found.append(ClientQuoteRef(
+                project_id=other, quote_number=data.get("quote_number"),
+                status=data.get("status", "draft"), updated_at=_aware(data.get("updated_at")),
+            ))
+    oldest = datetime.min.replace(tzinfo=UTC)
+    return sorted(found, key=lambda quote: quote.updated_at or oldest, reverse=True)
 
 
 async def revision_summaries(db: Any, project_id: str, limit: int = 50) -> list[dict[str, Any]]:

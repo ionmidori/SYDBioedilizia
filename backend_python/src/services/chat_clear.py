@@ -8,11 +8,12 @@ from pydantic import ValidationError
 
 from src.adk.adk_orchestrator import invalidate_adk_session
 from src.core.context import bind_session
-from src.core.exceptions import AppException, ChatMerged, PermissionDenied, RoomNotFoundError
+from src.core.exceptions import AppException, ChatFrozen, ChatMerged, PermissionDenied, RoomNotFoundError
 from src.core.logger import get_logger
 from src.db.firebase_client import get_async_firestore_client
 from src.db.ownership import is_owner
 from src.db.projects.constants import MERGED_INTO, PROJECTS_COLLECTION
+from src.db.projects.freeze import is_frozen
 from src.repositories.conversation_repository import get_conversation_repository
 from src.repositories.room_repository import get_room_repository
 from src.repositories.spec_store import CHAT_SPEC_KEY, get_spec_store
@@ -91,6 +92,8 @@ async def clear_chat(
         raise PermissionDenied("Questa sessione appartiene a un altro utente.")
     if session_data.get(MERGED_INTO):
         raise ChatMerged()
+    if is_frozen(session_data):
+        raise ChatFrozen()
 
     room_repo = get_room_repository()
     conv_repo = get_conversation_repository()

@@ -96,6 +96,41 @@ def test_dossier_has_client_request_media_and_etag(db):
     assert body["client_profile_changed"] is True  # email changed since the snapshot
 
 
+def test_dossier_says_the_client_is_in_another_chat_and_links_the_other_quotes(db):
+    _seed(db)
+    db.put("projects", PID, {"name": "Cucina", "userId": "uid-1", "frozen_at": T0})
+    for pid, owner, status, day in (
+        ("p2", "uid-1", "draft", 1), ("p3", "uid-1", "sent", 2), ("p4", "uid-1", "deleted", 3), ("p5", "uid-2", "sent", 4),
+    ):
+        db.put("projects", pid, {"userId": owner})
+        db.put("projects", pid, "private_data", "quote", {
+            "status": status, "quote_number": f"PRV-{pid}", "updated_at": T0 + timedelta(days=day),
+        })
+    db.put("projects", "p6", {"userId": "uid-1"})  # a chat without a quote
+
+    with patch.object(routes, "get_client_profile", new=AsyncMock(return_value=ClientProfile())):
+        frozen = _client().get(f"/api/admin/quotes/{PID}").json()
+
+    assert frozen["chat_frozen"] is True
+    assert [(q["project_id"], q["quote_number"], q["status"]) for q in frozen["other_quotes"]] == [
+        ("p3", "PRV-p3", "sent"), ("p2", "PRV-p2", "draft"),
+    ]
+
+
+def test_the_team_works_on_the_quote_of_a_frozen_chat(db):
+    _seed(db)
+    db.put("projects", PID, {"name": "Cucina", "userId": "uid-1", "frozen_at": T0})
+    client = _client()
+
+    claimed = client.post(f"/api/admin/quotes/{PID}/claim")
+    edited = client.patch(
+        f"/api/admin/quotes/{PID}", json={"admin_notes": "Valido 30 giorni"}, headers={"If-Match": '"v2"'}
+    )
+
+    assert (claimed.status_code, edited.status_code) == (200, 200)
+    assert db.get_data("projects", PID)["frozen_at"] == T0
+
+
 def test_edit_needs_if_match_and_the_current_version(db):
     _seed(db)
     client = _client()

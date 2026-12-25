@@ -29,6 +29,7 @@ from src.core.config import settings
 from src.core.exceptions import EmptyQuoteError, PermissionDenied, QuoteNotFoundError, ResourceNotFound
 from src.db.firebase_client import get_async_firestore_client
 from src.db.ownership import real_owners
+from src.db.projects.freeze import ensure_not_frozen
 from src.services.audit import AuditAction, AuditResourceType, emit_audit_event
 from src.services.email import outbox
 from src.services.email_templates import admin_new_requests_email, digest_from_quote
@@ -96,6 +97,8 @@ async def _submit_tx(
             return SubmissionResult(project_id, status, number, duplicate=True), None
     if status in _WITH_THE_TEAM:
         return SubmissionResult(project_id, status, number, duplicate=True), None
+    # After the answers above, which send nothing: a repeated click still reads its result.
+    await ensure_not_frozen(db, project_id, transaction=transaction)
     if not quote.get("items"):
         raise EmptyQuoteError(project_id)
 
@@ -125,7 +128,7 @@ async def submit_project_quote(
     """Send the project's quote draft to the team for review.
 
     Raises ResourceNotFound / PermissionDenied (project), QuoteNotFoundError,
-    EmptyQuoteError, InvalidQuoteTransitionError (e.g. a rejected quote).
+    EmptyQuoteError, InvalidQuoteTransitionError (e.g. a rejected quote), ChatFrozen.
     """
     db = get_async_firestore_client()
     await _verify_owner(db, user_id, project_id)
@@ -150,7 +153,8 @@ async def submit_pending_proposal(user_id: str, project_id: str, *, now: datetim
     reaches the admin (quote_followup.send_pending_proposal, decision of 2 Dec 2026).
 
     Raises ResourceNotFound / PermissionDenied (project), ProposalNotPendingError (nothing
-    waits), QuoteNoLongerWithAdminError (the admin sent or rejected the quote meanwhile)."""
+    waits), QuoteNoLongerWithAdminError (the admin sent or rejected the quote meanwhile),
+    ChatFrozen (the change keeps waiting)."""
     db = get_async_firestore_client()
     await _verify_owner(db, user_id, project_id)
     result = await send_pending_proposal(db, project_id, now=now)

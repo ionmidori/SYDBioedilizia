@@ -19,6 +19,7 @@ from src.core.chat_timing import record_genai_usage
 from src.core.config import settings
 from src.core.models import ModelRole, get_genai_client, get_model_id
 from src.core.money import to_decimal
+from src.core.exceptions import ChatFrozen
 from src.db.firebase_client import get_async_firestore_client
 from src.repositories.conversation_repository import ConversationRepository
 from src.repositories.room_repository import get_room_repository
@@ -1001,7 +1002,8 @@ async def _save_spec(
     analysis, when none is stored yet (those inherited from the chat), and the
     team's checks on the confirmed choices the `analysis` contradicts (the card
     recomputes without it). The spec written, or None. Best-effort: a deleted
-    room, a Firestore error only log a warning."""
+    room, a Firestore error only log a warning. ChatFrozen when the client opened
+    another chat meanwhile: the card stays as they left it."""
 
     def change(current: RoomInterventionSpec | None) -> RoomInterventionSpec:
         return _merged_spec(fresh, current if current is not None else read, analysis)
@@ -1392,6 +1394,11 @@ ANALYSIS_FAILED_REPLY = (
     "Si è verificato un errore durante l'analisi della tua richiesta, quindi non ho registrato nulla "
     "e non è stato inviato niente. Riprova tra qualche minuto chiedendomelo di nuovo."
 )
+# The client opened another chat while the reply was running (src/db/projects/freeze.py).
+CHAT_FROZEN_REPLY = (
+    "Nel frattempo hai aperto un'altra chat, quindi non ho aggiornato il preventivo. "
+    "Riapri questa chat dall'elenco delle chat e chiedimelo di nuovo."
+)
 UNEXPECTED_ERROR_REPLY = "Si è verificato un errore imprevisto durante la tua richiesta. Riprova tra qualche minuto."
 
 # The daily quota of quote analyses (SYD-SEC-03): one use per request that runs
@@ -1743,7 +1750,7 @@ def _already_quoted(results: list[_UnitResult], current: CurrentQuote | None) ->
 
 
 # The quote calls that ended before reading what the client asked.
-_FAILED_CALL_REPLIES = frozenset({ANALYSIS_FAILED_REPLY, UNEXPECTED_ERROR_REPLY, ROOM_SCOPE_FAILED_REPLY})
+_FAILED_CALL_REPLIES = frozenset({ANALYSIS_FAILED_REPLY, UNEXPECTED_ERROR_REPLY, ROOM_SCOPE_FAILED_REPLY, CHAT_FROZEN_REPLY})
 
 
 def _rooms_in_question(round_: LastRound | None, rooms: Sequence[RoomSchema]) -> set[str]:
@@ -1958,8 +1965,10 @@ async def suggest_quote_items_wrapper(
                 results = [
                     await _analyse(unit, session_id, target_project_id, stored_specs, persist_specs=not relay)
                 ]
-        except* (InsightEngineError, GoogleAPIError, ValidationError) as errors:
+        except* (InsightEngineError, GoogleAPIError, ValidationError, ChatFrozen) as errors:
             failure = errors
+        if failure is not None and failure.subgroup(ChatFrozen) is not None:
+            return CHAT_FROZEN_REPLY
         if failure is not None:
             logger.error(
                 "[QuoteTool] Project analysis failed.",
@@ -2198,6 +2207,9 @@ async def suggest_quote_items_wrapper(
 
         return response
 
+    except ChatFrozen:
+        logger.info("[QuoteTool] The client opened another chat meanwhile: quote not written.")
+        return CHAT_FROZEN_REPLY
     except Exception:
         logger.error("[QuoteTool] Unexpected error during quote generation.", exc_info=True)
         # It may come after a write (draft saved, request relayed): nothing is claimed either way.

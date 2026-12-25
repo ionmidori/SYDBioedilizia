@@ -19,6 +19,7 @@ from src.core.rate_limit import limiter
 from src.db import projects as projects_db
 from src.db.firebase_client import get_async_firestore_client
 from src.db.ownership import is_owner
+from src.db.projects.freeze import ensure_not_frozen
 from src.db.projects.mutations import is_dashboard_upload_path
 from src.models.project import (
     ProjectDetailsUpdate,
@@ -178,6 +179,7 @@ async def delete_project_file(
     """
     user_id = user_session.uid
     project_ref = await _require_owned_project(session_id, user_id)
+    await ensure_not_frozen(get_async_firestore_client(), session_id)
 
     # Verify file exists
     file_ref = project_ref.collection("files").document(file_id)
@@ -281,8 +283,9 @@ async def put_confirmation(
     user_session: UserSession = Depends(verify_token),
 ) -> ConfirmationResult:
     """Confirm one section; the draft is recomputed by code (no model call) once
-    no section misses a measure. 404 unknown section, 409 quote with the team."""
+    no section misses a measure. 404 unknown section, 409 quote with the team or chat frozen."""
     await _require_registered_owner(session_id, user_session)
+    await ensure_not_frozen(get_async_firestore_client(), session_id)
     return await confirm_section(session_id, user_session.uid, section_key, update)
 
 

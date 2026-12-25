@@ -7,12 +7,13 @@ from google.cloud import firestore as async_firestore
 from google.cloud.firestore_v1 import FieldFilter
 from pydantic import BaseModel
 
-from src.core.exceptions import ChatMerged, PermissionDenied, ResourceNotFound, SessionUnavailable
+from src.core.exceptions import ChatFrozen, ChatMerged, PermissionDenied, ResourceNotFound, SessionUnavailable
 from src.db import transactions
 from src.db.batching import BatchWriter
 from src.db.firebase_client import get_async_firestore_client, get_firestore_client
 from src.db.projects import sync_project_cover
 from src.db.projects.constants import ARCHIVED_AT, FILE_ROOM_FIELD, HISTORY_REVISION, MERGED_INTO
+from src.db.projects.freeze import is_frozen
 from src.db.session_retention import clear_session_expiry, expiry_fields, needs_permanence
 from src.models.project import DEFAULT_CHAT_TITLE
 from src.utils.download import storage_path_from_url
@@ -417,7 +418,8 @@ class ConversationRepository:
     async def assert_session_access(
         self, session_id: str, user_id: str, *, require_existing: bool = False
     ) -> None:
-        """Raise PermissionDenied if the session exists and belongs to another user.
+        """Raise PermissionDenied if the session exists and belongs to another user,
+        ChatFrozen if it is the caller's but they opened another chat.
 
         Read-only. A missing session is allowed (the caller is about to create
         it) unless `require_existing`: then it is a ResourceNotFound (404).
@@ -425,7 +427,10 @@ class ConversationRepository:
         db = self._get_async_db()
         doc = await db.collection('sessions').document(session_id).get()
         if doc.exists:
-            _check_session_owner(session_id, (doc.to_dict() or {}).get('userId', ''), user_id)
+            data = doc.to_dict() or {}
+            _check_session_owner(session_id, data.get('userId', ''), user_id)
+            if is_frozen(data):
+                raise ChatFrozen()
         elif require_existing:
             raise ResourceNotFound("Questa chat non esiste.")
 

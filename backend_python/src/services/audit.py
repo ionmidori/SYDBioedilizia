@@ -39,6 +39,8 @@ class AuditAction(StrEnum):
     QUOTE_SEND = "quote.send"
     QUOTE_SUBMIT = "quote.submit"
     USER_CHAT_ASSIGN = "user_chat.assign"
+    USER_CHAT_NEW = "user_chat.new"
+    USER_CHAT_OPEN = "user_chat.open"
     CHAT_CLEAR = "chat.clear"
     PRICE_BOOK_UPDATE = "price_book.update"
     COMPANY_INFO_UPDATE = "company_info.update"

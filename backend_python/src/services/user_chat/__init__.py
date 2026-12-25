@@ -1,1 +1,1 @@
-"""The user's chat (Phase 139): one chat per registered user, chosen by the backend."""
+"""The user's chats: which one is theirs now (service.py), a new one or an earlier one (chats.py)."""

@@ -15,6 +15,11 @@ FILE_ROOM_FIELD = "roomId"
 # client, kept for the quote history, the admin and the GDPR).
 MERGED_INTO = "merged_into"
 ARCHIVED_AT = "archived_at"
+# A user works in one chat at a time (src/services/user_chat): opening another one
+# freezes the chat left, stamping when on `sessions/{id}` and `projects/{id}` in the
+# same transaction. Frozen = closed to the client and to SYD's replies, readable by the
+# client, still open to the team (src/db/projects/freeze.py).
+FROZEN_AT = "frozen_at"
 # Bumped on `sessions/{id}` when the stored history changes other than by a new
 # turn (a merge): an ADK session held in memory is rebuilt from Firestore.
 HISTORY_REVISION = "historyRevision"

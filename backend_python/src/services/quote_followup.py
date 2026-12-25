@@ -24,6 +24,7 @@ from pydantic import ValidationError
 
 from src.core.config import settings
 from src.core.exceptions import ProposalNotPendingError, QuoteNoLongerWithAdminError
+from src.db.projects.freeze import ensure_not_frozen
 from src.schemas.admin_quote import QuoteProposal
 from src.services.email import outbox
 from src.services.email_templates import admin_client_followup_email, digest_from_quote
@@ -199,6 +200,8 @@ async def drop_pending_proposal(db: Any, project_id: str, *, room_id: str | None
 async def _stage_tx(
     transaction: Any, db: Any, project_id: str, now: datetime, *, proposal: ProposalDraft
 ) -> ProposalStaged | None:
+    # A reply still running when the client opened another chat.
+    await ensure_not_frozen(db, project_id, transaction=transaction)
     ref = quote_doc_ref(db, project_id)
     snap = await ref.get(transaction=transaction)
     quote: dict[str, Any] = (snap.to_dict() or {}) if snap.exists else {}
@@ -215,12 +218,15 @@ async def stage_proposal(
 ) -> ProposalStaged | None:
     """Keep the change the chat analysed until the client sends it with the card's button:
     no request recorded, no email. Replaces a change already waiting. None when the
-    quote is not with the admin any more (the caller drafts instead)."""
+    quote is not with the admin any more (the caller drafts instead); ChatFrozen when
+    the client opened another chat meanwhile."""
     when = now or utc_now()
     return await _transact(db, lambda tx: _stage_tx(tx, db, project_id, when, proposal=proposal))
 
 
 async def _send_tx(transaction: Any, db: Any, project_id: str, now: datetime) -> tuple[FollowupResult, str | None]:
+    # First: the change of a frozen chat waits there, whatever became of the quote.
+    await ensure_not_frozen(db, project_id, transaction=transaction)
     pending = pending_ref(db, project_id)
     quote_snap = await quote_doc_ref(db, project_id).get(transaction=transaction)
     pending_snap = await pending.get(transaction=transaction)
