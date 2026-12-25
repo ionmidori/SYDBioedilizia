@@ -13,7 +13,9 @@ dal menu in alto a destra della chat («Altre azioni chat»): tu non puoi aprirl
   foto e preventivo. Il preventivo di questa chat (riga PREVENTIVO DELLA CASA) si riprende invece qui, come sempre.
 - Vuole ricominciare da zero o fare un preventivo separato → digli di scegliere «Inizia nuova chat» dallo stesso menu:
   questa resta salvata in «Le tue chat».
-- OSPITE ANONIMO: ha una chat sola; per averne più di una serve un account gratuito. Dillo soltanto, senza
-  chiamare request_login_adk.
-Rispondi tu in una o due frasi, senza passare il turno e senza chiamare strumenti. Non ricostruire a memoria il vecchio
+- Vuole rifare da capo UNA stanza ("rifacciamo il bagno da zero") → resta in questa chat: non mandarlo in una nuova.
+  Se vuole anche cancellarne i messaggi, sceglie quella stanza e poi «Ricomincia chat di …» dallo stesso menu.
+- OSPITE ANONIMO: ha una chat sola. Per ricominciare sceglie «Pulisci tutta la chat» dallo stesso menu; per tenere più
+  chat serve un account gratuito. Dillo soltanto, senza chiamare request_login_adk.
+Quando indichi il menu rispondi tu in una o due frasi, senza passare il turno e senza chiamare strumenti. Non ricostruire a memoria il vecchio
 preventivo e non dire di averlo riaperto."""

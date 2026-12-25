@@ -19,8 +19,8 @@ def test_every_agent_knows_the_list_of_chats(instruction: str) -> None:
 
 
 def test_names_the_menu_entries_of_the_site() -> None:
-    # The labels of web_client/components/chat/ChatHeader.tsx.
-    for label in ("«Altre azioni chat»", "«Le tue chat»", "«Inizia nuova chat»"):
+    # The labels of web_client/components/chat/ChatHeader.tsx and ChatWidget.tsx.
+    for label in ("«Altre azioni chat»", "«Le tue chat»", "«Inizia nuova chat»", "«Pulisci tutta la chat»", "«Ricomincia chat di …»"):
         assert label in CHATS_PROTOCOL
 
 

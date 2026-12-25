@@ -155,4 +155,7 @@ export interface ChatContextType {
 
     /** Go back to an earlier chat of the user; nothing to confirm, it can be left again. */
     openUserChat: (chatId: string) => Promise<void>;
+
+    /** The composer says when files are uploading: they belong to the chat on screen, which cannot change meanwhile. */
+    setUploadsInProgress: (inProgress: boolean) => void;
 }

@@ -133,6 +133,14 @@ describe('ChatProvider: changing chat', () => {
         expect(ctx.isSwitchingChat).toBe(false);
     });
 
+    test('waits for the files being uploaded', async () => {
+        render(tree());
+        act(() => ctx.setUploadsInProgress(true));
+
+        await act(() => expect(ctx.openUserChat('kitchen')).rejects.toThrow('finiscano di caricarsi'));
+        expect(mockOpenUserChat).not.toHaveBeenCalled();
+    });
+
     test('says so when the chat is already empty', async () => {
         mockStartNewChat.mockResolvedValue({ chat_id: 'bath', created: false });
         render(tree());
@@ -238,6 +246,24 @@ describe('ChatProvider: a message written in a chat in pause', () => {
         await reopen(view);
 
         expect(ctx.chatNotice).toContain('allega di nuovo');
+    });
+
+    test('its text stays with it: out of the input in another chat, back when it opens again', async () => {
+        const view = render(tree());
+        await act(() => ctx.sendMessage('Aggiungi la doccia'));
+        await refuse(view);
+        expect(ctx.input).toBe('Aggiungi la doccia');
+
+        mockOpenUserChat.mockResolvedValue({ chat_id: 'kitchen', created: false });
+        await act(() => ctx.openUserChat('kitchen'));
+        mockSessionId.current = 'kitchen';
+        mockChat.status = 'ready';
+        mockChat.error = undefined;
+        view.rerender(tree());
+        expect(ctx.input).toBe('');
+
+        await reopen(view);
+        expect(ctx.input).toBe('Aggiungi la doccia');
     });
 
     test('a refused signal of the card goes again, once, when the chat is open', async () => {

@@ -107,6 +107,7 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
         isSwitchingChat,
         startNewChat,
         openUserChat,
+        setUploadsInProgress,
     } = useChatContext();
 
     // 2. State & Refs
@@ -285,6 +286,12 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
 
     const canChangeChat = Boolean(userChatId) && !isLoading && !isSwitchingChat && !isUploading;
 
+    // Whoever changes chat, from any page, waits for the uploads.
+    useEffect(() => {
+        setUploadsInProgress(isUploading);
+        return () => setUploadsInProgress(false);
+    }, [isUploading, setUploadsInProgress]);
+
     // Files not sent yet are stored under the chat left: the backend takes none of them in another one.
     const uploadsChatRef = useRef(userChatId);
     useEffect(() => {
@@ -319,20 +326,21 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
         setClearDialogOpen(true);
     }, []);
 
-    const showChatChangeError = useCallback((err: unknown) => {
-        setErrorMessage(describeApiError(err));
+    // An action goes with its own error: "Riapri" is only for the chat in pause.
+    const showPlainError = useCallback((message: string | null) => {
+        setErrorMessage(message);
         setIsRetryableError(false);
+        setCanReopenChat(false);
     }, []);
     const handleNewChat = useCallback(() => {
-        setErrorMessage(null);
-        startNewChat().catch(showChatChangeError);
-    }, [startNewChat, showChatChangeError]);
+        showPlainError(null);
+        startNewChat().catch((err: unknown) => showPlainError(describeApiError(err)));
+    }, [startNewChat, showPlainError]);
     const handleShowChats = useCallback(() => setChatListOpen(true), []);
     const handleOpenChat = useCallback(async (chatId: string) => {
         await openUserChat(chatId);
-        setErrorMessage(null);
-        setCanReopenChat(false);
-    }, [openUserChat]);
+        showPlainError(null);
+    }, [openUserChat, showPlainError]);
 
     const handleClearDialogOpenChange = useCallback(
         (nextOpen: boolean) => {
@@ -433,7 +441,7 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
         } catch (err: unknown) {
             setInFlightRoomId(null);
             const error = err as Error;
-            setErrorMessage(error.message || "Invio fallito.");
+            showPlainError(error.message || "Invio fallito.");
         }
     };
 
@@ -462,9 +470,9 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
         } catch (err: unknown) {
             setInFlightRoomId(null);
             const errObj = err as Error;
-            setErrorMessage(errObj.message || "Invio fallito.");
+            showPlainError(errObj.message || "Invio fallito.");
         }
-    }, [isLoading, isSwitchingChat, isInitialized, sessionId, activeRoomId, scrollToBottom, sendMessage]);
+    }, [isLoading, isSwitchingChat, isInitialized, sessionId, activeRoomId, scrollToBottom, sendMessage, showPlainError]);
 
     // Error Handling — map backend error codes to user-friendly Italian messages
     useEffect(() => {
@@ -542,12 +550,13 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
                         <ChatAlert
                             variant="error"
                             message={errorMessage}
-                            onDismiss={() => { setErrorMessage(null); setIsRetryableError(false); }}
+                            onDismiss={() => showPlainError(null)}
                             dismissLabel="Chiudi errore"
                             action={canReopenChat && sessionId ? {
                                 label: 'Riapri',
                                 ariaLabel: 'Riapri questa chat',
-                                onClick: () => { handleOpenChat(sessionId).catch(showChatChangeError); },
+                                // Still in pause when it fails: the action stays.
+                                onClick: () => { handleOpenChat(sessionId).catch((err: unknown) => setErrorMessage(describeApiError(err))); },
                             } : isRetryableError ? {
                                 label: 'Riprova',
                                 ariaLabel: 'Riprova ultimo messaggio',

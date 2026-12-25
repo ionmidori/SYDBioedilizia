@@ -48,6 +48,7 @@ const mockDismissChatNotice = jest.fn();
 const mockClearChat = jest.fn();
 const mockStartNewChat = jest.fn();
 const mockOpenUserChat = jest.fn();
+const mockSetUploadsInProgress = jest.fn();
 const mockError: { current: Error | undefined } = { current: undefined };
 const mockSendSignal = jest.fn();
 jest.mock('@/hooks/useChatContext', () => ({
@@ -67,6 +68,7 @@ jest.mock('@/hooks/useChatContext', () => ({
         isSwitchingChat: false,
         startNewChat: mockStartNewChat,
         openUserChat: mockOpenUserChat,
+        setUploadsInProgress: mockSetUploadsInProgress,
         input: '',
         error: mockError.current,
         data: mockChatData.current,
@@ -1033,6 +1035,56 @@ describe('ChatWidget', () => {
             view.rerender(<ChatWidget variant="inline" />);
 
             expect(clearAll).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    describe('the error of a chat in pause', () => {
+        const signedIn = { user: { uid: 'u1', isAnonymous: false }, isInitialized: true };
+        const header = () => MockChatHeader.mock.calls.at(-1)?.[0] as unknown as { onNewChat?: () => void };
+
+        beforeEach(() => {
+            mockUseAuth.mockReturnValue(signedIn);
+            mockUserChatId.current = 'bath';
+            mockSessionId.current = 'bath';
+            mockError.current = new Error(JSON.stringify({ error_code: 'CHAT_FROZEN', message: 'x' }));
+        });
+        afterEach(() => {
+            mockUserChatId.current = null;
+            mockError.current = undefined;
+        });
+
+        test('"Riapri" does not stay on the error of a new chat that did not start', async () => {
+            mockStartNewChat.mockRejectedValue({ message: 'Servizio non disponibile.' });
+            render(<ChatWidget variant="inline" />);
+            expect(await screen.findByRole('button', { name: 'Riapri questa chat' })).toBeInTheDocument();
+
+            await act(async () => { header().onNewChat?.(); });
+
+            expect(await screen.findByRole('alert')).toHaveTextContent('Servizio non disponibile.');
+            expect(screen.queryByRole('button', { name: 'Riapri questa chat' })).not.toBeInTheDocument();
+        });
+
+        test('"Riapri" stays when opening the chat again fails', async () => {
+            const user = userEvent.setup();
+            mockOpenUserChat.mockRejectedValue({ message: 'Servizio non disponibile.' });
+            render(<ChatWidget variant="inline" />);
+
+            await user.click(await screen.findByRole('button', { name: 'Riapri questa chat' }));
+
+            expect(await screen.findByRole('alert')).toHaveTextContent('Servizio non disponibile.');
+            expect(screen.getByRole('button', { name: 'Riapri questa chat' })).toBeInTheDocument();
+        });
+
+        test('says when files are uploading, so that no page changes chat meanwhile', () => {
+            mockUseUpload.mockReturnValue({
+                uploads: {}, addFiles: jest.fn(), removeFile: jest.fn(), retryUpload: jest.fn(),
+                clearAll: jest.fn(), isUploading: true, successfulUploads: [],
+            });
+            const { unmount } = render(<ChatWidget variant="inline" />);
+            expect(mockSetUploadsInProgress).toHaveBeenLastCalledWith(true);
+
+            unmount();
+            expect(mockSetUploadsInProgress).toHaveBeenLastCalledWith(false);
         });
     });
 });
