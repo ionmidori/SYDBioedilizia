@@ -13,7 +13,9 @@ import { useProject } from '@/hooks/use-project';
  */
 export function HouseDetailsDrawer({ chatId }: { chatId: string }) {
     const { houseDetailsOpen, closeAll } = useDashboardDrawers();
-    const { data: project, isLoading, error } = useProject(houseDetailsOpen ? chatId : '');
+    const { data: project, isLoading, isFetching, error } = useProject(houseDetailsOpen ? chatId : '');
+    // A missing house is asked for again on opening: until the answer it is loading, not an error.
+    const waiting = isLoading || (isFetching && !project);
 
     return (
         <ResponsiveDrawer
@@ -26,7 +28,7 @@ export function HouseDetailsDrawer({ chatId }: { chatId: string }) {
             className="max-h-[90dvh] overflow-hidden sm:max-w-2xl"
         >
             <div className="max-h-[70dvh] overflow-y-auto overscroll-contain pr-1 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
-                {isLoading ? (
+                {waiting ? (
                     <div className="space-y-4 py-2">
                         <Skeleton className="h-12 w-full rounded-xl" />
                         <Skeleton className="h-12 w-full rounded-xl" />

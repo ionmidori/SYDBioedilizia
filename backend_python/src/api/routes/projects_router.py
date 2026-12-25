@@ -72,6 +72,7 @@ async def get_project(
 
     Raises:
         404: Project not found or not owned by user.
+        502: The project could not be read (PROJECT_READ_FAILED).
     """
     user_id = user_session.uid
     logger.info("[API] get_project request")

@@ -44,7 +44,7 @@ function HouseOverviewContent({ chatId }: { chatId: string }) {
     const { assets, loaded: filesLoaded } = useHouseFiles(chatId);
     const { data: quote, isLoading: quoteLoading } = useHouseQuote(chatId);
     const { data: history } = useQuoteHistory(chatId, Boolean(quote?.sent_at));
-    const { data: project, isLoading: projectLoading } = useProject(chatId);
+    const { data: project, isLoading: projectLoading, isFetching: projectFetching } = useProject(chatId);
 
     const readinessList = useMemo(
         () => computeRoomReadiness(rooms, assets, quote),
@@ -82,7 +82,7 @@ function HouseOverviewContent({ chatId }: { chatId: string }) {
                     />
                     <OverviewHouseDetailsCard
                         details={project?.construction_details}
-                        isLoading={projectLoading}
+                        isLoading={projectLoading || (projectFetching && !project)}
                     />
                 </div>
             </div>
