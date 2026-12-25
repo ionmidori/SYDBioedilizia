@@ -33,7 +33,8 @@ export const userPreferencesSchema = z.object({
     }),
 
     ui: z.object({
-        theme: z.enum(["light", "dark"]).optional(),
+        // The backend sends null when no theme was chosen.
+        theme: z.enum(["light", "dark"]).nullish(),
         sidebarCollapsed: z.boolean().default(false),
     }).optional(),
 });
