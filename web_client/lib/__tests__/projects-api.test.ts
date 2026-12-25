@@ -1,19 +1,17 @@
-import { fetchValidated, fetchWithAuth } from '@/lib/api-client';
-import { projectSchema } from '@/lib/validation/project-schema';
+import { fetchWithAuth } from '@/lib/api-client';
 import { projectsApi } from '../projects-api';
 
 jest.mock('@/lib/api-client', () => ({
     fetchWithAuth: jest.fn(),
-    fetchValidated: jest.fn(),
     describeApiError: jest.requireActual('@/lib/api-client').describeApiError,
 }));
 
 const mockFetchWithAuth = fetchWithAuth as jest.Mock;
-const mockFetchValidated = fetchValidated as jest.Mock;
 
-function res(body: unknown, init: { ok?: boolean; jsonFails?: boolean } = {}) {
+function res(body: unknown, init: { ok?: boolean; status?: number; jsonFails?: boolean } = {}) {
     return {
         ok: init.ok ?? true,
+        status: init.status ?? (init.ok === false ? 500 : 200),
         json: init.jsonFails
             ? () => Promise.reject(new SyntaxError('not json'))
             : () => Promise.resolve(body),
@@ -22,42 +20,54 @@ function res(body: unknown, init: { ok?: boolean; jsonFails?: boolean } = {}) {
 
 beforeEach(() => {
     mockFetchWithAuth.mockReset();
-    mockFetchValidated.mockReset();
 });
 
 describe('projectsApi.getProject', () => {
+    const project = {
+        session_id: 's1',
+        user_id: 'u1',
+        title: 'Casa',
+        status: 'draft',
+        created_at: '2026-12-01T10:00:00Z',
+        updated_at: '2026-12-01T10:00:00Z',
+    };
+
     it('returns the validated project', async () => {
-        const project = { session_id: 's1' };
-        mockFetchValidated.mockResolvedValue(project);
-        await expect(projectsApi.getProject('s1')).resolves.toBe(project);
-        expect(mockFetchValidated).toHaveBeenCalledWith(
-            expect.stringContaining('/projects/s1'),
-            projectSchema
-        );
+        mockFetchWithAuth.mockResolvedValue(res(project));
+        await expect(projectsApi.getProject('s1')).resolves.toMatchObject({ session_id: 's1', title: 'Casa' });
+        expect(mockFetchWithAuth).toHaveBeenCalledWith(expect.stringContaining('/projects/s1'));
     });
 
+    // The body FastAPI really sends: the status is only on the response, never in the JSON.
     it('maps a 404 to null instead of throwing', async () => {
-        mockFetchValidated.mockRejectedValue({ status: 404 });
+        mockFetchWithAuth.mockResolvedValue(
+            res({ detail: 'PROGETTO_NON_TROVATO_BACKEND' }, { ok: false, status: 404 })
+        );
         await expect(projectsApi.getProject('missing')).resolves.toBeNull();
     });
 
-    it('wraps other errors in an Italian message', async () => {
-        mockFetchValidated.mockRejectedValue({ status: 500, message: 'boom' });
+    it('keeps the backend message of other errors', async () => {
+        mockFetchWithAuth.mockResolvedValue(res({ message: 'boom' }, { ok: false, status: 500 }));
         await expect(projectsApi.getProject('s1')).rejects.toThrow('boom');
     });
 
     it('never shows the raw App Check rejection to the user', async () => {
-        mockFetchValidated.mockRejectedValue({
-            status: 403, error_code: 'APP_CHECK_FAILED', message: 'Missing App Check token',
-        });
+        mockFetchWithAuth.mockResolvedValue(
+            res({ error_code: 'APP_CHECK_FAILED', message: 'Missing App Check token' }, { ok: false, status: 403 })
+        );
         await expect(projectsApi.getProject('s1')).rejects.toThrow(/verifica di sicurezza/i);
     });
 
-    it('falls back to a generic message when the error carries none', async () => {
-        mockFetchValidated.mockRejectedValue({});
-        await expect(projectsApi.getProject('s1')).rejects.toThrow(
-            'Errore nel recupero del progetto'
-        );
+    it('falls back to a generic message when the error is not JSON', async () => {
+        mockFetchWithAuth.mockResolvedValue(res(null, { ok: false, status: 502, jsonFails: true }));
+        await expect(projectsApi.getProject('s1')).rejects.toThrow('Errore di caricamento. Riprova.');
+    });
+
+    it('rejects a project of the wrong shape with a readable message', async () => {
+        const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+        mockFetchWithAuth.mockResolvedValue(res({ session_id: 42 }));
+        await expect(projectsApi.getProject('s1')).rejects.toThrow('Errore nel recupero del progetto');
+        errorSpy.mockRestore();
     });
 });
 
