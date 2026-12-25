@@ -44,17 +44,6 @@ service cloud.firestore {
 
 
     // ==========================================
-    // USER PREFERENCES
-    // ==========================================
-
-    match /users/{userId}/preferences/{prefId} {
-      // The owner reads them live (useUserPreferences, onSnapshot); writes go
-      // through PUT /api/users/preferences, so the backend validates them.
-      allow read: if request.auth != null && request.auth.uid == userId;
-      allow write: if false;
-    }
-
-    // ==========================================
     // PASSKEYS SUBCOLLECTION
     // ==========================================
     // Server-only write (registered via backend API)
