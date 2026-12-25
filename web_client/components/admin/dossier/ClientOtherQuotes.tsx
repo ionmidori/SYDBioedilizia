@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { MessagesSquare } from 'lucide-react';
 
 import { formatDateTime, QUOTE_STATUS_CHIP } from '@/components/admin/quote-status';
+import { confirmLeave } from '@/lib/admin/unsaved-guard';
 import { StatusBadge } from '@/components/ui/status-badge';
 import type { ClientQuoteRef } from '@/types/admin-quote';
 
@@ -43,6 +44,9 @@ export function ClientOtherQuotes({ chatFrozen = false, quotes = [] }: {
                 <li key={quote.project_id} className="flex flex-wrap items-center gap-2 text-sm">
                   <Link
                     href={`/admin/quotes/${encodeURIComponent(quote.project_id)}`}
+                    onClick={(event) => {
+                      if (!confirmLeave()) event.preventDefault();
+                    }}
                     className="inline-flex min-h-11 items-center rounded-md font-medium text-primary-ink underline underline-offset-2 tabular-nums focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     {quote.quote_number ?? 'Preventivo senza numero'}

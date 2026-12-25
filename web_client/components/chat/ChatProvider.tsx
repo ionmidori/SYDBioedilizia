@@ -13,7 +13,7 @@ import { useAdkStreamEvents } from '@/hooks/useAdkStreamEvents';
 import { useProjectRooms } from '@/hooks/useProjectRooms';
 import { useActiveRoom } from '@/hooks/useActiveRoom';
 import { useFollowChatRoom } from '@/hooks/useFollowChatRoom';
-import { useChatMoveRecovery, type SentTurn } from '@/hooks/useChatMoveRecovery';
+import { hasMedia, useChatMoveRecovery, type SentTurn } from '@/hooks/useChatMoveRecovery';
 import { useRefreshConfirmations } from '@/hooks/use-confirmations';
 import { useRefreshHouseQuote } from '@/hooks/use-house-quote';
 import { auth } from '@/lib/firebase';
@@ -28,6 +28,17 @@ import { WELCOME_MESSAGE } from '@/lib/chat/messages';
 import { HIDDEN_METADATA, SIGNAL_TEXT, withoutHidden, type ChatEvent } from '@/lib/chat/hidden-message';
 import { ChatSwitchError } from '@/lib/chat/chat-switch-error';
 import type { ClearChatResponse } from '@/types/chat-clear';
+
+/** A turn a chat in pause refused, or a signal that came while the user was leaving it. */
+interface PausedTurn {
+    chatId: string;
+    /** The card's signal to send when the chat is open again; a message goes back to the input instead. */
+    event: ChatEvent | null;
+    /** The message had photos or videos, to attach again. */
+    hadMedia: boolean;
+    /** The chat is in pause: only the user opening it again sends the signal. */
+    waitsReopening: boolean;
+}
 
 /**
  * ChatProvider
@@ -118,6 +129,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         stop,
         setMessages,
         error: sdkError,
+        clearError,
     } = chatHelpers;
 
     useEffect(() => {
@@ -194,6 +206,10 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     // A signal that came while a reply was streaming: sent once the chat is ready (two requests at
     // once would write two streams into the same messages, and share one agent session).
     const pendingSignalRef = useRef<ChatEvent | null>(null);
+    // The user is moving to another chat: a ref, because a turn may start from an older render.
+    const switchingRef = useRef(false);
+    // What this page still owes to a chat in pause, for when the user is back in it.
+    const pausedTurnRef = useRef<PausedTurn | null>(null);
     // A notice about the chat, e.g. a refused turn given back to the user.
     const [chatNotice, setChatNotice] = useState<string | null>(null);
     const sendMessage = useCallback(async (content: string, attachments?: string[], data?: Record<string, unknown>) => {
@@ -209,6 +225,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
             console.warn('[ChatProvider] Blocked send before the chat id is known');
             return;
         }
+        if (switchingRef.current) throw new ChatSwitchError('Stai cambiando chat: scrivi tra un attimo.');
         lastTurnRef.current = { content: trimmed, attachments, data };
         lastSignalRef.current = null;
         setChatNotice(null);
@@ -287,6 +304,11 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
             console.warn('[ChatProvider] Blocked signal before the chat id is known');
             return;
         }
+        // The signal is about the chat on screen: it waits for it, and goes nowhere else.
+        if (switchingRef.current) {
+            pausedTurnRef.current = { chatId: sessionId, event, hadMedia: false, waitsReopening: false };
+            return;
+        }
         // A refused signal must not send an older turn again (the chat-moved recovery reads this).
         lastTurnRef.current = null;
         lastSignalRef.current = event;
@@ -325,27 +347,34 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         setChatNotice('La tua chat è stata aggiornata: allega di nuovo le foto o i video e invia il messaggio.');
     }, []);
     // -- CHAT IN PAUSE: the user opened another chat (tab, device) and wrote in this one. The turn
-    // was not saved: its text goes back to the input, to send once they open this chat again --
+    // was not saved: its text goes back to the input, to send once they open this chat again. A signal
+    // of the card has nothing to give back: it is sent again when this chat is open --
     const frozenErrorRef = useRef<Error | null>(null);
     useEffect(() => {
         if (!sdkError || frozenErrorRef.current === sdkError || !isChatFrozenError(sdkError)) return;
         frozenErrorRef.current = sdkError;
         const turn = lastTurnRef.current;
-        if (!turn) return;
+        const event = lastSignalRef.current;
+        if (!sessionId || (!turn && !event)) return;
+        const hadMedia = turn !== null && hasMedia(turn);
+        pausedTurnRef.current = { chatId: sessionId, event, hadMedia, waitsReopening: true };
         lastTurnRef.current = null;
+        lastSignalRef.current = null;
         setTimeout(() => {
             setMessages((prev) => (prev.at(-1)?.role === 'user' ? prev.slice(0, -1) : prev));
+            if (!turn) return;
             setInput((typed) => typed || turn.content);
-            if (turn.attachments?.length) setChatNotice('Quando riapri la chat, allega di nuovo le foto o i video.');
+            if (hadMedia) setChatNotice('Quando riapri la chat, allega di nuovo le foto o i video.');
         }, 0);
-    }, [sdkError, setMessages]);
+    }, [sdkError, sessionId, setMessages]);
 
+    // The chat's history is in the SDK messages (its first sync, welcome included, has run): a turn
+    // sent earlier would be wiped by that sync.
+    const historyReady = historyLoaded && loadedForSessionId === sessionId && messages.length > 0;
     const { visibleError } = useChatMoveRecovery({
         error: sdkError,
         sessionId,
-        // The new chat's history is in the SDK messages (its first sync, welcome
-        // included, has run): sent earlier, the turn would be wiped by that sync.
-        historyReady: historyLoaded && loadedForSessionId === sessionId && messages.length > 0,
+        historyReady,
         enabled: userChatId !== null,
         refreshUserChat,
         resend: resendTurn,
@@ -421,6 +450,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     const switchChat = useCallback(async (change: () => Promise<string>) => {
         // The turn in progress belongs to the chat on screen: its reply would be lost from view.
         if (isLoading) throw new ChatSwitchError('Aspetta che SYD finisca di rispondere, poi cambia chat.');
+        if (switchingRef.current) throw new ChatSwitchError('Stai già cambiando chat: aspetta un attimo.');
+        switchingRef.current = true;
         setIsSwitchingChat(true);
         try {
             const notice = await change();
@@ -430,21 +461,47 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
             pendingSignalRef.current = null;
             setChatNotice(notice);
         } finally {
+            switchingRef.current = false;
             setIsSwitchingChat(false);
         }
     }, [isLoading]);
+    // A signal that came during the change waits for its chat: the page hears of the new chat id only
+    // a moment after the change ends, and until then the chat left still looks open.
+    const leaveChat = useCallback((from: string | null, to: string) => {
+        const paused = pausedTurnRef.current;
+        if (paused && paused.chatId === from && from !== to) pausedTurnRef.current = { ...paused, waitsReopening: true };
+    }, []);
     const startNewChat = useCallback(() => switchChat(async () => {
         if (!userChatId) throw new ChatSwitchError('La tua chat non è ancora pronta. Riprova tra poco.');
         const chat = await startSessionChat(userChatId);
+        leaveChat(userChatId, chat.chat_id);
         if (chat.chat_id === userChatId) return 'Questa chat è già vuota: scrivi pure qui.';
         return chat.created
             ? 'Nuova chat aperta. Quella di prima è salvata in «Le tue chat».'
             : 'Questa è la chat aperta ora. Le altre sono in «Le tue chat».';
-    }), [switchChat, startSessionChat, userChatId]);
+    }), [switchChat, startSessionChat, leaveChat, userChatId]);
     const openUserChat = useCallback((chatId: string) => switchChat(async () => {
         await openSessionChat(chatId);
-        return 'Chat riaperta: puoi continuare da qui.';
-    }), [switchChat, openSessionChat]);
+        leaveChat(userChatId, chatId);
+        // The refusal of the chat in pause is over: no other page may show it again.
+        clearError();
+        const paused = pausedTurnRef.current;
+        if (paused?.chatId !== chatId) return 'Chat riaperta: puoi continuare da qui.';
+        pausedTurnRef.current = paused.event ? { ...paused, waitsReopening: false } : null;
+        return paused.hadMedia
+            ? 'Chat riaperta: allega di nuovo le foto o i video, poi invia il messaggio.'
+            : 'Chat riaperta: puoi continuare da qui.';
+    }), [switchChat, openSessionChat, leaveChat, clearError, userChatId]);
+    // The signal kept for this chat goes once the chat is open and its history is on screen.
+    useEffect(() => {
+        const paused = pausedTurnRef.current;
+        if (!paused?.event || paused.waitsReopening || isSwitchingChat || status !== 'ready') return;
+        if (paused.chatId !== sessionId || !historyReady) return;
+        pausedTurnRef.current = null;
+        sendSignalNow(paused.event).catch((err: unknown) => {
+            console.error('[ChatProvider] Signal not sent:', err);
+        });
+    }, [isSwitchingChat, status, sessionId, historyReady, sendSignalNow]);
 
     // -- CONTEXT VALUE --
     const value = useMemo<ChatContextType>(() => ({

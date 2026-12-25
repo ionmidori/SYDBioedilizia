@@ -220,8 +220,6 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
         isSignedIn &&
         Boolean(userChatId && openSheetRoomId && rooms.some((room) => room.room_id === openSheetRoomId));
 
-    const canChangeChat = Boolean(userChatId) && !isLoading && !isSwitchingChat;
-
     const chatContainerRef = useRef<HTMLDivElement>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const toggleButtonRef = useRef<HTMLButtonElement>(null);
@@ -284,6 +282,8 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
 
     // 5. Unified Upload Hook
     const { uploads, addFiles, removeFile, retryUpload, clearAll, isUploading, successfulUploads } = useUpload({ sessionId: sessionId ?? undefined, roomId: activeRoomId });
+
+    const canChangeChat = Boolean(userChatId) && !isLoading && !isSwitchingChat && !isUploading;
 
     // Files not sent yet are stored under the chat left: the backend takes none of them in another one.
     const uploadsChatRef = useRef(userChatId);
@@ -454,7 +454,7 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
     }, [activeRoomId, scrollToBottom, sendSignal]);
 
     const handleQuickPrompt = useCallback(async (prompt: string) => {
-        if (isLoading || !isInitialized || !sessionId) return;
+        if (isLoading || isSwitchingChat || !isInitialized || !sessionId) return;
         scrollToBottom('smooth');
         if (activeRoomId) setInFlightRoomId(activeRoomId);
         try {
@@ -464,7 +464,7 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
             const errObj = err as Error;
             setErrorMessage(errObj.message || "Invio fallito.");
         }
-    }, [isLoading, isInitialized, sessionId, activeRoomId, scrollToBottom, sendMessage]);
+    }, [isLoading, isSwitchingChat, isInitialized, sessionId, activeRoomId, scrollToBottom, sendMessage]);
 
     // Error Handling — map backend error codes to user-friendly Italian messages
     useEffect(() => {

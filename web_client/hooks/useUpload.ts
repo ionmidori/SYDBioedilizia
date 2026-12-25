@@ -143,10 +143,8 @@ export function useUpload(options: UseUploadOptions = {}) {
 
     const updateItem = useCallback(
         (id: string, partial: Partial<UploadItem>) => {
-            setUploads((prev) => ({
-                ...prev,
-                [id]: { ...prev[id], ...partial },
-            }));
+            // A file removed meanwhile (by the user, or by a change of chat) does not come back.
+            setUploads((prev) => (prev[id] ? { ...prev, [id]: { ...prev[id], ...partial } } : prev));
         },
         []
     );
@@ -184,6 +182,8 @@ export function useUpload(options: UseUploadOptions = {}) {
                         console.error('[useUpload] Compression failed, using original:', err);
                     }
                 }
+
+                if (controller.signal.aborted) return;
 
                 // Enforce the backend image size limit after client-side compression.
                 if (
@@ -226,6 +226,9 @@ export function useUpload(options: UseUploadOptions = {}) {
                         logger.debug('[useUpload] App Check suppressed:', error);
                     }
                 }
+
+                // Removed while it was being prepared: the request below only hears of a later abort.
+                if (controller.signal.aborted) return;
 
                 // BUILD FORM DATA
                 const formData = new FormData();

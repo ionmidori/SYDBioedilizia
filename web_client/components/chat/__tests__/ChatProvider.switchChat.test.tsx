@@ -15,6 +15,8 @@ const mockRefreshUserChat = jest.fn();
 const mockStartNewChat = jest.fn();
 const mockOpenUserChat = jest.fn();
 const mockSendMessage = jest.fn();
+const mockClearError = jest.fn();
+const mockSdkMessages = [{ id: 'welcome-msg', role: 'assistant', parts: [{ type: 'text', text: 'Ciao!' }] }];
 const mockChat: { status: string; error: Error | undefined } = { status: 'ready', error: undefined };
 
 jest.mock('@/hooks/useAuth', () => ({
@@ -73,13 +75,14 @@ jest.mock('@/hooks/use-confirmations', () => ({
 
 jest.mock('@ai-sdk/react', () => ({
     useChat: () => ({
-        messages: [],
+        messages: mockSdkMessages,
         status: mockChat.status,
         sendMessage: mockSendMessage,
         regenerate: jest.fn(),
         stop: jest.fn(),
         setMessages: mockSetMessages,
         error: mockChat.error,
+        clearError: mockClearError,
     }),
 }));
 
@@ -101,8 +104,10 @@ function apiError(code: string): Error {
 }
 
 let ctx: ChatContextType;
+const keep = (value: ChatContextType) => { ctx = value; };
 function Consumer() {
-    ctx = useChatContext();
+    const value = useChatContext();
+    React.useLayoutEffect(() => keep(value));
     return null;
 }
 const tree = () => <ChatProvider><Consumer /></ChatProvider>;
@@ -113,6 +118,7 @@ beforeEach(() => {
     mockHistoryMessages.current = [];
     mockChat.status = 'ready';
     mockChat.error = undefined;
+    mockClearError.mockReset();
 });
 
 describe('ChatProvider: changing chat', () => {
@@ -192,5 +198,116 @@ describe('ChatProvider: a message written in a chat in pause', () => {
         } finally {
             jest.useRealTimers();
         }
+    });
+
+    /** The chat was left on another device: this page hears of it from the refusal. */
+    async function refuse(view: ReturnType<typeof render>) {
+        mockChat.status = 'error';
+        mockChat.error = apiError('CHAT_FROZEN');
+        view.rerender(tree());
+        await act(async () => { await new Promise((resolve) => setTimeout(resolve)); });
+    }
+
+    async function reopen(view: ReturnType<typeof render>) {
+        mockOpenUserChat.mockResolvedValue({ chat_id: 'bath', created: false });
+        mockClearError.mockImplementation(() => { mockChat.status = 'ready'; mockChat.error = undefined; });
+        await act(() => ctx.openUserChat('bath'));
+        view.rerender(tree());
+        await act(async () => { await Promise.resolve(); });
+    }
+
+    test('its refusal is over once the chat is open again', async () => {
+        const view = render(tree());
+        await act(() => ctx.sendMessage('Aggiungi la doccia'));
+        await refuse(view);
+        expect(ctx.error).toBeDefined();
+
+        await reopen(view);
+
+        expect(mockClearError).toHaveBeenCalledTimes(1);
+        expect(ctx.error).toBeUndefined();
+        expect(mockSendMessage).toHaveBeenCalledTimes(1); // the text waits in the input
+    });
+
+    test('still says to attach the photos again once the chat is open', async () => {
+        const view = render(tree());
+        await act(() => ctx.sendMessage('Ecco il bagno', ['https://x/1.jpg']));
+        await refuse(view);
+        expect(ctx.chatNotice).toContain('allega di nuovo');
+
+        await reopen(view);
+
+        expect(ctx.chatNotice).toContain('allega di nuovo');
+    });
+
+    test('a refused signal of the card goes again, once, when the chat is open', async () => {
+        const view = render(tree());
+        await act(() => ctx.sendSignal('card_confirmed'));
+        await refuse(view);
+        expect(mockSendMessage).toHaveBeenCalledTimes(1);
+
+        await reopen(view);
+        view.rerender(tree());
+
+        expect(mockSendMessage).toHaveBeenCalledTimes(2);
+        expect(mockSendMessage.mock.calls[1][1]).toMatchObject({ body: { event: 'card_confirmed' } });
+    });
+});
+
+describe('ChatProvider: what starts while the chat is changing', () => {
+    async function startSwitching() {
+        let finish!: (chat: { chat_id: string; created: boolean }) => void;
+        let fail!: (error: Error) => void;
+        mockStartNewChat.mockReturnValue(new Promise((resolve, reject) => { finish = resolve; fail = reject; }));
+        const view = render(tree());
+        let change!: Promise<unknown>;
+        await act(async () => { change = ctx.startNewChat().catch((error: unknown) => error); });
+        expect(ctx.isSwitchingChat).toBe(true);
+        return { view, change, finish, fail };
+    }
+
+    test('a message is refused with a reason, not lost', async () => {
+        const { change, finish } = await startSwitching();
+
+        await act(() => expect(ctx.sendMessage('Ciao')).rejects.toThrow('Stai cambiando chat'));
+        expect(mockSendMessage).not.toHaveBeenCalled();
+
+        await act(async () => { finish({ chat_id: 'empty', created: true }); await change; });
+    });
+
+    test('a signal waits for its chat and never goes to the new one', async () => {
+        const { view, change, finish } = await startSwitching();
+        await act(() => ctx.sendSignal('card_confirmed'));
+
+        await act(async () => { finish({ chat_id: 'empty', created: true }); await change; });
+        mockSessionId.current = 'empty';
+        view.rerender(tree());
+        expect(mockSendMessage).not.toHaveBeenCalled();
+
+        mockOpenUserChat.mockImplementation(async () => {
+            mockSessionId.current = 'bath';
+            return { chat_id: 'bath', created: false };
+        });
+        await act(() => ctx.openUserChat('bath'));
+        view.rerender(tree());
+        expect(mockSendMessage).toHaveBeenCalledTimes(1);
+    });
+
+    test('a signal goes at once when the change fails', async () => {
+        const { change, fail } = await startSwitching();
+        await act(() => ctx.sendSignal('card_confirmed'));
+
+        await act(async () => { fail(new Error('offline')); await change; });
+
+        expect(mockSendMessage).toHaveBeenCalledTimes(1);
+    });
+
+    test('a second change waits for the first', async () => {
+        const { change, finish } = await startSwitching();
+
+        await act(() => expect(ctx.openUserChat('kitchen')).rejects.toThrow('Stai già cambiando chat'));
+        expect(mockOpenUserChat).not.toHaveBeenCalled();
+
+        await act(async () => { finish({ chat_id: 'empty', created: true }); await change; });
     });
 });

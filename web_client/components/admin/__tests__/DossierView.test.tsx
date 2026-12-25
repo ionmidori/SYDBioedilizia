@@ -2,11 +2,16 @@ import React from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 
 import { DossierView } from '../DossierView';
+import { confirmLeave } from '@/lib/admin/unsaved-guard';
 import * as hooks from '@/hooks/admin/use-admin';
 import type { QuoteDossier } from '@/types/admin-quote';
 import { quoteRequestSchema } from '@/types/quote';
 
 jest.mock('@/hooks/admin/use-admin');
+jest.mock('@/lib/admin/unsaved-guard', () => {
+  const actual = jest.requireActual<typeof import('@/lib/admin/unsaved-guard')>('@/lib/admin/unsaved-guard');
+  return { ...actual, confirmLeave: jest.fn(actual.confirmLeave) };
+});
 jest.mock('next/link', () => ({
   __esModule: true,
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => (
@@ -889,5 +894,9 @@ describe('DossierView — enterprise shell & skeleton polish', () => {
     expect(screen.getByTestId('client-other-quotes')).toHaveTextContent("Il cliente ha aperto un'altra chat.");
     expect(screen.getByRole('link', { name: 'PRV-2026-0009' })).toHaveAttribute('href', '/admin/quotes/p2');
     expect(screen.getAllByRole('button').filter((button) => !button.hasAttribute('disabled'))).toHaveLength(enabled);
+
+    // The edits not saved yet live in this page: the link asks first, like the other ways out.
+    jest.mocked(confirmLeave).mockReturnValueOnce(false);
+    expect(fireEvent.click(screen.getByRole('link', { name: 'PRV-2026-0009' }))).toBe(false);
   });
 });
