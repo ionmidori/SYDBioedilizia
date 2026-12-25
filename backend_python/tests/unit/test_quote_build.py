@@ -1,6 +1,7 @@
 """Phase 140 step 3: one pipeline from the expanded lines to the draft, shared by the
 quote tool (after the model's analysis) and the confirmation card (no model)."""
 import logging
+from dataclasses import replace
 from decimal import Decimal
 
 import pytest
@@ -316,3 +317,42 @@ def test_build_draft_keeping_without_rooms_carries_nothing() -> None:
         current=current, archived_room_ids=set(), keep_archived=False, rest_of_home_quoted=False,
     )
     assert carried.empty and [i.sku for i in built.quote.items] == ["BAG-RIV-001"]
+
+
+def _emptied(room_id: str, label: str, **spec) -> UnitBuild:
+    """A room without lines, with the spec the analysis (or the card) left."""
+    stored = RoomInterventionSpec.model_validate({"library_version": "2.1.0", "generated_at": utc_now(), **spec})
+    return replace(_unit(room_id, label), spec=stored)
+
+
+QUOTED_BATHROOM = CurrentQuote(
+    items=[_old("OLD-BAG", "bagno1")],
+    rooms=[QuoteRoom(room_id="bagno1", room_label="Bagno", room_type="bagno")], manual_work=[],
+)
+
+
+def _keeping(*units: UnitBuild, **options):
+    return build_draft_keeping(
+        PID, UID, list(units), ROOMS, to_quote=True, current=QUOTED_BATHROOM, archived_room_ids=set(),
+        keep_archived=False, rest_of_home_quoted=False, **options,
+    )
+
+
+def test_a_quoted_room_without_works_keeps_its_section() -> None:
+    """The card's recalculation too: a spec without works never empties the quote."""
+    kitchen = _unit("cucina1", "Cucina", _line("CUC-TOP-002", "3", origin="extra"))
+    beside, _ = _keeping(_emptied("bagno1", "Bagno"), kitchen)
+    alone, _ = _keeping(_emptied("bagno1", "Bagno"))
+
+    assert {i.sku for i in beside.quote.items} == {"OLD-BAG", "CUC-TOP-002"}
+    assert [i.sku for i in alone.quote.items] == ["OLD-BAG"]
+    assert not beside.specs and not alone.specs
+
+
+def test_a_room_leaves_when_the_client_asks_or_keeps_every_element() -> None:
+    kitchen = _unit("cucina1", "Cucina", _line("CUC-TOP-002", "3", origin="extra"))
+    asked, _ = _keeping(_emptied("bagno1", "Bagno"), kitchen, removed_room_ids={"bagno1"})
+    # The package is there, the client keeps all it would redo: no line is the client's choice.
+    kept, _ = _keeping(_emptied("bagno1", "Bagno", packages=[{"assembly_id": "ASM-PARETI-BIANCHE"}]), kitchen)
+
+    assert {i.sku for i in asked.quote.items} == {i.sku for i in kept.quote.items} == {"CUC-TOP-002"}

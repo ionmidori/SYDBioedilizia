@@ -88,10 +88,9 @@ def sections_to_carry(
     rooms) go to "Richiesta precedente", unless the analysis quoted the rest of
     the home again (they would be duplicates): the same holds for a
     "Richiesta precedente" carried by an earlier request. The lines the team
-    added to "Generale" (`manual_override`) stay beside a new "Generale". A new
-    draft without sections is a whole-chat analysis and replaces everything.
+    added to "Generale" (`manual_override`) stay beside a new "Generale".
     """
-    if current is None or not new_section_ids:
+    if current is None:
         return NOTHING_CARRIED
 
     def kept(section_id: str | None) -> str | None:

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { RoomChip } from '@/hooks/useProjectRooms';
 
-/** DOM event dispatched by useAdkStreamEvents when the agent picks a room (`select_room`). */
+/** DOM event: the agent picked a room (`select_room`, useAdkStreamEvents) or the chat went on in
+ *  another room on another device (useFollowChatRoom). */
 export const ACTIVE_ROOM_EVENT = 'adk-active-room';
 
 const storageKey = (projectId: string) => `active_room:${projectId}`;
@@ -25,7 +26,10 @@ function storeRoom(projectId: string, roomId: string): void {
 interface UseActiveRoomReturn {
     /** Room the next message and uploads belong to; `null` without rooms. */
     activeRoomId: string | null;
+    /** The client picks a room. */
     setActiveRoomId: (roomId: string) => void;
+    /** When the client last picked a room of this project on this page (ISO), `null` if never. */
+    pickedAt: string | null;
 }
 
 /**
@@ -38,6 +42,7 @@ interface UseActiveRoomReturn {
  */
 export function useActiveRoom(projectId: string | null, rooms: RoomChip[]): UseActiveRoomReturn {
     const [chosen, setChosen] = useState<{ projectId: string; roomId: string } | null>(null);
+    const [picked, setPicked] = useState<{ projectId: string; at: string } | null>(null);
 
     const activeRoomId = useMemo(() => {
         if (!projectId || rooms.length === 0) return null;
@@ -48,7 +53,7 @@ export function useActiveRoom(projectId: string | null, rooms: RoomChip[]): UseA
         return rooms[rooms.length - 1].room_id;
     }, [projectId, rooms, chosen]);
 
-    const setActiveRoomId = useCallback(
+    const chooseRoom = useCallback(
         (roomId: string) => {
             if (!projectId) return;
             setChosen({ projectId, roomId });
@@ -57,15 +62,24 @@ export function useActiveRoom(projectId: string | null, rooms: RoomChip[]): UseA
         [projectId],
     );
 
-    // The agent moved the conversation to another room: the chip follows.
+    const setActiveRoomId = useCallback(
+        (roomId: string) => {
+            if (!projectId) return;
+            setPicked({ projectId, at: new Date().toISOString() });
+            chooseRoom(roomId);
+        },
+        [projectId, chooseRoom],
+    );
+
+    // The agent, or the chat on another device, moved to another room: the chip follows.
     useEffect(() => {
         const onActiveRoom = (event: Event) => {
             const roomId = (event as CustomEvent<{ roomId?: unknown }>).detail?.roomId;
-            if (typeof roomId === 'string') setActiveRoomId(roomId);
+            if (typeof roomId === 'string') chooseRoom(roomId);
         };
         window.addEventListener(ACTIVE_ROOM_EVENT, onActiveRoom);
         return () => window.removeEventListener(ACTIVE_ROOM_EVENT, onActiveRoom);
-    }, [setActiveRoomId]);
+    }, [chooseRoom]);
 
-    return { activeRoomId, setActiveRoomId };
+    return { activeRoomId, setActiveRoomId, pickedAt: picked?.projectId === projectId ? picked.at : null };
 }

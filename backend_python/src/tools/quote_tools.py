@@ -2,7 +2,7 @@ import asyncio
 import logging
 import re
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from textwrap import shorten
@@ -67,7 +67,14 @@ from src.services.quote_proposal import ProposalDraft
 from src.services.quote_room_scope import MessageScope, RoomScopeKind, RoomScopeUnavailable, classify_room_scope
 from src.services.quote_state import ai_draft_action
 from src.services.quote_step import NEEDS_DETAILS, SEND_BUTTON
-from src.services.reply_reading import asks_removal, is_acknowledgement
+from src.services.reply_reading import (
+    asks_removal,
+    is_acknowledgement,
+    names_taken_out,
+    takes_it_out,
+    takes_removal_back,
+    takes_this_room_out,
+)
 from src.services.room_aggregation import load_rules
 from src.services.room_archive import is_archived, last_activity
 from src.services.room_mentions import message_rooms
@@ -973,8 +980,18 @@ async def _save_spec(
         return None
 
 
+def _loses_the_works(fresh: RoomInterventionSpec, stored: RoomInterventionSpec | None) -> bool:
+    """The new spec has no work and the stored one has: saved, the card would lose them."""
+
+    def works(spec: RoomInterventionSpec) -> bool:
+        return bool(spec.packages or spec.extra_items or spec.unmapped_work_requests)
+
+    return stored is not None and works(stored) and not works(fresh)
+
+
 async def _saved_for_the_card(
-    results: list[_UnitResult], project_id: str, stored_specs: Mapping[str, RoomInterventionSpec] | None
+    results: list[_UnitResult], project_id: str, stored_specs: Mapping[str, RoomInterventionSpec] | None,
+    priced: Collection[str | None],
 ) -> list[_UnitResult]:
     """The units of a proposal analysis (`_analyse` persist_specs False) with their
     spec stored after all, as `_analyse` stores it: the lines follow a confirmation
@@ -985,6 +1002,8 @@ async def _saved_for_the_card(
     async def saved(result: _UnitResult) -> _UnitResult:
         analysed = result.analysed
         if analysed.fresh is None:
+            return result
+        if result.unit.section_id in priced and _loses_the_works(analysed.fresh, result.before):
             return result
         written = await _save_spec(project_id, result.unit.spec_key, analysed.fresh, result.before, analysed.validated)
         if written is None:
@@ -998,6 +1017,15 @@ async def _saved_for_the_card(
         return replace(result, expansion=expansion, spec=spec, on_card=on_card)
 
     return list(await asyncio.gather(*(saved(r) for r in results)))
+
+
+async def _empty_the_card(leaving: list[_UnitResult], project_id: str) -> None:
+    """The rooms the client takes out leave the card too, or its next recalculation would
+    quote their stored works again."""
+    await asyncio.gather(*(
+        _save_spec(project_id, r.unit.spec_key, r.analysed.fresh, r.before, r.analysed.validated)
+        for r in leaving if r.analysed.fresh is not None
+    ))
 
 
 def _expansion(
@@ -1033,11 +1061,14 @@ async def _analyse(
     stored_specs: Mapping[str, RoomInterventionSpec] | None,
     *,
     persist_specs: bool = True,
+    priced: bool = False,
 ) -> _UnitResult:
     """InsightEngine on one unit, then SKU and quantity validation, then the
     expansion of the spec into lines by code, with what the client confirmed on
     the card (`stored_specs`, None: not readable), and the spec stored (not with
-    `persist_specs` False: a proposal for the team leaves the card as it is)."""
+    `persist_specs` False: a proposal for the team leaves the card as it is; nor,
+    for a room the quote prices (`priced`), one without works over the works stored:
+    `_empty_the_card` does it when the client takes the room out)."""
     # 7. Analyze with Insight Engine (uses Gemini response_schema structured output)
     room_type = unit.room.room_type if unit.room else None
     analysis = await get_insight_engine().analyze_project_for_quote(
@@ -1073,7 +1104,8 @@ async def _analyse(
     # Built from the model's values: one that differs from a confirmed value is a proposal.
     fresh = _build_spec(unit, validated, measures, library, expansion, calculation, prezzario)
     spec: RoomInterventionSpec | None = None
-    if fresh is not None and stored_specs is not None and persist_specs:
+    keeps_stored = fresh is not None and priced and _loses_the_works(fresh, stored)
+    if fresh is not None and stored_specs is not None and persist_specs and not keeps_stored:
         spec = await _save_spec(project_id, unit.spec_key, fresh, stored, validated)
         if spec is not None and not same_confirmations(spec, stored):
             # The client confirmed on the card during the analysis: the lines follow it.
@@ -1110,11 +1142,12 @@ def _checked(
     return expansion, spec
 
 
-async def _with_late_confirmations(results: list[_UnitResult], project_id: str) -> list[_UnitResult]:
+def _with_late_confirmations(
+    results: list[_UnitResult], latest: Mapping[str, RoomInterventionSpec] | None
+) -> list[_UnitResult]:
     """The units the client confirmed on the card after their spec was saved (another
     room was still analysed): their lines follow the confirmation, so the draft
-    saved next never replaces the card's with the old values."""
-    latest = await _stored_specs(project_id)
+    saved next never replaces the card's with the old values. `latest`: the specs stored now."""
     if latest is None:
         return results
     updated: list[_UnitResult] = []
@@ -1369,10 +1402,39 @@ def _rooms_named(rooms: Sequence[RoomSchema], words: str) -> set[str]:
     return named
 
 
-def _named_in(labels: Sequence[str], words: str) -> list[str]:
-    """The sections the client's words name; the only one when there is one
-    ("toglila" in the room's chip)."""
-    return _mentioned(labels, words) or (list(labels) if len(labels) == 1 else [])
+# The replies of a quote call that wrote or prepared what the client had asked.
+_DONE_REPLIES = ("Ho preparato la modifica", "Ho preparato una nuova versione", "Ho registrato la tua", "Ho tolto ",
+                 "resterebbe senza lavorazioni")
+
+
+def _rooms_taken_out(history: list[dict[str, Any]], rooms: Sequence[RoomSchema]) -> set[str]:
+    """The rooms (by id) the client asked to take out of the quote, in any message: the
+    request may come before the answer that lets the quote be prepared, and a prepared change
+    is made again from the team's quote. A later message that names the room takes it back, and
+    so does new talk in the room's chip once a quote call did it."""
+    named_rooms = [room for room in rooms if room.room_id != DEFAULT_ROOM_ID]
+    by_label = {room.label: room.room_id for room in named_rooms}
+    owner = message_rooms(history, rooms)
+    asked: set[str] = set()
+    done: set[str] = set()
+    latest: set[str] = set()
+    for m in history:
+        words = str(m.get("content") or "")
+        if m.get("role") == "tool" and any(reply in words for reply in _DONE_REPLIES):
+            done |= asked
+        if m.get("role") != "user":
+            continue
+        named = _rooms_named(named_rooms, words)
+        asked -= named | ({owner[id(m)]} & done)
+        if not named and takes_removal_back(words):
+            asked -= latest
+        done &= asked
+        out = {by_label[label] for label in names_taken_out(words, list(by_label))}
+        if takes_this_room_out(words) and m.get("room_id") in by_label.values():
+            out.add(str(m["room_id"]))
+        asked |= out
+        latest = out or latest
+    return asked
 
 
 def _last_reply(history: list[dict[str, Any]]) -> str:
@@ -1572,6 +1634,23 @@ def _which_change_reply(labels: Sequence[str], quote_number: str | None) -> str:
     )
 
 
+def _priced_ids(current: CurrentQuote | None) -> set[str | None]:
+    """The sections with a line or a hand-quoted work."""
+    if current is None:
+        return set()
+    return {item.room_id for item in current.items} | {work.room_id for work in current.manual_work}
+
+
+def _leaving(results: list[_UnitResult], current: CurrentQuote | None, taken_out: Collection[str]) -> list[_UnitResult]:
+    """The rooms the quote prices, without works now, that the client asked to take out."""
+    priced = _priced_ids(current)
+    return [
+        r for r in results
+        if r.unit.section_id in priced and r.unit.section_id in taken_out
+        and not (r.proposed_lines or r.quotable or r.needs_info)
+    ]
+
+
 def _already_quoted(results: list[_UnitResult], current: CurrentQuote | None) -> list[str] | None:
     """The labels of the analysed sections when the analysis proposes no work (and
     asks nothing) for sections the current quote already prices; None otherwise
@@ -1727,6 +1806,8 @@ async def suggest_quote_items_wrapper(
                 return _no_change_reply(rooms_named, quote_number)
             if verdict is QuoteChange.UNCLEAR:
                 return _which_change_reply(rooms_named, quote_number)
+        taken_out = _rooms_taken_out(history, all_rooms)
+        priced_ids = _priced_ids(current_quote)
         unassigned: list[QuoteAiWarning] = []
         if to_quote and stored_specs is not None:
             stored_specs, unassigned = _with_chat_confirmations(stored_specs, to_quote)
@@ -1776,7 +1857,8 @@ async def suggest_quote_items_wrapper(
                             named=named.get(room.room_id, ()), order=order, rooms=all_rooms,
                         )
                         return await _analyse(
-                            unit, session_id, target_project_id, stored_specs, persist_specs=not relay
+                            unit, session_id, target_project_id, stored_specs, persist_specs=not relay,
+                            priced=room.room_id in priced_ids,
                         )
 
                 async with asyncio.TaskGroup() as group:
@@ -1799,20 +1881,28 @@ async def suggest_quote_items_wrapper(
             )
             # Nothing written, nothing relayed: the team hears of a change only with its proposal.
             return ANALYSIS_FAILED_REPLY
-        results = await _with_late_confirmations(results, target_project_id)
+        latest = await _stored_specs(target_project_id)
+        results = _with_late_confirmations(results, latest)
+        if stored_specs is not None and latest is not None:
+            stored_specs = latest  # the rooms the draft keeps follow the card too
+        leaving = _leaving(results, current_quote, taken_out)
         results, left_out = _without_idle_rooms(results, round_)
-        # Sections the quote prices for which the analysis found no work: a removal if the
-        # client asked one (the draft drops them), else a request that changes nothing.
+        # Only sections the quote prices, and no work for any: a removal if the client asked one
+        # (the draft drops them), else a request that changes nothing.
         emptied = _already_quoted(results, current_quote) or []
-        if emptied and not asks_removal(words):
+        if emptied and not leaving and len(emptied) == 1 and takes_it_out(words):
+            leaving = results  # "toglila": there is one it can be about
+        removed = [_room_label(r) for r in leaving] if emptied else []
+        if emptied and not removed:
+            if takes_it_out(words):
+                return _which_room_reply(emptied)
+            if asks_removal(words):
+                return _which_change_reply(emptied, quote_number)  # something the analysis did not find
             logger.info("[QuoteTool] Nothing to change: the sections are already quoted.", extra={"rooms": emptied})
             return _no_change_reply(emptied, quote_number)
-        removed = _named_in(emptied, words)
-        if emptied and not removed:
-            return _which_room_reply(emptied)
         if removed:
-            # Only the named sections leave the draft: the others are carried as they are.
-            results = [r for r in results if _room_label(r) in removed]
+            # Only these sections leave the draft: the others are carried as they are.
+            results = leaving
         refusal = None if removed else _rooms_reply(results) if to_quote else _single_unit_reply(results[0])
         if refusal is not None:
             reply = _measures_block(results) + refusal + _left_out_note(left_out)
@@ -1834,7 +1924,9 @@ async def suggest_quote_items_wrapper(
         def draft(units: list[_UnitResult], current: CurrentQuote | None) -> tuple[BuiltDraft, CarriedSections]:
             """The draft of `units`, keeping the sections of the current quote the
             analysis did not touch (a quote with the team keeps the archived rooms
-            too, D8); the confirmations no section took are a check for the team."""
+            too, D8) but the ones the client takes out; the confirmations no section
+            took are a check for the team."""
+            units = [*units, *(r for r in leaving if all(r.unit.section_id != u.unit.section_id for u in units))]
             built, carried = build_draft_keeping(
                 target_project_id,
                 final_user_id,
@@ -1847,14 +1939,19 @@ async def suggest_quote_items_wrapper(
                 keep_archived=relay,
                 rest_of_home_quoted=rest_of_home_quoted,
                 stored_specs=stored_specs,
+                removed_room_ids={r.unit.section_id for r in leaving if r.unit.section_id},
             )
             return replace(built, ai_warnings=[*built.ai_warnings, *unassigned]), carried
 
         built, carried = draft(results, current_quote)
         # A room left out for lack of works that keeps its section from the quote is not "left out".
-        left_out = _still_left_out(left_out, {room.room_label for room in built.quote.rooms})
+        left_out = _still_left_out(
+            left_out, {room.room_label for room in built.quote.rooms} | {_room_label(r) for r in leaving}
+        )
         if removed and not (built.quote.items or built.manual_work):
             return _emptied_reply(removed, quote_number)
+        if leaving and not relay and stored_specs is not None:
+            await _empty_the_card(leaving, target_project_id)
         if removed:
             summary = headline = f"Da togliere dal preventivo: {', '.join(removed)}"
         elif to_quote:
@@ -1868,7 +1965,7 @@ async def suggest_quote_items_wrapper(
         def model_slip() -> bool:
             """The proposal only drops lines of the team's quote and the client asked no
             removal: the model's slip, not a request (30 Nov 2026, MUR-004)."""
-            return current_quote is not None and not removed and not asks_removal(words) and only_drops(
+            return current_quote is not None and not leaving and not asks_removal(words) and only_drops(
                 current_quote.items, built.quote.items, current_quote.manual_work, built.manual_work
             )
 
@@ -1892,9 +1989,9 @@ async def suggest_quote_items_wrapper(
                 return _staged_reply(relayed.quote_number)
             # The status changed during the analysis: draft as usual (the save
             # re-checks it), with the specs the card shows saved now.
-            results = await _with_late_confirmations(
-                await _saved_for_the_card(results, target_project_id, stored_specs), target_project_id
-            )
+            results = await _saved_for_the_card(results, target_project_id, stored_specs, priced_ids)
+            await _empty_the_card(leaving, target_project_id)
+            results = _with_late_confirmations(results, await _stored_specs(target_project_id))
             # The quote went back to the client: the draft keeps what the client still has (no D8).
             relay = False
             built, carried = draft(results, current_quote)

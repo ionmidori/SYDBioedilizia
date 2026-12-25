@@ -17,7 +17,7 @@ from src.services.quote_carry_over import LEGACY_CHECK, LEGACY_SECTION_ID, Curre
 from src.tools import quote_tools
 from src.utils.datetime_utils import utc_now
 from tests.unit.test_quote_relay_proposal import RELAYED, WITH_THE_TEAM
-from tests.unit.test_room_quote import ANALYSES, ROOMS, _file, _project, _quote, _stored
+from tests.unit.test_room_quote import ANALYSES, HISTORY, ROOMS, _file, _project, _quote, _stored
 
 GENERALE, BAGNO, CUCINA = ROOMS
 KITCHEN_ONLY = {
@@ -123,19 +123,31 @@ async def test_old_generale_lines_are_not_doubled_by_new_project_wide_lines():
     assert [r.room_id for r in quote.rooms].count(DEFAULT_ROOM_ID) == 1
 
 
-async def test_a_room_the_analysis_empties_is_not_carried_back():
+OLD_KITCHEN = CurrentQuote(
+    items=[_line("CUC-OLD", "cucina1")],
+    rooms=[QuoteRoom(room_id="cucina1", room_label="Cucina", room_type="cucina")],
+    manual_work=[],
+)
+NO_KITCHEN = {**ANALYSES, "Cucina": InsightAnalysis(summary="Niente cucina", completeness_score=0.9, suggestions=[])}
+
+
+async def test_a_room_the_client_takes_out_is_not_carried_back():
     """"La cucina non la facciamo più": the kitchen analysed with no lines stays out."""
-    current = CurrentQuote(
-        items=[_line("CUC-OLD", "cucina1")],
-        rooms=[QuoteRoom(room_id="cucina1", room_label="Cucina", room_type="cucina")],
-        manual_work=[],
-    )
-    analyses = {**ANALYSES, "Cucina": InsightAnalysis(summary="Niente cucina", completeness_score=0.9, suggestions=[])}
-    with _with_current(current, relay=False, analyses=analyses) as mocks:
+    history = [*HISTORY, {"role": "user", "content": "La cucina non la facciamo più", "room_id": "cucina1"}]
+    with _with_current(OLD_KITCHEN, relay=False, analyses=NO_KITCHEN, history=history) as mocks:
         await _quote()
 
     quote = mocks["saved"].await_args.args[2]
-    assert "CUC-OLD" not in {i.sku for i in quote.items}
+    assert "cucina1" not in {i.room_id for i in quote.items}
+
+
+async def test_a_room_the_analysis_empties_by_itself_stays():
+    """Nobody asked to remove the kitchen: its lines are the ones of the quote (24 Dec 2026)."""
+    with _with_current(OLD_KITCHEN, relay=False, analyses=NO_KITCHEN) as mocks:
+        await _quote()
+
+    quote = mocks["saved"].await_args.args[2]
+    assert [i.sku for i in quote.items if i.room_id == "cucina1"] == ["CUC-OLD"]
 
 
 def test_an_idle_room_with_a_carried_section_is_not_called_left_out():
