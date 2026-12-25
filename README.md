@@ -57,9 +57,9 @@ Chat flow: `ChatProvider.tsx` (AI SDK) → `app/api/chat/route.ts` (proxy) → `
 
 | Layer | Technologies |
 | :--- | :--- |
-| **Frontend** | Next.js 16, React 19, TypeScript 6, Tailwind CSS 4 (W3C DTCG + OKLCH brand tokens, light theme, WCAG 2.2 AA), Framer Motion 14, Vercel AI SDK 7 (`ai` 7 / `@ai-sdk/react` 4), TanStack Query 5, React Hook Form 7, Zod 4, Firebase JS SDK 13 |
+| **Frontend** | Next.js 16, React 19, TypeScript 6, Tailwind CSS 4 (W3C DTCG + OKLCH brand tokens, light theme, WCAG 2.2 AA), Framer Motion 15, Vercel AI SDK 7 (`ai` 7 / `@ai-sdk/react` 4), TanStack Query 5, React Hook Form 7, Zod 4, Firebase JS SDK 13 |
 | **Backend** | Python ≥ 3.12 (`3.15` in Docker and `.python-version`, managed with `uv`), FastAPI, Pydantic v2, Firebase Admin, ReportLab, slowapi |
-| **AI** | Google ADK 2.x, Gemini via `google-genai` — defaults: `gemini-3.5-flash-lite` (chat fallback), `gemini-3.8-flash` (vision; also `MODEL_QUOTE` and `MODEL_INSIGHT` in production on Vertex AI `eu`), `gemini-3.1-flash-image-preview` (`gemini-3.1-flash-image` on Vertex AI `eu`); models are configurable per role in `src/core/config.py` |
+| **AI** | Google ADK 2.x, Gemini via `google-genai` — defaults: `gemini-3.5-flash-lite` (chat fallback), `gemini-3.8-flash` (vision), `gemini-3.1-flash-image-preview` (renders). Production runs on Vertex AI (`global` location) with `gemini-4-hydrogen` for quotes, `gemini-3.8-flash` for the quote analysis (`MODEL_INSIGHT`) and `gemini-3.1-flash-image` for renders; models are configurable per role in `src/core/config.py` |
 | **RAG** | Pinecone (index `syd-knowledge`) with integrated inference `multilingual-e5-large` and optional reranker `bge-reranker-v2-m3` |
 | **Data & auth** | Firebase Auth, Firestore, Cloud Storage, App Check |
 | **Hosting & ops** | Vercel (frontend), Google Cloud Run `europe-west1` (backend), Cloud Tasks (email outbox), Cloud Logging → BigQuery + Cloud Monitoring (`infra/monitoring/`) |
@@ -103,7 +103,7 @@ cd web_client && npm run type-check     # TypeScript
 cd web_client && npm test               # Jest + React Testing Library
 cd backend_python && uv run pytest      # Pytest (~3,500 offline unit & contract tests)
 cd backend_python && uv run pyright
-npm run eval:run                        # ADK agent evaluations (needs GOOGLE_API_KEY or Vertex ADC)
+npm run eval:run:triage                 # ADK evaluation of one flow (Vertex AI only, paid model calls; also eval:run:design, eval:run:rooms)
 ```
 
 End-to-end tests use Playwright against the Firebase Emulator Suite — see [web_client/e2e/README.md](web_client/e2e/README.md).
