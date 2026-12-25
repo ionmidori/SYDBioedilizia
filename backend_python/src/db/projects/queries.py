@@ -3,6 +3,7 @@ Read-only Firestore operations for Projects (Dashboard).
 """
 import logging
 
+from src.core.exceptions import ServiceError
 from src.db.firebase_client import get_async_firestore_client
 from src.db.projects.constants import PROJECTS_COLLECTION
 from src.models.project import (
@@ -28,6 +29,10 @@ async def get_project(session_id: str, user_id: str) -> ProjectDocument | None:
 
     Returns:
         ProjectDocument if found and owned by user, None otherwise.
+
+    Raises:
+        ServiceError: the project could not be read. Not None: the client takes
+            the 404 as "no such project" and drops the one it is showing.
     """
     try:
         db = get_async_firestore_client()
@@ -88,4 +93,4 @@ async def get_project(session_id: str, user_id: str) -> ProjectDocument | None:
 
     except Exception as e:
         logger.error(f"[Projects] Error fetching project: {str(e)}", exc_info=True)
-        return None
+        raise ServiceError("Impossibile leggere il progetto. Riprova.", error_code="PROJECT_READ_FAILED") from e

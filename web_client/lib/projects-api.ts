@@ -1,4 +1,4 @@
-import { describeApiError, fetchWithAuth, fetchValidated } from '@/lib/api-client';
+import { describeApiError, fetchWithAuth } from '@/lib/api-client';
 import type { ProjectFileMetadata } from '@/types/projects';
 import { projectSchema } from '@/lib/validation/project-schema';
 import { z } from 'zod';
@@ -13,20 +13,21 @@ export const projectsApi = {
      * Returns null if the project is not found (404).
      */
     getProject: async (sessionId: string): Promise<z.infer<typeof projectSchema> | null> => {
-        try {
-            return await fetchValidated(
-                `${API_ROOT}/projects/${sessionId}`,
-                projectSchema
-            );
-        } catch (error: unknown) {
-            // Check if it's a network 404 vs validation error
-            const typedError = error as { status?: number; message?: string };
-            if (typedError?.status === 404) {
-                logger.debug('[ProjectsApi] Project not found (404), returning null');
-                return null;
-            }
-            throw new Error(typedError?.message ? describeApiError(typedError) : 'Errore nel recupero del progetto');
+        // Not `fetchValidated`: it throws the error body, which does not carry the status.
+        const response = await fetchWithAuth(`${API_ROOT}/projects/${encodeURIComponent(sessionId)}`);
+        if (response.status === 404) {
+            logger.debug('[ProjectsApi] Project not found (404), returning null');
+            return null;
         }
+        const body: unknown = await response.json().catch(() => undefined);
+        if (!response.ok) throw new Error(describeApiError(body));
+
+        const parsed = projectSchema.safeParse(body);
+        if (!parsed.success) {
+            console.error('[ProjectsApi] Invalid project:', parsed.error);
+            throw new Error('Errore nel recupero del progetto');
+        }
+        return parsed.data;
     },
 
     /**

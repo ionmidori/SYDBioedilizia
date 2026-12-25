@@ -5,7 +5,10 @@ Tests for project CRUD operations and API endpoints.
 """
 
 import pytest
+from google.api_core.exceptions import ServiceUnavailable
 from main import app
+from src.core.exceptions import ServiceError
+from src.db.projects import queries
 from src.models.project import (
     ProjectDocument,
     ProjectStatus,
@@ -64,3 +67,19 @@ def test_there_is_no_list_of_projects_nor_cross_project_report(path):
     """Phase 139: the dashboard is the user's one chat (the house). Its files are
     read live from projects/{chat_id}/files; there is nothing to list or sum."""
     assert "get" not in app.openapi()["paths"].get(path, {})
+
+
+async def test_a_failed_read_is_not_a_missing_project(mocker):
+    """None becomes a 404, and the client replaces the house it is showing with "not found"."""
+    db = mocker.MagicMock()
+    db.collection.return_value.document.return_value.get = mocker.AsyncMock(
+        side_effect=ServiceUnavailable("firestore down")
+    )
+    mocker.patch.object(queries, "get_async_firestore_client", return_value=db)
+
+    with pytest.raises(ServiceError) as failure:
+        await queries.get_project("p1", "u1")
+
+    assert failure.value.status_code == 502
+    assert failure.value.error_code == "PROJECT_READ_FAILED"
+    assert "firestore" not in failure.value.message

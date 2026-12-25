@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { HouseSettingsView } from '../HouseSettingsView';
 
-let mockProject: { data?: unknown; isLoading: boolean; error: Error | null };
+let mockProject: { data?: unknown; isLoading: boolean; isFetching?: boolean; error: Error | null };
 jest.mock('@/hooks/use-project', () => ({ useProject: () => mockProject }));
 const MockForm = jest.fn<React.ReactElement, [{ sessionId: string; initialData?: unknown }]>(() => <form aria-label="Dettagli" />);
 jest.mock('@/components/dashboard/ConstructionDetailsForm', () => ({
@@ -42,6 +42,14 @@ describe('HouseSettingsView (the details of the house)', () => {
         render(<HouseSettingsView chatId="chat-1" />);
 
         expect(screen.getByRole('alert')).toHaveTextContent('Non riusciamo a leggere i dettagli della tua casa');
+        expect(MockForm).not.toHaveBeenCalled();
+    });
+
+    it('shows no alert while a house that was missing is asked for again', () => {
+        mockProject = { data: null, isLoading: false, isFetching: true, error: null };
+        render(<HouseSettingsView chatId="chat-1" />);
+
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
         expect(MockForm).not.toHaveBeenCalled();
     });
 

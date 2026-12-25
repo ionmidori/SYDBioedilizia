@@ -10,9 +10,10 @@ import { useProject } from '@/hooks/use-project';
  * notes of the user's one chat, the context SYD quotes and designs from.
  */
 export function HouseSettingsView({ chatId }: { chatId: string }) {
-    const { data: project, isLoading, error } = useProject(chatId);
+    const { data: project, isLoading, isFetching, error } = useProject(chatId);
 
-    if (isLoading) {
+    // A missing house is asked for again on opening: until the answer it is loading, not an error.
+    if (isLoading || (isFetching && !project)) {
         return (
             <div className="flex items-center justify-center min-h-[30vh]">
                 <SydLoader size="lg" />

@@ -9,7 +9,8 @@ export function useProject(id: string) {
     queryKey: PROJECT_QUERY_KEY(id),
     queryFn: () => projectsApi.getProject(id),
     enabled: !!id, // Only fetch if ID is present
-    staleTime: 5 * 60 * 1000, // 5 minutes
+    // 5 minutes; a missing project is asked again at the next mount, it may exist by then.
+    staleTime: (query) => (query.state.data === null ? 0 : 5 * 60 * 1000),
     retry: 1,
   });
 }
