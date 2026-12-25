@@ -2,8 +2,8 @@
 What the conversation says, read from the ADK session events: the reply the
 client saw before this turn, the tools called and the client's own words.
 
-Read by the facts of the quote step (`src/adk/quote_facts.py`) and by the
-tools that need the client's words of this turn. What a text says (a change,
+Read by the facts of the quote step (`src/adk/quote_facts.py`), the gates of the
+agents and the tools that need the client's words of this turn. What a text says (a change,
 a courtesy) is in `src/services/reply_reading.py`.
 """
 from __future__ import annotations
@@ -15,6 +15,13 @@ from google.genai import types
 
 from src.adk.video_attachments import is_skipped_video_note
 from src.services.quote_step import STEP_REFUSED_PREFIX
+
+# What a session read wrongly can raise in the readers (a malformed event or state).
+READ_ERRORS = (AttributeError, KeyError, TypeError, ValueError)
+
+# How a restored session starts the notes it keeps as user content: not the client's words.
+RESTORED_CONTEXT_PREFIX = "[Contesto ripristinato"
+RESTORED_TOOL_PREFIX = "[Risultato di uno strumento"
 
 
 def message_text(content: types.Content | None) -> str:
@@ -34,12 +41,16 @@ def _refused(response: types.FunctionResponse) -> bool:
     return isinstance(result, str) and result.startswith(STEP_REFUSED_PREFIX)
 
 
+def _refused_ids(responses: Sequence[types.FunctionResponse]) -> set[str]:
+    return {r.id for r in responses if r.id and _refused(r)}
+
+
 def _turn_call_list(events: Sequence[Event], invocation_id: str) -> tuple[list[types.FunctionCall], set[str]]:
     """The turn's calls in order, without those the step gate refused (they did not
     run: the step must not move on because of them), and the ids already answered."""
     parts = _parts(events, invocation_id)
     responses = [p.function_response for p in parts if p.function_response]
-    refused = {r.id for r in responses if r.id and _refused(r)}
+    refused = _refused_ids(responses)
     answered = {r.id for r in responses if r.id}
     calls = [p.function_call for p in parts if p.function_call and p.function_call.id not in refused]
     return calls, answered
@@ -143,17 +154,41 @@ def client_words(events: Sequence[Event], invocation_id: str, user_content: type
     return message_text(failed.content)
 
 
+def client_talk(events: Sequence[Event]) -> list[tuple[str, str]]:
+    """Every client message of the session, oldest first, each with what the assistant
+    wrote since the one before it. The notes of the system are no message."""
+    talk: list[tuple[str, str]] = []
+    reply: list[str] = []
+    for event in events:
+        text = "" if event.partial else message_text(event.content)
+        if not text:
+            continue
+        if event.author != "user":
+            reply.append(text)
+        elif not (text.startswith((RESTORED_CONTEXT_PREFIX, RESTORED_TOOL_PREFIX)) or is_skipped_video_note(event.content)):
+            talk.append(("\n".join(reply), text))
+            reply = []
+    return talk
+
+
 TRANSFER_TOOL = "transfer_to_agent"
+
+
+def handed_back(events: Sequence[Event], invocation_id: str, router: str) -> bool:
+    """A sub-agent already worked on this turn and gave it back: routing it again could loop."""
+    return any(e.invocation_id == invocation_id and e.author not in (router, "user") for e in events)
 
 
 def routing_of(events: Sequence[Event], invocation_id: str, router: str) -> dict[str, object]:
     """Who worked on this turn: the agents the router handed it to, the ones that
-    gave it back, the router's other tools and who wrote the reply."""
+    gave it back, the router's other tools and who wrote the reply. A transfer a gate
+    refused did not happen."""
     turn = [e for e in events if e.invocation_id == invocation_id and e.author != "user"]
+    refused = _refused_ids([p.function_response for p in _parts(events, invocation_id) if p.function_response])
     calls = [
         (e.author, p.function_call)
         for e in turn if e.content is not None
-        for p in e.content.parts or [] if p.function_call
+        for p in e.content.parts or [] if p.function_call and p.function_call.id not in refused
     ]
     transfers = [(author, str((call.args or {}).get("agent_name") or "")) for author, call in calls
                  if call.name == TRANSFER_TOOL]

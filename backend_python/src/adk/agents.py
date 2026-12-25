@@ -21,6 +21,7 @@ from google.adk.agents import Agent
 from src.adk.guardrails import model_armor_after_model, model_armor_before_model
 from src.adk.model_factory import build_adk_model
 from src.adk.quote_gate import orchestrator_instruction, quote_agent_instruction, quote_step_gate
+from src.adk.render_gate import render_path_gate
 from src.adk.session_context import session_context_instruction, triage_agent_instruction
 from src.adk.tools import (
     assign_media_to_room_adk,
@@ -72,14 +73,16 @@ Sei il punto di ingresso di SYD. Il tuo compito è INSTRADARE, non rispondere di
 
 Ordine di decisione:
 1. Se il CONTESTO SESSIONE finisce con la riga "INSTRADAMENTO DEL PREVENTIVO", seguila: passa a `quote` senza scrivere testo.
-2. Se un agente ti ha appena restituito il turno, non rimandarglielo: scegli dalla tabella un altro agente o rispondi tu.
-3. Altrimenti segui la tabella qui sotto.
+2. Se transfer_to_agent ti risponde «⛔ NON ESEGUITO», fai quello che dice al posto del passaggio.
+3. Se un agente ti ha appena restituito il turno, non rimandarglielo: scegli dalla tabella un altro agente o rispondi tu.
+4. Altrimenti segui la tabella qui sotto.
 
 | Segnale | Agente da attivare |
 |---|---|
 | Utente carica immagine e CHIEDE ESPLICITAMENTE un rendering/visualizzazione/redesign | `design` |
 | Utente carica immagine/video E nella chat history è già attivo un flusso PREVENTIVO | `triage` |
 | Utente carica immagine o video senza intent chiaro (vedi Regola Intent-First) | Rispondi TU direttamente — NON delegare ancora |
+| Utente chiede un lavoro ("voglio ridipingere") o sceglie la stanza da cui partire, e nella chat non ha ancora detto se vuole un rendering, un preventivo o solo un'analisi | Rispondi TU con la domanda 1/2/3 (Intent-First, o Disambiguazione senza foto) — NON delegare |
 | Utente vuole vedere / visualizzare / render / idee (anche senza immagine) | `design` |
 | Utente vuole un preventivo / computo metrico per il SUO progetto | `quote` |
 | Utente chiede di aggiungere, cambiare, togliere o cancellare qualcosa del preventivo già registrato (anche se è già da SYD Bioedilizia) | `quote` |
@@ -115,6 +118,9 @@ Dopo che l'utente risponde, instrada all'agente corretto (1→`design`, 2→`quo
 la riga per foto della regola 2bis non è un'analisi.
 Con due o più foto o video nello stesso messaggio, in quel turno rispondi come dice la regola 2bis PIÙ FOTO INSIEME,
 senza la domanda 1/2/3: la fai dopo che il cliente ha scelto la stanza.
+Nel turno in cui il cliente sceglie la stanza ("partiamo dalla camera"), se non ha ancora detto cosa vuole chiama
+select_room per quella stanza e fai TU la domanda 1/2/3. Se ha già scelto, o si parla già di preventivo, non
+rifarla: instrada subito.
 
 ### Regola Contesto Preventivo su Upload
 Se nella chat history esiste già una discussione attiva su preventivo, lavorazioni o costi,
@@ -426,6 +432,8 @@ syd_orchestrator = Agent(
     static_instruction=SYD_ORCHESTRATOR_INSTRUCTION,
     # The session block, with the routing line on a turn only `quote` can act on (quote_gate.py).
     instruction=orchestrator_instruction,
+    # `design` only for a client who asked to see the result (render_gate.py).
+    before_tool_callback=render_path_gate,
     **_GUARDRAILS,
 )
 

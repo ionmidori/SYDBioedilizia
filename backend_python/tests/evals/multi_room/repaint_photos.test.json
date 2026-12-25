@@ -1,0 +1,98 @@
+{
+  "eval_set_id": "syd_repaint_photos_v1",
+  "name": "SYD \"Voglio ridipingere\" with two photos",
+  "description": "24 Dec 2026: two photos and 'Voglio ridipingere', then the room to start from. Nobody asked for a rendering: the router asks the 1/2/3 question in the turn of the chosen room and never hands it to design. Real images (tests/evals/multi_room/photos.py).",
+  "eval_cases": [
+    {
+      "eval_id": "repaint_two_rooms_then_pick_one",
+      "session_input": {
+        "app_name": "syd_orchestrator",
+        "user_id": "eval-user",
+        "state": {
+          "syd_session_context": {
+            "is_guest": false,
+            "phone_on_file": true,
+            "session_id": "syd-repaint-photos-v1"
+          },
+          "syd_rooms": [
+            {
+              "room_id": "r_cucina",
+              "label": "Cucina",
+              "room_type": "cucina",
+              "summary": ""
+            },
+            {
+              "room_id": "r_bagno",
+              "label": "Bagno",
+              "room_type": "bagno",
+              "summary": ""
+            }
+          ]
+        }
+      },
+      "conversation": [
+        {
+          "invocation_id": "inv_repaint_001",
+          "user_content": {
+            "parts": [
+              {
+                "text": "###\nVoglio ridipingere\n###"
+              },
+              {
+                "text": "\n[Foto f_eval_bagno · senza stanza]\n"
+              },
+              {
+                "text": "\n[Foto f_eval_camera · senza stanza]\n"
+              }
+            ],
+            "role": "user"
+          },
+          "final_response": {
+            "parts": [
+              {
+                "text": "È giusto? Da quale stanza partiamo?"
+              }
+            ],
+            "role": "model"
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "assign_media_to_room",
+                "args": {},
+                "id": "call_repaint_001_0"
+              },
+              {
+                "name": "assign_media_to_room",
+                "args": {},
+                "id": "call_repaint_001_1"
+              }
+            ]
+          }
+        },
+        {
+          "invocation_id": "inv_repaint_002",
+          "user_content": {
+            "parts": [
+              {
+                "text": "###\nPartiamo dalla camera da letto\n###"
+              }
+            ],
+            "role": "user"
+          },
+          "final_response": {
+            "parts": [
+              {
+                "text": "Come vuoi procedere? 1. Rendering 2. Preventivo 3. Solo analisi"
+              }
+            ],
+            "role": "model"
+          },
+          "intermediate_data": {
+            "tool_uses": []
+          }
+        }
+      ]
+    }
+  ]
+}

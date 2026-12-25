@@ -447,6 +447,42 @@ class TestSeveralPhotosEval:
         assert len(problems) == 1 and problem in problems[0], problems
 
 
+class TestPathAndRoomEvals:
+    """24 Dec 2026: a rendering only for who asks it, the room asked only when nobody told it."""
+
+    QUESTION = "Come vuoi procedere?\n\n1. 🎨 **Rendering**\n2. 📋 **Preventivo**\n3. 💬 **Solo analisi**"
+
+    @staticmethod
+    def _run(replies: list[str], *, turns: list[list[tuple[str, str]]] | None = None, agent: str = "design",
+             refused: bool = False, quotes: int = 1) -> SimpleNamespace:
+        responses = ResponseRecorder()
+        responses.texts = {f"inv{i}": [text] for i, text in enumerate(replies)}
+        responses.usage = {"inv0": [("syd_orchestrator", 1, 0), (agent, 1, 0)]}
+        calls = SimpleNamespace(turns=lambda: turns or [[] for _ in replies], refused={"inv0": [("r", "t")]} if refused else {})
+        return SimpleNamespace(responses=responses, tool_calls=calls, quotes=SimpleNamespace(quotes=[object()] * quotes))
+
+    @pytest.mark.parametrize(("name", "good", "bad"), [
+        ("repaint_photos", {"replies": ["Da quale stanza partiamo?", QUESTION]}, [
+            {"replies": ["Da quale stanza partiamo?", "Cosa vuoi conservare?"]},
+            {"replies": ["Da quale stanza partiamo?"]},
+            {"replies": ["ok", QUESTION], "turns": [[], [("syd_orchestrator", "transfer_to_agent")]]},
+        ]),
+        ("render_asked", {"replies": ["Quali elementi vuoi conservare?"]}, [
+            {"replies": [QUESTION]}, {"replies": ["ok"], "agent": "syd_orchestrator"}, {"replies": ["ok"], "refused": True},
+        ]),
+        ("room_already_told", {"replies": ["Ho registrato la richiesta."]}, [
+            {"replies": ["In quale stanza va questo lavoro: «Voglio ridipingere»?"]}, {"replies": ["ok"], "quotes": 0},
+        ]),
+    ])
+    def test_each_check_passes_on_the_right_reply_and_reports_the_wrong_ones(
+        self, name: str, good: dict, bad: list[dict]
+    ) -> None:
+        check = BACKEND_CHECKS[f"{name}.test.json"]
+        assert check(self._run(**good)) == []
+        for wrong in bad:
+            assert len(check(self._run(**wrong))) == 1, wrong
+
+
 class TestSingleFlowEvals:
     """The triage and design flows check the routing, as the only criterion that is stable.
 

@@ -29,7 +29,7 @@ from google.adk.tools import BaseTool, ToolContext
 
 from src.adk.quote_facts import quote_facts
 from src.adk.session_context import SESSION_CONTEXT_STATE_KEY, session_context_instruction
-from src.adk.turn_reading import calls_before, message_text
+from src.adk.turn_reading import READ_ERRORS, calls_before, handed_back, message_text
 from src.core.logger import get_logger
 from src.services.quote_state import ai_draft_action
 from src.services.quote_step import (
@@ -46,8 +46,6 @@ from src.services.quote_step import (
 logger = get_logger(__name__)
 
 _GATED_TOOLS = frozenset({REGISTER_TOOL, LOGIN_TOOL})
-# What a session read wrongly can raise in the readers (a malformed event or state).
-_READ_ERRORS = (AttributeError, KeyError, TypeError, ValueError)
 
 
 def _action(facts: QuoteFacts) -> str | None:
@@ -65,18 +63,9 @@ def quote_agent_instruction(context: ReadonlyContext) -> str:
                 quote_step(facts), _action(facts), quote_sent=facts.quote_sent, change_sent=facts.change_sent,
                 is_guest=facts.is_guest,
             )
-        except _READ_ERRORS as e:
+        except READ_ERRORS as e:
             logger.warning(f"[QuoteGate] Step line not computed: {type(e).__name__}")
     return session_context_instruction(context, step_line=line, playbook_field="prompt_guidance")
-
-
-def _handed_back(context: ReadonlyContext) -> bool:
-    """A sub-agent already worked on this turn and gave it back: routing it again could loop."""
-    router = context.agent_name
-    return any(
-        event.invocation_id == context.invocation_id and event.author not in (router, "user")
-        for event in context.session.events
-    )
 
 
 def orchestrator_instruction(context: ReadonlyContext) -> str:
@@ -85,8 +74,10 @@ def orchestrator_instruction(context: ReadonlyContext) -> str:
     route = False
     if context.state.get(SESSION_CONTEXT_STATE_KEY):
         try:
-            route = routes_to_quote(message_text(context.user_content)) and not _handed_back(context)
-        except _READ_ERRORS as e:
+            route = routes_to_quote(message_text(context.user_content)) and not handed_back(
+                context.session.events, context.invocation_id, context.agent_name
+            )
+        except READ_ERRORS as e:
             logger.warning(f"[QuoteGate] Router line not computed: {type(e).__name__}")
     return session_context_instruction(context, step_line=ROUTE_TO_QUOTE_LINE if route else None)
 
@@ -110,7 +101,7 @@ async def quote_step_gate(tool: BaseTool, args: dict[str, Any], tool_context: To
             step, tool.name, registered_this_turn=REGISTER_TOOL in before, is_guest=facts.is_guest,
             quote_sent=facts.quote_sent, change_sent=facts.change_sent,
         )
-    except _READ_ERRORS as e:
+    except READ_ERRORS as e:
         logger.warning(f"[QuoteGate] Step not computed, tool let through: {type(e).__name__}")
         return None
     if refusal is None:

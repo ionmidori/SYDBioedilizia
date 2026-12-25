@@ -1,0 +1,65 @@
+{
+  "eval_set_id": "syd_room_already_told_v1",
+  "name": "SYD A vague work whose rooms were told later",
+  "description": "24 Dec 2026: 'Voglio ridipingere' with no room, then the works of 'tutte e due le stanze' written with the kitchen open. The live room check must read the later message and not ask in which room the first one goes. No photo in the history on purpose: with photos the code settles it alone (tests/unit/test_room_quote.py).",
+  "eval_cases": [
+    {
+      "eval_id": "repaint_both_rooms_told_later",
+      "session_input": {
+        "app_name": "syd_orchestrator",
+        "user_id": "eval-user",
+        "state": {
+          "syd_session_context": {
+            "is_guest": false,
+            "phone_on_file": true,
+            "session_id": "syd-room-already-told-v1"
+          },
+          "syd_rooms": [
+            {
+              "room_id": "r_cucina",
+              "label": "Cucina",
+              "room_type": "cucina",
+              "summary": ""
+            },
+            {
+              "room_id": "r_bagno",
+              "label": "Bagno",
+              "room_type": "bagno",
+              "summary": ""
+            }
+          ]
+        }
+      },
+      "conversation": [
+        {
+          "invocation_id": "inv_told_001",
+          "user_content": {
+            "parts": [
+              {
+                "text": "###\nNon voglio un render. Voglio ridipingere tutte e due le stanze, bagno e cucina: pareti beige, soffitto bianco, casa a Roma. Le misure non le so, stimale tu. Prepara il preventivo.\n###"
+              }
+            ],
+            "role": "user"
+          },
+          "final_response": {
+            "parts": [
+              {
+                "text": "Ho registrato la richiesta di preventivo."
+              }
+            ],
+            "role": "model"
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "suggest_quote_items",
+                "args": {},
+                "id": "call_told_001_0"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
