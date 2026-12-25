@@ -540,6 +540,36 @@ async def test_what_the_check_understands_wins_over_the_photos():
     assert VAGUE in _own_talk(calls["Camera da letto"][0]) and VAGUE not in _own_talk(calls["Camera ospiti"][0])
 
 
+async def test_the_photo_s_own_room_gets_the_work_when_two_share_a_name():
+    twin = _room("camera_bis", "Camera da letto", "camera")
+    analyses = {"Camera da letto": BEDROOM_ANALYSES["Camera da letto"], "Soggiorno": BEDROOM_ANALYSES["Soggiorno"]}
+    history = [m for m in _repaint("f_camera1") if m.get("room_id") != "camera1"]
+    files = [_file("f_camera1", "camera1"), _file("f_bis", "camera_bis")]
+    with _project(rooms=[*BEDROOMS[:2], twin, BEDROOMS[3]], files=files, history=history, analyses=analyses) as mocks, \
+         _scoped({VAGUE: MessageScope(RoomScopeKind.UNCLEAR)}):
+        await _quote()
+
+    bedrooms = [c.args[0][0]["content"] for c in mocks["analyze"].await_args_list if "Stanza da quotare: Camera" in c.args[0][0]["content"]]
+    media = [c.args[1] for c in mocks["analyze"].await_args_list if "Stanza da quotare: Camera" in c.args[0][0]["content"]]
+    told = [any("f_camera1" in ref for ref in refs) for talk, refs in zip(bedrooms, media, strict=True) if VAGUE in _own_talk(talk)]
+    assert told == [True]
+
+
+async def test_a_vague_work_stays_with_its_rooms_in_the_next_call():
+    """The first call only asked for details: the work must not fall back to the background."""
+    history = [
+        *_repaint("f_camera1", "f_camera2"),
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "name": "suggest_quote_items"}]},
+        {"role": "tool", "tool_call_id": "c1", "content": "**Camera ospiti**: quale colore?"},
+        {"role": "user", "content": "beige", "room_id": "camera2"},
+    ]
+    with _project(rooms=BEDROOMS, files=BEDROOM_FILES, history=history, analyses=BEDROOM_ANALYSES) as mocks, \
+         _scoped({VAGUE: MessageScope(RoomScopeKind.UNCLEAR)}):
+        await _quote()
+
+    assert VAGUE in _own_talk(_calls_by_room(mocks["analyze"])["Camera ospiti"][0])
+
+
 @pytest.mark.parametrize("room_id", [None, DEFAULT_ROOM_ID, "sogg_cleared"])
 async def test_a_photo_in_no_usable_room_still_asks(room_id: str | None):
     """One photo without a room, in Generale or in a room the client cleared: no room is guessed."""

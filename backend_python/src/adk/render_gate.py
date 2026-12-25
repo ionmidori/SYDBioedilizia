@@ -26,14 +26,18 @@ logger = get_logger(__name__)
 
 DESIGN_AGENT = "design"
 
+# In every refusal: the reader may have missed a request, which must never be lost.
+_IF_ASKED = (
+    "Se in questo messaggio chiede di vedere o immaginare il risultato, o state già preparando un rendering, "
+    f"richiama transfer_to_agent verso `{DESIGN_AGENT}`. Altrimenti"
+)
 _ASK_FIRST = (
     f"{STEP_REFUSED_PREFIX}: il cliente non ha ancora detto se vuole un rendering, un preventivo o solo un'analisi. "
-    "Se in questo messaggio chiede di vedere o immaginare il risultato, richiama transfer_to_agent. Altrimenti "
-    "rispondi tu: se ha scelto una stanza chiama select_room, poi fai la domanda 1/2/3 e fermati."
+    f"{_IF_ASKED} rispondi tu: se ha scelto una stanza chiama select_room, poi fai la domanda 1/2/3 e fermati."
 )
 _GO_TO = (
-    f"{STEP_REFUSED_PREFIX}: il cliente ha già scelto {{choice}}, non un rendering. Passa il turno a `{{agent}}` con "
-    "transfer_to_agent, senza scrivere testo."
+    f"{STEP_REFUSED_PREFIX}: il cliente ha scelto {{choice}}, non un rendering. {_IF_ASKED} passa il turno a "
+    "`{agent}` con transfer_to_agent, senza scrivere testo."
 )
 _REFUSALS: dict[PathChoice | None, str] = {
     None: _ASK_FIRST,

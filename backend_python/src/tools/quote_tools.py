@@ -1645,23 +1645,21 @@ async def _route_unassigned(
     ]
     last_reply = _last_reply(history)
     room_by_path = rooms_by_media_path(project_files.values())
-    photo_rooms = [
-        [r.label for r in rooms_of_media(_extract_media_urls([m]), room_by_path, rooms, session_id)]
-        for m in candidates
-    ]
+    photo_rooms = [rooms_of_media(_extract_media_urls([m]), room_by_path, rooms, session_id) for m in candidates]
     try:
         scopes: list[MessageScope] = await classify_room_scope(
             [str(m.get("content")) for m in candidates], [r.label for r in rooms],
-            last_reply=last_reply, recent=recent, photo_rooms=photo_rooms,
+            last_reply=last_reply, recent=recent, photo_rooms=[[r.label for r in shown] for shown in photo_rooms],
         )
     except RoomScopeUnavailable:
         return ROOM_SCOPE_FAILED_REPLY
-    scopes = [
-        MessageScope(RoomScopeKind.ROOMS, tuple(shown)) if s.kind is RoomScopeKind.UNCLEAR and shown else s
-        for s, shown in zip(scopes, photo_rooms, strict=True)
-    ]
     pairs = list(zip(candidates, scopes, fresh, strict=True))
-    unclear = [str(m.get("content")) for m, s, f in pairs if f and s.kind is RoomScopeKind.UNCLEAR]
+    # What the check cannot place is about the rooms of its photos (by id: two may share a name).
+    by_photo = [(m, shown) for m, s, shown in zip(candidates, scopes, photo_rooms, strict=True)
+                if s.kind is RoomScopeKind.UNCLEAR and shown]
+    settled = {id(m) for m, _ in by_photo}
+    unclear = [str(m.get("content")) for m, s, f in pairs
+               if f and s.kind is RoomScopeKind.UNCLEAR and id(m) not in settled]
     if unclear and WHICH_ROOM_QUESTION not in last_reply:
         return _which_room_for_reply(unclear)
     if any(f and s.kind is RoomScopeKind.ALL for _, s, f in pairs) and OTHER_ROOMS_QUESTION not in last_reply:
@@ -1669,6 +1667,10 @@ async def _route_unassigned(
     named: dict[str, list[dict[str, Any]]] = {}
     by_label = {r.label: r for r in rooms}
     added: list[RoomSchema] = []
+    for m, shown in by_photo:
+        for room in shown:
+            named.setdefault(room.room_id, []).append(m)
+        added.extend(shown)
     for m, scope, is_fresh in pairs:
         if scope.kind is not RoomScopeKind.ROOMS:
             continue

@@ -13,6 +13,7 @@ from src.adk.adk_orchestrator import _history_events
 from src.adk.agents import design_agent, syd_orchestrator
 from src.adk.session_context import HOUSE_QUOTE_STATE_KEY, session_context_delta
 from src.adk.turn_reading import message_text, routing_of
+from src.services.card_event import CARD_EVENT_TEXTS
 from src.services.quote_step import STEP_REFUSED_PREFIX
 from tests.unit.adk_event_fakes import text_event, user_message
 from tests.unit.test_quote_gate import _say, _ScriptedLlm
@@ -130,6 +131,28 @@ async def test_a_tool_result_of_a_restored_chat_is_not_the_client_s_words():
     ])
     events = await _turn("Partiamo da camera da letto", [_to("design"), _say(QUESTION)], before=restored)
     assert _reply(events) == (ROUTER, QUESTION)
+
+
+@pytest.mark.parametrize("signal", list(CARD_EVENT_TEXTS.values()))
+async def test_a_button_of_the_card_is_not_the_client_s_words(signal: str):
+    before = [text_event("user", "Vorrei un render"), text_event("design", "Ecco."),
+              text_event("user", f"###\n{signal}\n###"), text_event(ROUTER, "Richiesta inviata.")]
+    events = await _turn("ora cambia il colore delle pareti in verde", [_to("design")], before=before)
+    assert _reply(events)[0] == "design" and not _refusals(events)
+
+
+async def test_an_answer_with_a_photo_is_read_without_its_label():
+    before = [*REPAINT, text_event("user", "camera"), text_event(ROUTER, QUESTION)]
+    events = await _turn("###\n1\n###\n[Foto f_1 · Camera]", [_to("design")], before=before)
+    assert _reply(events)[0] == "design" and not _refusals(events)
+
+
+@pytest.mark.parametrize("before", [[], [text_event("user", "Mi serve un preventivo"), text_event(ROUTER, "Certo.")]])
+async def test_every_refusal_tells_the_router_how_to_go_on(before: list[Event]):
+    """A rendering asked in words the reader does not know is never lost."""
+    events = await _turn("Che effetto farebbe un verde salvia?", [_to("design"), _to("design")], before=before)
+    [refusal] = _refusals(events)
+    assert "richiama transfer_to_agent" in refusal and _reply(events)[0] == "design"
 
 
 async def test_the_refusal_is_logged_without_the_client_s_words(caplog):

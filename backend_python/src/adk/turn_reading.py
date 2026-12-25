@@ -8,12 +8,14 @@ a courtesy) is in `src/services/reply_reading.py`.
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 
 from google.adk.events import Event
 from google.genai import types
 
 from src.adk.video_attachments import is_skipped_video_note
+from src.services.card_event import CARD_EVENT_TEXTS
 from src.services.quote_step import STEP_REFUSED_PREFIX
 
 # What a session read wrongly can raise in the readers (a malformed event or state).
@@ -154,19 +156,31 @@ def client_words(events: Sequence[Event], invocation_id: str, user_content: type
     return message_text(failed.content)
 
 
+# What the orchestrator adds around the client's words: the ### marks and the media labels.
+_ADDED_TEXT = re.compile(r"###|\[\w+(?: \S+)? · [^\]\n]*\]")
+
+
+def _typed_words(content: types.Content | None) -> str | None:
+    """What the client typed in a user message; None for a note or a signal of the system."""
+    text = message_text(content)
+    if text.startswith((RESTORED_CONTEXT_PREFIX, RESTORED_TOOL_PREFIX)) or is_skipped_video_note(content):
+        return None
+    words = _ADDED_TEXT.sub(" ", text).strip()
+    return None if words in CARD_EVENT_TEXTS.values() else words
+
+
 def client_talk(events: Sequence[Event]) -> list[tuple[str, str]]:
     """Every client message of the session, oldest first, each with what the assistant
-    wrote since the one before it. The notes of the system are no message."""
+    wrote since the one before it."""
     talk: list[tuple[str, str]] = []
     reply: list[str] = []
     for event in events:
-        text = "" if event.partial else message_text(event.content)
-        if not text:
+        if event.partial:
             continue
         if event.author != "user":
-            reply.append(text)
-        elif not (text.startswith((RESTORED_CONTEXT_PREFIX, RESTORED_TOOL_PREFIX)) or is_skipped_video_note(event.content)):
-            talk.append(("\n".join(reply), text))
+            reply.append(message_text(event.content))
+        elif (words := _typed_words(event.content)) is not None:
+            talk.append(("\n".join(filter(None, reply)), words))
             reply = []
     return talk
 
