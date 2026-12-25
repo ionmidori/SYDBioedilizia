@@ -14,16 +14,6 @@ jest.mock('@/hooks/useAuth', () => ({
     useAuth: () => ({ user: mockUser, refreshUser: mockRefreshUser }),
 }));
 
-const mockUpdatePreferences = jest.fn().mockResolvedValue(undefined);
-let mockPreferencesError: string | null = null;
-jest.mock('@/hooks/useUserPreferences', () => ({
-    useUserPreferences: () => ({
-        preferences: { notifications: { email: true, quoteReady: false }, ui: { sidebarCollapsed: false } },
-        updatePreferences: mockUpdatePreferences,
-        error: mockPreferencesError,
-    }),
-}));
-
 // A stable reference across renders — matches the real hook's useCallback([user])
 // and avoids spuriously re-firing the effect that seeds displayName from `user`.
 const mockCheckHasPasskeys = jest.fn();
@@ -56,7 +46,6 @@ function makeFile(name: string, type: string, size: number): File {
 describe('ProfilePage', () => {
     beforeEach(() => {
         jest.clearAllMocks();
-        mockPreferencesError = null;
         mockUser = {
             uid: 'user-1',
             displayName: 'Mario Rossi',
@@ -189,10 +178,10 @@ describe('ProfilePage', () => {
         });
     });
 
-    it('surfaces a notifications-toggle failure in the shared banner', async () => {
-        mockPreferencesError = 'Errore nel salvataggio delle preferenze';
+    it('offers no notification setting: nothing would respect it', () => {
         render(<ProfilePage />);
 
-        expect(await screen.findByRole('alert')).toHaveTextContent('Errore nel salvataggio delle preferenze');
+        expect(screen.queryByRole('switch')).not.toBeInTheDocument();
+        expect(screen.queryByText(/notifiche/i)).not.toBeInTheDocument();
     });
 });

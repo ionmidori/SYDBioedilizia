@@ -2,8 +2,7 @@
 
 import { useState, useRef, useEffect, useCallback } from "react";
 import { useAuth } from "@/hooks/useAuth";
-import { useUserPreferences } from "@/hooks/useUserPreferences";
-import { User, Lock, Bell, Camera, Save, AlertTriangle, CheckCircle2 } from "lucide-react";
+import { User, Lock, Camera, Save, AlertTriangle, CheckCircle2 } from "lucide-react";
 import NextImage from "next/image";
 import { updateProfileDisplayName, uploadProfileAvatar } from "@/lib/auth/profile-client";
 import { compressImage } from "@/lib/media-utils";
@@ -65,7 +64,6 @@ function ProfileFeedbackBanner({
 
 export default function ProfilePage() {
     const { user, refreshUser } = useAuth();
-    const { preferences, updatePreferences, error: preferencesError } = useUserPreferences();
     const { checkHasPasskeys, hasPasskeys } = usePasskey();
     const [isSavingProfile, setIsSavingProfile] = useState(false);
     const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
@@ -114,15 +112,6 @@ export default function ProfilePage() {
             }
         };
     }, []);
-
-    // Surface a notifications-save failure through the same banner as everything else.
-    useEffect(() => {
-        if (preferencesError) {
-            // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional: surface a hook-internal failure in the page's shared banner
-            setFeedbackPlacement('top');
-            setErrorMessage(preferencesError);
-        }
-    }, [preferencesError]);
 
     const initials = user?.displayName
         ? user.displayName.split(' ').map(n => n[0]).join('').toUpperCase()
@@ -211,26 +200,12 @@ export default function ProfilePage() {
         }
     };
 
-    const toggleQuoteNotifications = async () => {
-        if (!preferences) return;
-
-        await updatePreferences({
-            notifications: {
-                ...preferences.notifications,
-                quoteReady: !preferences.notifications?.quoteReady
-            }
-        });
-        // Failure (if any) surfaces via the `preferencesError` effect above —
-        // useUserPreferences.updatePreferences() never rejects, it records
-        // the failure on its own `error` state instead.
-    };
-
     return (
         <div className="max-w-4xl mx-auto space-y-10 pb-20 animate-in fade-in slide-in-from-bottom-4 duration-700">
             {/* Header */}
             <div className="flex flex-col gap-2">
                 <h1 className="text-3xl md:text-4xl font-bold text-ink font-serif">Il Tuo <span className="text-accent-ink italic">Profilo</span></h1>
-                <p className="text-ink-muted">Gestisci le tue informazioni personali e le preferenze dell&apos;account.</p>
+                <p className="text-ink-muted">Gestisci le tue informazioni personali e la sicurezza dell&apos;account.</p>
             </div>
 
             {/* Feedback banner */}
@@ -357,49 +332,6 @@ export default function ProfilePage() {
 
             {/* Password & Sessions */}
             <AccountSecurityCard />
-
-            {/* Notifications */}
-            <div className="p-8 glass border border-line rounded-3xl space-y-6">
-                <div className="flex items-center gap-3 text-accent-ink">
-                    <Bell className="w-5 h-5" />
-                    <h3 className="font-bold uppercase tracking-widest text-xs">Preferenze Notifiche</h3>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="flex items-center justify-between p-4 rounded-xl bg-surface hover:bg-surface-muted transition-colors group">
-                        <div className="space-y-0.5">
-                            <label
-                                id="quote-ready-label"
-                                htmlFor="quote-ready-switch"
-                                className="text-ink font-medium group-hover:text-accent-ink transition-colors cursor-pointer"
-                            >
-                                Aggiornamenti Preventivi
-                            </label>
-                            <p id="quote-ready-desc" className="text-sm text-ink-muted">
-                                Ricevi notifiche quando i preventivi sono pronti
-                            </p>
-                        </div>
-                        <button
-                            id="quote-ready-switch"
-                            type="button"
-                            role="switch"
-                            aria-checked={Boolean(preferences?.notifications?.quoteReady)}
-                            aria-labelledby="quote-ready-label"
-                            aria-describedby="quote-ready-desc"
-                            onClick={toggleQuoteNotifications}
-                            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas ${
-                                preferences?.notifications?.quoteReady ? 'bg-primary' : 'bg-line-strong'
-                            }`}
-                        >
-                            <span
-                                aria-hidden="true"
-                                className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-surface border border-transparent transition-transform ${
-                                    preferences?.notifications?.quoteReady ? 'translate-x-6' : 'translate-x-1'
-                                }`}
-                            />
-                        </button>
-                    </div>
-                </div>
-            </div>
 
             {/* Save Button */}
             <div data-testid="profile-save-section" className="flex flex-col sm:flex-row sm:items-center sm:justify-end gap-4">

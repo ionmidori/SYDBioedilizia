@@ -31,9 +31,8 @@ Lo streaming delle risposte di SYD non rientra nell'eccezione: arriva dal backen
 | `useChatHistory` | `sessions/{id}/messages` | la sessione esiste ed è dell'utente |
 | `useProjectRooms` | `projects/{id}/rooms` | il progetto esiste ed è dell'utente |
 | `useHouseFiles` | `projects/{id}/files` | il progetto esiste ed è dell'utente |
-| `useUserPreferences` | `users/{uid}/preferences/general` | `uid` è quello dell'utente |
 
-Per tutti e quattro le regole hanno `allow write: if false`.
+Per tutti e tre le regole hanno `allow write: if false`.
 
 ## Conseguenze
 

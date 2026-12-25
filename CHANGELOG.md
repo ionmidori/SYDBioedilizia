@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   says to try again later. An email more than 10 minutes late no longer blocks the
   quote: a new send or a revision cancels it.
 
+### Removed
+- **Quote notifications switch in the profile**: it saved a choice that no email took into account.
+
 ### Fixed
 - **Room measures from a photo** take about half the time to estimate, and the estimate
   starts as soon as the photo is filed in its room.
