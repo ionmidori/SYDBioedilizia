@@ -7,7 +7,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { PROJECT_QUERY_KEY } from "@/hooks/use-project";
 import { projectsApi } from "@/lib/projects-api";
 import { projectDetailsSchema, type ProjectDetailsFormData } from "@/lib/validation/project-details-schema";
-import type { ProjectDetails } from "@/types/projects";
+import type { Project, ProjectDetails } from "@/types/projects";
 import { CheckCircle2, XCircle } from "lucide-react";
 import { SydLoader } from "@/components/ui/SydLoader";
 
@@ -39,7 +39,11 @@ export default function ConstructionDetailsForm({
         reset,
     } = useForm<ProjectDetailsFormData>({
         resolver: zodResolver(projectDetailsSchema),
-        defaultValues: initialData
+        // Not `defaultValues`: the house can be read again while the form is open. The fields the
+        // client has not touched follow it, so a save does not write old data over newer data.
+        // `reset` below inherits this option, and turns it off.
+        resetOptions: { keepDirtyValues: true },
+        values: initialData
             ? {
                   id: initialData.id,
                   footage_sqm: initialData.footage_sqm,
@@ -49,8 +53,10 @@ export default function ConstructionDetailsForm({
                       city: initialData.address.city,
                       zip: initialData.address.zip,
                   },
-                  budget_cap: initialData.budget_cap,
-                  technical_notes: initialData.technical_notes,
+                  // None in a chat that took the house from an earlier one: empty until the client writes it.
+                  budget_cap: initialData.budget_cap as number,
+                  // Not undefined: the library leaves the old text in the field.
+                  technical_notes: initialData.technical_notes ?? "",
                   renovation_constraints: initialData.renovation_constraints,
               }
             : {
@@ -72,7 +78,13 @@ export default function ConstructionDetailsForm({
         startTransition(async () => {
             try {
                 await projectsApi.updateProjectDetails(sessionId, data);
-                // What the dashboard shows of the house is a cached query, not the page.
+                // "Ripristina Campi" goes back to what is saved; what was written meanwhile stays.
+                reset(data, { keepValues: true, keepDirtyValues: false });
+                // What the dashboard shows of the house is a cached query, not the page. The saved details
+                // go there first: if the house cannot be read again, reopening the form must not start
+                // from the old ones.
+                queryClient.setQueryData<Project | null>(PROJECT_QUERY_KEY(sessionId), (project) =>
+                    project && { ...project, construction_details: { ...data, technical_notes: data.technical_notes } });
                 await queryClient.invalidateQueries({ queryKey: PROJECT_QUERY_KEY(sessionId) });
                 setSubmitMessage({ type: "success", text: "Dettagli della casa aggiornati." });
                 setTimeout(() => setSubmitMessage(null), 5000);
@@ -274,7 +286,7 @@ export default function ConstructionDetailsForm({
                 <div className="flex flex-col-reverse gap-3 border-t border-line pt-5 sm:flex-row sm:justify-end">
                     <button
                         type="button"
-                        onClick={() => reset()}
+                        onClick={() => reset(undefined, { keepDirtyValues: false })}
                         disabled={isPending}
                         className="min-h-11 cursor-pointer select-none rounded-xl border border-line bg-surface px-5 text-sm font-semibold text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink disabled:cursor-not-allowed disabled:opacity-50 touch-manipulation"
                     >
