@@ -39,6 +39,14 @@ export const userPreferencesSchema = z.object({
     }).optional(),
 });
 
+/**
+ * The preferences as stored in Firestore. The backend takes any text as theme: a
+ * `ui` section that is not valid is dropped alone, the notification choices stay.
+ */
+export const storedPreferencesSchema = userPreferencesSchema.extend({
+    ui: userPreferencesSchema.shape.ui.catch(undefined),
+});
+
 // Type exports for TypeScript
 export type ProfileUpdateData = z.infer<typeof profileUpdateSchema>;
 export type UserPreferences = z.infer<typeof userPreferencesSchema>;

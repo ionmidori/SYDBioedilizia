@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { db } from '@/lib/firebase';
 import { doc, onSnapshot } from 'firebase/firestore';
-import { type UserPreferences, userPreferencesSchema } from '@/lib/validation/profile-schema';
+import { storedPreferencesSchema, type UserPreferences } from '@/lib/validation/profile-schema';
 import { usersApi } from '@/lib/users-api';
 
 /**
@@ -44,7 +44,7 @@ export function useUserPreferences() {
             (snapshot) => {
                 setIsLoading(false);
                 if (snapshot.exists()) {
-                    const parsed = userPreferencesSchema.safeParse(snapshot.data());
+                    const parsed = storedPreferencesSchema.safeParse(snapshot.data());
                     if (!parsed.success) {
                         console.error('[useUserPreferences] Invalid document:', parsed.error);
                         setError('Errore nel caricamento delle preferenze');

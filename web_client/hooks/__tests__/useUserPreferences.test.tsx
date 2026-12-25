@@ -85,6 +85,24 @@ describe('useUserPreferences', () => {
         expect(result.current.error).toBeNull();
     });
 
+    it('keeps the stored notification choices when only the ui section is not valid', async () => {
+        mockUser = { uid: 'u1' };
+        const { result } = renderHook(() => useUserPreferences());
+
+        // The backend takes any text as theme.
+        act(() => snapshotCb({
+            exists: () => true,
+            data: () => ({
+                notifications: { email: false, quoteReady: false },
+                ui: { theme: 'system', sidebarCollapsed: true },
+            }),
+        }));
+
+        await waitFor(() => expect(result.current.isLoading).toBe(false));
+        expect(result.current.preferences.notifications).toEqual({ email: false, quoteReady: false });
+        expect(result.current.error).toBeNull();
+    });
+
     it('keeps the current preferences and says so when the document is not valid', async () => {
         mockUser = { uid: 'u1' };
         const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
