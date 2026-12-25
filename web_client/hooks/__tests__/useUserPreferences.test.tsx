@@ -70,6 +70,34 @@ describe('useUserPreferences', () => {
         expect(result.current.preferences.notifications.email).toBe(true);
     });
 
+    it('fills in what the stored document does not say', async () => {
+        mockUser = { uid: 'u1' };
+        const { result } = renderHook(() => useUserPreferences());
+
+        // The backend writes only the sections it was sent, and no theme as null.
+        act(() => snapshotCb({ exists: () => true, data: () => ({ ui: { theme: null, sidebarCollapsed: true } }) }));
+
+        await waitFor(() => expect(result.current.isLoading).toBe(false));
+        expect(result.current.preferences).toEqual({
+            notifications: { email: true, quoteReady: true },
+            ui: { theme: null, sidebarCollapsed: true },
+        });
+        expect(result.current.error).toBeNull();
+    });
+
+    it('keeps the current preferences and says so when the document is not valid', async () => {
+        mockUser = { uid: 'u1' };
+        const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+        const { result } = renderHook(() => useUserPreferences());
+
+        act(() => snapshotCb({ exists: () => true, data: () => ({ notifications: { quoteReady: 'yes' } }) }));
+
+        await waitFor(() => expect(result.current.isLoading).toBe(false));
+        expect(result.current.preferences.notifications).toEqual({ email: true, quoteReady: true });
+        expect(result.current.error).toBe('Errore nel caricamento delle preferenze');
+        errorSpy.mockRestore();
+    });
+
     it('surfaces a subscription error in Italian', async () => {
         mockUser = { uid: 'u1' };
         const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
