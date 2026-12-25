@@ -17,9 +17,9 @@ from google.genai import types as genai_types
 from pydantic import BaseModel, Field, ValidationError
 from src.core.chat_timing import record_genai_usage
 from src.core.config import settings
+from src.core.exceptions import ChatFrozen
 from src.core.models import ModelRole, get_genai_client, get_model_id
 from src.core.money import to_decimal
-from src.core.exceptions import ChatFrozen
 from src.db.firebase_client import get_async_firestore_client
 from src.repositories.conversation_repository import ConversationRepository
 from src.repositories.room_repository import get_room_repository

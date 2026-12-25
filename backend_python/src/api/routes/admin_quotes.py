@@ -129,14 +129,13 @@ async def get_dossier(
 
     snapshot = quote.get("client_snapshot") or {}
     owner = quote.get("user_id") or project.get("userId") or ""
-    media, revisions, deliveries, live, proposal, archived, others = await asyncio.gather(
+    media, revisions, deliveries, live, proposal, (archived, others) = await asyncio.gather(
         svc.signed_media(quote, project_id),
         svc.revision_summaries(db, project_id),
         svc.delivery_summaries(db, project_id),
         get_client_profile(owner) if owner else asyncio.sleep(0, result=None),
         read_proposal(db, project_id),
-        svc.archived_rooms(db, project_id),
-        svc.other_quotes(db, project_id, owner),
+        asyncio.gather(svc.archived_rooms(db, project_id), svc.other_quotes(db, project_id, owner)),
     )
     client_live = None
     changed = False

@@ -178,14 +178,13 @@ async def open_chat(db: Any, uid: str, chat_id: str, *, now: datetime | None = N
         quote = await _read(quote_doc_ref(db, chat_id), transaction)
         if quote is not None and quote.get("status") == QuoteStatus.DELETED:
             raise ChatNotOpenable()
-        left = await read_session(db, current, transaction) if current not in (None, chat_id) else None
-        # Only a chat of theirs is frozen: a stale pointer is just replaced.
-        if current is None or left is None or chat_state(left, uid) is not ChatState.VALID:
-            left = None
-        project = await _read(_project_ref(db, current), transaction) if left is not None else None
+        left = project = None
+        if current is not None and current != chat_id:
+            left = await read_session(db, current, transaction)
+            project = await _read(_project_ref(db, current), transaction)
 
-        # Reads done: writes from here on.
-        if current is not None and left is not None:
+        # Reads done: writes from here on. A pointer to no chat of theirs is just replaced.
+        if current is not None and left is not None and chat_state(left, uid) is ChatState.VALID:
             _freeze(transaction, db, uid, current, left, project, now)
         if is_frozen(target):
             _unfreeze(transaction, db, chat_id)

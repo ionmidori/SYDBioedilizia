@@ -166,9 +166,9 @@ class SpecStore:
         room = None if section_key == CHAT_SPEC_KEY else self._project(db, project_id).collection(ROOMS).document(section_key)
 
         async def body(transaction: Any) -> RoomInterventionSpec | None:
-            await ensure_not_frozen(db, project_id, transaction=transaction)
             if guard is not None:
                 await guard(transaction)
+            await ensure_not_frozen(db, project_id, transaction=transaction)
             # Every read before the first write (Firestore transactions).
             room_snap = await room.get(transaction=transaction) if room is not None else None
             room_data = (room_snap.to_dict() or {}) if room_snap is not None and room_snap.exists else None

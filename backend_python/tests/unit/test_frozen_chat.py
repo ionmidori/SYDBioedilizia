@@ -38,7 +38,7 @@ def db(monkeypatch):
     monkeypatch.setattr("src.middleware.app_check.ENABLE_APP_CHECK", False)
     monkeypatch.setattr(transactions, "run_transaction", run_fake_transaction)
     for module in (
-        projects_router, quote_routes, update_metadata, mutations, conversation_repository, room_repository,
+        projects_router, quote_routes, mutations, conversation_repository, room_repository,
         spec_store, chat_clear, confirmation_service, quote_submission, quote_tools,
     ):
         monkeypatch.setattr(module, "get_async_firestore_client", lambda: fake)
@@ -48,7 +48,7 @@ def db(monkeypatch):
 
     monkeypatch.setattr(quote_submission, "_transact", transact)
     monkeypatch.setattr(quote_followup, "_transact", transact)
-    monkeypatch.setattr(update_metadata, "project_owner", lambda _project_id: OWNER)
+    monkeypatch.setattr(update_metadata, "project_document", lambda project_id: fake.get_data("projects", project_id))
     monkeypatch.setattr(update_metadata, "get_storage_client", MagicMock())
     _sign_in(UserSession(uid=OWNER, email="o@x.it", is_authenticated=True))
     limiter.reset()
@@ -151,8 +151,7 @@ async def test_a_frozen_chat_stays_closed_to_others_as_before(db):
     _sign_in(UserSession(uid="someone", email="s@x.it", is_authenticated=True))
 
     for method, url, kwargs in CLIENT_WRITES:
-        if url not in ("/api/update-file-metadata",):
-            assert (await _call(method, url, **kwargs)).status_code in (403, 404), url
+        assert (await _call(method, url, **kwargs)).status_code in (403, 404), url
 
 
 # ── A reply still running when the client opened another chat ────────────────

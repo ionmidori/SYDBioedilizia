@@ -123,6 +123,15 @@ export const archivedRoomSchema = z.object({
 });
 export type ArchivedRoom = z.infer<typeof archivedRoomSchema>;
 
+// Another quote of the same client (one chat = one quote).
+export const clientQuoteRefSchema = z.object({
+  project_id: z.string(),
+  quote_number: z.string().nullable().optional(),
+  status: quoteStatusSchema,
+  updated_at: z.string().nullable().optional(),
+});
+export type ClientQuoteRef = z.infer<typeof clientQuoteRefSchema>;
+
 export const quoteDossierSchema = z.object({
   project_id: z.string(),
   project_name: z.string().nullable().optional(),
@@ -135,6 +144,9 @@ export const quoteDossierSchema = z.object({
   deliveries: z.array(deliverySummarySchema).default([]),
   proposal: quoteProposalSchema.nullable().optional(),
   archived_rooms: z.array(archivedRoomSchema).default([]),
+  // The client opened another chat: this quote is closed to them, not to the team.
+  chat_frozen: z.boolean().default(false),
+  other_quotes: z.array(clientQuoteRefSchema).default([]),
 });
 export type QuoteDossier = z.infer<typeof quoteDossierSchema>;
 

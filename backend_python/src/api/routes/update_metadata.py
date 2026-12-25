@@ -10,12 +10,12 @@ from google.api_core.exceptions import GoogleAPIError
 from google.auth.exceptions import GoogleAuthError
 from pydantic import BaseModel, Field, field_validator, model_validator
 from src.auth.jwt_handler import get_current_user_id
-from src.core.exceptions import PermissionDenied, ResourceNotFound, ServiceError
+from src.core.exceptions import ChatFrozen, PermissionDenied, ResourceNotFound, ServiceError
 from src.core.logger import get_logger
-from src.db.firebase_client import get_async_firestore_client, get_storage_client
-from src.db.projects.freeze import ensure_not_frozen
+from src.db.firebase_client import get_storage_client
+from src.db.projects.freeze import is_frozen
 from src.schemas.room import RoomType
-from src.tools.project_storage import ProjectNotFoundError, project_owner
+from src.tools.project_storage import ProjectNotFoundError, project_document, project_owner
 from src.utils.download import media_prefixes
 from starlette.concurrency import run_in_threadpool
 
@@ -89,14 +89,15 @@ async def update_file_metadata(
 
     try:
         try:
-            owner = await run_in_threadpool(project_owner, request.project_id)
+            project = await run_in_threadpool(project_document, request.project_id)
         except ProjectNotFoundError as e:
             raise ResourceNotFound("Project not found") from e
-        if owner != user_id:
+        if project_owner(project) != user_id:
             # No ids in the log: a project id is a session id (an access token).
             logger.warning("[UpdateMetadata] Refused: caller is not the project owner")
             raise PermissionDenied("You don't have permission to edit this project's files")
-        await ensure_not_frozen(get_async_firestore_client(), request.project_id)
+        if is_frozen(project):
+            raise ChatFrozen()
 
         if not await run_in_threadpool(_patch_blob_metadata, request.file_path, update):
             raise ResourceNotFound("File not found in storage")

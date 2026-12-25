@@ -76,6 +76,7 @@ function listItemOf(quote: Quote, listed: QuoteListItem | undefined): QuoteListI
             item_count: quote.items.length,
             updated_at: quote.updated_at ?? '',
             pdf_available: false,
+            chat_frozen: false,
         }
     );
 }
