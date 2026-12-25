@@ -49,12 +49,13 @@ class ProjectDetails(BaseModel):
     Comprehensive construction site details, as saved.
     This serves as the Single Source of Truth for AI context.
     The size limits are on `ProjectDetailsUpdate`: details saved before them stay readable.
+    `budget_cap` is missing in a chat that took the house data from the one before.
     """
     id: str = Field(..., description="Project session_id reference")
     footage_sqm: float = Field(..., gt=0, le=100000, description="Square meters of property")
     property_type: PropertyType = Field(..., description="Type of property")
     address: Address = Field(..., description="Construction site address")
-    budget_cap: float = Field(..., gt=0, description="Maximum budget in EUR")
+    budget_cap: float | None = Field(None, gt=0, description="Maximum budget in EUR")
     technical_notes: str | None = Field(None, max_length=1000, description="Additional technical notes")
     renovation_constraints: list[str] = Field(default_factory=list, description="List of renovation constraints")
 

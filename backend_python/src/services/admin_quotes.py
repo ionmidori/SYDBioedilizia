@@ -653,9 +653,13 @@ async def archived_rooms(db: Any, project_id: str) -> list[ArchivedRoom]:
     ]
 
 
+_LISTED_STATUSES = frozenset(QuoteStatus) - {QuoteStatus.DELETED}
+
+
 async def other_quotes(db: Any, project_id: str, owner: str) -> list[ClientQuoteRef]:
     """The quotes of the client's other chats, newest first (a client who starts a new
-    chat leaves the quote of the earlier one with the team)."""
+    chat leaves the quote of the earlier one with the team). A deleted one, or one with a
+    status of before `QuoteStatus`, is left out: this list never breaks the dossier."""
     if not owner:
         return []
     projects = db.collection("projects").where(filter=FieldFilter("userId", "==", owner)).select([])
@@ -663,10 +667,10 @@ async def other_quotes(db: Any, project_id: str, owner: str) -> list[ClientQuote
     found: list[ClientQuoteRef] = []
     for other, snap in zip(ids, await asyncio.gather(*(quote_doc_ref(db, i).get() for i in ids)), strict=True):
         data = (snap.to_dict() or {}) if snap.exists else {}
-        if snap.exists and data.get("status") != QuoteStatus.DELETED:
+        if data.get("status") in _LISTED_STATUSES:
             found.append(ClientQuoteRef(
                 project_id=other, quote_number=data.get("quote_number"),
-                status=data.get("status", "draft"), updated_at=_aware(data.get("updated_at")),
+                status=data["status"], updated_at=_aware(data.get("updated_at")),
             ))
     oldest = datetime.min.replace(tzinfo=UTC)
     return sorted(found, key=lambda quote: quote.updated_at or oldest, reverse=True)

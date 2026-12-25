@@ -101,6 +101,7 @@ def test_dossier_says_the_client_is_in_another_chat_and_links_the_other_quotes(d
     db.put("projects", PID, {"name": "Cucina", "userId": "uid-1", "frozen_at": T0})
     for pid, owner, status, day in (
         ("p2", "uid-1", "draft", 1), ("p3", "uid-1", "sent", 2), ("p4", "uid-1", "deleted", 3), ("p5", "uid-2", "sent", 4),
+        ("p7", "uid-1", "accettato", 5),  # a status of before QuoteStatus
     ):
         db.put("projects", pid, {"userId": owner})
         db.put("projects", pid, "private_data", "quote", {

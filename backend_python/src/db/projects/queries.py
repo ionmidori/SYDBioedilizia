@@ -66,7 +66,7 @@ async def get_project(session_id: str, user_id: str) -> ProjectDocument | None:
                     footage_sqm=details_data["footage_sqm"],
                     property_type=parse_enum(PropertyType, details_data.get("property_type"), PropertyType.APARTMENT),
                     address=Address(**address_data),
-                    budget_cap=details_data["budget_cap"],
+                    budget_cap=details_data.get("budget_cap"),
                     technical_notes=details_data.get("technical_notes"),
                     renovation_constraints=details_data.get("renovation_constraints", []),
                 )

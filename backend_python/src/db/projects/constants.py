@@ -20,6 +20,9 @@ ARCHIVED_AT = "archived_at"
 # same transaction. Frozen = closed to the client and to SYD's replies, readable by the
 # client, still open to the team (src/db/projects/freeze.py).
 FROZEN_AT = "frozen_at"
+# On `sessions/{id}`: the first turn started. Its message is saved after the reply, and
+# until then the chat would look empty (src/services/user_chat/chats.py).
+USED_AT = "used_at"
 # Bumped on `sessions/{id}` when the stored history changes other than by a new
 # turn (a merge): an ADK session held in memory is rebuilt from Firestore.
 HISTORY_REVISION = "historyRevision"

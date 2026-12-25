@@ -13,14 +13,15 @@ export const addressSchema = z.object({
 
 /**
  * The details as the API returns them (`ProjectDetails` in models/project.py). Without the
- * size limits of the form: details saved before them stay readable.
+ * size limits of the form: details saved before them stay readable. No budget in a chat that took
+ * the house data from the one before.
  */
 export const savedProjectDetailsSchema = z.object({
     id: z.string().min(1, "Project ID is required"),
     footage_sqm: z.number({ error: "Inserisci la metratura" }).positive("La metratura deve essere maggiore di zero").max(100000),
     property_type: z.enum(["apartment", "villa", "commercial"]),
     address: addressSchema,
-    budget_cap: z.number({ error: "Inserisci il budget" }).positive("Il budget deve essere maggiore di zero"),
+    budget_cap: z.number().positive("Il budget deve essere maggiore di zero").nullish().transform((val) => val ?? undefined),
     technical_notes: z.string().max(1000).nullish().transform((val) => val ?? undefined),
     renovation_constraints: z.array(z.string()),
 });

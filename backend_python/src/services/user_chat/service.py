@@ -19,7 +19,7 @@ from typing import Any
 
 from google.cloud.firestore_v1.base_query import FieldFilter
 
-from src.core.exceptions import UserChatMismatch
+from src.core.exceptions import ChatFrozen, UserChatMismatch
 from src.db import transactions
 from src.db.ownership import is_owner
 from src.db.projects.constants import FILES_PARENT_COLLECTION, MERGED_INTO, PROJECTS_COLLECTION
@@ -175,9 +175,12 @@ async def resolve_user_chat(
 
 async def require_user_chat(db: Any, uid: str, chat_id: str) -> None:
     """Raise `UserChatMismatch` unless `chat_id` is the chat the user's pointer
-    names. One read, nothing written: without a pointer the client gets one from
+    names, `ChatFrozen` when it is one they left: the turn belongs there, the client
+    must not send it again in the other chat. One read, nothing written: without a pointer the client gets one from
     /api/me/chat; a pointer to a merged chat is refused by `ensure_session`."""
     if pointed_chat_id(await user_ref(db, uid).get()) != chat_id:
+        if chat_state(await read_session(db, chat_id, None), uid) is ChatState.FROZEN:
+            raise ChatFrozen()
         raise UserChatMismatch()
 
 

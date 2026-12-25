@@ -4,8 +4,8 @@ One chat = one quote, as in the Claude apps. The user works in one chat at a tim
 one `users/{uid}.chat_id` names. Leaving it for another freezes it (`FROZEN_AT`,
 src/db/projects/freeze.py): nothing in it is copied, changed or deleted, the client and
 SYD stop there and the team goes on with its quote. Opening it again brings it back as
-it is now. A new chat takes only the address and the house data
-(`sessions/{id}.constructionDetails`); an empty chat is used again, never piled up.
+it is now. A new chat takes only the address and the house data of
+`sessions/{id}.constructionDetails` (`_HOUSE_FIELDS`); an empty chat is used again, never piled up.
 
 Both moves run in one transaction on the user document, like `resolve_user_chat`: the
 marks and the pointer change together, and two requests at once make one move.
@@ -21,11 +21,12 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 
 from src.core.exceptions import ChatNotOpenable, ResourceNotFound
 from src.db import transactions
-from src.db.projects.constants import FILES_PARENT_COLLECTION, FROZEN_AT, PROJECTS_COLLECTION
+from src.db.projects.constants import FILES_PARENT_COLLECTION, FROZEN_AT, PROJECTS_COLLECTION, USED_AT
 from src.db.projects.freeze import is_frozen
 from src.db.projects.mutations import new_session_document, project_projection
 from src.db.session_retention import last_activity
 from src.models.project import DEFAULT_CHAT_TITLE
+from src.repositories.conversation_repository import ARCHIVED_FIELD
 from src.schemas.room import DEFAULT_ROOM_ID
 from src.schemas.user_chat import UserChatListItem
 from src.services.audit import AuditAction, AuditResourceType, emit_audit_event
@@ -49,14 +50,17 @@ from src.utils.datetime_utils import utc_now
 logger = logging.getLogger(__name__)
 
 _DETAILS = "constructionDetails"
+# Of the house; budget, technical notes and constraints are of the works in the chat left.
+_HOUSE_FIELDS = ("address", "footage_sqm", "property_type")
 # The newest chats shown, and how much of a chat its title is read from.
 MAX_LISTED_CHATS = 50
 _TITLE_LENGTH = 60
 _TITLE_ROOMS = 3
-_TITLE_MESSAGES = 5
+_TITLE_MESSAGES = 200  # read up to the first one not cleared
 EMPTY_CHAT_TITLE = "Nuova chat"
 
 _Doc = tuple[str, dict[str, Any]]
+_OpenChat = tuple[str, dict[str, Any], dict[str, Any] | None]  # id, session, project
 
 
 def _project_ref(db: Any, chat_id: str) -> Any:
@@ -73,9 +77,11 @@ async def _user_sessions(db: Any, uid: str, transaction: Any) -> list[_Doc]:
     return [(snap.id, snap.to_dict() or {}) async for snap in query.stream(transaction=transaction)]
 
 
-async def _is_empty(db: Any, chat_id: str, transaction: Any) -> bool:
-    """Nothing in it yet: no message, file, quote (a deleted one counts) or room.
+async def _is_empty(db: Any, chat_id: str, session: dict[str, Any], transaction: Any) -> bool:
+    """Nothing in it yet: no turn, message, file, quote (a deleted one counts) or room.
     "Generale" is no content: listing the rooms of a new chat creates it."""
+    if session.get(USED_AT) or session.get("messageCount"):
+        return False
     project = _project_ref(db, chat_id)
     for contents in (session_ref(db, chat_id).collection("messages"), project.collection("files")):
         async for _ in contents.limit(1).stream(transaction=transaction):
@@ -84,6 +90,21 @@ async def _is_empty(db: Any, chat_id: str, transaction: Any) -> bool:
         if room.id != DEFAULT_ROOM_ID:
             return False
     return not (await quote_doc_ref(db, chat_id).get(transaction=transaction)).exists
+
+
+async def _open_chats(
+    db: Any, uid: str, sessions: list[_Doc], pointer: str | None, transaction: Any
+) -> list[_OpenChat]:
+    """The user's chats not frozen yet, to freeze when they go to another one: the
+    pointed one (also with a legacy owner field, which the query does not find) and any
+    left from before there was one chat at a time."""
+    found = dict(sessions)
+    if pointer is not None and pointer not in found and (data := await read_session(db, pointer, transaction)):
+        found[pointer] = data
+    return [
+        (chat_id, data, await _read(_project_ref(db, chat_id), transaction))
+        for chat_id, data in found.items() if chat_state(data, uid) is ChatState.VALID
+    ]
 
 
 def _freeze(
@@ -107,7 +128,8 @@ def _unfreeze(transaction: Any, db: Any, chat_id: str, changes: dict[str, Any] |
 def _house_details(session: dict[str, Any] | None, chat_id: str) -> dict[str, Any] | None:
     """The address and the house data, for another chat (`id` names the chat they are in)."""
     details = (session or {}).get(_DETAILS)
-    return {**details, "id": chat_id} if isinstance(details, dict) and details else None
+    house = {key: details[key] for key in _HOUSE_FIELDS if details.get(key)} if isinstance(details, dict) else {}
+    return {**house, "id": chat_id} if house else None
 
 
 async def start_new_chat(db: Any, uid: str, from_chat_id: str, *, now: datetime | None = None) -> UserChat:
@@ -126,21 +148,23 @@ async def start_new_chat(db: Any, uid: str, from_chat_id: str, *, now: datetime 
         if current is not None and current != from_chat_id:
             return UserChat(current, created=False), False
         session = await read_session(db, current, transaction) if current is not None else None
-        if current is not None and session is not None and await _is_empty(db, current, transaction):
+        if current is not None and session is not None and await _is_empty(db, current, session, transaction):
             return UserChat(current, created=False), False
-        project = await _read(_project_ref(db, current), transaction) if current is not None else None
+        sessions = await _user_sessions(db, uid, transaction)
+        left = await _open_chats(db, uid, sessions, current, transaction)
         reused = None
-        for chat_id, data in await _user_sessions(db, uid, transaction):
-            candidate = chat_state(data, uid) is ChatState.FROZEN and not data.get("messageCount")
-            if candidate and await _is_empty(db, chat_id, transaction):
+        for chat_id, data in sessions:
+            if chat_state(data, uid) is ChatState.FROZEN and await _is_empty(db, chat_id, data, transaction):
                 reused = chat_id
                 break
 
         # Reads done: writes from here on.
-        if current is not None and session is not None:
-            _freeze(transaction, db, uid, current, session, project, now)
+        for left_id, data, project in left:
+            _freeze(transaction, db, uid, left_id, data, project, now)
         chat_id = reused or str(uuid.uuid4())
-        details = {_DETAILS: _house_details(session, chat_id)}
+        house = _house_details(session, chat_id)
+        # None: a chat used again keeps the house data it has.
+        details = {_DETAILS: house} if house else {}
         if reused is not None:
             _unfreeze(transaction, db, chat_id, {**details, "updatedAt": now})
         else:
@@ -158,7 +182,8 @@ async def start_new_chat(db: Any, uid: str, from_chat_id: str, *, now: datetime 
 
 
 async def open_chat(db: Any, uid: str, chat_id: str, *, now: datetime | None = None) -> UserChat:
-    """Make an earlier chat the user's again and freeze the one they leave.
+    """Make an earlier chat the user's again and freeze the one they leave (every other
+    open one: the pointer may be missing, or name a chat merged into another).
 
     Raises ResourceNotFound (no such chat, or someone else's) and ChatNotOpenable (in
     the bin, merged, or its quote was deleted). Opening the user's chat changes nothing.
@@ -178,14 +203,12 @@ async def open_chat(db: Any, uid: str, chat_id: str, *, now: datetime | None = N
         quote = await _read(quote_doc_ref(db, chat_id), transaction)
         if quote is not None and quote.get("status") == QuoteStatus.DELETED:
             raise ChatNotOpenable()
-        left = project = None
-        if current is not None and current != chat_id:
-            left = await read_session(db, current, transaction)
-            project = await _read(_project_ref(db, current), transaction)
+        left = await _open_chats(db, uid, await _user_sessions(db, uid, transaction), current, transaction)
 
-        # Reads done: writes from here on. A pointer to no chat of theirs is just replaced.
-        if current is not None and left is not None and chat_state(left, uid) is ChatState.VALID:
-            _freeze(transaction, db, uid, current, left, project, now)
+        # Reads done: writes from here on.
+        for left_id, data, project in left:
+            if left_id != chat_id:
+                _freeze(transaction, db, uid, left_id, data, project, now)
         if is_frozen(target):
             _unfreeze(transaction, db, chat_id)
         transaction.set(user_ref(db, uid), {CHAT_ID: chat_id, CHAT_ASSIGNED_AT: now}, merge=True)
@@ -208,20 +231,24 @@ def _cut(text: str) -> str:
 
 
 async def _title(db: Any, chat_id: str, session: dict[str, Any]) -> str:
-    """The chat's own title, else its rooms, else the client's first message."""
+    """The chat's own title, else its rooms, else the client's first message (not what
+    they cleared)."""
     title = session.get("title")
     if isinstance(title, str) and title.strip() and title != DEFAULT_CHAT_TITLE:
         return _cut(title)
-    rooms = _project_ref(db, chat_id).collection("rooms").order_by("created_at").limit(_TITLE_ROOMS + 1)
+    rooms = _project_ref(db, chat_id).collection("rooms").order_by("created_at")
     labels = [
         label async for room in rooms.stream()
-        if room.id != DEFAULT_ROOM_ID and isinstance(label := (room.to_dict() or {}).get("label"), str)
+        if room.id != DEFAULT_ROOM_ID and not (data := room.to_dict() or {}).get("cleared_at")
+        and isinstance(label := data.get("label"), str)
     ]
     if labels:
         return _cut(", ".join(labels[:_TITLE_ROOMS]))
     messages = session_ref(db, chat_id).collection("messages").order_by("timestamp").limit(_TITLE_MESSAGES)
     async for message in messages.stream():
         data = message.to_dict() or {}
+        if data.get(ARCHIVED_FIELD) is True:
+            continue
         content = data.get("content")
         if data.get("role") == "user" and isinstance(content, str) and content.strip():
             return _cut(content)
@@ -230,7 +257,7 @@ async def _title(db: Any, chat_id: str, session: dict[str, Any]) -> str:
 
 async def _list_item(db: Any, chat_id: str, session: dict[str, Any], *, active: bool) -> UserChatListItem | None:
     """None for an empty chat the user left: there is nothing to go back to."""
-    if not active and not session.get("messageCount") and await _is_empty(db, chat_id, None):
+    if not active and await _is_empty(db, chat_id, session, None):
         return None
     title, quote = await asyncio.gather(_title(db, chat_id, session), _read(quote_doc_ref(db, chat_id), None))
     if quote is not None:

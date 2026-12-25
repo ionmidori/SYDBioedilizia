@@ -11,7 +11,7 @@ from src.auth.jwt_handler import get_current_user_id, verify_token
 from src.core.exceptions import ChatFrozen
 from src.core.rate_limit import limiter
 from src.db import transactions
-from src.db.projects import mutations
+from src.db.projects import mutations, queries
 from src.repositories import conversation_repository, room_repository, spec_store
 from src.schemas.internal import UserSession
 from src.schemas.quote import QuoteFinancials, QuoteItem, QuoteRequest, QuoteSchema
@@ -38,7 +38,7 @@ def db(monkeypatch):
     monkeypatch.setattr("src.middleware.app_check.ENABLE_APP_CHECK", False)
     monkeypatch.setattr(transactions, "run_transaction", run_fake_transaction)
     for module in (
-        projects_router, quote_routes, mutations, conversation_repository, room_repository,
+        projects_router, quote_routes, mutations, queries, conversation_repository, room_repository,
         spec_store, chat_clear, confirmation_service, quote_submission, quote_tools,
     ):
         monkeypatch.setattr(module, "get_async_firestore_client", lambda: fake)
@@ -226,3 +226,43 @@ async def test_a_claim_sent_again_does_not_merge_the_chat_left(db):
 
     with pytest.raises(ChatMergeError):
         await merge_chat(db, MagicMock(bucket=FakeBucket()), PID, "new", now=T0)
+
+
+# ── The start of a turn, the clear ───────────────────────────────────────────
+
+
+async def test_a_turn_does_not_start_in_a_chat_just_frozen(db):
+    """The other device opened a new chat after the turn's check of the user's chat."""
+    before = dict(db.docs)
+
+    with pytest.raises(ChatFrozen):
+        await conversation_repository.ConversationRepository().ensure_session(PID, OWNER, is_guest=False)
+
+    assert db.docs == before
+
+
+async def test_a_chat_is_marked_used_before_the_reply_and_free_again_once_cleared(db):
+    repo = conversation_repository.ConversationRepository()
+    db.put("sessions", "s2", {"userId": OWNER})
+    db.put("projects", "s2", {"userId": OWNER})
+
+    await repo.ensure_session("s2", OWNER, is_guest=False)
+    first = db.get_data("sessions", "s2")["used_at"]
+    await repo.ensure_session("s2", OWNER, is_guest=False)
+    assert db.get_data("sessions", "s2")["used_at"] == first
+
+    await repo.clear_messages("s2", room_id="bagno1", soft_archive=False, archived_at=T0)
+    assert "used_at" in db.get_data("sessions", "s2")
+    await repo.clear_messages("s2", room_id=None, soft_archive=False, archived_at=T0)
+    assert "used_at" not in db.get_data("sessions", "s2")
+
+
+async def test_house_details_without_a_budget_are_read(db):
+    """A new chat takes the house from the one before, not the budget of its works."""
+    house = {key: DETAILS[key] for key in ("id", "footage_sqm", "property_type", "address")}
+    db.put("sessions", PID, {"userId": OWNER, "constructionDetails": house, "createdAt": T0, "updatedAt": T0})
+
+    project = await queries.get_project(PID, OWNER)
+
+    assert project.construction_details.footage_sqm == 80
+    assert project.construction_details.budget_cap is None

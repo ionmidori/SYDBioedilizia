@@ -3,7 +3,7 @@ back, the list shows them all (src/services/user_chat/chats.py)."""
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from src.core.exceptions import ChatNotOpenable, ResourceNotFound
+from src.core.exceptions import ChatFrozen, ChatNotOpenable, ResourceNotFound, UserChatMismatch
 from src.db import transactions
 from src.services.audit import AuditAction
 from src.services.user_chat import chats, service
@@ -95,7 +95,9 @@ class TestStartNewChat:
         # Nothing of the old chat is copied, changed or removed: messages, rooms, quote, waiting change.
         assert {path: data for path, data in db.docs.items() if len(path) > 2} == before
         session = db.get_data("sessions", new.chat_id)
-        assert session["constructionDetails"] == {**HOUSE, "id": new.chat_id}
+        # The house, not the job: budget, notes and constraints are of the old chat's works.
+        house = {key: HOUSE[key] for key in ("footage_sqm", "property_type", "address")}
+        assert session["constructionDetails"] == {**house, "id": new.chat_id}
         assert (session["userId"], session["messageCount"]) == (USER, 0)
         assert db.get_data("projects", new.chat_id)["userId"] == USER
         assert [args[0] for args, _ in audits] == [AuditAction.USER_CHAT_NEW]
@@ -152,7 +154,8 @@ class TestStartNewChat:
 
         assert (chat.chat_id, chat.created) == ("empty", False)
         assert _frozen(db, "a") and not _frozen(db, "empty")
-        assert db.get_data("sessions", "empty")["constructionDetails"] == {**HOUSE, "id": "empty"}
+        house = {key: HOUSE[key] for key in ("footage_sqm", "property_type", "address")}
+        assert db.get_data("sessions", "empty")["constructionDetails"] == {**house, "id": "empty"}
         assert db.get_data("sessions", "empty")["updatedAt"] == NOW
 
     async def test_without_a_pointer_the_users_chat_is_the_one_left(self, db):
@@ -325,3 +328,75 @@ class TestFrozenIsNeverChosen:
         _chat(db, "frozen", frozen_at=NOW)
 
         assert await read_user_chat(db, USER) is None
+
+
+class TestReviewFindings:
+    async def test_a_chat_with_a_first_turn_running_is_not_empty(self, db):
+        """The message is saved after the reply: `used_at` is there before it starts."""
+        _chat(db, "a", messages=0, used_at=NOW)
+        _point(db, "a")
+
+        new = await start_new_chat(db, USER, "a", now=NOW)
+        assert new.created is True and _frozen(db, "a")
+
+        db.put("sessions", new.chat_id, "messages", "m", {"role": "user", "content": "Ciao", "timestamp": NOW})
+        third = await start_new_chat(db, USER, new.chat_id, now=NOW)
+        assert third.chat_id not in ("a", new.chat_id)
+
+    async def test_an_empty_chat_used_again_keeps_its_house_data(self, db):
+        _chat(db, "empty", messages=0, frozen_at=NOW, constructionDetails=HOUSE)
+        _chat(db, "b")
+        _point(db, "b")
+
+        chat = await start_new_chat(db, USER, "b", now=NOW)
+
+        assert chat.chat_id == "empty"
+        assert db.get_data("sessions", "empty")["constructionDetails"] == HOUSE
+
+    async def test_opening_a_chat_leaves_no_other_one_open(self, db):
+        """The pointer names a chat merged into "t": "t" is the one the user was in."""
+        _chat(db, "t")
+        _chat(db, "m", merged_into="t")
+        _chat(db, "older", age_days=9)
+        _chat(db, "c", frozen_at=NOW)
+        _point(db, "m")
+
+        await open_chat(db, USER, "c", now=NOW)
+
+        assert _pointer(db) == "c"
+        assert [_frozen(db, chat) for chat in ("t", "older", "c", "m")] == [True, True, False, False]
+
+    async def test_a_new_chat_leaves_no_other_one_open(self, db):
+        _chat(db, "a")
+        _chat(db, "older", age_days=9)
+        _point(db, "a")
+
+        await start_new_chat(db, USER, "a", now=NOW)
+
+        assert _frozen(db, "a") and _frozen(db, "older")
+
+    async def test_the_title_skips_what_the_client_cleared(self, db):
+        _chat(db, "a", messages=0)
+        _point(db, "a")
+        for n in range(8):
+            db.put("sessions", "a", "messages", f"old{n}", {
+                "role": "user", "content": "Rifare il bagno", "timestamp": NOW - timedelta(hours=9 - n), "archived": True,
+            })
+        db.put("sessions", "a", "messages", "new", {"role": "user", "content": "La cucina", "timestamp": NOW})
+        db.put("projects", "a", "rooms", "r1", {"label": "Bagno", "created_at": NOW, "cleared_at": NOW})
+
+        assert [chat.title for chat in await list_chats(db, USER)] == ["La cucina"]
+        db.put("projects", "a", "rooms", "r2", {"label": "Cucina", "created_at": NOW, "cleared_at": None})
+        assert [chat.title for chat in await list_chats(db, USER)] == ["Cucina"]
+
+    async def test_a_turn_in_a_chat_the_user_left_says_it_is_frozen(self, db):
+        _chat(db, "a", frozen_at=NOW)
+        _chat(db, "b")
+        _chat(db, "x", owner="someone-else", frozen_at=NOW)
+        _point(db, "b")
+
+        with pytest.raises(ChatFrozen):
+            await service.require_user_chat(db, USER, "a")
+        with pytest.raises(UserChatMismatch):
+            await service.require_user_chat(db, USER, "x")
+        await service.require_user_chat(db, USER, "b")
