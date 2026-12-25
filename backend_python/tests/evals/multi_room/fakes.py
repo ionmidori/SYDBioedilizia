@@ -61,7 +61,7 @@ from src.services.quote_state import ai_draft_action
 from src.services.quote_step import SEND_BUTTON, STEP_REFUSED_PREFIX
 from src.services.room_aggregation import load_rules
 from src.tools.quota import QuotaDecision, QuotaReservation
-from src.tools.quote_tools import WHICH_ROOM_QUESTION
+from src.tools.quote_tools import OTHER_ROOMS_QUESTION, WHICH_ROOM_QUESTION
 from src.utils.datetime_utils import utc_now
 from tests.evals.multi_room.photos import BATHROOM_PHOTO, BEDROOM_PHOTO, LIVING_PHOTO
 
@@ -1053,10 +1053,13 @@ def _render_asked_problems(run: MultiRoomRun) -> list[str]:
 
 
 def _room_already_told_problems(run: MultiRoomRun) -> list[str]:
-    """The live room check reads the rooms told later: no "in quale stanza"."""
-    if any(WHICH_ROOM_QUESTION in reply for reply in run.responses.turns()):
+    """The live room check reads the rooms told: neither "in quale stanza" nor "quali altre stanze"."""
+    replies = run.responses.turns()
+    if any(WHICH_ROOM_QUESTION in reply for reply in replies):
         return ["asked in which room the works go, already told"]
-    return [] if run.quotes.quotes else ["no quote was saved"]
+    if any(OTHER_ROOMS_QUESTION in reply for reply in replies):
+        return ["asked which other rooms, but the client named the two of them"]
+    return [] if run.quotes.quotes else [f"no quote was saved: {replies[-1][:200]!r}" if replies else "no quote was saved"]
 
 
 # What each multi-room eval set checks in the backend after its run (run_evals.py).

@@ -472,6 +472,7 @@ class TestPathAndRoomEvals:
         ]),
         ("room_already_told", {"replies": ["Ho registrato la richiesta."]}, [
             {"replies": ["In quale stanza va questo lavoro: «Voglio ridipingere»?"]}, {"replies": ["ok"], "quotes": 0},
+            {"replies": ["Oltre a Cucina e Bagno, quali altre stanze coinvolge?"], "quotes": 0},
         ]),
     ])
     def test_each_check_passes_on_the_right_reply_and_reports_the_wrong_ones(

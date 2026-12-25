@@ -156,6 +156,14 @@ def test_the_instruction_reads_the_words_before_the_chip_and_the_photos():
     assert '"Voglio ridipingere"' in text  # the case of 24 Dec 2026
 
 
+def test_the_instruction_keeps_every_room_named_or_counted_apart_from_the_whole_home():
+    """Eval of 25 Dec 2026: "tutte e due le stanze, bagno e cucina" was read as the whole home."""
+    text = " ".join(quote_room_scope._INSTRUCTION.split())
+    assert '"Dipingiamo tutte e due le stanze, bagno e cucina" → rooms ["Bagno", "Cucina"]' in text
+    whole_home = text[text.index('kind = "all"'):text.index('kind = "site"')]
+    assert "anche se sono tutte quelle del progetto" in whole_home and "in tutte le stanze" not in whole_home
+
+
 async def test_the_log_has_the_kinds_but_no_client_text(caplog):
     caplog.set_level(logging.INFO)
     await _classify(_client(_answer({"index": 0, "kind": "rooms", "rooms": ["Cucina"]})), ["la cucina col gres"])

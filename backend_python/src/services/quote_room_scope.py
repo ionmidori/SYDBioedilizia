@@ -56,7 +56,9 @@ kind = "rooms": i lavori riguardano una o più stanze precise. Metti in rooms i 
   Solo se il cliente chiede lavori lì: un ambiente citato per descrivere (es. "l'ingresso ha già il
   parquet") non va in new_places. La casa intera ("il resto della casa", "l'appartamento") non è un
   ambiente: è "all".
-kind = "all": lavori da fare in tutte le stanze (es. "tinteggiamo tutta la casa").
+kind = "all": lavori per la casa intera, senza dire quali stanze (es. "tinteggiamo tutta la casa"). Se il
+  cliente nomina o conta le stanze ("bagno e cucina", "tutte e due", "entrambe") è "rooms", anche se sono
+  tutte quelle del progetto.
 kind = "site": lavori di tutto il cantiere che non stanno in una stanza (caldaia, quadro elettrico,
   impianto elettrico generale, pratiche comunali, ponteggio, protezioni del resto della casa).
 kind = "info": nessun lavoro nuovo. Domande (sulla società, sui tempi, sul design, sui prezzi), richieste
@@ -68,6 +70,7 @@ kind = "unclear": chiede lavori ma non si capisce in quale stanza, nemmeno dalla
 Esempi (stanze: Bagno, Cucina):
 - "Ristrutturiamo bagno e cucina" → rooms ["Bagno", "Cucina"]
 - "Per entrambe le stanze serve lo smaltimento delle macerie" → rooms ["Bagno", "Cucina"]
+- "Dipingiamo tutte e due le stanze, bagno e cucina" → rooms ["Bagno", "Cucina"]
 - "Rifate anche il corridoio: 8 mq di parquet" → rooms [], new_places ["Corridoio"]
 - "Tinteggiamo tutta la casa" → all
 - "Solo quelle due" (SYD aveva chiesto quali altre stanze) → rooms ["Bagno", "Cucina"]
