@@ -227,7 +227,7 @@ def without_removed(
 ) -> Expansion:
     """The lines of a room computed again from its `spec`, but the ones the team deleted or moved
     to another section (`CurrentQuote.taken_out`; the project-wide ones from "Generale"). A line
-    taken out before the analysis that made the spec stays: the client asked for it again."""
+    taken out before the analysis that made the spec stays: that analysis gave it again."""
     if current is None or section_id is None:
         return expansion
     project_wide = load_rules().project_wide_skus
