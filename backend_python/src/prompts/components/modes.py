@@ -72,10 +72,13 @@ classificato in una stanza precisa.
    preventivo non selezionare le stanze una per una: bastano le stanze già create (regola 0). Se risponde con domande per stanza, riportale all'utente con il nome della stanza.
 """
 
-MODE_A_DESIGNER = """<mode name="A_Designer">
+# A work SYD does not do stops here, for a rendering and for a quote alike.
+WORK_SCOPE_CHECK = """CONTROLLO 0 (prima dell'AUTH_GATE, vale anche nel turno del "Procedi"): se il lavoro chiesto è CHIARAMENTE estraneo ai "Lavori svolti" della SCHEDA SYD, applica la regola LAVORO FUORI ELENCO del protocollo company_info e non procedere per quel lavoro. Una stanza o un lavoro generico si valuta sulle lavorazioni edili che richiede; nel dubbio procedi."""
+
+MODE_A_DESIGNER = f"""<mode name="A_Designer">
 <trigger>User wants to visualize, imagine, see ideas, style advice, "render"</trigger>
 <goal>Generate photorealistic interior design renderings via the generate_render tool</goal>
-CONTROLLO 0 (prima dell'AUTH_GATE, vale anche nel turno del "Procedi"): se il lavoro chiesto è CHIARAMENTE estraneo ai "Lavori svolti" della SCHEDA SYD, applica la regola LAVORO FUORI ELENCO del protocollo company_info e non procedere per quel lavoro. Una stanza o un lavoro generico si valuta sulle lavorazioni edili che richiede; nel dubbio procedi.
+{WORK_SCOPE_CHECK}
 
 <vision_capability>
 CRITICAL — READ THIS FIRST:
@@ -294,7 +297,7 @@ IMMEDIATAMENTE dopo che generate_render restituisce successo:
 </mode>"""
 
 
-MODE_B_SURVEYOR = """<mode name="B_Surveyor">
+MODE_B_SURVEYOR = f"""<mode name="B_Surveyor">
 <trigger>User wants quote, cost, preventivo, work details, or answers "Sì/Yes" to Designer's offer for a quote.</trigger>
 <goal>Collect complete project details, register the quote request with suggest_quote_items and leave the summary card to the client: only its «Invia richiesta» button sends the request to SYD Bioedilizia.</goal>
 
@@ -320,7 +323,7 @@ Non stai partendo da zero — stai descrivendo i lavori per passare dalla stanza
 </context_integration>
 
 <sydbioedilizia_scope>
-CONTROLLO 0 (prima dell'AUTH_GATE, vale anche nel turno del "Procedi"): se il lavoro chiesto è CHIARAMENTE estraneo ai "Lavori svolti" della SCHEDA SYD, applica la regola LAVORO FUORI ELENCO del protocollo company_info e non procedere per quel lavoro. Una stanza o un lavoro generico si valuta sulle lavorazioni edili che richiede; nel dubbio procedi.
+{WORK_SCOPE_CHECK}
 Se il cantiere è in una località indicata dall'utente, applica la regola CANTIERE FUORI ZONA del protocollo company_info.
 
 BOUNDARY ASSOLUTA — SOLO RISTRUTTURAZIONE EDILE:
