@@ -14,12 +14,13 @@ every serialization: the client reads it through the confirmation API.
 import re
 from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from src.core.money import Money
 from src.schemas.assembly_library import MEASURE_LABELS, ElementAction
+from src.utils.data_sanitizer import sanitize_line
 
 # "brief": the measure came from the room brief (scheda stanza), not from the model.
 # "confirmed": the client confirmed it on the card; only the card writes it.
@@ -142,6 +143,65 @@ class StoredAdminCheck(BaseModel):
         return value[:ADMIN_CHECK_MAX_CHARS] if isinstance(value, str) else value
 
 
+RequestIntent = Literal["do", "keep", "do_not_touch", "only_part"]
+RequestElement = Literal[
+    "scarichi", "punti_acqua", "pavimento", "rivestimento_pareti", "pareti", "tramezzi", "soffitto", "sanitari",
+    "box_doccia", "rubinetteria", "infissi", "porte", "impianto_elettrico", "riscaldamento", "altro",
+]
+# Bounds of the client's requests kept on a spec: what exceeds them is cut, never a failed quote.
+CLIENT_REQUESTS_MAX = 30
+_REQUEST_MAX_CHARS = 200
+_COVERED_BY_MAX = 10
+
+
+def _request_text(text: str) -> str:
+    return sanitize_line(text)[:_REQUEST_MAX_CHARS].strip()
+
+
+class ClientRequest(BaseModel):
+    """A work the client asked for in the room, or a limit they set, in their words.
+
+    No extra="forbid": a field added by a newer backend must not hide the room's spec."""
+
+    intent: RequestIntent
+    element: RequestElement = "altro"
+    words: str
+    # What satisfies it according to the model: SKUs, packages, or the text of a manual work.
+    covered_by: list[str] = Field(default_factory=list)
+
+    @field_validator("element", mode="before")
+    @classmethod
+    def _known_element(cls, value: object) -> object:
+        return value if value in get_args(RequestElement) else "altro"
+
+    @field_validator("words")
+    @classmethod
+    def _clean_words(cls, value: str) -> str:
+        words = _request_text(value)
+        if not words:
+            raise ValueError("a request without words")
+        return words
+
+    @field_validator("covered_by", mode="before")
+    @classmethod
+    def _clean_covered_by(cls, value: object) -> list[str]:
+        texts = [_request_text(text) for text in value if isinstance(text, str)] if isinstance(value, list) else []
+        return [text for text in texts if text][:_COVERED_BY_MAX]
+
+
+def readable_requests(value: object) -> list[ClientRequest]:
+    """The requests of a list that can be read: a broken one is left out, never an error."""
+    if not isinstance(value, list):
+        return []
+    kept: list[ClientRequest] = []
+    for entry in value:
+        try:
+            kept.append(ClientRequest.model_validate(entry))
+        except ValidationError:
+            continue
+    return kept
+
+
 class RoomInterventionSpec(BaseModel):
     """The spec the room's quote was expanded from."""
     model_config = ConfigDict(extra="forbid")
@@ -164,11 +224,21 @@ class RoomInterventionSpec(BaseModel):
     admin_checks: list[StoredAdminCheck] = Field(
         default_factory=list, max_length=ADMIN_CHECKS_MAX, exclude_if=lambda checks: not checks
     )
+    # What the client asked for or ruled out (`services/client_requests.py`): a record, no
+    # line is computed from it. Left out of a dump when empty, like `admin_checks`.
+    client_requests: list[ClientRequest] = Field(
+        default_factory=list, max_length=CLIENT_REQUESTS_MAX, exclude_if=lambda requests: not requests
+    )
     library_version: str
     generated_at: datetime
     # The photo measures are net (P0.3): the library adds the scrap. A spec stored
     # before has no such field and is read through `from_stored`.
     photo_net: bool = True
+
+    @field_validator("client_requests", mode="before")
+    @classmethod
+    def _readable_requests(cls, value: object) -> list[ClientRequest]:
+        return readable_requests(value)[:CLIENT_REQUESTS_MAX]
 
     @classmethod
     def from_stored(cls, data: object) -> "RoomInterventionSpec":
