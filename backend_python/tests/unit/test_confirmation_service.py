@@ -3,6 +3,7 @@ recalculates the draft, without the model."""
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from decimal import Decimal
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -794,3 +795,18 @@ async def test_without_team_lines_the_draft_is_the_same() -> None:
     assert (quote.items, quote.rooms, quote.financials, quote.estimate) == (
         first.items, first.rooms, first.financials, first.estimate)
     assert quote.financials.subtotal == Decimal("4602.44") and checks == []
+
+
+async def test_a_line_taken_out_of_the_quote_meanwhile_does_not_come_back() -> None:
+    """The chat took the technician's line out after the card had read the quote: the draft
+    computed from the old one is not saved, it is computed again from the new one."""
+    items = await _quoted_bath()
+    before = CurrentQuote(items=[*items, _edited(items[0], sku="TEAM-1")], rooms=[], manual_work=[], version=1)
+    after = CurrentQuote(items=items, rooms=[], manual_work=[], version=2)
+    with _project({"bagno1": BAGNO}, _draft()) as mocks, \
+         patch.object(confirmation_service, "read_current_quote", AsyncMock(side_effect=[before, after, after])):
+        mocks["meanwhile"] = [lambda: mocks.update(status_in_transaction=replace(_draft(), version=2))]
+        result = await confirm_section(PID, UID, "bagno1", BATH_AT_8_MQ)
+
+    assert result.recalculated and mocks["saved"].await_count == 2
+    assert _lines_of(_saved_quote(mocks["saved"]), "TEAM-1") == []

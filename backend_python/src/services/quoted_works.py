@@ -513,7 +513,7 @@ def team_line_checks(
     """The team's checks on the lines it edited in a room computed again without an analysis: the
     ones the room's spec gives in another quantity, or no longer because the client keeps the
     element (`unchosen`: the lines without the client's element choices). A line only the team
-    has, or beside a computed one of the same code, is no news."""
+    has, or still beside a computed one of the same code, is no news."""
     room = [i for i in current.items if i.room_id == section_id]
     beside = {i.sku for i in room if not i.manual_override}
     computed, given = _lines(expansion), _lines(unchosen)
@@ -521,7 +521,7 @@ def team_line_checks(
     return [
         ExpansionWarning("admin_check", note, (i.sku,))
         for i in room
-        if i.manual_override and i.sku in given and i.sku not in beside
+        if i.manual_override and i.sku in given and not (i.sku in beside and i.sku in computed)
         and _cents(computed.get(i.sku, 0)) != _cents(i.qty)
         and (note := team_line_note(i.sku)) not in said
     ]

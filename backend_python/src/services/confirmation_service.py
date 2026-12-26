@@ -7,7 +7,7 @@ another section meanwhile): no model call, the same pipeline as the quote tool
 (`quote_build`), saved as an AI revision. Only a quote the client can still
 change (none yet, or a draft): any other is the team's (409, nothing written),
 checked again in the spec write's transaction. The draft is saved only while the
-specs are still the ones it was computed from (checked in the save's transaction);
+specs and the quote are still the ones it was computed from (checked in the save's transaction);
 otherwise it is computed again, a few times at most: never older than the specs.
 
 Ownership is the route's job. Never logs the project id: for guests it is an
@@ -165,11 +165,16 @@ def _still_editable(project_id: str) -> TransactionGuard:
     return guard
 
 
-def _same_specs(project_id: str, stamp: str) -> DraftGuard:
-    """The draft save's check, in its transaction: the specs are still the ones the
-    draft was computed from (another confirmation may have landed meanwhile)."""
+def _same_sources(project_id: str, stamp: str, current: CurrentQuote | None) -> DraftGuard:
+    """The draft save's check, in its transaction: the specs and the quote are still the ones
+    the draft was computed from (another confirmation may have landed meanwhile, or the chat
+    may have taken out a line of the team that this draft keeps)."""
 
     async def guard(transaction: Any) -> bool:
+        if current is not None and current.version is not None:
+            status = await read_quote_status(get_async_firestore_client(), project_id, transaction=transaction)
+            if status is None or status.version != current.version:
+                return False
         return spec_fingerprint(await get_spec_store().load_all(project_id, transaction=transaction)) == stamp
 
     return guard
@@ -320,8 +325,8 @@ async def _recalculate(
     status: QuoteStatusView | None,
     current: CurrentQuote | None,
 ) -> tuple[DraftSaveOutcome, int | None]:
-    """Save the draft computed from the sections, only if the specs are still the
-    ones read (STALE otherwise, nothing written); the outcome and the draft's
+    """Save the draft computed from the sections, only if the specs and the quote are still
+    the ones read (STALE otherwise, nothing written); the outcome and the draft's
     precision. 409 when the team took the quote since the spec write."""
     builds = [
         UnitBuild(
@@ -348,7 +353,7 @@ async def _recalculate(
     saved = await save_ai_draft(
         db, project_id, built.quote, _request(built, status, project_id),
         now=now, dossier=dossier, specs=built.specs, editable_only=True,
-        guard=_same_specs(project_id, units.stamp),
+        guard=_same_sources(project_id, units.stamp, current),
     )
     if saved.outcome is DraftSaveOutcome.NOT_EDITABLE:
         raise QuoteNotEditableError()
