@@ -5,10 +5,20 @@ the latest messages, not the whole chat: a limit said long ago ("non spostare gl
 scarichi") stays until the client says something else about it. Pure: no I/O.
 """
 import logging
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
-from src.schemas.intervention_spec import CLIENT_REQUESTS_MAX, ClientRequest, RequestElement, RoomInterventionSpec
+from src.schemas.assembly_library import AssemblyLibrary
+from src.schemas.intervention_spec import (
+    CLIENT_REQUESTS_MAX,
+    ClientRequest,
+    RequestElement,
+    RoomInterventionSpec,
+    work_key,
+)
+from src.services.insight_engine import InsightAnalysis
+from src.services.intervention_expansion import ExpandedLine, Expansion, ExpansionWarning, requested_actions
 
 logger = logging.getLogger(__name__)
 
@@ -110,3 +120,121 @@ def with_constraints(spec: RoomInterventionSpec, fresh: Sequence[ClientRequest])
 def without_requests(spec: RoomInterventionSpec) -> RoomInterventionSpec:
     """The spec with an empty register."""
     return spec.model_copy(update={"client_requests": []})
+
+
+# ── The draft against the register ────────────────────────────────────────────
+
+
+def _lines_on(element: RequestElement, expansion: Expansion) -> list[ExpandedLine]:
+    """The lines of the draft that work on the element."""
+    codes = ELEMENT_CODES[element]
+    return [
+        line for line in expansion.lines
+        if line.sku in codes.anywhere
+        or (line.assembly_id is None and line.sku in codes.single)
+        or line.assembly_id in codes.packages
+    ]
+
+
+def _lines_against(
+    limit: ClientRequest, expansion: Expansion, analysis: InsightAnalysis, library: AssemblyLibrary
+) -> list[ExpandedLine]:
+    """The lines that work on what the client limits. Not those of a package that already keeps
+    or reuses the element (`element_choices`): what is left of them is how it is kept."""
+    lines = _lines_on(limit.element, expansion)
+    if limit.intent == "only_part" or requested_actions(analysis).get(limit.element, "replace") == "replace":
+        return lines
+    keeping = {a.id for a in library.assemblies if any(e.element == limit.element for e in a.elements)}
+    return [line for line in lines if line.assembly_id not in keeping]
+
+
+def _with_quantity(line: ExpandedLine, units: Mapping[str, str]) -> str:
+    qty = f"{line.qty.normalize():f}".replace(".", ",")
+    return f"{line.sku} ({qty} {units[line.sku]})" if line.sku in units else f"{line.sku} ({qty})"
+
+
+def _against(limit: ClientRequest, lines: Sequence[ExpandedLine], units: Mapping[str, str]) -> ExpansionWarning:
+    found = ", ".join(_with_quantity(line, units) for line in lines)
+    if limit.intent == "only_part":
+        message = f"Il cliente chiede solo una parte («{limit.words}»): controlla {found}."
+    else:
+        verb = "tenere" if limit.intent == "keep" else "non toccare"
+        label = ELEMENT_CODES[limit.element].label
+        message = f"Il cliente chiede di {verb}: {label} («{limit.words}»), ma la bozza ha {found}: verificare."
+    return ExpansionWarning("constraint_violated", message, tuple(dict.fromkeys(line.sku for line in lines)))
+
+
+# A price-book or package code inside a text: "PAV-001", "ASM-BAGNO-FULL".
+_CODE = re.compile(r"[A-Z0-9]+(?:-[A-Z0-9]+)+")
+_WORDS_SHOWN = 5
+
+
+def _quoted_words(requests: Sequence[ClientRequest]) -> str:
+    words = [f"«{request.words}»" for request in requests]
+    more = len(words) - _WORDS_SHOWN
+    return ", ".join(words[:_WORDS_SHOWN]) + (f" e altre {more}" if more > 0 else "")
+
+
+@dataclass(frozen=True)
+class _Placed:
+    """What the draft holds, as `ClientRequest.covered_by` may name it."""
+    codes: frozenset[str]
+    texts: frozenset[str]
+
+    @classmethod
+    def of(cls, expansion: Expansion, analysis: InsightAnalysis, library: AssemblyLibrary) -> "_Placed":
+        chosen = {choice.assembly_id for choice in analysis.packages}
+        packages = {a.id: a.name for a in library.assemblies if a.id in chosen}
+        works = [*(m.work for m in expansion.manual_work), *analysis.unmapped_work_requests, *packages.values()]
+        return cls(
+            codes=frozenset({
+                *packages, *(line.sku for line in expansion.lines),
+                *(sku for warning in expansion.warnings for sku in warning.skus),
+            }),
+            texts=frozenset(work_key(work) for work in works) - {""},
+        )
+
+    def has(self, covered_by: str) -> bool:
+        if not self.codes.isdisjoint(_CODE.findall(covered_by.upper())):
+            return True
+        named = work_key(covered_by)
+        return bool(named) and any(named in text or text in named for text in self.texts)
+
+
+def request_warnings(
+    requests: Sequence[ClientRequest],
+    expansion: Expansion,
+    analysis: InsightAnalysis,
+    library: AssemblyLibrary,
+    units: Mapping[str, str],
+) -> list[ExpansionWarning]:
+    """What the technician should check in the draft of a room: the lines that go against a
+    limit of the client, the requests found nowhere, the limits no line can tell about.
+    Nothing for a room without works: it leaves the quote, or was never in it."""
+    if not (expansion.lines or expansion.manual_work):
+        return []
+    limits = constraints(requests)
+    placed = _Placed.of(expansion, analysis, library)
+    unplaced = [
+        r for r in requests
+        if not _lines_on(r.element, expansion) and (
+            not any(placed.has(text) for text in r.covered_by) if r.intent == "do"
+            else r.intent == "only_part" and r.element != "altro"
+        )
+    ]
+    # No line works on "altro": the code cannot tell whether the draft respects it.
+    unreadable = [r for r in limits if r.element == "altro"]
+    warnings = [
+        _against(limit, lines, units) for limit in limits
+        if (lines := _lines_against(limit, expansion, analysis, library))
+    ]
+    if unplaced:
+        warnings.append(ExpansionWarning(
+            "request_unplaced", f"Richieste del cliente non trovate nella bozza, verificare: {_quoted_words(unplaced)}.",
+        ))
+    if unreadable:
+        warnings.append(ExpansionWarning(
+            "request_unplaced",
+            f"Limiti del cliente che il controllo non copre, verificare: {_quoted_words(unreadable)}.",
+        ))
+    return list(dict.fromkeys(warnings))
