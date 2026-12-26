@@ -5,11 +5,50 @@ the latest messages, not the whole chat: a limit said long ago ("non spostare gl
 scarichi") stays until the client says something else about it. Pure: no I/O.
 """
 import logging
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 
-from src.schemas.intervention_spec import CLIENT_REQUESTS_MAX, ClientRequest, RoomInterventionSpec
+from src.schemas.intervention_spec import CLIENT_REQUESTS_MAX, ClientRequest, RequestElement, RoomInterventionSpec
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class ElementCodes:
+    """The price-book lines that work on one element of the room."""
+    label: str  # what the technician reads
+    anywhere: frozenset[str] = frozenset()
+    # Lines that a package also has for other reasons: they count only outside the packages.
+    single: frozenset[str] = frozenset()
+    packages: frozenset[str] = frozenset()  # every line of these packages
+
+
+def _codes(label: str, anywhere: str = "", *, single: str = "", packages: str = "") -> ElementCodes:
+    return ElementCodes(label, frozenset(anywhere.split()), frozenset(single.split()), frozenset(packages.split()))
+
+
+ELEMENT_CODES: Mapping[RequestElement, ElementCodes] = {
+    "scarichi": _codes("scarichi", "IMP-ID-002 IMP-ID-003", single="IMP-ID-001"),
+    "punti_acqua": _codes("punti acqua", "IMP-ID-001"),
+    "pavimento": _codes("pavimento", "DEM-002 PAV-001 PAV-002 PAV-003 PAV-004 PAV-005 TERM-PAV-001"),
+    "rivestimento_pareti": _codes("rivestimento delle pareti", "DEM-003 BAG-RIV-001"),
+    "pareti": _codes(
+        "pareti", "PIT-002 PIT-003 CS-003", single="PIT-001 MUR-004 MUR-005", packages="ASM-PARETI-BIANCHE",
+    ),
+    "tramezzi": _codes("tramezzi", "DEM-001 MUR-001 MUR-002 MUR-003"),
+    "soffitto": _codes("soffitto", "CS-001 CS-002", packages="ASM-SOFFITTO"),
+    "sanitari": _codes("sanitari", "DEM-006 BAG-SAN-001 BAG-SAN-002"),
+    "box_doccia": _codes("box doccia", "DEM-007 BAG-BOX-001 IMP-ID-002"),
+    "rubinetteria": _codes("rubinetteria", "IMP-ID-004"),
+    "infissi": _codes("infissi", "DEM-004 INF-FIN-001 INF-FIN-002 PIT-004"),
+    "porte": _codes("porte", "DEM-005 INF-POR-001 INF-POR-002 INF-POR-003"),
+    "impianto_elettrico": _codes(
+        "impianto elettrico", "IMP-EL-001 IMP-EL-002 IMP-EL-003 IMP-EL-004 IMP-EL-005 IMP-EL-006",
+    ),
+    # TERM-PAV-001 is a floor work too: it breaks the floor.
+    "riscaldamento": _codes("riscaldamento", "TERM-RAD-001 TERM-PAV-001 TERM-CAL-001 TERM-FANCOIL-001"),
+    "altro": _codes("altro"),
+}
 
 
 def _subject(request: ClientRequest) -> tuple[str, str]:

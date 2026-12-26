@@ -6,6 +6,7 @@ import logging
 from collections.abc import Callable
 from datetime import UTC, datetime
 from types import SimpleNamespace
+from typing import get_args
 
 import pytest
 from src.schemas.admin_quote import QuoteProposal
@@ -21,7 +22,7 @@ from src.schemas.intervention_spec import (
 )
 from src.schemas.quote import QuoteFinancials, QuoteRevision, RevisionRoomSpec
 from src.services.assembly_library import load_library
-from src.services.client_requests import merge_requests, with_constraints
+from src.services.client_requests import ELEMENT_CODES, merge_requests, with_constraints
 from src.services.insight_engine import InsightAnalysis
 from src.services.quote_build import _has_no_works, expand_stored_spec, price_book_units
 from src.services.quote_drafts import build_revision
@@ -265,3 +266,15 @@ def test_a_proposal_and_a_revision_keep_the_requests() -> None:
 
     proposal = QuoteProposal(based_on_version=1, created_at=T0, financials=QuoteFinancials(), specs=specs)
     assert QuoteProposal.model_validate(proposal_payload(proposal)).specs == specs
+
+
+def test_every_constraint_code_is_in_the_price_book() -> None:
+    library, units = load_library(), price_book_units()
+    assert library is not None
+    assert set(ELEMENT_CODES) == set(get_args(RequestElement))
+    for element, codes in ELEMENT_CODES.items():
+        assert codes.anywhere | codes.single <= set(units), element
+        assert codes.packages <= {assembly.id for assembly in library.assemblies}, element
+        assert not codes.anywhere & codes.single, element
+        # Only "altro" has no line the code can look for.
+        assert bool(codes.anywhere or codes.single or codes.packages) == (element != "altro")
