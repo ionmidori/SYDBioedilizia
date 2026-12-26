@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   chat, and "Le tue chat", the list to go back to an earlier one with one click. "Preventivi" shows the
   quotes of the other chats, drafts included, with their photos. The team sees when the client has
   opened another chat and the client's other quotes.
+- **The client's requests checked in the draft (admin)**: "Da verificare" now says when a line goes
+  against something the client wants to keep or leave alone, when only a part of a work was asked,
+  and which requests found no place in the draft. Lines and amounts stay as they were.
 
 ### Changed
 - **Slow replies in the chat**: when SYD writes nothing for a few seconds, also halfway
