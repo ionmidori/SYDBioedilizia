@@ -4,6 +4,7 @@ import asyncio
 import json
 import re
 from contextlib import contextmanager
+from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -11,10 +12,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from google.api_core.exceptions import GoogleAPICallError, NotFound
 from pydantic import ValidationError
-from src.core.money import sum_amounts
+from src.core.money import line_total, sum_amounts
 from src.repositories.spec_store import CHAT_SPEC_KEY
 from src.schemas.intervention_spec import RoomInterventionSpec, StoredElementChoice, StoredMeasure, StoredPackage
-from src.schemas.quote import ManualWorkItem
+from src.schemas.quote import ManualWorkItem, QuoteItem
 from src.schemas.room import DEFAULT_ROOM_ID, RoomBrief, RoomSchema
 from src.services import prezzario_fallback
 from src.services.assembly_library import load_library
@@ -29,6 +30,7 @@ from src.services.insight_engine import (
 )
 from src.services.intervention_expansion import MEASURE_QUESTIONS, ExpandedLine, Expansion
 from src.services.pricing_service import PricingService
+from src.services.quote_carry_over import CurrentQuote
 from src.services.quote_drafts import DraftSaveOutcome, DraftSaveResult
 from src.services.quote_room_scope import MessageScope, RoomScopeKind, RoomScopeUnavailable
 from src.services.quote_step import SEND_BUTTON
@@ -1646,3 +1648,65 @@ async def test_a_bathroom_tile_proposed_for_the_kitchen_is_quoted_by_hand():
     assert ("Paraschizzi in ceramica (da valutare)", "cucina1", "client_request") in [
         (m.work, m.room_id, m.origin) for m in request.manual_work
     ]
+
+
+# ── A chat without rooms: the team's lines (26 Dec 2026) ─────────────────────
+
+_FLAT_HISTORY = [{"role": "user", "content": "Rifaccio tutto, 6 mq. Prepara il preventivo"}]
+
+
+@contextmanager
+def _flat(current: CurrentQuote | None, **analysis: Any):
+    engine = AsyncMock(return_value=_bathroom(**analysis))
+    with _project(rooms=[], files=[], history=_FLAT_HISTORY, engine=engine, specs={}) as mocks, \
+         patch.object(quote_tools, "read_current_quote", AsyncMock(return_value=current)):
+        yield mocks
+
+
+async def _flat_draft() -> list[QuoteItem]:
+    with _flat(None) as mocks:
+        await _quote()
+    return mocks["saved"].await_args.args[2].items
+
+
+def _team_edit(items: list[QuoteItem], case: str) -> CurrentQuote:
+    sku = "BAG-RIV-001"
+    line = next(i for i in items if i.sku == sku)
+
+    def edited(**change: Any) -> QuoteItem:
+        new = line.model_copy(update={**change, "manual_override": True})
+        return new.model_copy(update={"total": line_total(new.qty, new.unit_price)})
+
+    taken_out = {}
+    if case == "removed":
+        items = [i for i in items if i.sku != sku]
+        taken_out = {(None, sku): utc_now() - timedelta(days=1)}
+    elif case == "added":
+        items = [*items, edited(sku="CUC-TOP-002", qty=2, unit_price=150)]
+    else:
+        change = {"quantity": {"qty": 30}, "price": {"unit_price": 80}, "both": {"qty": 30, "unit_price": 80}}[case]
+        items = [edited(**change) if i.sku == sku else i for i in items]
+    return CurrentQuote(items=items, rooms=[], manual_work=[], version=1, taken_out=taken_out)
+
+
+def _amounts(items: Any) -> list[tuple[str, float, Decimal]]:
+    return sorted((i.sku, i.qty, i.total) for i in items)
+
+
+@pytest.mark.parametrize("case", ["quantity", "price", "both", "added"])
+async def test_a_chat_without_rooms_keeps_the_team_s_lines_in_the_draft(case: str) -> None:
+    current = _team_edit(await _flat_draft(), case)
+    with _flat(current) as mocks:
+        await _quote()
+
+    assert _amounts(mocks["saved"].await_args.args[2].items) == _amounts(current.items)
+
+
+async def test_a_chat_without_rooms_keeps_out_a_removed_line_with_a_check() -> None:
+    current = _team_edit(await _flat_draft(), "removed")
+    with _flat(current) as mocks:
+        await _quote()
+
+    quote, request = mocks["saved"].await_args.args[2:4]
+    assert _amounts(quote.items) == _amounts(current.items)
+    assert [w.skus for w in request.ai_warnings if w.kind == "taken_out_again"] == [["BAG-RIV-001"]]

@@ -79,7 +79,14 @@ from src.services.quote_proposal import ProposalDraft
 from src.services.quote_room_scope import MessageScope, RoomScopeKind, RoomScopeUnavailable, classify_room_scope
 from src.services.quote_state import ai_draft_action
 from src.services.quote_step import NEEDS_DETAILS, SEND_BUTTON
-from src.services.quoted_works import QuotedWorks, add_quoted_works, quoted_works, reduced_works, works_block
+from src.services.quoted_works import (
+    QuotedWorks,
+    add_quoted_works,
+    quoted_works,
+    reduced_works,
+    team_line_note,
+    works_block,
+)
 from src.services.reply_reading import (
     asks_removal,
     is_acknowledgement,
@@ -2175,7 +2182,14 @@ async def suggest_quote_items_wrapper(
                     current, built.quote.items, built.manual_work, section_id, label
                 )) is not None
             ]
-            return replace(built, ai_warnings=[*built.ai_warnings, *reduced, *unassigned]), carried
+            # Without rooms the analysis cannot name the quoted work it takes out: the team's line
+            # it no longer gives stays, and a removal the client asked is theirs to check.
+            left_in = [
+                QuoteAiWarning(kind="admin_check", message=team_line_note(sku), skus=[sku])
+                for sku in dict.fromkeys(i.sku for i in current.items if i.room_id is None and i.manual_override)
+                if sku not in {line.sku for r in units for line in r.expansion.lines}
+            ] if current is not None and not to_quote and asks_removal(words) else []
+            return replace(built, ai_warnings=[*built.ai_warnings, *reduced, *left_in, *unassigned]), carried
 
         built, carried = draft(results, current_quote)
         # A room left out for lack of works that keeps its section from the quote is not "left out".
@@ -2219,10 +2233,12 @@ async def suggest_quote_items_wrapper(
         container = load_rules().container_sku
 
         def asks_more_of_home() -> bool:
-            """More of a line of the whole home the team edited: theirs stays, so the draft does not show it."""
-            team = {
-                i.sku: i.qty for i in current_quote.items if i.room_id == DEFAULT_ROOM_ID and i.manual_override
-            } if current_quote is not None else {}
+            """More of a line of the whole home the team edited (any line, in a chat without rooms):
+            theirs stays, so the draft does not show it. Beside a computed line, that one shows it."""
+            section = DEFAULT_ROOM_ID if to_quote else None
+            lines = [i for i in current_quote.items if i.room_id == section] if current_quote is not None else []
+            beside = {i.sku for i in lines if not i.manual_override}
+            team = {i.sku: i.qty for i in lines if i.manual_override and i.sku not in beside}
             return any(s.sku != container and s.sku in team and s.qty > team[s.sku] for s in suggested)
 
         def asks_more() -> bool:

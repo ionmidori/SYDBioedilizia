@@ -204,11 +204,11 @@ def _with_team_checks(
     current: CurrentQuote | None,
 ) -> Expansion:
     """The lines with the checks on the ones the team edited in this room (`team_line_checks`)."""
-    if current is None or section.section_id in (None, DEFAULT_ROOM_ID):
+    if current is None or section.section_id == DEFAULT_ROOM_ID:
         return expansion
     all_replaced = section.spec.model_copy(update={"element_choices": []})
     unchosen = expand_stored_spec(all_replaced, library, units, room_type=section.room_type)
-    checks = team_line_checks(current, section.key, expansion, unchosen)
+    checks = team_line_checks(current, section.section_id, expansion, unchosen)
     return replace(expansion, warnings=[*expansion.warnings, *checks])
 
 

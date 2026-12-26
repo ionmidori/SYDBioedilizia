@@ -508,7 +508,7 @@ def team_line_note(sku: str) -> str:
 
 
 def team_line_checks(
-    current: CurrentQuote, section_id: str, expansion: Expansion, unchosen: Expansion
+    current: CurrentQuote, section_id: str | None, expansion: Expansion, unchosen: Expansion
 ) -> list[ExpansionWarning]:
     """The team's checks on the lines it edited in a room computed again without an analysis: the
     ones the room's spec gives in another quantity, or no longer because the client keeps the
