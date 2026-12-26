@@ -3,17 +3,27 @@
 The register only records: works, measures and amounts never depend on it.
 """
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
+from src.schemas.confirmation import ConfirmationUpdate, MeasureConfirmation
 from src.schemas.intervention_spec import (
     CLIENT_REQUESTS_MAX,
     ClientRequest,
     RequestElement,
     RequestIntent,
     RoomInterventionSpec,
+    StoredMeasure,
+    StoredPackage,
 )
+from src.services.assembly_library import load_library
 from src.services.client_requests import merge_requests
+from src.services.insight_engine import InsightAnalysis
+from src.services.quote_build import _has_no_works, expand_stored_spec, price_book_units
+from src.services.spec_confirmation import confirm
+from src.tools import quote_tools
 
 T0 = datetime(2026, 12, 26, 9, 0, tzinfo=UTC)
 _BARE_SPEC = {"library_version": "2.1.0", "generated_at": T0}
@@ -134,3 +144,79 @@ def test_past_thirty_the_works_go_first(caplog: pytest.LogCaptureFixture) -> Non
     [record] = [r for r in caplog.records if r.name == "src.services.client_requests"]
     assert vars(record)["cut"] == 15
     assert not any(word in str(vars(record)) for word in ("lavoro", "nuovo", "vecchio"))
+
+
+def _spec(*requests: ClientRequest, **fields: object) -> RoomInterventionSpec:
+    return RoomInterventionSpec.model_validate({**_BARE_SPEC, "client_requests": list(requests), **fields})
+
+
+def test_a_card_recalculation_keeps_the_requests() -> None:
+    works = {
+        "packages": [StoredPackage(assembly_id="ASM-PAVIMENTO")],
+        "measures": [
+            StoredMeasure(name="mq", value=6, source="declared"),
+            StoredMeasure(name="mq_pareti", value=20, source="declared"),
+        ],
+    }
+    update = ConfirmationUpdate(measures=[MeasureConfirmation(name="mq", value=8)])
+    with_requests, without = confirm(_spec(DRAINS, **works), update), confirm(_spec(**works), update)
+    assert with_requests.client_requests == [DRAINS]
+
+    library = load_library()
+    assert library is not None
+    lines = expand_stored_spec(without, library, price_book_units())
+    assert lines.lines, "the package gives lines, or the comparison proves nothing"
+    assert expand_stored_spec(with_requests, library, price_book_units()) == lines
+
+
+class _Store:
+    """A spec store whose transaction finds `current` (None: the room was cleared)."""
+
+    def __init__(self, current: RoomInterventionSpec | None) -> None:
+        self.current = current
+
+    async def update(
+        self, _project_id: str, _key: str, change: Callable[[RoomInterventionSpec | None], RoomInterventionSpec]
+    ) -> RoomInterventionSpec:
+        self.current = change(self.current)
+        return self.current
+
+
+_NO_WORKS = InsightAnalysis(summary="")
+
+
+async def test_a_constraint_written_meanwhile_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    paint = _request("do", "pareti")
+    monkeypatch.setattr(quote_tools, "get_spec_store", lambda: _Store(_spec(DRAINS)))
+    written = await quote_tools._save_spec("p1", "r1", _spec(paint), _spec(), _NO_WORKS)
+    assert written is not None and written.client_requests == [DRAINS, paint]
+
+
+async def test_a_cleared_room_starts_without_requests(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cleared while the analysis was running: what was read before does not come back."""
+    monkeypatch.setattr(quote_tools, "get_spec_store", lambda: _Store(None))
+    confirmed = StoredMeasure(name="mq", value=8, source="confirmed")
+    written = await quote_tools._save_spec("p1", "r1", _spec(), _spec(DRAINS, measures=[confirmed]), _NO_WORKS)
+    assert written is not None and written.client_requests == []
+    assert written.measures == [confirmed]  # as before: only the requests are left out
+
+
+async def test_a_room_the_client_takes_out_leaves_no_requests(monkeypatch: pytest.MonkeyPatch) -> None:
+    store = _Store(_spec(DRAINS))
+    monkeypatch.setattr(quote_tools, "get_spec_store", lambda: store)
+    leaving = SimpleNamespace(
+        unit=SimpleNamespace(spec_key="r1"), before=_spec(DRAINS),
+        analysed=SimpleNamespace(fresh=_spec(_request("keep", "porte")), validated=_NO_WORKS),
+    )
+    await quote_tools._empty_the_card([leaving], "p1")
+    assert store.current is not None and store.current.client_requests == []
+
+
+def test_requests_are_not_works() -> None:
+    works = _spec(unmapped_work_requests=["Vespaio"])
+    for empty in (_spec(), _spec(DRAINS, _request("do", "pareti"))):
+        assert quote_tools._loses_the_works(empty, works)
+        assert not quote_tools._loses_the_works(empty, empty)
+        assert not quote_tools._loses_the_works(works, empty)
+        unit = SimpleNamespace(spec=empty, expansion=SimpleNamespace(lines=[], manual_work=[]))
+        assert _has_no_works(unit)

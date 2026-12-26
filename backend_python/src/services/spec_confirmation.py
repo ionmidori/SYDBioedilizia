@@ -22,6 +22,7 @@ from src.schemas.intervention_spec import (
     StoredMeasure,
     StoredMeasureSource,
 )
+from src.services.client_requests import merge_requests
 from src.services.insight_engine import ElementChoice, InsightAnalysis, SKUItemSuggestion
 from src.services.intervention_expansion import (
     ACTION_LABELS,
@@ -176,7 +177,8 @@ def apply_confirmations(
     stored one, and the team's checks for the measures the two disagree on (the
     element choices are checked against the analysis: `choice_checks`).
 
-    Everything else (packages, extra items, unconfirmed values) comes from `fresh`."""
+    The client's requests are merged too (`merge_requests`). Everything else (packages,
+    extra items, unconfirmed values) comes from `fresh`."""
     if stored is None:
         return fresh, []
     notes: list[str] = []
@@ -197,6 +199,7 @@ def apply_confirmations(
     merged = fresh.model_copy(update={
         "measures": measures, "element_choices": choices,
         "admin_checks": capped_checks([*fresh.admin_checks, *conflict_checks]),
+        "client_requests": merge_requests(stored.client_requests, fresh.client_requests),
     })
     return _settled(merged), notes
 
@@ -250,7 +253,7 @@ def confirmations_only(spec: RoomInterventionSpec | None) -> RoomInterventionSpe
     return spec.model_copy(update={
         "measures": measures, "element_choices": choices, "packages": [], "extra_items": [],
         "unmapped_work_requests": [], "prezzario_lines": [], "missing_measures": [], "conflicts": {},
-        "admin_checks": [],
+        "admin_checks": [], "client_requests": [],
     })
 
 

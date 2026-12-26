@@ -10,6 +10,7 @@ import pytest
 from src.schemas.confirmation import ChoiceConfirmation, ConfirmationUpdate, MeasureConfirmation, MeasureState
 from src.schemas.intervention_spec import (
     ADMIN_CHECKS_MAX,
+    ClientRequest,
     PrezzarioLine,
     RoomInterventionSpec,
     StoredAdminCheck,
@@ -409,6 +410,14 @@ def test_confirmations_only_leaves_the_checks_behind() -> None:
     spec = spec.model_copy(update={"measures": [StoredMeasure(name="mq", value=8, source="confirmed")]})
     moved = confirmations_only(spec)
     assert moved is not None and moved.admin_checks == []
+
+
+def test_confirmations_only_leaves_the_requests_behind() -> None:
+    chat = _spec([_confirmed("mq", 8)]).model_copy(update={"client_requests": [
+        ClientRequest(intent="do_not_touch", element="scarichi", words="non spostare gli scarichi"),
+    ]})
+    moved = confirmations_only(chat)
+    assert moved is not None and moved.client_requests == []
 
 
 def test_stored_checks_are_capped() -> None:

@@ -7,7 +7,7 @@ scarichi") stays until the client says something else about it. Pure: no I/O.
 import logging
 from collections.abc import Iterable, Sequence
 
-from src.schemas.intervention_spec import CLIENT_REQUESTS_MAX, ClientRequest
+from src.schemas.intervention_spec import CLIENT_REQUESTS_MAX, ClientRequest, RoomInterventionSpec
 
 logger = logging.getLogger(__name__)
 
@@ -43,3 +43,8 @@ def merge_requests(stored: Sequence[ClientRequest], fresh: Sequence[ClientReques
             extra={"cut": len(merged) - CLIENT_REQUESTS_MAX},
         )
     return merged[:CLIENT_REQUESTS_MAX]
+
+
+def without_requests(spec: RoomInterventionSpec) -> RoomInterventionSpec:
+    """The spec with an empty register."""
+    return spec.model_copy(update={"client_requests": []})
