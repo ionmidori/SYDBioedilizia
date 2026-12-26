@@ -44,6 +44,7 @@ from src.core.money import line_total, to_cents
 from src.schemas.admin_quote import ArchivedRoom, ClientQuoteRef
 from src.schemas.quote import QuoteFinancials, QuoteItem, QuoteRevision, QuoteRoom
 from src.services import learning_ledger
+from src.services.applied_specs import read_applied, read_restored, write_specs
 from src.services.email import outbox
 from src.services.pdf_service import quote_pdf_blob_path
 from src.services.pricing_service import PricingService
@@ -243,7 +244,8 @@ async def apply_proposal_tx(
     (`proposal_created_at`: the chat replaces it at each request without a new
     quote version), made on the current version and not applied yet. The revision is an AI one (actor = the admin who applied
     it), so the learning ledger compares the approved quote with what the AI
-    proposed. The quote's VAT rate and admin notes are kept."""
+    proposed. The quote's VAT rate and admin notes are kept. The proposal's specs become the
+    rooms' (`applied_specs`)."""
     ref, quote = await _read(transaction, db, project_id)
     _check_version(project_id, quote, expected_version)
     _check_lock(project_id, quote, admin_uid, now)
@@ -259,6 +261,7 @@ async def apply_proposal_tx(
             project_id, proposal.based_on_version, expected_version, applied=proposal.applied_at is not None
         )
     status = transition(quote.get("status", ""), QuoteEvent.EDIT)
+    spec_writes = await read_applied(transaction, db, project_id, proposal.specs)
 
     previous_items: list[dict[str, Any]] = list(quote.get("items") or [])
     # AI lines are not the admin's; a line carried from the current quote keeps
@@ -297,6 +300,7 @@ async def apply_proposal_tx(
     revision["diff"] = [c.model_dump(exclude_none=True) for c in diff_items(previous_items, items_dump)]
     transaction.set(revision_ref(ref, version), revision)
     transaction.update(proposal_ref(db, project_id), {"applied_at": now})
+    write_specs(transaction, spec_writes)
     return _result(project_id, quote, status.value, version)
 
 
@@ -320,7 +324,8 @@ async def restore_revision_tx(
     gives a quote without sections. The quote's VAT rate and admin notes stay as
     they are; the price range comes back with the revision (removed if it had none).
     The AI checks and the work quoted by hand stay only when project-wide or about
-    a section the revision has (the revision does not store them)."""
+    a section the revision has (the revision does not store them). The rooms' specs go back
+    too, when the team had put there the ones of a proposal (`applied_specs`)."""
     ref, quote = await _read(transaction, db, project_id)
     _check_version(project_id, quote, expected_version)
     _check_lock(project_id, quote, admin_uid, now)
@@ -332,6 +337,9 @@ async def restore_revision_tx(
     # The specs stay with the revision they were made for: not parsed (like get_revision).
     old = QuoteRevision(**{k: v for k, v in (snap.to_dict() or {}).items() if k != "specs"})
     status = transition(quote.get("status", ""), QuoteEvent.EDIT)
+    restored = await read_restored(
+        transaction, db, project_id, ref, version=version, current=expected_version
+    )
 
     previous_items: list[dict[str, Any]] = list(quote.get("items") or [])
     items = [item.model_copy(update={"total": line_total(item.qty, item.unit_price)}) for item in old.items]
@@ -367,10 +375,11 @@ async def restore_revision_tx(
     )
     revision = build_revision(
         new_version, items, financials, notes, "admin", admin_uid, now,
-        reason=RESTORED_REASON.format(version=version), rooms=sections, estimate=old.estimate,
+        reason=RESTORED_REASON.format(version=version), rooms=sections, specs=restored.specs, estimate=old.estimate,
     )
     revision["diff"] = [c.model_dump(exclude_none=True) for c in diff_items(previous_items, items_dump)]
     transaction.set(revision_ref(ref, new_version), revision)
+    write_specs(transaction, restored.writes)
     return _result(project_id, quote, status.value, new_version)
 
 
