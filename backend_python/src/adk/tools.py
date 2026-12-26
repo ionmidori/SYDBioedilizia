@@ -61,13 +61,13 @@ logger = logging.getLogger(__name__)
 
 _RENDER_LOGIN_REQUIRED = (
     "LOGIN_REQUIRED: i render sono riservati agli utenti registrati. "
-    "Chiama request_login_adk e chiedi all'utente di accedere."
+    "Chiama request_login e chiedi all'utente di accedere."
 )
 
 
 _QUOTE_LOGIN_REQUIRED = (
     "LOGIN_REQUIRED: il preventivo è riservato agli utenti registrati. "
-    "Chiama request_login_adk e chiedi all'utente di accedere."
+    "Chiama request_login e chiedi all'utente di accedere."
 )
 
 
@@ -623,7 +623,7 @@ _LOGIN_REQUESTED_KEY = "temp:login_requested"
 
 _LOGIN_ALREADY_REQUESTED = (
     "LOGIN_GIA_RICHIESTO: la scheda di accesso è già nella risposta di questo turno. "
-    "Non chiamare di nuovo request_login_adk: dì all'utente di accedere dalla scheda e fermati."
+    "Non chiamare di nuovo request_login: dì all'utente di accedere dalla scheda e fermati."
 )
 _LOGIN_NOT_NEEDED = (
     "UTENTE_GIA_AUTENTICATO: l'utente ha già effettuato l'accesso, nessuna scheda mostrata. "

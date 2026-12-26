@@ -175,7 +175,7 @@ STEP_REFUSED_PREFIX = "⛔ NON ESEGUITO"
 _UPDATE = "update"  # ai_draft_action: a draft the client is still shaping
 
 _LOGIN_GUIDE = (
-    f"chiama request_login_adk una sola volta (se non l'hai già fatto in questo turno), scrivi «{LOGIN_MESSAGE}» "
+    f"chiama request_login una sola volta (se non l'hai già fatto in questo turno), scrivi «{LOGIN_MESSAGE}» "
     "e fermati."
 )
 # Only to a client with an account: save_contact_phone writes under the session's user, and the

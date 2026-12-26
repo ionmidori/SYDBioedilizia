@@ -121,7 +121,7 @@ def test_a_guest_logs_in_before_the_registration(step):
     """The tool would refuse a guest too, but its answer would count as a registration."""
     refusal = step_refusal(step, REGISTER_TOOL, registered_this_turn=False, is_guest=True)
     assert refusal is not None and refusal.startswith(STEP_REFUSED_PREFIX)
-    assert LOGIN_MESSAGE in refusal and "request_login_adk" in refusal
+    assert LOGIN_MESSAGE in refusal and "request_login" in refusal
 
 
 def test_no_login_while_collecting():

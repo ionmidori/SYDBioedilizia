@@ -50,7 +50,7 @@ def test_guest_rule_gates_renders_and_quotes_only_and_keeps_the_order():
     assert "senza cifre" in free
     assert "market_prices" not in block
     # 1) confirmation, 2) login and stop, 3) the tool after the login.
-    assert block.index("CONFERMA") < block.index("request_login_adk") < block.index("DOPO IL LOGIN")
+    assert block.index("CONFERMA") < block.index("request_login") < block.index("DOPO IL LOGIN")
 
 
 async def test_the_account_is_looked_up_once_per_turn():

@@ -476,7 +476,7 @@ def _instruction(state: dict) -> str:
 @pytest.mark.parametrize(
     ("is_guest", "phone", "expected", "absent"),
     [
-        (True, False, ["OSPITE ANONIMO", "request_login_adk", "PHONE_ON_FILE: false"], "GIA' LOGGATO"),
+        (True, False, ["OSPITE ANONIMO", "request_login", "PHONE_ON_FILE: false"], "GIA' LOGGATO"),
         (False, True, ["GIA' LOGGATO", "PHONE_ON_FILE: true"], "OSPITE ANONIMO"),
     ],
 )

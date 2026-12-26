@@ -64,7 +64,7 @@ def test_the_order_rules_the_code_enforces_are_gone_from_the_prompt():
         "NON confermano la registrazione",
         "NON autorizza l'invio",
         "NON chiamare suggest_quote_items né altri tool premium",
-        "Chiama request_login_adk UNA SOLA VOLTA",
+        "Chiama request_login UNA SOLA VOLTA",
         'cerca "PHONE_ON_FILE: true"',
         "NON sono conferme",
         "CRITICO: chiama submit_quote_request SOLO",

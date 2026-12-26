@@ -320,7 +320,7 @@ def test_the_quote_prompt_knows_the_refusals_the_tool_returns():
     assert "verifica della quota" in QuotaUnavailableError("save_quote", _RESET).message.lower()
     assert "non è disponibile per il tuo account" in _refused("save_quote", QuotaReason.NOT_AVAILABLE).message
     for words in ("limite giornaliero di preparazioni del preventivo", "verifica della quota",
-                  "non è disponibile per il suo account", "non richiamare il tool", "request_login_adk"):
+                  "non è disponibile per il suo account", "non richiamare il tool", "request_login"):
         assert words in rule
 
 
