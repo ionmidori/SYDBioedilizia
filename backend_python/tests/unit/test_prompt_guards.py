@@ -5,6 +5,7 @@ The prompts said `request_login_adk` while the tool declared to the model is
 import ast
 import json
 import re
+from collections import Counter
 from pathlib import Path
 
 from src.adk import agents
@@ -36,7 +37,8 @@ def _source_texts() -> list[tuple[str, str]]:
 
 
 def test_every_tool_named_in_a_prompt_is_declared():
-    """`<tool>_adk` is the Python variable: the model only knows the declared name."""
+    """`<tool>_adk` is the Python variable: the model only knows the declared name. Only the names
+    of today's tools are read: a tool removed from every agent is not looked for."""
     variable_name = re.compile(rf"\b(?:{'|'.join(sorted(_ALL_TOOLS))})_adk\b")
     texts = [(agent.name, str(agent.static_instruction)) for agent in _AGENTS] + _source_texts()
     wrong = sorted({(where, name) for where, text in texts for name in variable_name.findall(text)})
@@ -91,6 +93,9 @@ def test_no_long_line_is_repeated_between_agents():
             owners.setdefault(line, []).append(agent.name)
     repeated = {line: names for line, names in owners.items() if len(names) > 1}
     assert not repeated
+    # A shared line pasted back into a prompt reads like the shared one: it must be written once.
+    written = Counter(line for _, text in _source_texts() for line in _long_lines(text))
+    assert not {line: written[line] for line in shared if written[line] > 1}
 
 
 _TURN_DATA = {
