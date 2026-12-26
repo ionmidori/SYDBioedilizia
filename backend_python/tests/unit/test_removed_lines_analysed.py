@@ -7,7 +7,7 @@ the technician is told, and decides."""
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -48,6 +48,7 @@ def _without(sku: str) -> list[QuoteItem]:
 def _asked(
     items: list[QuoteItem], *, bath: InsightAnalysis = WHOLE_BATH, kitchen: InsightAnalysis = KITCHEN_TOP,
     relay: bool = True, had: list[QuoteItem] | None = None, spec: RoomInterventionSpec = STORED,
+    cleared_at: datetime | None = None,
 ) -> Iterator[dict[str, Any]]:
     """The quote has `items` after the technician's edits of `had`; the client, who had asked for
     the whole bathroom, asks for a kitchen top."""
@@ -57,11 +58,12 @@ def _asked(
     now = utc_now()
     history = [
         {"id": "m1", "role": "user", "content": "Rifacciamo tutto il bagno", "room_id": "bagno1",
-         "timestamp": now - timedelta(days=2)},
+         "timestamp": now - timedelta(days=2) if cleared_at is None else now + timedelta(minutes=2)},
         {"id": "m2", "role": "user", "content": "In cucina voglio il top in quarzo", "room_id": "cucina1", "timestamp": now},
     ]
     staged = AsyncMock(return_value=RELAYED)
-    with _project(rooms=ROOMS, files=[_file("f1", "bagno1"), _file("f2", "cucina1")],
+    rooms = [r.model_copy(update={"cleared_at": cleared_at}) if r.room_id == "bagno1" else r for r in ROOMS]
+    with _project(rooms=rooms, files=[_file("f1", "bagno1"), _file("f2", "cucina1")],
                   analyses={"Bagno": bath, "Cucina": kitchen}, specs={"bagno1": spec}, history=history) as mocks, \
          patch.object(quote_tools, "read_current_quote", AsyncMock(return_value=current)), \
          patch.object(quote_tools, "read_quote_status", AsyncMock(return_value=WITH_THE_TEAM if relay else None)), \
@@ -155,6 +157,21 @@ async def test_a_room_left_without_lines_does_not_stop_the_quote() -> None:
     quote, checks = _outcome(mocks)
 
     assert [i.sku for i in quote.items] == ["CUC-TOP-002"] and len(checks) == 1
+
+
+@pytest.mark.parametrize(("relay", "cleared", "back"), [
+    (False, timedelta(minutes=1), True), (False, timedelta(minutes=-1), False), (True, timedelta(minutes=1), False),
+], ids=["cleared-after-the-edit", "edited-after-the-clear", "with-the-team"])
+async def test_a_room_cleared_by_the_client_starts_again(relay: bool, cleared: timedelta, back: bool) -> None:
+    """The client cleared the bathroom of a quote already sent (no revision tells it), then asked
+    for all of it again. While the team has the quote, it keeps what they did (D8)."""
+    with _asked(_without(TILES), relay=relay, cleared_at=utc_now() + cleared) as mocks, \
+         patch.object(quote_tools, "_stored_specs", AsyncMock(return_value={"bagno1": STORED})):
+        await _quote()
+    quote, checks = _outcome(mocks, relay=relay)
+
+    assert _places(quote, TILES) == ([("bagno1", 13.86)] if back else [])
+    assert len(checks) == (0 if back else 1)
 
 
 async def test_the_container_of_the_home_is_counted_again_as_before() -> None:

@@ -2126,6 +2126,13 @@ async def suggest_quote_items_wrapper(
             too, D8) but the ones the client takes out; the confirmations no section
             took are a check for the team."""
             home_drops = {sku for r in units for sku in r.analysed.home_drops}
+            if current is not None and not relay:
+                # A room the client cleared starts again: also from what the team had taken out before.
+                cleared = {r.room_id: r.cleared_at for r in all_rooms if r.cleared_at is not None}
+                current = replace(current, taken_out={
+                    (section, sku): when for (section, sku), when in current.taken_out.items()
+                    if section not in cleared or when > cleared[section]
+                })
             units = [*units, *(r for r in leaving if all(r.unit.section_id != u.unit.section_id for u in units))]
             built, carried = build_draft_keeping(
                 target_project_id,
