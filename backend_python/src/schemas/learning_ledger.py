@@ -7,8 +7,8 @@ uses the entries automatically yet.
 The entry is anonymous and outlives the client's account: never a `quote_number`,
 technician UID (`approved_by`), project id (for a guest it is the chat session id,
 an access token), client data, the site address, the admin notes, a room name
-(the client picks it), `client_request` manual work, `unmapped_work_requests`, or
-the lines' AI reasoning (it may quote room names).
+(the client picks it), `client_request` manual work, `unmapped_work_requests`,
+`client_requests`, or the lines' AI reasoning (it may quote room names).
 """
 from __future__ import annotations
 
@@ -99,9 +99,7 @@ class LearningLedgerEntry(BaseModel):
 
     @field_validator("specs")
     @classmethod
-    def _without_unmapped_work_requests(cls, specs: list[RevisionRoomSpec]) -> list[RevisionRoomSpec]:
-        # Unmapped work requests preserve client free text verbatim.
-        return [
-            s.model_copy(update={"spec": s.spec.model_copy(update={"unmapped_work_requests": [], "prezzario_lines": []})})
-            for s in specs
-        ]
+    def _without_client_words_in_specs(cls, specs: list[RevisionRoomSpec]) -> list[RevisionRoomSpec]:
+        # These fields preserve client free text verbatim.
+        emptied = {"unmapped_work_requests": [], "prezzario_lines": [], "client_requests": []}
+        return [s.model_copy(update={"spec": s.spec.model_copy(update=emptied)}) for s in specs]

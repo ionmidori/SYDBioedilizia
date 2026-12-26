@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
+from src.schemas.admin_quote import QuoteProposal
 from src.schemas.confirmation import ConfirmationUpdate, MeasureConfirmation
 from src.schemas.intervention_spec import (
     CLIENT_REQUESTS_MAX,
@@ -18,10 +19,13 @@ from src.schemas.intervention_spec import (
     StoredMeasure,
     StoredPackage,
 )
+from src.schemas.quote import QuoteFinancials, QuoteRevision, RevisionRoomSpec
 from src.services.assembly_library import load_library
 from src.services.client_requests import merge_requests
 from src.services.insight_engine import InsightAnalysis
 from src.services.quote_build import _has_no_works, expand_stored_spec, price_book_units
+from src.services.quote_drafts import build_revision
+from src.services.quote_proposal import proposal_payload
 from src.services.spec_confirmation import confirm
 from src.tools import quote_tools
 
@@ -220,3 +224,12 @@ def test_requests_are_not_works() -> None:
         assert not quote_tools._loses_the_works(works, empty)
         unit = SimpleNamespace(spec=empty, expansion=SimpleNamespace(lines=[], manual_work=[]))
         assert _has_no_works(unit)
+
+
+def test_a_proposal_and_a_revision_keep_the_requests() -> None:
+    specs = [RevisionRoomSpec(room_id="r1", spec=_spec(DRAINS))]
+    revision = build_revision(1, [], QuoteFinancials(), None, "ai", None, T0, specs=specs)
+    assert QuoteRevision.model_validate(revision).specs == specs
+
+    proposal = QuoteProposal(based_on_version=1, created_at=T0, financials=QuoteFinancials(), specs=specs)
+    assert QuoteProposal.model_validate(proposal_payload(proposal)).specs == specs
