@@ -29,7 +29,7 @@ from src.schemas.quote import (
 )
 from src.schemas.room import DEFAULT_ROOM_ID, RoomSchema
 from src.services.assembly_library import load_library
-from src.services.client_requests import request_warnings, still_open
+from src.services.client_requests import request_warnings
 from src.services.insight_engine import InsightAnalysis
 from src.services.intervention_expansion import ExpandedLine, Expansion, ExpansionWarning, expand
 from src.services.price_range import PricedLine, estimate, load_price_range_policy
@@ -196,8 +196,8 @@ def expand_stored_spec(
     requests (`expand_checked`), with its team checks once each.
     `room_type`: items of another room, stored before P0.3, are quoted by hand."""
     expansion = expand_checked(
-        analysis_from_spec(spec, ""), library, book_units, spec_measures(spec),
-        still_open(spec.client_requests, spec.element_choices), room_type=room_type, prezzario=stored_prezzario(spec),
+        analysis_from_spec(spec, ""), library, book_units, spec_measures(spec), spec.client_requests,
+        room_type=room_type, prezzario=stored_prezzario(spec),
     )
     shown = {w.message for w in expansion.warnings if w.kind == "admin_check"}
     checks = [ExpansionWarning("admin_check", note) for note in dict.fromkeys(team_checks(spec)) if note not in shown]

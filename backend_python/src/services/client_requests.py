@@ -7,7 +7,7 @@ line, quantity or amount changes. The warnings quote the client: never log them.
 """
 import logging
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from src.schemas.assembly_library import AssemblyLibrary
@@ -16,7 +16,6 @@ from src.schemas.intervention_spec import (
     ClientRequest,
     RequestElement,
     RoomInterventionSpec,
-    StoredElementChoice,
     work_key,
 )
 from src.services.insight_engine import InsightAnalysis
@@ -119,10 +118,9 @@ def with_constraints(spec: RoomInterventionSpec, fresh: Sequence[ClientRequest])
     })
 
 
-def still_open(requests: Iterable[ClientRequest], choices: Iterable[StoredElementChoice]) -> list[ClientRequest]:
-    """The requests without the limits the client lifted on the card: an element they chose to
-    replace there is no longer one to keep."""
-    replaced = {c.element for c in choices if c.confirmed and c.action == "replace"}
+def without_lifted_limits(requests: Iterable[ClientRequest], replaced: Collection[str]) -> list[ClientRequest]:
+    """The register after the client chose on the card to replace some elements: they are no
+    longer ones to keep. A limit said later comes back with the next analysis."""
     return [r for r in requests if r.intent not in ("keep", "do_not_touch") or r.element not in replaced]
 
 
@@ -159,12 +157,16 @@ def _lines_against(
     return [line for line in lines if line.assembly_id not in keeping]
 
 
-def _by_hand_against(limit: ClientRequest, expansion: Expansion, library: AssemblyLibrary) -> list[str]:
-    """The works of the packages on what the client keeps that have no price-book line."""
-    supplies = {
-        work for a in library.assemblies for e in a.elements if e.element == limit.element for work in e.supply_manual
-    }
-    return [m.work for m in expansion.manual_work if m.origin == "package" and m.work in supplies]
+def _by_hand_against(
+    limit: ClientRequest, expansion: Expansion, analysis: InsightAnalysis, library: AssemblyLibrary
+) -> list[str]:
+    """The works on what the client limits that no price-book line prices: the supplies of a
+    package and, on what is not to be touched, taking it off to put it back."""
+    elements = [e for a in library.assemblies for e in a.elements if e.element == limit.element]
+    against = {("package", work) for e in elements for work in e.supply_manual}
+    if limit.intent == "do_not_touch" and requested_actions(analysis).get(limit.element) == "reuse":
+        against |= {("reuse", e.reuse_work) for e in elements if e.reuse_work}
+    return [m.work for m in expansion.manual_work if (m.origin, m.work) in against]
 
 
 def _with_quantity(line: ExpandedLine, units: Mapping[str, str]) -> str:
@@ -248,7 +250,7 @@ def request_warnings(
             unreadable.append(request)  # no line works on "altro": the code cannot tell
         elif request.intent in ("keep", "do_not_touch"):
             lines = _lines_against(request, expansion, analysis, library)
-            by_hand = _by_hand_against(request, expansion, library)
+            by_hand = _by_hand_against(request, expansion, analysis, library)
             if lines or by_hand:
                 warnings.append(_against(request, lines, by_hand, units))
         elif not (lines := _lines_on(request.element, expansion)) and not placed.names(request.covered_by):

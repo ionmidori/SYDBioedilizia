@@ -12,14 +12,13 @@ from typing import get_args
 import pytest
 from src.schemas.admin_quote import QuoteProposal
 from src.schemas.assembly_library import AssemblyLibrary, ElementAction
-from src.schemas.confirmation import ConfirmationUpdate, MeasureConfirmation
+from src.schemas.confirmation import ChoiceConfirmation, ConfirmationUpdate, MeasureConfirmation
 from src.schemas.intervention_spec import (
     CLIENT_REQUESTS_MAX,
     ClientRequest,
     RequestElement,
     RequestIntent,
     RoomInterventionSpec,
-    StoredElementChoice,
     StoredMeasure,
     StoredPackage,
 )
@@ -30,7 +29,6 @@ from src.services.client_requests import (
     ELEMENT_CODES,
     merge_requests,
     request_warnings,
-    still_open,
     with_constraints,
 )
 from src.services.insight_engine import ElementChoice, InsightAnalysis, PackageChoice, SKUItemSuggestion
@@ -521,17 +519,38 @@ def test_what_is_not_to_be_touched_is_not_taken_off_and_put_back() -> None:
     assert _warned(_works(BATHROOM, choices={"sanitari": "keep"}), fixtures) == []
 
 
-@pytest.mark.parametrize("confirmed, warned", [(True, False), (False, True)])
-def test_what_the_client_replaces_on_the_card_is_no_longer_kept(confirmed: bool, warned: bool) -> None:
-    replace = StoredElementChoice(element="sanitari", action="replace", confirmed=confirmed)
-    spec = _spec(
-        _request("keep", "sanitari"), packages=[StoredPackage(assembly_id=BATHROOM)], element_choices=[replace],
-        measures=[StoredMeasure(name=n, value=float(v), source="declared") for n, v in MEASURES.items()],
-    )
-    warnings = expand_stored_spec(spec, _library(), price_book_units()).warnings
-    assert any(w.kind == "constraint_violated" for w in warnings) == warned
+@pytest.mark.parametrize("element, work", [
+    ("rubinetteria", "Rimontaggio della rubinetteria esistente"),
+    ("box_doccia", "Smontaggio e rimontaggio del box doccia esistente"),
+])
+def test_a_refit_quoted_only_by_hand_touches_the_element_too(element: RequestElement, work: str) -> None:
+    refit = _works(BATHROOM, choices={element: "reuse"})
+    [warning] = _warned(refit, _request("do_not_touch", element))
+    assert f"«{work}» da quotare a mano" in warning.message
+    assert _warned(refit, _request("keep", element)) == []
+
+
+def _replace_on_card(spec: RoomInterventionSpec, element: str = "sanitari") -> RoomInterventionSpec:
+    return confirm(spec, ConfirmationUpdate(element_choices=[ChoiceConfirmation(element=element, action="replace")]))
+
+
+def test_replacing_an_element_on_the_card_lifts_its_older_limits() -> None:
+    keep, part = _request("keep", "sanitari"), _request("only_part", "sanitari")
+    floor = _request("do_not_touch", "pavimento")
+    confirmed = _replace_on_card(_spec(keep, part, floor, _request("do_not_touch", "sanitari")))
     # The other limits hold, and so does a part: "sostituisci" does not say how much.
-    part = _request("only_part", "sanitari")
-    assert still_open([_request("keep", "sanitari"), part, DRAINS], [replace.model_copy(update={"confirmed": True})]) == [
-        part, DRAINS,
-    ]
+    assert confirmed.client_requests == [part, floor]
+
+
+def test_a_limit_said_after_the_card_choice_still_warns() -> None:
+    keep = _request("keep", "sanitari", "no, i sanitari li teniamo")
+    replaced = _replace_on_card(_spec(
+        packages=[StoredPackage(assembly_id=BATHROOM)],
+        measures=[StoredMeasure(name=n, value=float(v), source="declared") for n, v in MEASURES.items()],
+    ))
+    later = with_constraints(replaced, [keep])
+    for spec in (later, _replace_on_card(later)):  # the same choice sent again is no new answer
+        [warning] = [
+            w for w in expand_stored_spec(spec, _library(), price_book_units()).warnings if w.kind == "constraint_violated"
+        ]
+        assert keep.words in warning.message
