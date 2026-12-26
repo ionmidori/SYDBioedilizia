@@ -291,4 +291,4 @@ def test_the_prompt_rule_cites_the_section_and_its_fixed_texts():
     assert f'get_company_info(sezione="{LIMITS_SLUG}")' in rule
     assert f'"{LIMITS_LEFT_LABEL}"' in rule
     assert LIMITS_LEFT_UNAVAILABLE.split(":")[0] in rule
-    assert "non chiamare request_login_adk" in rule and "non sono prezzi" in rule
+    assert "non chiamare request_login" in rule and "non sono prezzi" in rule

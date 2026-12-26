@@ -103,14 +103,14 @@ _GUEST_RULE = (
     "suggest_quote_items: ti risponderà di chiedere l'accesso. La scelta del percorso, una domanda di prezzo o "
     "una foto caricata NON sono quel momento: in quei turni NON chiedere l'accesso.\n"
     "2) Quando serve l'accesso (rendering confermato, o suggest_quote_items te lo chiede) chiama "
-    "request_login_adk UNA SOLA VOLTA (al posto del tool premium), "
+    "request_login UNA SOLA VOLTA (al posto del tool premium), "
     "di' all'utente che serve un account gratuito e che riprendi subito dopo, e FERMATI. "
-    "NON chiamare il tool premium e NON richiamare request_login_adk nello stesso turno.\n"
+    "NON chiamare il tool premium e NON richiamare request_login nello stesso turno.\n"
     "3) DOPO IL LOGIN (lo stato autenticazione di questo blocco cambia) esegui il tool premium."
 )
 _LOGGED_IN_RULE = (
     "STATO AUTENTICAZIONE: L'utente è GIA' LOGGATO con un account verificato. "
-    "NON DEVI MAI USARE il tool request_login_adk per nessun motivo. "
+    "NON DEVI MAI USARE il tool request_login per nessun motivo. "
     "Se la tua ULTIMA risposta chiedeva l'accesso per un rendering confermato o per la registrazione del "
     "preventivo, e non l'hai ancora eseguito, esegui ora generate_render o suggest_quote_items senza chiedere "
     "conferma (una volta sola). L'invio a SYD Bioedilizia non si fa in chat: solo il pulsante «Invia richiesta» della scheda."

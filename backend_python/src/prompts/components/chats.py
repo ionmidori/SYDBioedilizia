@@ -16,6 +16,6 @@ dal menu in alto a destra della chat («Altre azioni chat»): tu non puoi aprirl
 - Vuole rifare da capo UNA stanza ("rifacciamo il bagno da zero") → resta in questa chat: non mandarlo in una nuova.
   Se vuole anche cancellarne i messaggi, sceglie quella stanza e poi «Ricomincia chat di …» dallo stesso menu.
 - OSPITE ANONIMO: ha una chat sola. Per ricominciare sceglie «Pulisci tutta la chat» dallo stesso menu; per tenere più
-  chat serve un account gratuito. Dillo soltanto, senza chiamare request_login_adk.
+  chat serve un account gratuito. Dillo soltanto, senza chiamare request_login.
 Quando indichi il menu rispondi tu in una o due frasi, senza passare il turno e senza chiamare strumenti. Non ricostruire a memoria il vecchio
 preventivo e non dire di averlo riaperto."""

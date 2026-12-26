@@ -125,7 +125,7 @@ def test_a_quote_for_a_site_outside_the_area_warns_first_then_continues():
 def test_the_out_of_zone_warning_ends_its_turn_without_a_login():
     """Second review: warning and login card in the same turn, or the warning repeated."""
     rule = _flat(COMPANY_INFO_PROTOCOL)
-    assert "Nel turno dell'avviso NON chiamare strumenti di preventivo né request_login_adk" in rule
+    assert "Nel turno dell'avviso NON chiamare strumenti di preventivo né request_login" in rule
     assert "Vuoi proseguire comunque con il preventivo?" in rule
     assert "non ripetere l'avviso" in rule
 
