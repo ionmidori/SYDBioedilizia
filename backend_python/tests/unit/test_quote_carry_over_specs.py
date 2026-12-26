@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, patch
 
 from src.core.money import to_cents
 from src.schemas.intervention_spec import (
+    ClientRequest,
     RoomInterventionSpec,
     StoredExtraItem,
     StoredMeasure,
@@ -412,3 +413,22 @@ async def test_quote_tools_passes_stored_specs_for_pre_aggregation_carry_over() 
     quote = mocks["saved"].await_args.args[2]
     assert [(i.room_id, i.qty) for i in quote.items if i.sku == "SMAL-001"] == [(DEFAULT_ROOM_ID, 2.0)]
     assert [(i.room_id, i.qty) for i in quote.items if i.sku == "TERM-CAL-001"] == [(DEFAULT_ROOM_ID, 1.0)]
+
+
+def test_a_carried_room_keeps_its_warnings() -> None:
+    """A room nobody analysed is computed again from its spec: checked again too."""
+    drains = ClientRequest(intent="do_not_touch", element="scarichi", words="gli scarichi restano")
+    bagno = _spec(extra_items=[StoredExtraItem(sku="IMP-ID-003", qty=1)]).model_copy(
+        update={"client_requests": [drains]}
+    )
+    first = build_draft(
+        PID, UID, [_unit("bagno1", "Bagno", _line("IMP-ID-003", "1", origin="extra"), spec=bagno)], ROOMS, to_quote=True,
+    )
+    built, carried = build_draft_keeping(
+        PID, UID, [_unit("cucina1", "Cucina", _line("CUC-TOP-002", "3", origin="extra"))], ROOMS,
+        to_quote=True, current=_current_from(first), archived_room_ids=set(), keep_archived=False,
+        rest_of_home_quoted=False, stored_specs={"bagno1": bagno},
+    )
+    for warnings in (built.ai_warnings, carried.warnings):
+        [warning] = [w for w in warnings if w.kind == "constraint_violated"]
+        assert (warning.room_id, warning.skus) == ("bagno1", ["IMP-ID-003"])

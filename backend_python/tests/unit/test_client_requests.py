@@ -23,11 +23,12 @@ from src.schemas.intervention_spec import (
     StoredPackage,
 )
 from src.schemas.quote import QuoteFinancials, QuoteRevision, RevisionRoomSpec
+from src.services import quote_build
 from src.services.assembly_library import load_library
 from src.services.client_requests import ELEMENT_CODES, merge_requests, request_warnings, with_constraints
 from src.services.insight_engine import ElementChoice, InsightAnalysis, PackageChoice, SKUItemSuggestion
 from src.services.intervention_expansion import ExpansionWarning, expand
-from src.services.quote_build import _has_no_works, expand_stored_spec, price_book_units
+from src.services.quote_build import _has_no_works, expand_checked, expand_stored_spec, price_book_units
 from src.services.quote_drafts import build_revision
 from src.services.quote_proposal import proposal_payload
 from src.services.spec_confirmation import confirm
@@ -441,3 +442,49 @@ def test_every_request_has_an_outcome() -> None:
         assert [w.kind for w in _warned(other, _request("only_part", element))] == ["request_unplaced"]
         for intent in ("keep", "do_not_touch"):
             assert bool(_warned(other, _request(intent, element))) == (element == "altro")
+
+
+@pytest.mark.parametrize("stored, fresh", [
+    ([DRAINS, _request("keep", "pareti")], [_request("do", "pareti"), _request("do", "porte")]),
+    ([_request("do", "pareti"), _request("keep", "pareti")], [_request("do", "pareti"), _request("keep", "porte")]),
+    ([_request("keep", "pavimento")], [_request("do", "pavimento"), _request("keep", "pavimento", "solo la soglia")]),
+])
+def test_merging_the_register_twice_changes_nothing(stored: list[ClientRequest], fresh: list[ClientRequest]) -> None:
+    """The lines are computed again after the spec is stored: with the same register."""
+    once = merge_requests(stored, fresh)
+    assert merge_requests(once, fresh) == once
+
+
+FLOOR_STAYS = _request("keep", "pavimento", "il pavimento resta")
+
+
+@pytest.mark.parametrize("package", [BATHROOM, WALLS, "ASM-CUCINA-FULL"])
+def test_without_limits_lines_and_amounts_are_the_same(package: str) -> None:
+    analysis, library, units = _works(package), _library(), price_book_units()
+    today = expand(analysis, library, units, MEASURES)
+    assert today.lines
+    assert expand_checked(analysis, library, units, MEASURES, []) == today
+    checked = expand_checked(analysis, library, units, MEASURES, [DRAINS, FLOOR_STAYS, _request("do", words="altro")])
+    assert (checked.lines, checked.manual_work) == (today.lines, today.manual_work)
+    assert checked.warnings[:len(today.warnings)] == today.warnings
+    assert len(checked.warnings) > len(today.warnings)
+
+
+def test_a_failing_check_never_fails_the_quote(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def broken(*_args: object) -> list[ExpansionWarning]:
+        raise ValueError(FLOOR_STAYS.words)
+
+    monkeypatch.setattr(quote_build, "request_warnings", broken)
+    analysis, library, units = _works(BATHROOM), _library(), price_book_units()
+    with caplog.at_level(logging.INFO):
+        checked = expand_checked(analysis, library, units, MEASURES, [FLOOR_STAYS])
+    today = expand(analysis, library, units, MEASURES)
+    assert checked.lines == today.lines
+    assert checked.warnings == [*today.warnings, ExpansionWarning(
+        "admin_check", "Controllo delle richieste del cliente non riuscito: verificare in chat.",
+    )]
+    [record] = [r for r in caplog.records if r.name == "src.services.quote_build"]
+    assert vars(record)["error_type"] == "ValueError"
+    assert FLOOR_STAYS.words not in str(vars(record))

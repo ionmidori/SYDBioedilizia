@@ -14,6 +14,7 @@ from src.repositories.spec_store import CHAT_SPEC_KEY
 from src.schemas.assembly_library import MEASURE_LABELS, ElementAction
 from src.schemas.confirmation import ConfirmationUpdate, ElementChoiceState, ElementOption, MeasureState
 from src.schemas.intervention_spec import (
+    ClientRequest,
     RoomInterventionSpec,
     StoredAdminCheck,
     StoredElementChoice,
@@ -605,3 +606,16 @@ async def test_the_card_offers_no_choice_of_a_package_of_another_room() -> None:
     update = ConfirmationUpdate.model_validate({"element_choices": [{"element": "sanitari", "action": "keep"}]})
     with _project({"bagno1": BAGNO, "cucina1": kitchen}, _draft()), pytest.raises(AppException):
         await confirm_section(PID, UID, "cucina1", update)
+
+
+async def test_a_card_recalculation_keeps_the_warnings() -> None:
+    floor = ClientRequest(intent="keep", element="pavimento", words="il pavimento resta")
+    spec = BAGNO.model_copy(update={"client_requests": [floor], "measures": [
+        *BAGNO.measures, StoredMeasure(name="mq_pareti", value=20, source="declared"),
+    ]})
+    with _project({"bagno1": spec}, status=_draft()) as mocks:
+        await confirmation_service.confirm_section(PID, UID, "bagno1", _measure("mq", 8))
+
+    [warning] = [w for w in mocks["saved"].await_args.args[3].ai_warnings if w.kind == "constraint_violated"]
+    assert warning.room_id == "bagno1"
+    assert "«il pavimento resta»" in warning.message and "DEM-002 (8 mq)" in warning.message

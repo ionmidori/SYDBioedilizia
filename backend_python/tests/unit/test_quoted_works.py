@@ -677,3 +677,36 @@ async def test_a_room_taken_out_whole_loses_its_limits(words, dropped):
 
     assert reply.startswith("Ho tolto **Camera**")
     assert mocks["store"].written["camera1"].client_requests == []
+
+
+# ── The draft against the client's requests (S4.3) ────────────────────────────
+
+FLOOR_STAYS = ClientRequest(intent="keep", element="pavimento", words="il pavimento resta")
+
+
+@pytest.mark.parametrize("relay", [True, False], ids=["with_the_team", "client_draft"])
+async def test_a_limit_said_earlier_is_checked_on_a_new_analysis(relay):
+    """The new analysis forgets the limit: the register does not, whether the spec is saved or not."""
+    with _asked(NEW_FLOOR, relay=relay, spec=SPEC.model_copy(update={"client_requests": [FLOOR_STAYS]})) as mocks:
+        await _quote()
+
+    [warning] = [w for w in mocks["built"]().ai_warnings if w.kind == "constraint_violated"]
+    assert warning.room_id == "camera1" and "il pavimento resta" in warning.message
+    assert {"DEM-002", FLOOR} <= set(warning.skus)
+
+
+async def test_a_relay_proposal_carries_the_warnings():
+    niche = ClientRequest(intent="do", element="altro", words="una nicchia nel muro")
+    built = await _proposal(NEW_FLOOR.model_copy(update={"client_requests": [NEW_FLOOR_ASKED, niche]}))
+    [warning] = [w for w in built.ai_warnings if w.kind == "request_unplaced"]
+    assert "una nicchia nel muro" in warning.message and "pavimento" not in warning.message
+
+
+async def test_a_room_taken_out_has_no_warnings():
+    spec = WINDOW_SPEC.model_copy(update={"client_requests": [KEEP_DOORS]})
+    mirror = ClientRequest(intent="keep", element="altro", words="lo specchio resta")
+    with _asked(_analysis(asked=(mirror,)), relay=False, current=WITH_KITCHEN, spec=spec, others=(ROOMS[2],),
+                words="Togli la camera") as mocks:
+        await _quote()
+
+    assert [w for w in mocks["built"]().ai_warnings if w.room_id == "camera1"] == []
