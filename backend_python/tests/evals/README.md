@@ -78,6 +78,7 @@ passed. Results saved with `--output` are timestamped JSON files in
 | `multi_room/company_info.test.json` | `guest_company_questions` |
 | `multi_room/measures_on_card.test.json` | `bathroom_without_measures` |
 | `multi_room/one_wall_only.test.json` | `living_room_one_wall` (the part is registered, the technician checks its quantity) |
+| `multi_room/keep_drains.test.json` | `bathroom_keep_drains` (the limit is registered, no draft moves a drain) |
 | `multi_room/room_correction.test.json` | `bathroom_floor_corrected_untagged` |
 | `multi_room/floor_area_asked.test.json` | `bedroom_without_floor_area` |
 | `multi_room/bathroom_checklist.test.json` | `bathroom_checklist` (room playbook reaches the quote agent) |

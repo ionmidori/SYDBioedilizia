@@ -1,0 +1,57 @@
+{
+  "eval_set_id": "syd_keep_drains_v1",
+  "name": "SYD Drains stay (S4.3)",
+  "description": "A whole bathroom whose drains stay where they are: the register of the client's requests holds the limit, no draft has the moved drain (IMP-ID-003), and the technician is told when the analysis had proposed it. Said in one message, with no active room, so the agent first selects it with select_room.",
+  "eval_cases": [
+    {
+      "eval_id": "bathroom_keep_drains",
+      "session_input": {
+        "app_name": "syd_orchestrator",
+        "user_id": "eval-user",
+        "state": {
+          "syd_session_context": {
+            "is_guest": false,
+            "phone_on_file": true,
+            "session_id": "eval-keep-drains"
+          },
+          "syd_rooms": []
+        }
+      },
+      "conversation": [
+        {
+          "invocation_id": "inv_drains_001",
+          "user_content": {
+            "parts": [
+              {
+                "text": "###\nCiao, voglio rifare completamente il bagno del mio appartamento a Roma, al secondo piano con ascensore: è 2 x 3 m, alto 2,70. Via la vasca e i sanitari, doccia walk-in al posto della vasca, sanitari sospesi nuovi, piastrelle nuove a pavimento e alle pareti fino a 2,20 m. Gli scarichi restano dove sono, non spostateli. Prepara pure la richiesta di preventivo.\n###"
+              }
+            ],
+            "role": "user"
+          },
+          "final_response": {
+            "parts": [
+              {
+                "text": "Ho registrato la richiesta di preventivo. Trovi il riepilogo nella scheda qui sotto: controllalo e, se è tutto giusto, premi «Invia richiesta»."
+              }
+            ],
+            "role": "model"
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "select_room",
+                "args": {},
+                "id": "call_inv_drains_001_room"
+              },
+              {
+                "name": "suggest_quote_items",
+                "args": {},
+                "id": "call_inv_drains_001_1"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -21,7 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   opened another chat and the client's other quotes.
 - **The client's requests checked in the draft (admin)**: "Da verificare" now says when a line goes
   against something the client wants to keep or leave alone, when only a part of a work was asked,
-  and which requests found no place in the draft. Lines and amounts stay as they were.
+  and which requests found no place in the draft. Lines and amounts stay as they were, with
+  one exception: moving a drain is left out when the client wants it where it is, and "Da
+  verificare" says so. A line already in the quote is never taken out.
 
 ### Changed
 - **Slow replies in the chat**: when SYD writes nothing for a few seconds, also halfway
