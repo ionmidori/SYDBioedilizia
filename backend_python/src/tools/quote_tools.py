@@ -2215,16 +2215,34 @@ async def suggest_quote_items_wrapper(
 
         drops_works = bool(leaving) or any(r.analysed.drops_works for r in results)
 
+        suggested = [s for r in results for s in r.analysed.validated.suggestions]
+        container = load_rules().container_sku
+
+        def asks_more_of_home() -> bool:
+            """More of a line of the whole home the team edited: theirs stays, so the draft does not show it."""
+            team = {
+                i.sku: i.qty for i in current_quote.items if i.room_id == DEFAULT_ROOM_ID and i.manual_override
+            } if current_quote is not None else {}
+            return any(s.sku != container and s.sku in team and s.qty > team[s.sku] for s in suggested)
+
         def asks_more() -> bool:
             """The request has something for the team besides the lines of the draft."""
             # A quantity a kept package hides is a request too: its check goes to the team.
             # A line taken out for the client's limit is told to the team: they may have changed idea.
-            return drops_works or asks_removal(words) or any(r.analysed.work_notes or r.taken_out for r in results)
+            return (
+                drops_works or asks_removal(words) or asks_more_of_home()
+                or any(r.analysed.work_notes or r.taken_out for r in results)
+            )
 
         def given_again() -> bool:
-            """The analysis gives a line the team had taken out: maybe the client asked for it."""
+            """The analysis gives a line the team had taken out: maybe the client asked for it.
+            The container counts only when the analysis suggests it: the packages' is computed by code."""
             analysed_ids = {r.unit.section_id for r in results}
-            return any(w.kind == TAKEN_OUT_AGAIN_KIND and w.room_id in analysed_ids for w in built.ai_warnings)
+            asked = any(s.sku == container for s in suggested)
+            return any(
+                w.kind == TAKEN_OUT_AGAIN_KIND and w.room_id in analysed_ids and (asked or w.skus != [container])
+                for w in built.ai_warnings
+            )
 
         def only_kept_out() -> bool:
             """Those lines are all the request has: the draft has the works of the quote, no more and no fewer."""

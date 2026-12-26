@@ -39,6 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Quote notifications switch in the profile**: it saved a choice that no email took into account.
 
 ### Fixed
+- **Quote**: a line of the whole home (debris container, electrical panel, boiler) that the
+  technician corrected, moved or took out is no longer counted again or brought back when the
+  quote is recalculated.
 - **House details**: the form stays open, with what is being written and the outcome of the save,
   when the house cannot be read again. The fields not being edited follow newer data, instead of
   overwriting it on save, and "Ripristina Campi" goes back to the last save.

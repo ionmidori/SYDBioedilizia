@@ -238,13 +238,13 @@ async def test_a_room_cleared_by_the_client_starts_again(relay: bool, cleared: t
     assert len(checks) == (0 if back else 1)
 
 
-async def test_the_container_of_the_home_is_counted_again_as_before() -> None:
-    """Its debris is of every room: another PR."""
+async def test_the_container_the_team_took_out_stays_out() -> None:
+    """A line of the whole home follows the rule of the rooms' lines."""
     with _asked(_without(CONTAINER)) as mocks:
         await _quote()
-    quote, checks = _outcome(mocks)
+    quote, [check] = _outcome(mocks)
 
-    assert _places(quote, CONTAINER) == [(DEFAULT_ROOM_ID, 1)] and checks == []
+    assert _places(quote, CONTAINER) == [] and check.skus == [CONTAINER]
 
 
 async def test_a_request_that_leaves_no_line_writes_nothing() -> None:
