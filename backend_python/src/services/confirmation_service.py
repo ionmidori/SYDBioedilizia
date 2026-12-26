@@ -59,6 +59,7 @@ from src.services.quote_build import (
     expand_stored_spec,
     price_book_units,
     section_skus,
+    without_removed,
 )
 from src.services.quote_carry_over import CurrentQuote
 from src.services.quote_dossier import gather_dossier_inputs
@@ -185,14 +186,17 @@ def _computed(
     current: CurrentQuote | None = None, *, has_quote: bool = True,
 ) -> list[tuple[_Section, Expansion]]:
     """The lines of each section. `current`: the quote they go into, whose lines are never taken
-    out (`section_skus`); the card, which shows no line, does without it."""
-    return [
-        (s, _with_team_checks(s, expand_stored_spec(
+    out (`section_skus`), and the ones the team took out do not come back (`without_removed`);
+    the card, which shows no line, does without it."""
+    computed: list[tuple[_Section, Expansion]] = []
+    for s in sections:
+        expansion = expand_stored_spec(
             s.spec, library, units, room_type=s.room_type,
             quoted_skus=section_skus(current, s.section_id, has_quote=has_quote),
-        ), library, units, current))
-        for s in sections
-    ]
+        )
+        expansion = without_removed(expansion, s.spec, current, s.section_id)
+        computed.append((s, _with_team_checks(s, expansion, library, units, current)))
+    return computed
 
 
 def _with_team_checks(
@@ -384,7 +388,9 @@ async def _recalculate_latest(
         )
         computed = _computed(units.sections, library, prices, current, has_quote=status is not None)
         blocked = [s.key for s, expansion in computed if expansion.missing_measures]
-        if blocked or not any(expansion.lines for _, expansion in computed):
+        # The team may have replaced every computed line with its own.
+        team_lines = current is not None and any(i.manual_override for i in current.items)
+        if blocked or not (team_lines or any(expansion.lines for _, expansion in computed)):
             return _Recalculation(computed, blocked, recalculated=False, precision=precision)
         outcome, saved_precision = await _recalculate(project_id, user_id, computed, units, status, current)
         if outcome is not DraftSaveOutcome.STALE:

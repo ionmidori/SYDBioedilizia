@@ -33,7 +33,7 @@ from enum import StrEnum
 from typing import Any
 
 from google.api_core.exceptions import GoogleAPIError
-from google.cloud.firestore_v1 import DELETE_FIELD, async_transactional
+from google.cloud.firestore_v1 import DELETE_FIELD, FieldFilter, Query, async_transactional
 from pydantic import ValidationError
 
 from src.db.projects.freeze import ensure_not_frozen
@@ -60,6 +60,8 @@ from src.utils.datetime_utils import utc_now
 logger = logging.getLogger(__name__)
 
 REVISIONS_SUBCOLLECTION = "revisions"
+# How many revisions back the last AI draft and the team's removals are looked for.
+AI_REVISION_LOOKBACK = 20
 CLIENT_REVISION_REASON = "Nuova richiesta del cliente in chat"
 
 # Reads in the draft's transaction: False when the draft was computed from older data
@@ -130,6 +132,18 @@ def quote_doc_ref(db: Any, project_id: str) -> Any:
 
 def revision_ref(quote_ref: Any, version: int) -> Any:
     return quote_ref.collection(REVISIONS_SUBCOLLECTION).document(str(version))
+
+
+async def read_recent_revisions(transaction: Any, quote_ref: Any, up_to: int) -> list[dict[str, Any]]:
+    """The last `AI_REVISION_LOOKBACK` revisions with version <= `up_to`, newest first
+    (one-field query: no composite index)."""
+    query = (
+        quote_ref.collection(REVISIONS_SUBCOLLECTION)
+        .where(filter=FieldFilter("version", "<=", up_to))
+        .order_by("version", direction=Query.DESCENDING)
+        .limit(AI_REVISION_LOOKBACK)
+    )
+    return [snap.to_dict() or {} for snap in await query.get(transaction=transaction)]
 
 
 def build_revision(
@@ -328,6 +342,27 @@ async def read_quote_status(db: Any, project_id: str, *, transaction: Any | None
     )
 
 
+async def _taken_out(quote_ref: Any, version: int) -> dict[tuple[str | None, str], datetime]:
+    """`CurrentQuote.taken_out`, from the revisions up to `version`: what an edit of the team no
+    longer has of the revision before it, until a later one has it again. Empty when they cannot
+    be read: the quote is recomputed all the same."""
+    try:
+        revisions = await read_recent_revisions(None, quote_ref, version)
+    except GoogleAPIError as exc:
+        logger.warning("[QuoteDrafts] Revisions not readable.", extra={"error_type": type(exc).__name__})
+        return {}
+    taken: dict[tuple[str | None, str], datetime] = {}
+    before: set[tuple[str | None, str]] = set()
+    for revision in reversed(revisions):
+        lines = {(i.get("room_id"), str(i.get("sku"))) for i in _listed(revision.get("items"))}
+        when = revision.get("created_at")
+        if revision.get("actor_kind") == "admin" and isinstance(when, datetime):
+            taken |= dict.fromkeys(before - lines, when)
+        taken = {line: at for line, at in taken.items() if line not in lines}
+        before = lines
+    return taken
+
+
 async def read_current_quote(db: Any, project_id: str) -> CurrentQuote | None:
     """The lines, sections and hand-quoted work of the stored quote, for the
     sections a new AI draft keeps (src/services/quote_carry_over.py). None when
@@ -344,9 +379,12 @@ async def read_current_quote(db: Any, project_id: str) -> CurrentQuote | None:
     data: dict[str, Any] = (snap.to_dict() or {}) if snap.exists else {}
     if not snap.exists or data.get("status") == QuoteStatus.DELETED:
         return None
+    version = int(data.get("version") or 1)
+    taken_out = await _taken_out(quote_doc_ref(db, project_id), version)
     try:
         return CurrentQuote(
-            version=int(data.get("version") or 1),
+            version=version,
+            taken_out=taken_out,
             items=[QuoteItem.model_validate(i) for i in data.get("items") or []],
             rooms=[QuoteRoom.model_validate(r) for r in data.get("rooms") or []],
             manual_work=[

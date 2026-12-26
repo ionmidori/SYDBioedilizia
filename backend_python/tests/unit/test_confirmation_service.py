@@ -812,3 +812,61 @@ async def test_a_line_taken_out_of_the_quote_meanwhile_does_not_come_back(delete
 
     assert result.recalculated and mocks["saved"].await_count == 2
     assert _lines_of(_saved_quote(mocks["saved"]), "TEAM-1") == []
+
+
+# ── Lines the technician took out: a confirmation does not bring them back ───
+
+KITCHEN = _spec(PENSILI, StoredMeasure(name="mq", value=12, source="declared"), package="ASM-CUCINA-FULL")
+HOME = {"bagno1": BAGNO, "cucina1": KITCHEN}
+
+
+async def _confirmed_home(
+    section_key: str, update: ConfirmationUpdate, current: CurrentQuote | None = None,
+    specs: dict[str, RoomInterventionSpec] | None = None,
+) -> Any:
+    """The draft of bathroom and kitchen after a confirmation, replacing `current`."""
+    with _project(specs or HOME, _draft(), current=current) as mocks:
+        assert (await confirm_section(PID, UID, section_key, update)).recalculated
+    return _saved_quote(mocks["saved"])
+
+
+def _edited_home(items: list[QuoteItem], had: list[QuoteItem]) -> CurrentQuote:
+    """The quote with `items` after the technician's edits of one that had `had`."""
+    left = {(i.room_id, i.sku) for i in items}
+    return CurrentQuote(
+        items=items, rooms=[], manual_work=[], version=1,
+        taken_out={(i.room_id, i.sku): utc_now() for i in had if (i.room_id, i.sku) not in left},
+    )
+
+
+@pytest.mark.parametrize(("section_key", "mq"), [("cucina1", 12), ("bagno1", 8)], ids=["other-room", "same-room"])
+async def test_confirm_leaves_out_the_lines_the_team_took_out(section_key: str, mq: float) -> None:
+    items = (await _confirmed_home("cucina1", _measure("mq", 12))).items
+    whole = await _confirmed_home(section_key, _measure("mq", mq), _edited_home(items, items))
+    tiles = sum(i.total for i in whole.items if i.sku == "BAG-RIV-001")
+    quote = await _confirmed_home(
+        section_key, _measure("mq", mq), _edited_home([i for i in items if i.sku != "BAG-RIV-001"], items)
+    )
+
+    assert tiles > 0 and quote.items == [i for i in whole.items if i.sku != "BAG-RIV-001"]
+    assert quote.financials.subtotal == whole.financials.subtotal - tiles
+    assert sum(r.room_subtotal for r in quote.rooms) == quote.financials.subtotal
+
+
+async def test_confirm_counts_once_a_line_the_team_moved() -> None:
+    items = (await _confirmed_home("cucina1", _measure("mq", 12))).items
+    moved = [_edited(i, room_id="cucina1") if (i.room_id, i.sku) == ("bagno1", "IMP-ID-001") else i for i in items]
+    quote = await _confirmed_home("cucina1", _measure("mq", 12), _edited_home(moved, items))
+
+    assert quote.financials.subtotal == sum(i.total for i in items)
+    assert [i.room_id for i in quote.items if i.sku == "IMP-ID-001"] == ["cucina1", "cucina1"]
+
+
+async def test_a_quote_of_team_lines_only_is_recalculated_too() -> None:
+    """The technician replaced every line: a confirmation still renews the draft's checks and specs."""
+    items = await _quoted_bath()
+    team = _edited(items[0], sku="TEAM-1", description="Bagno a corpo", unit_price=5000.0)
+    quote = await _confirmed_home(
+        "bagno1", BATH_AT_8_MQ, _edited_home([team], items), specs={"bagno1": BAGNO}
+    )
+    assert quote.items == [team]

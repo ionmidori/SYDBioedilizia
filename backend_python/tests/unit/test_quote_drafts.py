@@ -3,7 +3,8 @@
 Regression for quote_tools.py doing a plain `set()`: a second chat request
 replaced admin-edited items and even reset approved quotes to `draft`.
 """
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
 
 import pytest
 from google.api_core.exceptions import ServiceUnavailable
@@ -515,3 +516,50 @@ async def test_read_current_quote_none_when_firestore_fails(monkeypatch):
 
     monkeypatch.setattr("src.services.quote_drafts.quote_doc_ref", broken)
     assert await read_current_quote(db, PID) is None
+
+
+def _revisions(db: FakeDb, *steps: tuple[str, list[tuple[str, str]]]) -> None:
+    """The quote after `steps`, one an hour: who wrote it, and its (SKU, section) lines."""
+    for version, (actor, lines) in enumerate(steps, start=1):
+        items = [_item_dict(sku, room_id) for sku, room_id in lines]
+        db.docs[(*QUOTE_PATH, "revisions", str(version))] = {
+            "version": version, "actor_kind": actor, "items": items, "created_at": NOW + timedelta(hours=version),
+        }
+        db.docs[QUOTE_PATH] = {"status": "draft", "version": version, "items": items}
+
+
+TILES, SINK, TEAM = ("TILES", "bagno1"), ("SINK", "bagno1"), ("TEAM-1", "bagno1")
+
+
+@pytest.mark.parametrize(("steps", "taken_out"), [
+    ([("ai", [TILES, SINK])], {}),
+    ([("ai", [TILES, SINK]), ("admin", [SINK])], {("bagno1", "TILES"): 2}),
+    ([("ai", [TILES, SINK]), ("admin", [SINK, ("TILES", "cucina1")])], {("bagno1", "TILES"): 2}),
+    ([("ai", [TILES, SINK]), ("admin", [SINK]), ("ai", [SINK]), ("admin", [SINK, TEAM])], {("bagno1", "TILES"): 2}),
+    ([("ai", [TILES, SINK]), ("admin", [SINK]), ("ai", [TILES, SINK])], {}),
+    ([("ai", [TILES, SINK]), ("ai", [SINK]), ("admin", [SINK, TEAM])], {}),
+], ids=["untouched", "deleted", "moved", "still-out-later", "back-in-the-quote", "left-out-by-the-ai"])
+async def test_read_current_quote_tells_what_the_team_took_out(steps, taken_out):
+    """With when. Only the technician's edits count: a line an AI draft left out (a choice of the
+    client, a code missing from the price book that day) may come back."""
+    db = FakeDb()
+    _revisions(db, *steps)
+    current = await read_current_quote(db, PID)
+
+    assert current is not None
+    assert current.taken_out == {line: NOW + timedelta(hours=version) for line, version in taken_out.items()}
+
+
+async def test_a_quote_whose_revisions_cannot_be_read_is_read_all_the_same(
+    monkeypatch, caplog: pytest.LogCaptureFixture
+):
+    db = FakeDb()
+    _revisions(db, ("ai", [TILES, SINK]), ("admin", [SINK]))
+    monkeypatch.setattr(
+        "src.services.quote_drafts.read_recent_revisions", AsyncMock(side_effect=ServiceUnavailable("down"))
+    )
+    current = await read_current_quote(db, PID)
+
+    assert current is not None
+    assert [i.sku for i in current.items] == ["SINK"] and current.taken_out == {}
+    assert "Revisions not readable" in caplog.text and PID not in caplog.text

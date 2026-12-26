@@ -222,6 +222,26 @@ def expand_stored_spec(
     return replace(expansion, warnings=[*expansion.warnings, *checks])
 
 
+def without_removed(
+    expansion: Expansion, spec: RoomInterventionSpec, current: CurrentQuote | None, section_id: str | None
+) -> Expansion:
+    """The lines of a room computed again from its `spec`, but the ones the team deleted or moved
+    to another section (`CurrentQuote.taken_out`; the project-wide ones from "Generale"). A line
+    taken out before the analysis that made the spec stays: that analysis gave it again."""
+    if current is None or section_id is None:
+        return expansion
+    project_wide = load_rules().project_wide_skus
+    gone = {
+        sku for (section, sku), when in current.taken_out.items()
+        if section == (DEFAULT_ROOM_ID if sku in project_wide else section_id) and when >= spec.generated_at
+    }
+    return replace(
+        expansion,
+        lines=[line for line in expansion.lines if line.sku not in gone],
+        warnings=[w for w in expansion.warnings if not w.skus or not gone.issuperset(w.skus)],
+    )
+
+
 def _apply_manual_overrides(
     items: list[QuoteItem], overrides: Sequence[QuoteItem], beside: Collection[tuple[str | None, str]] = ()
 ) -> list[QuoteItem]:
@@ -291,6 +311,8 @@ def _reexpand_carried_units(
         )
         if not (in_current or only_project_wide):
             continue
+        # Last: a room whose lines the team all took out is still a recomputed one.
+        expansion = without_removed(expansion, spec, current, rid)
         reexpanded.append(UnitBuild(section_id=rid, label=room.label, expansion=expansion, spec=spec))
     return reexpanded
 

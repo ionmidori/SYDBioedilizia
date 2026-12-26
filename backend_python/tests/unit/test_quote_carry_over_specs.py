@@ -12,9 +12,11 @@ manual_override preservation and quote_tools wiring:
 - Case D: Carried Bagno (estimated, ~€8,000) + new Ingresso (declared, ~€600)
   -> PriceEstimate precision reflects the dominant estimated weight, never scaled 14x.
 """
+from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from src.core.money import to_cents
 from src.schemas.intervention_spec import (
     ClientRequest,
@@ -28,9 +30,17 @@ from src.schemas.quote import QuoteItem
 from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, RoomSchema
 from src.services.assembly_library import load_library
 from src.services.insight_engine import InsightAnalysis
-from src.services.intervention_expansion import ExpandedLine, Expansion, LineOrigin, expand
+from src.services.intervention_expansion import ExpandedLine, Expansion, ExpansionWarning, LineOrigin, expand
 from src.services.pricing_service import PricingService
-from src.services.quote_build import UnitBuild, build_draft, build_draft_keeping, price_book_units
+from src.services.quote_build import (
+    BuiltDraft,
+    UnitBuild,
+    build_draft,
+    build_draft_keeping,
+    expand_stored_spec,
+    price_book_units,
+    without_removed,
+)
 from src.services.quote_carry_over import CurrentQuote
 from src.services.spec_confirmation import analysis_from_spec, spec_measures
 from src.tools import quote_tools
@@ -449,3 +459,125 @@ def test_a_carried_room_leaves_out_the_drain_the_client_rules_out() -> None:
     )
     assert [i.sku for i in built.quote.items if i.room_id == "bagno1"] == ["IMP-ID-004"]
     assert [w.kind for w in built.ai_warnings if w.room_id == "bagno1"] == ["constraint_applied"]
+
+
+# ── Lines the technician took out or moved: an untouched room does not bring them back ──
+
+BATH = _spec(measures=[StoredMeasure(name="mq", value=6, source="declared")],
+             packages=[StoredPackage(assembly_id="ASM-BAGNO-FULL")])
+
+
+def _expanded(section_id: str, label: str, room_type: str, spec: RoomInterventionSpec) -> UnitBuild:
+    library = load_library()
+    assert library is not None
+    return UnitBuild(section_id, label, expand_stored_spec(spec, library, price_book_units(), room_type=room_type), spec)
+
+
+BATH_UNIT = _expanded("bagno1", "Bagno", "bagno", BATH)
+
+
+def _bath_draft() -> list[QuoteItem]:
+    return build_draft(PID, UID, [BATH_UNIT], ROOMS, to_quote=True).quote.items
+
+
+def _edited_quote(items: list[QuoteItem], had: list[QuoteItem]) -> CurrentQuote:
+    """The quote with `items` after the technician's edits of one that had `had`."""
+    left = {(i.room_id, i.sku) for i in items}
+    return CurrentQuote(
+        items=items, rooms=[], manual_work=[],
+        taken_out={(i.room_id, i.sku): utc_now() for i in had if (i.room_id, i.sku) not in left},
+    )
+
+
+def _with_the_kitchen(
+    items: list[QuoteItem], spec: RoomInterventionSpec = BATH, had: list[QuoteItem] | None = None
+) -> BuiltDraft:
+    """The client asks for a kitchen top: the bathroom, whose quote is now `items`, is computed
+    again from its stored `spec`."""
+    built, _ = build_draft_keeping(
+        PID, UID, [_unit("cucina1", "Cucina", _line("CUC-TOP-002", "3", origin="extra"))], ROOMS,
+        to_quote=True, current=_edited_quote(items, _bath_draft() if had is None else had),
+        archived_room_ids=set(), keep_archived=True, rest_of_home_quoted=False, stored_specs={"bagno1": spec},
+    )
+    return built
+
+
+def _moved(item: QuoteItem, room_id: str) -> QuoteItem:
+    return item.model_copy(update={"room_id": room_id, "manual_override": True})
+
+
+def _places(built: BuiltDraft, sku: str) -> list[tuple[str | None, float]]:
+    return [(i.room_id, i.qty) for i in built.quote.items if i.sku == sku]
+
+
+def test_a_line_the_team_took_out_does_not_come_back_in_an_untouched_room() -> None:
+    items = _bath_draft()
+    untouched, built = _with_the_kitchen(items), _with_the_kitchen([i for i in items if i.sku != "BAG-RIV-001"])
+
+    assert _places(built, "BAG-RIV-001") == []
+    assert built.quote.items == [i for i in untouched.quote.items if i.sku != "BAG-RIV-001"]
+    assert untouched.quote.financials.subtotal - built.quote.financials.subtotal == Decimal("526.68")
+
+
+def test_a_line_the_team_replaced_leaves_only_the_new_one() -> None:
+    items = [
+        i.model_copy(update={"sku": "TEAM-RIV", "manual_override": True}) if i.sku == "BAG-RIV-001" else i
+        for i in _bath_draft()
+    ]
+    built = _with_the_kitchen(items)
+    assert (_places(built, "BAG-RIV-001"), _places(built, "TEAM-RIV")) == ([], [("bagno1", 13.86)])
+
+
+@pytest.mark.parametrize("target", ["soggiorno1", DEFAULT_ROOM_ID])
+def test_a_line_the_team_moved_is_counted_once(target: str) -> None:
+    items = [_moved(i, target) if i.sku == "IMP-ID-001" else i for i in _bath_draft()]
+    assert _places(_with_the_kitchen(items), "IMP-ID-001") == [(target, 4)]
+
+
+@pytest.mark.parametrize("moved", [False, True], ids=["deleted", "moved"])
+def test_a_project_line_the_team_took_out_does_not_come_back(moved: bool) -> None:
+    """The container of "Generale": it is the bathroom's debris."""
+    items = [
+        _moved(i, "bagno1") if i.sku == "SMAL-001" else i
+        for i in _bath_draft() if moved or i.sku != "SMAL-001"
+    ]
+    assert _places(_with_the_kitchen(items), "SMAL-001") == ([("bagno1", 1)] if moved else [])
+
+
+def test_the_checks_on_a_line_the_team_took_out_leave_with_it() -> None:
+    expansion = Expansion(
+        lines=[_line("BAG-RIV-001", "1"), _line("BAG-SAN-001", "1")],
+        warnings=[
+            ExpansionWarning("constraint_violated", "piastrelle", ("BAG-RIV-001",)),
+            ExpansionWarning("constraint_violated", "piastrelle e sanitari", ("BAG-RIV-001", "BAG-SAN-001")),
+            ExpansionWarning("admin_check", "nota"),
+        ],
+    )
+    items = _bath_draft()
+    current = _edited_quote([i for i in items if i.sku != "BAG-RIV-001"], items)
+    left = without_removed(expansion, BATH, current, "bagno1")
+
+    assert [line.sku for line in left.lines] == ["BAG-SAN-001"]
+    assert [w.message for w in left.warnings] == ["piastrelle e sanitari", "nota"]
+
+
+def test_a_line_asked_again_in_a_newer_analysis_comes_back() -> None:
+    """The technician took the tiles out, the client asked for them again; that analysis was
+    stored but another room was still missing a measure, so no draft was saved."""
+    asked_again = BATH.model_copy(update={"generated_at": utc_now() + timedelta(minutes=5)})
+    no_tiles = [i for i in _bath_draft() if i.sku != "BAG-RIV-001"]
+    assert _places(_with_the_kitchen(no_tiles, asked_again), "BAG-RIV-001") == [("bagno1", 13.86)]
+
+
+def test_a_room_whose_lines_the_team_replaced_all_is_still_recomputed() -> None:
+    """No computed line is left, but the team's own do not make "Generale" look like an old
+    section to add to the new one."""
+    floor = _spec(extra_items=[StoredExtraItem(sku="PAV-001", qty=5)])
+    had = build_draft(PID, UID, [_expanded("bagno1", "Bagno", "bagno", floor)], ROOMS, to_quote=True).quote.items
+    [line] = had
+    team = line.model_copy(update={"sku": "TEAM-1", "manual_override": True})
+    container = _bath_draft()[-1]
+    assert container.sku == "SMAL-001"
+    built = _with_the_kitchen([team, container], floor, had)
+    assert [i for i in built.quote.items if i.room_id == "bagno1"] == [team]
+    assert _places(built, "SMAL-001") == []  # the kitchen of today has no debris
