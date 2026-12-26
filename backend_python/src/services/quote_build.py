@@ -275,7 +275,9 @@ def _reexpand_carried_units(
         if rid in archived_room_ids and not keep_archived:
             continue
         spec = stored_specs[rid]
-        expansion = expand_stored_spec(spec, library, book_units, room_type=room.room_type)
+        expansion = expand_stored_spec(
+            spec, library, book_units, room_type=room.room_type, quoted_skus=section_skus(current, rid, has_quote=True),
+        )
         if not (expansion.lines or expansion.manual_work):
             continue
         in_current = rid in current_section_ids

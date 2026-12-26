@@ -726,3 +726,107 @@ async def test_a_limit_said_after_the_card_choice_is_checked_on_a_new_analysis()
     assert FLOOR in _works(built, "cucina1")  # the card's choice changes only from the card
     [warning] = [w for w in built.ai_warnings if w.kind == "constraint_violated"]
     assert FLOOR in warning.skus
+
+
+# ── The drain the client does not want moved ──────────────────────────────────
+
+MOVED_DRAIN = "IMP-ID-003"
+WHOLE_BATH = _analysis("ASM-BAGNO-FULL", measures={"mq": 6, "mq_pareti": 20}, suggestions=(_s(MOVED_DRAIN, 1),),
+                       asked=(DRAINS,))
+
+
+def _about_the_drain(built: Any) -> list[str]:
+    return [w.kind for w in built.ai_warnings if MOVED_DRAIN in w.skus]
+
+
+async def test_the_first_draft_leaves_the_drain_where_the_client_wants_it():
+    with _asked(WHOLE_BATH, relay=False, current=None, spec=None, room=BAGNO, words="Rifacciamo il bagno") as mocks:
+        await _quote()
+
+    built = mocks["built"]()
+    assert MOVED_DRAIN not in _works(built, "bagno1") and "BAG-RIV-001" in _works(built, "bagno1")
+    assert _about_the_drain(built) == ["constraint_applied"]
+    # The spec keeps it: the next recalculation finds it, and says it again.
+    assert [i.sku for i in mocks["store"].written["bagno1"].extra_items] == [MOVED_DRAIN]
+
+
+@pytest.mark.parametrize("relay", [True, False], ids=["with_the_team", "client_draft"])
+@pytest.mark.parametrize("edited", [False, True], ids=["quoted", "edited_by_the_team"])
+@pytest.mark.parametrize("repeated", [False, True], ids=["left_out", "repeated"])
+async def test_a_quoted_drain_stays_whatever_the_new_analysis_says(relay, edited, repeated):
+    quoted = _quoted(*QUOTED.items, _line(MOVED_DRAIN, manual_override=edited))
+    analysis = _analysis("ASM-PAVIMENTO", measures={"mq": 13}, asked=(DRAINS,),
+                         suggestions=(_s(MOVED_DRAIN, 1),) if repeated else ())
+    # A room of any type: the drain is quoted there already.
+    with _asked(analysis, relay=relay, current=quoted, room=CAMERA.model_copy(update={"room_type": "bagno"})) as mocks:
+        await _quote()
+
+    built = mocks["built"]()
+    assert _works(built)[MOVED_DRAIN] == 1
+    assert "constraint_applied" not in _about_the_drain(built)
+
+
+async def test_a_quote_that_cannot_be_read_keeps_the_drain():
+    with _asked(WHOLE_BATH, relay=True, current=None, spec=None, room=BAGNO, words="Rifacciamo il bagno") as mocks:
+        await _quote()
+
+    built = mocks["built"]()
+    assert MOVED_DRAIN in _works(built, "bagno1")
+    assert _about_the_drain(built) == ["constraint_violated"]
+
+
+async def test_the_team_hears_of_a_drain_taken_out_of_a_proposal():
+    """The client may have changed idea and the analysis missed it: never "già nel preventivo"."""
+    bath = _quoted(_line("IMP-ID-004", room_id="bagno1"), room=BAGNO)
+    spec = _stored(packages=[], extra_items=[{"sku": "IMP-ID-004", "qty": 1}])
+    spec = spec.model_copy(update={"client_requests": [DRAINS]})
+    with _asked(_analysis(suggestions=(_s(MOVED_DRAIN, 1),)), current=bath, spec=spec, room=BAGNO,
+                words="Il lavandino lo vorrei sull'altra parete") as mocks:
+        reply = await _quote()
+
+    assert "già nel preventivo" not in reply
+    built = mocks["built"]()
+    assert _works(built, "bagno1") == {"IMP-ID-004": 1}
+    assert _about_the_drain(built) == ["constraint_applied"]
+
+
+@pytest.mark.parametrize("when", ["specs_at_save", "specs_at_draft"])
+async def test_the_drain_stays_out_when_the_card_is_confirmed_during_the_analysis(when):
+    """The lines are computed again from the confirmed measure: checked in the same way."""
+    meanwhile = {"bagno1": _stored(measures=[{"name": "mq", "value": 9, "source": "confirmed"}],
+                                   client_requests=[DRAINS], extra_items=[{"sku": MOVED_DRAIN, "qty": 1}])}
+    with _project(rooms=ROOMS[:2], files=[_file("f1", "bagno1")], analyses={"Bagno": WHOLE_BATH},
+                  history=[{"role": "user", "content": "Rifacciamo il bagno", "room_id": "bagno1"}],
+                  **{when: meanwhile}) as mocks, \
+         patch.object(quote_tools, "read_current_quote", AsyncMock(return_value=None)), \
+         patch.object(quote_tools, "read_quote_status", AsyncMock(return_value=None)):
+        await _quote()
+
+    quote, request = mocks["saved"].await_args.args[2:4]
+    lines = {i.sku: i.qty for i in quote.items if i.room_id == "bagno1"}
+    assert lines["DEM-002"] == 9 and MOVED_DRAIN not in lines
+    assert _about_the_drain(request) == ["constraint_applied"]
+
+
+async def test_the_drain_stays_out_when_the_quote_goes_back_to_the_client():
+    """No proposal any more: the lines come from the spec saved now."""
+    bath = _quoted(_line("IMP-ID-004", room_id="bagno1"), room=BAGNO)
+    with _asked(WHOLE_BATH, current=bath, spec=_stored(), room=BAGNO, words="Rifacciamo il bagno") as mocks:
+        mocks["staged"].return_value = None
+        await _quote()
+
+    quote, request = mocks["saved"].await_args.args[2:4]
+    assert MOVED_DRAIN not in {i.sku for i in quote.items}
+    assert _about_the_drain(request) == ["constraint_applied"]
+
+
+async def test_a_chat_without_rooms_leaves_the_drain_out_too():
+    with _project(rooms=ROOMS[:1], files=[], history=[{"role": "user", "content": "Rifacciamo il bagno"}],
+                  engine=AsyncMock(return_value=WHOLE_BATH)) as mocks, \
+         patch.object(quote_tools, "read_current_quote", AsyncMock(return_value=None)), \
+         patch.object(quote_tools, "read_quote_status", AsyncMock(return_value=None)):
+        await _quote()
+
+    quote, request = mocks["saved"].await_args.args[2:4]
+    assert "BAG-RIV-001" in {i.sku for i in quote.items} and MOVED_DRAIN not in {i.sku for i in quote.items}
+    assert _about_the_drain(request) == ["constraint_applied"]

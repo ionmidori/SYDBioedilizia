@@ -52,7 +52,15 @@ from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, RoomSchema
 from src.services.assembly_library import load_library, package_elements
 from src.services.intervention_expansion import ACTION_LABELS, Expansion
 from src.services.pricing_service import PricingService
-from src.services.quote_build import BuiltDraft, UnitBuild, build_draft_keeping, expand_stored_spec, price_book_units
+from src.services.quote_build import (
+    BuiltDraft,
+    UnitBuild,
+    build_draft_keeping,
+    expand_stored_spec,
+    price_book_units,
+    section_skus,
+)
+from src.services.quote_carry_over import CurrentQuote
 from src.services.quote_dossier import gather_dossier_inputs
 from src.services.quote_drafts import (
     DraftGuard,
@@ -84,6 +92,11 @@ class _Section:
     label: str | None  # None: the whole chat of a project without rooms
     spec: RoomInterventionSpec
     room_type: str | None = None  # items of another room are quoted by hand (P0.3); None: no room
+
+    @property
+    def section_id(self) -> str | None:
+        """Its section in the quote (None: a quote without sections)."""
+        return None if self.key == CHAT_SPEC_KEY else self.key
 
 
 @dataclass(frozen=True)
@@ -162,9 +175,18 @@ def _same_specs(project_id: str, stamp: str) -> DraftGuard:
 
 
 def _computed(
-    sections: Sequence[_Section], library: AssemblyLibrary, units: dict[str, str]
+    sections: Sequence[_Section], library: AssemblyLibrary, units: dict[str, str],
+    current: CurrentQuote | None = None, *, has_quote: bool = True,
 ) -> list[tuple[_Section, Expansion]]:
-    return [(s, expand_stored_spec(s.spec, library, units, room_type=s.room_type)) for s in sections]
+    """The lines of each section. `current`: the quote they go into, whose lines are never taken
+    out (`section_skus`); the card, which shows no line, does without it."""
+    return [
+        (s, expand_stored_spec(
+            s.spec, library, units, room_type=s.room_type,
+            quoted_skus=section_skus(current, s.section_id, has_quote=has_quote),
+        ))
+        for s in sections
+    ]
 
 
 def _options(element: AssemblyElement) -> list[ElementAction]:
@@ -282,14 +304,14 @@ async def _recalculate(
     computed: Sequence[tuple[_Section, Expansion]],
     units: _Units,
     status: QuoteStatusView | None,
+    current: CurrentQuote | None,
 ) -> tuple[DraftSaveOutcome, int | None]:
     """Save the draft computed from the sections, only if the specs are still the
     ones read (STALE otherwise, nothing written); the outcome and the draft's
     precision. 409 when the team took the quote since the spec write."""
     builds = [
         UnitBuild(
-            section_id=None if section.key == CHAT_SPEC_KEY else section.key,
-            label=section.label, expansion=expansion, spec=section.spec,
+            section_id=section.section_id, label=section.label, expansion=expansion, spec=section.spec,
         )
         for section, expansion in computed
     ]
@@ -301,7 +323,7 @@ async def _recalculate(
     # except the rooms the client cleared (D7).
     built, _carried = build_draft_keeping(
         project_id, user_id, builds, units.rooms, to_quote=to_quote,
-        current=await read_current_quote(db, project_id),
+        current=current,
         archived_room_ids={r.room_id for r in units.rooms if r.cleared_at is not None},
         keep_archived=False,
         rest_of_home_quoted=any(b.section_id == DEFAULT_ROOM_ID and b.expansion.lines for b in builds),
@@ -337,12 +359,14 @@ async def _recalculate_latest(
     precision = status.precision if status is not None else None
     computed: list[tuple[_Section, Expansion]] = []
     for _attempt in range(_RECALC_ATTEMPTS):
-        units = await _units(project_id)
-        computed = _computed(units.sections, library, prices)
+        units, current = await asyncio.gather(
+            _units(project_id), read_current_quote(get_async_firestore_client(), project_id)
+        )
+        computed = _computed(units.sections, library, prices, current, has_quote=status is not None)
         blocked = [s.key for s, expansion in computed if expansion.missing_measures]
         if blocked or not any(expansion.lines for _, expansion in computed):
             return _Recalculation(computed, blocked, recalculated=False, precision=precision)
-        outcome, saved_precision = await _recalculate(project_id, user_id, computed, units, status)
+        outcome, saved_precision = await _recalculate(project_id, user_id, computed, units, status, current)
         if outcome is not DraftSaveOutcome.STALE:
             return _Recalculation(computed, [], recalculated=True, precision=saved_precision)
     # The client's confirmation is stored: the next confirmation or analysis brings the draft up.
@@ -365,10 +389,12 @@ async def recalculate_after_clear(project_id: str, user_id: str) -> bool:
     await PricingService.ensure_fresh()
     prices = price_book_units()
     for _attempt in range(_RECALC_ATTEMPTS):
-        units = await _units(project_id)
-        computed = _computed(units.sections, library, prices)
+        units, current = await asyncio.gather(
+            _units(project_id), read_current_quote(get_async_firestore_client(), project_id)
+        )
+        computed = _computed(units.sections, library, prices, current, has_quote=status is not None)
         try:
-            outcome, _precision = await _recalculate(project_id, user_id, computed, units, status)
+            outcome, _precision = await _recalculate(project_id, user_id, computed, units, status, current)
         except QuoteNotEditableError:
             return False  # the team took the quote meanwhile: theirs as it is
         if outcome is not DraftSaveOutcome.STALE:

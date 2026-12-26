@@ -65,6 +65,7 @@ from src.services.quote_build import (
     expand_checked,
     expand_stored_spec,
     price_book_units,
+    section_skus,
 )
 from src.services.quote_carry_over import CarriedSections, CurrentQuote, priced_labels
 from src.services.quote_change_check import QuoteChange, asks_quote_change
@@ -608,6 +609,7 @@ class _Analysed:
     drops_works: bool = False
     keeps_works: bool = False
     home_drops: frozenset[str] = frozenset()  # its lines in "Generale" the client takes out
+    quoted_skus: frozenset[str] | None = None  # what the quote has in its section (None: not known)
 
 
 @dataclass(frozen=True)
@@ -1077,7 +1079,8 @@ async def _saved_for_the_card(
             return result
         stored = written if not same_confirmations(written, result.before) else result.before
         lines = _expansion(
-            analysed.validated, analysed.measures, analysed.library, stored, analysed.room_type, analysed.prezzario
+            analysed.validated, analysed.measures, analysed.library, stored, analysed.room_type, analysed.prezzario,
+            analysed.quoted_skus,
         )
         expansion, spec = _checked(analysed, lines, stored, written)
         on_card = result.unit.spec_key != CHAT_SPEC_KEY or chat_on_card(stored_specs)
@@ -1106,17 +1109,18 @@ def _expansion(
     stored: RoomInterventionSpec | None,
     room_type: str | None = None,
     prezzario: Sequence[PrezzarioLine] = (),
+    quoted_skus: Collection[str] | None = None,
 ) -> Expansion:
     """The unit's lines, computed by code, with what the client confirmed on the card
     (`stored`); an item of another room (`room_type`) is quoted by hand; a work outside
     the price book found in the prezzario (`prezzario`) is priced from it. Checked against
     the client's requests, the stored ones included: the analysis may not repeat a limit, and
-    its spec is not always saved."""
+    its spec is not always saved. `quoted_skus`: see `expand_checked`."""
     for_expansion, used = expansion_inputs(analysis, measures, stored)
     requests = merge_requests(stored.client_requests if stored is not None else [], analysis.client_requests)
     return expand_checked(
         for_expansion, library or _NO_LIBRARY, price_book_units(), used, requests,
-        room_type=room_type, prezzario=prezzario,
+        quoted_skus=quoted_skus, room_type=room_type, prezzario=prezzario,
     )
 
 
@@ -1137,6 +1141,7 @@ async def _analyse(
     *,
     persist_specs: bool = True,
     priced: bool = False,
+    quoted_skus: frozenset[str] | None = None,
 ) -> _UnitResult:
     """InsightEngine on one unit, then SKU and quantity validation, then the
     expansion of the spec into lines by code, with what the client confirmed on
@@ -1144,7 +1149,8 @@ async def _analyse(
     `persist_specs` False: a proposal for the team leaves the card as it is; nor,
     for a room the quote prices (`priced`), one without works over the works stored:
     `_empty_the_card` does it when the client takes the room out). When it is not
-    stored, only the client's new limits are added to the stored one."""
+    stored, only the client's new limits are added to the stored one. `quoted_skus`: what
+    the quote has in the unit's section (`section_skus`)."""
     # 7. Analyze with Insight Engine (uses Gemini response_schema structured output)
     room_type = unit.room.room_type if unit.room else None
     analysis = await get_insight_engine().analyze_project_for_quote(
@@ -1187,7 +1193,7 @@ async def _analyse(
     # "Generale" has no brief of its own measures: its floor is not the rest of the home's.
     measures = resolve_measures(validated, unit.room.brief if unit.room else None, unit.photo)
     stored = before = stored_specs.get(unit.spec_key) if stored_specs is not None else None
-    expansion = _expansion(validated, measures, library, stored, room_type, prezzario)
+    expansion = _expansion(validated, measures, library, stored, room_type, prezzario, quoted_skus)
     brief = unit.room.brief if unit.room else None
     calculation = calculated_notes(validated, brief, stored, photo=unit.photo)
     # Built from the model's values: one that differs from a confirmed value is a proposal.
@@ -1201,7 +1207,7 @@ async def _analyse(
         if spec is not None and not same_confirmations(spec, stored):
             # The client confirmed on the card during the analysis: the lines follow it.
             stored = spec
-            expansion = _expansion(validated, measures, library, stored, room_type, prezzario)
+            expansion = _expansion(validated, measures, library, stored, room_type, prezzario, quoted_skus)
     # The card shows the whole chat only while no room has a spec (`_sections`).
     on_card = spec is not None and (unit.spec_key != CHAT_SPEC_KEY or chat_on_card(stored_specs or {}))
     analysed = _Analysed(
@@ -1211,6 +1217,7 @@ async def _analyse(
         drops_works=merged is not None and merged.dropped,
         keeps_works=merged is not None and merged.kept,
         home_drops=merged.home_drops if merged is not None else frozenset(),
+        quoted_skus=quoted_skus,
     )
     expansion, spec = _checked(analysed, expansion, stored, spec)
     return _UnitResult(
@@ -1251,7 +1258,8 @@ def _with_late_confirmations(
         if result.on_card and result.spec is not None and now is not None and not same_confirmations(now, result.spec):
             analysed = result.analysed
             lines = _expansion(
-                analysed.validated, analysed.measures, analysed.library, now, analysed.room_type, analysed.prezzario
+                analysed.validated, analysed.measures, analysed.library, now, analysed.room_type, analysed.prezzario,
+                analysed.quoted_skus,
             )
             expansion, _ = _checked(analysed, lines, now, now)
             result = replace(result, expansion=expansion, spec=now)
@@ -2016,6 +2024,7 @@ async def suggest_quote_items_wrapper(
                         return await _analyse(
                             unit, session_id, target_project_id, stored_specs, persist_specs=not relay,
                             priced=room.room_id in priced_ids,
+                            quoted_skus=section_skus(current_quote, room.room_id, has_quote=current is not None),
                         )
 
                 async with asyncio.TaskGroup() as group:
@@ -2027,7 +2036,10 @@ async def suggest_quote_items_wrapper(
                     return refusal
                 unit = await _single_unit(history, session_id)
                 results = [
-                    await _analyse(unit, session_id, target_project_id, stored_specs, persist_specs=not relay)
+                    await _analyse(
+                        unit, session_id, target_project_id, stored_specs, persist_specs=not relay,
+                        quoted_skus=section_skus(current_quote, None, has_quote=current is not None),
+                    )
                 ]
         except* (InsightEngineError, GoogleAPIError, ValidationError, ChatFrozen) as errors:
             failure = errors
@@ -2159,6 +2171,9 @@ async def suggest_quote_items_wrapper(
             the model's slip, not a request (30 Nov 2026, MUR-004)."""
             # A quantity a kept package hides is a request too: its check goes to the team.
             if current_quote is None or drops_works or asks_removal(words) or any(r.analysed.work_notes for r in results):
+                return False
+            # A line taken out for the client's limit is told to the team: they may have changed idea.
+            if any(w.kind == "constraint_applied" for r in results for w in r.expansion.warnings):
                 return False
             before_after = (current_quote.items, built.quote.items, current_quote.manual_work, built.manual_work)
             return only_drops(*before_after) or (
