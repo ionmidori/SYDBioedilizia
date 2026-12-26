@@ -538,7 +538,10 @@ TILES, SINK, TEAM = ("TILES", "bagno1"), ("SINK", "bagno1"), ("TEAM-1", "bagno1"
     ([("ai", [TILES, SINK]), ("admin", [SINK]), ("ai", [SINK]), ("admin", [SINK, TEAM])], {("bagno1", "TILES"): 2}),
     ([("ai", [TILES, SINK]), ("admin", [SINK]), ("ai", [TILES, SINK])], {}),
     ([("ai", [TILES, SINK]), ("ai", [SINK]), ("admin", [SINK, TEAM])], {}),
-], ids=["untouched", "deleted", "moved", "still-out-later", "back-in-the-quote", "left-out-by-the-ai"])
+    ([("ai", [TILES, SINK]), ("admin", [SINK]), ("ai", [("TOP", "cucina1")])], {}),
+    ([("ai", [TILES]), ("admin", []), ("ai", [("TOP", "cucina1")])], {("bagno1", "TILES"): 2}),
+], ids=["untouched", "deleted", "moved", "still-out-later", "back-in-the-quote", "left-out-by-the-ai",
+        "room-left-by-the-client", "room-emptied-by-the-team"])
 async def test_read_current_quote_tells_what_the_team_took_out(steps, taken_out):
     """With when. Only the technician's edits count: a line an AI draft left out (a choice of the
     client, a code missing from the price book that day) may come back."""

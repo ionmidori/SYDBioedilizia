@@ -164,3 +164,14 @@ async def test_the_container_of_the_home_is_counted_again_as_before() -> None:
     quote, checks = _outcome(mocks)
 
     assert _places(quote, CONTAINER) == [(DEFAULT_ROOM_ID, 1)] and checks == []
+
+
+async def test_a_request_that_leaves_no_line_writes_nothing() -> None:
+    """An empty proposal, once applied, would wipe the quote: the client is told who took the work out."""
+    drains = STORED.model_copy(update={"packages": [], "extra_items": [StoredExtraItem(sku=DRAINS, qty=2)]})
+    with _asked([], bath=_analysis(suggestions=(_s(DRAINS, 2),)), kitchen=_analysis(),
+                had=_bath_lines(drains), spec=drains) as mocks:
+        reply = await _quote()
+
+    assert "tolto da SYD Bioedilizia" in reply
+    assert mocks["staged"].await_count == 0 and mocks["saved"].await_count == 0

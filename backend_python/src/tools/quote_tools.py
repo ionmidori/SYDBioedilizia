@@ -1595,6 +1595,16 @@ def _emptied_reply(labels: Sequence[str], quote_number: str | None) -> str:
     )
 
 
+def _all_taken_out_reply(quote_number: str | None) -> str:
+    """Only works the team had taken out (`without_removed`): nothing written, nothing relayed."""
+    reference = f" (preventivo **{quote_number}**)" if quote_number else ""
+    return (
+        f"Quello che mi chiedi è stato tolto da SYD Bioedilizia e il preventivo{reference} resterebbe senza "
+        "lavorazioni, quindi non l'ho modificato. Contatta SYD Bioedilizia per parlarne, oppure dimmi quali "
+        "altri lavori vuoi aggiungere."
+    )
+
+
 def _joined(labels: Sequence[str]) -> str:
     """"**Bagno**", "**Bagno** e **Cucina**", "**Bagno**, **Cucina** e **Studio**"."""
     bold = [f"**{label}**" for label in labels]
@@ -2157,6 +2167,8 @@ async def suggest_quote_items_wrapper(
         )
         if removed and not (built.quote.items or built.manual_work):
             return _emptied_reply(removed, quote_number)
+        if not (built.quote.items or built.manual_work):
+            return _all_taken_out_reply(quote_number)
         # "Togli il top" and the analysis did not say which quoted work it is: they were all kept.
         unread_removal = (
             current_quote is not None and asks_removal(words) and not leaving

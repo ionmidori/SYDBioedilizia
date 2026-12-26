@@ -358,6 +358,10 @@ async def _taken_out(quote_ref: Any, version: int) -> dict[tuple[str | None, str
         when = revision.get("created_at")
         if revision.get("actor_kind") == "admin" and isinstance(when, datetime):
             taken |= dict.fromkeys(before - lines, when)
+        else:
+            # A room the client took out or cleared starts again, if they ask for it later.
+            left = {section for section, _ in before} - {section for section, _ in lines}
+            taken = {line: at for line, at in taken.items() if line[0] not in left}
         taken = {line: at for line, at in taken.items() if line not in lines}
         before = lines
     return taken
