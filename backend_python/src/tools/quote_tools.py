@@ -30,6 +30,7 @@ from src.schemas.quote import ManualWorkItem, QuoteAiWarning, QuoteItem, QuoteRe
 from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, ROOM_TYPES, PhotoEstimate, RoomSchema
 from src.services.assembly_library import load_library
 from src.services.card_event import CARD_EVENT_TEXTS
+from src.services.client_requests import without_requests
 from src.services.insight_engine import InsightAnalysis, InsightEngineError, SKUItemSuggestion, get_insight_engine
 from src.services.intervention_expansion import (
     MAIN_MEASURES,
@@ -997,17 +998,23 @@ async def _save_spec(
     fresh: RoomInterventionSpec,
     read: RoomInterventionSpec | None,
     analysis: InsightAnalysis,
+    *,
+    leaving: bool = False,
 ) -> RoomInterventionSpec | None:
     """Store the unit's spec with the confirmations stored at the time of the write
     (one made during the analysis included); `read`, the ones read before the
     analysis, when none is stored yet (those inherited from the chat), and the
     team's checks on the confirmed choices the `analysis` contradicts (the card
-    recomputes without it). The spec written, or None. Best-effort: a deleted
+    recomputes without it). The client's requests come only from the spec stored now:
+    a room cleared meanwhile starts without them, one the client takes out
+    (`leaving`) keeps none. The spec written, or None. Best-effort: a deleted
     room, a Firestore error only log a warning. ChatFrozen when the client opened
     another chat meanwhile: the card stays as they left it."""
 
     def change(current: RoomInterventionSpec | None) -> RoomInterventionSpec:
-        return _merged_spec(fresh, current if current is not None else read, analysis)
+        before = current if current is not None or read is None else without_requests(read)
+        merged = _merged_spec(fresh, before, analysis)
+        return without_requests(merged) if leaving else merged
 
     try:
         return await get_spec_store().update(project_id, section_key, change)
@@ -1059,7 +1066,7 @@ async def _empty_the_card(leaving: list[_UnitResult], project_id: str) -> None:
     """The rooms the client takes out leave the card too, or its next recalculation would
     quote their stored works again."""
     await asyncio.gather(*(
-        _save_spec(project_id, r.unit.spec_key, r.analysed.fresh, r.before, r.analysed.validated)
+        _save_spec(project_id, r.unit.spec_key, r.analysed.fresh, r.before, r.analysed.validated, leaving=True)
         for r in leaving if r.analysed.fresh is not None
     ))
 

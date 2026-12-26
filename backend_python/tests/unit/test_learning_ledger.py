@@ -6,7 +6,7 @@ from decimal import Decimal
 
 import pytest
 from pydantic import ValidationError
-from src.schemas.intervention_spec import PrezzarioLine, RoomInterventionSpec, StoredPackage
+from src.schemas.intervention_spec import ClientRequest, PrezzarioLine, RoomInterventionSpec, StoredPackage
 from src.schemas.learning_ledger import LearningLedgerEntry
 from src.schemas.quote import ManualWorkItem, QuoteFinancials, QuoteItem, QuoteRoom, RevisionRoomSpec
 from src.services import learning_ledger as ledger
@@ -190,6 +190,21 @@ def test_a_prezzario_line_leaves_no_client_text_in_the_entry():
     assert "Mario Rossi" not in json.dumps(entry.model_dump(), default=str)
     assert {i.description for i in [*entry.ai_items, *entry.approved_items]} == {line.price_source}
     assert all(s.spec.prezzario_lines == [] for s in entry.specs)
+
+
+def test_the_ledger_never_holds_the_client_words():
+    request = ClientRequest(
+        intent="do_not_touch", element="scarichi", words="non spostare gli scarichi di Mario Rossi",
+        covered_by=["Citofono di Mario Rossi"],
+    )
+    spec = RevisionRoomSpec(room_id="bagno1", spec=RoomInterventionSpec(
+        client_requests=[request], library_version="2.0.0", generated_at=AI_AT,
+    ))
+    entry = _build(_quote([_item("PIT-001")]), _ai_revision([_item("PIT-001")]) | {"specs": [spec]})
+    assert entry is not None and entry.specs
+
+    text = json.dumps(entry.model_dump(), default=str)
+    assert "Mario Rossi" not in text and "scarichi" not in text and "client_requests" not in text
 
 
 def test_a_prezzario_line_the_team_repriced_still_leaves_no_client_text():
