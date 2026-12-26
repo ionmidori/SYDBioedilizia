@@ -19,7 +19,7 @@ from src.repositories.spec_store import StoredRoomSpec, read_room_spec, write_ro
 from src.schemas.confirmation import ChoiceConfirmation, ConfirmationUpdate, MeasureConfirmation
 from src.schemas.intervention_spec import RoomInterventionSpec
 from src.schemas.quote import RevisionRoomSpec
-from src.services.client_requests import constraints, merge_requests, with_constraints
+from src.services.client_requests import constraints, merge_requests
 from src.services.quote_drafts import read_recent_revisions
 from src.services.quote_proposal import PROPOSAL_APPLIED_REASON
 from src.services.spec_confirmation import confirm
@@ -75,7 +75,7 @@ def _revision_specs(revision: Mapping[str, Any]) -> dict[str, RoomInterventionSp
             s["room_id"]: RoomInterventionSpec.from_stored(s["spec"])
             for s in revision.get("specs") or [] if s["room_id"] is not None
         }
-    except ValidationError:
+    except (ValidationError, KeyError, TypeError):
         return {}
 
 
@@ -86,7 +86,10 @@ def _back_to(spec: RoomInterventionSpec, stored: RoomInterventionSpec) -> RoomIn
     choices = [ChoiceConfirmation(element=c.element, action=c.action) for c in stored.element_choices if c.confirmed]
     if measures or choices:
         spec = confirm(spec, ConfirmationUpdate(measures=measures, element_choices=choices))
-    return with_constraints(spec, stored.client_requests)
+    # The stored limits are all of them, but the ones the client lifted since.
+    works = [r for r in spec.client_requests if r.intent == "do"]
+    requests = merge_requests([], [*constraints(stored.client_requests), *works])
+    return spec.model_copy(update={"client_requests": requests})
 
 
 def _without_works(stored: RoomInterventionSpec) -> RoomInterventionSpec:
@@ -96,6 +99,26 @@ def _without_works(stored: RoomInterventionSpec) -> RoomInterventionSpec:
         "missing_measures": [], "conflicts": {}, "admin_checks": [],
         "client_requests": constraints(stored.client_requests),
     })
+
+
+def _has_works(spec: RoomInterventionSpec) -> bool:
+    return bool(spec.packages or spec.extra_items or spec.unmapped_work_requests or spec.prezzario_lines)
+
+
+def _put_by_team(revisions: Sequence[Mapping[str, Any]], version: int) -> dict[str, set[datetime]]:
+    """By room, the analyses the team put there after `version`: of a proposal applied or a revision
+    restored. Both hold every room of the quote: one as the revision before had it is not theirs."""
+    put: dict[str, set[datetime]] = {}
+    before: dict[str, tuple[datetime, bool]] = {}
+    for revision in reversed(revisions):
+        by_team = revision.get("actor_kind") == "admin" or revision.get("reason") == PROPOSAL_APPLIED_REASON
+        for room_id, spec in _revision_specs(revision).items():
+            # A restore may leave a room without works (`_without_works`): same analysis, another spec.
+            now = (spec.generated_at, _has_works(spec))
+            if by_team and revision["version"] > version and before.get(room_id) != now:
+                put.setdefault(room_id, set()).add(spec.generated_at)
+            before[room_id] = now
+    return put
 
 
 async def read_restored(
@@ -111,14 +134,8 @@ async def read_restored(
     specs = _revision_specs(source)
     if not specs:
         return RestoredSpecs([], [])  # nobody knows what the rooms had
-    put_by_team: dict[str, set[datetime]] = {}
-    for revision in revisions:
-        by_team = revision.get("actor_kind") == "admin" or revision.get("reason") == PROPOSAL_APPLIED_REASON
-        if revision["version"] > version and by_team:
-            for room_id, spec in _revision_specs(revision).items():
-                put_by_team.setdefault(room_id, set()).add(spec.generated_at)
     writes: list[SpecWrite] = []
-    for room_id, analysed_at in put_by_team.items():
+    for room_id, analysed_at in _put_by_team(revisions, version).items():
         room = await read_room_spec(transaction, db, project_id, room_id)
         if room is None or room.spec is None or room.spec.generated_at not in analysed_at:
             continue

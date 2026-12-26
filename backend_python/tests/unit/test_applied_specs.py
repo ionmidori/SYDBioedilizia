@@ -84,13 +84,19 @@ def _home(stored: RoomInterventionSpec | None = FIRST, **room: Any) -> FakeDb:
     return db
 
 
-async def _apply(db: FakeDb, spec: RoomInterventionSpec, *, based_on: int = 1) -> None:
-    """The team applies the proposal analysed as `spec`, made on version `based_on`."""
+async def _apply(
+    db: FakeDb, spec: RoomInterventionSpec, *, based_on: int = 1, kitchen: RoomInterventionSpec | None = None
+) -> None:
+    """The team applies the proposal analysed as `spec`, made on version `based_on`; the `kitchen`
+    is in it as it was, computed again from its stored spec."""
     built = _draft(spec)
     proposal = QuoteProposal(
         based_on_version=based_on, created_at=_hours(5), summary="Modifica", items=built.quote.items,
         rooms=built.quote.rooms, financials=built.quote.financials,
-        specs=[RevisionRoomSpec(room_id="bagno1", spec=spec)],
+        specs=[
+            RevisionRoomSpec(room_id="bagno1", spec=spec),
+            *([RevisionRoomSpec(room_id="cucina1", spec=kitchen)] if kitchen is not None else []),
+        ],
     )
     db.put("projects", PID, "private_data", "quote_proposal", proposal_payload(proposal))
     await svc.apply_proposal_tx(
@@ -313,6 +319,58 @@ async def test_going_back_keeps_a_limit_that_lifted_an_old_request() -> None:
     await _restore(db, 1, expected=2)
 
     assert keep in (await _specs(db))["bagno1"].client_requests
+
+
+async def test_going_back_does_not_bring_back_a_limit_the_client_lifted() -> None:
+    """The register only grows, but for what the client takes back: the newest limits are the ones."""
+    old = FIRST.model_copy(update={"client_requests": [DRAINS]})
+    move = ClientRequest(intent="do", element="scarichi", words="spostate lo scarico della doccia")
+    db = _home(old)
+    _put_draft(db, 1, old)
+    await _apply(db, WITH_POINTS.model_copy(update={"client_requests": [move]}))
+    assert (await _specs(db))["bagno1"].client_requests == [move]
+    await _restore(db, 1, expected=2)
+
+    assert DRAINS not in (await _specs(db))["bagno1"].client_requests
+
+
+@pytest.mark.parametrize("quoted_before", [False, True], ids=["added-by-the-client", "changed-by-the-client"])
+async def test_going_back_leaves_a_room_the_proposal_did_not_change(quoted_before: bool) -> None:
+    """1: the bathroom. 2: the client's own draft of the kitchen. 3: a proposal on the bathroom, with
+    the kitchen as it was. 4: back to 1: the kitchen is the client's."""
+    def kitchen(at: int, qty: float) -> RoomInterventionSpec:
+        return _bath(at, packages=[], measures=[], extra_items=[StoredExtraItem(sku="CUC-TOP-002", qty=qty)])
+
+    def with_kitchen(version: int, spec: RoomInterventionSpec) -> None:
+        revision = db.get_data(*QUOTE, "revisions", str(version))
+        specs = [*revision["specs"], {"room_id": "cucina1", "spec": spec.model_dump()}]
+        db.put(*QUOTE, "revisions", str(version), {**revision, "specs": specs})
+
+    db, theirs = _home(), kitchen(2, 3)
+    _put_draft(db, 2, FIRST)
+    if quoted_before:
+        with_kitchen(1, kitchen(0, 1))
+    with_kitchen(2, theirs)
+    db.put("projects", PID, "rooms", "cucina1", {"label": "Cucina", "room_type": "cucina"})
+    db.put("projects", PID, "private_data", "room_cucina1", {"doc_type": "room", "intervention_spec": theirs.model_dump()})
+    # A limit said meanwhile reaches the kitchen's stored spec: still the same analysis.
+    await _apply(db, WITH_POINTS, based_on=2, kitchen=theirs.model_copy(update={"client_requests": [DRAINS]}))
+    await _restore(db, 1, expected=3)
+
+    specs = await _specs(db)
+    assert specs["cucina1"] == theirs and specs["bagno1"].extra_items == []
+
+
+@pytest.mark.parametrize("broken", [
+    [{"room_id": "bagno1"}], [{"spec": {}}], ["bagno1"], [{"room_id": "bagno1", "spec": {"measures": 3}}],
+], ids=["no-spec", "no-room", "not-an-object", "measures-not-a-list"])
+async def test_a_revision_whose_specs_do_not_read_is_restored_all_the_same(broken: list[Any]) -> None:
+    db = _home()
+    db.put(*QUOTE, "revisions", "1", {**db.get_data(*QUOTE, "revisions", "1"), "specs": broken})
+    await _apply(db, WITH_POINTS)
+    await _restore(db, 1, expected=2)
+
+    assert db.get_data(*QUOTE)["version"] == 3 and (await _specs(db))["bagno1"] == WITH_POINTS
 
 
 async def test_going_back_makes_no_new_value_to_confirm() -> None:
