@@ -1447,7 +1447,7 @@ def _kept_out_reply() -> str:
     for the team, but the quote has nothing new."""
     return (
         "Queste lavorazioni erano state modificate da SYD Bioedilizia, quindi non le ho reinserite. "
-        f"Se premi «{SEND_BUTTON}», il tecnico valuterà se rimetterle."
+        f"Se premi «{SEND_BUTTON}», SYD Bioedilizia valuterà se rimetterle."
     )
 
 

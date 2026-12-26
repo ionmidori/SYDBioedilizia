@@ -84,7 +84,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   room again. "Da verificare" says when the new analysis gives one again: the client may have asked
   for it.
 - **Works the technician took out, asked again**: when the request has nothing else, the chat says
-  they were not put back and that the technician will decide, instead of "Ho preparato la modifica".
+  they were not put back and that SYD Bioedilizia will decide, instead of "Ho preparato la modifica".
 - **Changes of the client applied by the technician (admin)** stay in the quote when the client then
   asks for works in another room or confirms a room's card: the works they added no longer disappear,
   and the ones they took out no longer come back.
