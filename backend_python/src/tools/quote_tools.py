@@ -1442,6 +1442,16 @@ def _staged_reply(quote_number: str | None) -> str:
     )
 
 
+def _kept_out_reply() -> str:
+    """The request gives again only works the team had taken out (`without_removed`): it is ready
+    for the team, but the quote has nothing new."""
+    return (
+        "Le lavorazioni del preventivo sono rimaste le stesse. Alcune voci erano state tolte o spostate da "
+        "SYD Bioedilizia, quindi non le ho reinserite. "
+        f"Se premi «{SEND_BUTTON}», SYD Bioedilizia riceverà quello che mi hai chiesto e valuterà se rimetterle."
+    )
+
+
 # The admin has the quote and the change misses a detail: the change is prepared once,
 # after the client's answer, and the client sends it with the card's button.
 _PROPOSAL_AFTER_ANSWER = (
@@ -1520,7 +1530,7 @@ def _rooms_named(rooms: Sequence[RoomSchema], words: str) -> set[str]:
 
 # The replies of a quote call that wrote or prepared what the client had asked.
 _DONE_REPLIES = ("Ho preparato la modifica", "Ho preparato una nuova versione", "Ho registrato la tua", "Ho tolto ",
-                 "resterebbe senza lavorazioni")
+                 "resterebbe senza lavorazioni", "quindi non le ho reinserite")
 
 
 def _rooms_taken_out(history: list[dict[str, Any]], rooms: Sequence[RoomSchema]) -> set[str]:
@@ -2205,19 +2215,29 @@ async def suggest_quote_items_wrapper(
 
         drops_works = bool(leaving) or any(r.analysed.drops_works for r in results)
 
+        def asks_more() -> bool:
+            """The request has something for the team besides the lines of the draft."""
+            # A quantity a kept package hides is a request too: its check goes to the team.
+            # A line taken out for the client's limit is told to the team: they may have changed idea.
+            return drops_works or asks_removal(words) or any(r.analysed.work_notes or r.taken_out for r in results)
+
+        def given_again() -> bool:
+            """The analysis gives a line the team had taken out: maybe the client asked for it."""
+            analysed_ids = {r.unit.section_id for r in results}
+            return any(w.kind == TAKEN_OUT_AGAIN_KIND and w.room_id in analysed_ids for w in built.ai_warnings)
+
+        def only_kept_out() -> bool:
+            """Those lines are all the request has: the draft has the works of the quote, no more and no fewer."""
+            if current_quote is None or asks_more() or not given_again():
+                return False
+            before_after = (current_quote.items, built.quote.items, current_quote.manual_work, built.manual_work)
+            return not adds_works(*before_after) and not only_drops(*before_after)
+
         def model_slip() -> bool:
             """The proposal only drops lines of the team's quote and the client asked no
             removal, or it is the same only because the lines the model left out were kept:
             the model's slip, not a request (30 Nov 2026, MUR-004)."""
-            # A quantity a kept package hides is a request too: its check goes to the team.
-            if current_quote is None or drops_works or asks_removal(words) or any(r.analysed.work_notes for r in results):
-                return False
-            # A line taken out for the client's limit is told to the team: they may have changed idea.
-            if any(r.taken_out for r in results):
-                return False
-            # Nor is a line the team had taken out, given again: maybe the client asked for it.
-            analysed_ids = {r.unit.section_id for r in results}
-            if any(w.kind == TAKEN_OUT_AGAIN_KIND and w.room_id in analysed_ids for w in built.ai_warnings):
+            if current_quote is None or asks_more() or given_again():
                 return False
             before_after = (current_quote.items, built.quote.items, current_quote.manual_work, built.manual_work)
             return only_drops(*before_after) or (
@@ -2241,7 +2261,7 @@ async def suggest_quote_items_wrapper(
                 return slip_reply()
             relayed = await relay_proposal()
             if relayed is not None:
-                return _staged_reply(relayed.quote_number)
+                return _kept_out_reply() if only_kept_out() else _staged_reply(relayed.quote_number)
             # The status changed during the analysis: draft as usual (the save
             # re-checks it), with the specs the card shows saved now.
             results = await _saved_for_the_card(results, target_project_id, stored_specs, priced_ids)
@@ -2280,7 +2300,7 @@ async def suggest_quote_items_wrapper(
                     f"Il preventivo{reference} è in preparazione da SYD Bioedilizia proprio in questo momento: "
                     "non ho potuto registrare la tua richiesta. Riprova tra qualche minuto."
                 )
-            return _staged_reply(relayed.quote_number)
+            return _kept_out_reply() if only_kept_out() else _staged_reply(relayed.quote_number)
 
         # 10. Return a NEUTRAL Italian summary — the draft (items + prices) is
         # deliberately NOT shown to the client: the admin reviews and adjusts
@@ -2302,6 +2322,9 @@ async def suggest_quote_items_wrapper(
                 f"Quando la invii a SYD Bioedilizia con il pulsante «{SEND_BUTTON}», riceverai il preventivo "
                 "aggiornato via email."
             )
+        if only_kept_out():
+            to_complete = f"\n\n{_CARD_DRAFT_NOTE}" if any(r.card_to_confirm for r in results) else ""
+            return _measures_block(results) + _kept_out_reply() + still_valid + _left_out_note(left_out) + to_complete
         headline += _manual_work_note(built.manual_work) + _left_out_note(left_out)
         # What this request analysed: the carried sections are the team's business.
         carried_ids = {room.room_id for room in carried.rooms}
