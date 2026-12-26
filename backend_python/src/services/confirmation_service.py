@@ -15,7 +15,7 @@ access token (section key and quote number instead).
 """
 import asyncio
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Any, get_args
 
 from google.api_core.exceptions import NotFound
@@ -50,9 +50,9 @@ from src.schemas.intervention_spec import RoomInterventionSpec
 from src.schemas.quote import QuoteRequest
 from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, RoomSchema
 from src.services.assembly_library import load_library, package_elements
-from src.services.intervention_expansion import ACTION_LABELS, Expansion, ExpansionWarning, expand
+from src.services.intervention_expansion import ACTION_LABELS, Expansion
 from src.services.pricing_service import PricingService
-from src.services.quote_build import BuiltDraft, UnitBuild, build_draft_keeping, price_book_units, stored_prezzario
+from src.services.quote_build import BuiltDraft, UnitBuild, build_draft_keeping, expand_stored_spec, price_book_units
 from src.services.quote_dossier import gather_dossier_inputs
 from src.services.quote_drafts import (
     DraftGuard,
@@ -64,13 +64,7 @@ from src.services.quote_drafts import (
 )
 from src.services.quote_followup import has_pending_proposal
 from src.services.quote_state import ai_draft_action
-from src.services.spec_confirmation import (
-    analysis_from_spec,
-    confirm,
-    measure_needs_answer,
-    spec_measures,
-    team_checks,
-)
+from src.services.spec_confirmation import confirm, measure_needs_answer
 from src.utils.datetime_utils import utc_now
 
 logger = get_logger(__name__)
@@ -167,25 +161,10 @@ def _same_specs(project_id: str, stamp: str) -> DraftGuard:
     return guard
 
 
-def _expansion(
-    spec: RoomInterventionSpec, library: AssemblyLibrary, units: dict[str, str], room_type: str | None = None
-) -> Expansion:
-    """The section's lines, computed by code from its stored spec, with the team's
-    checks the spec keeps (`team_checks`), once each; an item of another room
-    (`room_type`, stored before P0.3) is quoted by hand."""
-    expansion = expand(
-        analysis_from_spec(spec, ""), library, units, spec_measures(spec), room_type=room_type,
-        prezzario=stored_prezzario(spec),
-    )
-    shown = {w.message for w in expansion.warnings if w.kind == "admin_check"}
-    checks = [ExpansionWarning("admin_check", note) for note in dict.fromkeys(team_checks(spec)) if note not in shown]
-    return replace(expansion, warnings=[*expansion.warnings, *checks])
-
-
 def _computed(
     sections: Sequence[_Section], library: AssemblyLibrary, units: dict[str, str]
 ) -> list[tuple[_Section, Expansion]]:
-    return [(s, _expansion(s.spec, library, units, s.room_type)) for s in sections]
+    return [(s, expand_stored_spec(s.spec, library, units, room_type=s.room_type)) for s in sections]
 
 
 def _options(element: AssemblyElement) -> list[ElementAction]:
@@ -422,7 +401,8 @@ async def confirm_section(
             raise ConfirmationSectionNotFoundError(section_key)
         confirmed = confirm(current, update)
         # A choice may bring lines whose measure nobody gave: the card asks for it.
-        return confirmed.model_copy(update={"missing_measures": _expansion(confirmed, library, prices, target.room_type).missing_measures})
+        expansion = expand_stored_spec(confirmed, library, prices, room_type=target.room_type)
+        return confirmed.model_copy(update={"missing_measures": expansion.missing_measures})
 
     try:
         written = await get_spec_store().update(project_id, section_key, change, guard=_still_editable(project_id))
