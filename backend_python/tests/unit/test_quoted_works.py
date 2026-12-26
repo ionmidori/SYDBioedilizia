@@ -11,7 +11,7 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from src.schemas.intervention_spec import PrezzarioLine, RoomInterventionSpec
+from src.schemas.intervention_spec import ClientRequest, PrezzarioLine, RoomInterventionSpec
 from src.schemas.quote import ManualWorkItem, QuoteItem, QuoteRoom
 from src.schemas.room import RoomSchema
 from src.services.insight_engine import ElementChoice, InsightAnalysis, PackageChoice, SKUItemSuggestion, SpecMeasure
@@ -53,13 +53,14 @@ SPEC = _stored(
 
 def _analysis(*packages: str, suggestions: tuple[SKUItemSuggestion, ...] = (), measures: dict[str, float] | None = None,
               dropped: tuple[str, ...] = (), requests: tuple[str, ...] = (),
-              choices: dict[str, Any] | None = None) -> InsightAnalysis:
+              choices: dict[str, Any] | None = None, asked: tuple[ClientRequest, ...] = ()) -> InsightAnalysis:
     return InsightAnalysis(
         summary="Pavimento nuovo", completeness_score=0.9,
         packages=[PackageChoice(assembly_id=p) for p in packages], suggestions=list(suggestions),
         measures=[SpecMeasure(name=n, value=v, source="declared") for n, v in (measures or {}).items()],
         dropped_works=list(dropped), unmapped_work_requests=list(requests),
         element_choices=[ElementChoice(element=e, action=a) for e, a in (choices or {}).items()],
+        client_requests=list(asked),
     )
 
 
@@ -580,3 +581,97 @@ async def test_a_line_the_team_added_stays_beside_the_same_quoted_one():
     current = _quoted(_line(PAINT, 39.5), _line(PAINT, 10, manual_override=True))
     built = await _proposal(NEW_FLOOR, current=current, spec=None)
     assert sorted(i.qty for i in built.quote.items if i.sku == PAINT) == [10, 39.5]
+
+
+# ── The client's requests (S4.2) ──────────────────────────────────────────────
+
+DRAINS = ClientRequest(intent="do_not_touch", element="scarichi", words="non spostare gli scarichi")
+KEEP_DOORS = ClientRequest(intent="keep", element="porte", words="le porte restano")
+PAINTING = ClientRequest(intent="do", element="pareti", words="dipingere le pareti")
+NEW_FLOOR_ASKED = ClientRequest(intent="do", element="pavimento", words="rifacciamo anche il pavimento")
+SPEC_ASKED = SPEC.model_copy(update={"client_requests": [DRAINS, PAINTING]})
+WITH_KITCHEN = CurrentQuote(
+    items=[*WINDOW_ONLY.items, _line("CUC-TOP-002", 3, "cucina1")],
+    rooms=[*WINDOW_ONLY.rooms, QuoteRoom(room_id="cucina1", room_label="Cucina", room_type="cucina")],
+    manual_work=WINDOW_ONLY.manual_work, version=11,
+)
+
+
+async def test_quoted_works_keep_the_requests():
+    """The quoted works join the analysis: what the client asked goes with them."""
+    analysis = NEW_FLOOR.model_copy(update={"client_requests": [NEW_FLOOR_ASKED]})
+    with _asked(analysis, relay=False, spec=SPEC_ASKED) as mocks:
+        await _quote()
+
+    spec = mocks["store"].written["camera1"]
+    assert "ASM-INFISSI" in {p.assembly_id for p in spec.packages}
+    assert spec.client_requests == [DRAINS, NEW_FLOOR_ASKED]
+
+
+async def test_a_constraint_alone_is_added_to_a_priced_room():
+    """No work in the analysis: the spec is not saved, or the card would lose its works. The limit is."""
+    with _asked(_analysis(asked=(KEEP_DOORS, NEW_FLOOR_ASKED)), relay=False, spec=SPEC_ASKED,
+                words="Le porte restano") as mocks:
+        reply = await _quote()
+
+    assert "già nel preventivo" in reply
+    mocks["saved"].assert_not_awaited()
+    assert mocks["store"].written == {
+        "camera1": SPEC.model_copy(update={"client_requests": [KEEP_DOORS, DRAINS, PAINTING]})}
+
+
+async def test_a_constraint_with_the_team_changes_only_the_register():
+    asked = NEW_FLOOR.model_copy(update={"client_requests": [KEEP_DOORS, NEW_FLOOR_ASKED]})
+    with _asked(NEW_FLOOR, spec=SPEC_ASKED) as mocks:
+        await _quote()
+        assert mocks["store"].written == {}  # nothing new to remember: nothing written
+        without = mocks["built"]()
+    with _asked(asked, spec=SPEC_ASKED) as mocks:
+        reply = await _quote()
+        built = mocks["built"]()
+
+    assert "Ho preparato la modifica" in reply
+    mocks["saved"].assert_not_awaited()
+    assert (built.quote.items, built.manual_work) == (without.quote.items, without.manual_work)
+    assert mocks["store"].written == {
+        "camera1": SPEC.model_copy(update={"client_requests": [KEEP_DOORS, DRAINS, PAINTING]})}
+
+
+async def test_a_cleared_room_is_not_reopened_by_a_constraint():
+    """The write finds no active spec: the room the client cleared stays archived."""
+    cleared = CAMERA.model_copy(update={"cleared_at": utc_now()})
+    asked = NEW_FLOOR.model_copy(update={"client_requests": [KEEP_DOORS]})
+    with _asked(asked, room=cleared, spec=None, archived=SPEC_ASKED) as mocks:
+        reply = await _quote()
+    assert "Ho preparato la modifica" in reply
+    assert mocks["store"].written == {}
+
+    # Cleared while the analysis was running.
+    with _asked(asked, spec=SPEC_ASKED) as mocks:
+        mocks["store"].update.side_effect = lambda _project, _key, change: change(None)
+        reply = await _quote()
+    assert "Ho preparato la modifica" in reply
+
+
+async def test_a_room_left_without_works_keeps_the_limits():
+    """"Non cambiate la finestra, resta quella": its only work leaves, the room does not."""
+    keep_window = ClientRequest(intent="keep", element="infissi", words="tenete la finestra che c'è")
+    spec = WINDOW_SPEC.model_copy(update={"client_requests": [DRAINS]})
+    with _asked(_analysis(dropped=("ASM-INFISSI",), asked=(keep_window,)), relay=False, current=WITH_KITCHEN,
+                spec=spec, others=(ROOMS[2],), words="Togli la finestra, tenete quella che c'è") as mocks:
+        await _quote()
+
+    written = mocks["store"].written["camera1"]
+    assert written.packages == []
+    assert written.client_requests == [keep_window, DRAINS]
+
+
+@pytest.mark.parametrize("words", ["Togli la camera", "Toglila"])
+async def test_a_room_taken_out_whole_loses_its_limits(words):
+    spec = WINDOW_SPEC.model_copy(update={"client_requests": [DRAINS]})
+    with _asked(_analysis(asked=(KEEP_DOORS,)), relay=False, current=WITH_KITCHEN, spec=spec,
+                others=(ROOMS[2],), words=words) as mocks:
+        reply = await _quote()
+
+    assert reply.startswith("Ho tolto **Camera**")
+    assert mocks["store"].written["camera1"].client_requests == []

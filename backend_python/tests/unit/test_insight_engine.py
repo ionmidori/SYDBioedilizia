@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from typing import get_args
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -27,6 +28,7 @@ import src.services.insight_engine as insight_engine_module
 from src.core import models
 from src.core.models import ModelRole
 from src.schemas.assembly_library import FORMULA_VARIABLES, MEASURE_LABELS
+from src.schemas.intervention_spec import RequestIntent
 from src.services import assembly_library, price_book
 from src.services.insight_engine import (
     InsightAnalysis,
@@ -113,6 +115,14 @@ class TestBuildSystemPrompt:
         prompt = engine._build_system_prompt(self._MOCK_PRICE, self._MOCK_ASSEMBLY)
         phase = prompt.split("**FASE 2")[1].split("**FASE 3")[0]
         assert "vale l'ultimo valore detto dal cliente" in phase
+
+    def test_the_prompt_explains_the_client_requests(self, engine: InsightEngine) -> None:
+        prompt = engine._build_system_prompt(self._MOCK_PRICE, self._MOCK_ASSEMBLY)
+        phase = prompt.split("**FASE 3")[1].split("**FASE 4")[0]
+        assert "`client_requests`" in phase
+        assert all(f"`{name}`" in phase for name in (*get_args(RequestIntent), "element", "words", "covered_by"))
+        # A record: the works are chosen as before.
+        assert "L'elenco registra e basta" in phase
 
     def test_system_prompt_excludes_furniture(self, engine: InsightEngine) -> None:
         """System prompt must explicitly exclude furniture from scope."""
@@ -559,6 +569,28 @@ class TestAnalysisTimingLog:
         assert record.duration_ms == 3000.0
         assert record.prompt_tokens == 1200
 
+    @pytest.mark.parametrize("answer", [
+        # No `summary`, a line without its quantity, an answer cut in the middle.
+        '{"client_requests": [{"intent": "do_not_touch", "words": "non spostare gli scarichi"}]}',
+        '{"summary": "s", "suggestions": [{"sku": "PIT-001", "ai_reasoning": "non spostare gli scarichi"}]}',
+        '{"summary": "s", "client_requests": [{"words": "non spostare gli scarichi',
+    ])
+    async def test_an_unreadable_answer_never_logs_the_client_words(
+        self, engine: InsightEngine, caplog: pytest.LogCaptureFixture, answer: str
+    ) -> None:
+        with (
+            patch.object(engine.client.aio.models, "generate_content", new_callable=AsyncMock) as mock_generate,
+            caplog.at_level(logging.DEBUG),
+        ):
+            mock_generate.return_value = _response(answer)
+            with pytest.raises(InsightEngineError) as raised:
+                await engine.analyze_project_for_quote([{"role": "user", "content": "test"}])
+
+        logged = "".join(f"{vars(r)}{r.exc_info and r.exc_info[1]}" for r in caplog.records)
+        assert "ValidationError" in logged
+        for text in (logged, str(raised.value)):
+            assert "scarichi" not in text.lower()
+
     @pytest.mark.asyncio
     async def test_only_attached_media_are_counted(
         self, engine: InsightEngine, caplog: pytest.LogCaptureFixture
@@ -606,6 +638,19 @@ class TestConstruction:
 
         assert first is second
         assert isinstance(first, InsightEngine)
+
+
+def test_a_broken_request_never_loses_the_analysis():
+    analysis = InsightAnalysis.model_validate({
+        "summary": "Bagno", "packages": [{"assembly_id": "ASM-BAGNO-FULL"}],
+        "client_requests": [
+            {"intent": "forse", "element": "scarichi", "words": "gli scarichi"},
+            {"intent": "keep", "element": "caminetto", "words": "tenere il camino"},
+        ],
+    })
+    assert analysis.packages[0].assembly_id == "ASM-BAGNO-FULL"
+    assert [(r.intent, r.element) for r in analysis.client_requests] == [("keep", "altro")]
+    assert InsightAnalysis.model_validate({"summary": "Bagno", "client_requests": None}).client_requests == []
 
 
 def test_the_model_writes_no_price_range():

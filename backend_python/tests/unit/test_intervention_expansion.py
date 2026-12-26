@@ -9,7 +9,7 @@ from decimal import Decimal
 import pytest
 from pydantic import ValidationError
 from src.schemas.assembly_library import FORMULA_VARIABLES, AssemblyLibrary, ElementAction
-from src.schemas.intervention_spec import PrezzarioLine
+from src.schemas.intervention_spec import CLIENT_REQUESTS_MAX, ClientRequest, PrezzarioLine
 from src.schemas.room import RoomBrief
 from src.services import assembly_library, price_book
 from src.services.insight_engine import ElementChoice, InsightAnalysis, PackageChoice, SKUItemSuggestion, SpecMeasure
@@ -616,3 +616,12 @@ def test_a_default_photo_height_is_not_called_measured() -> None:
     notes = calculated_notes(analysis, RoomBrief(length_m=4, width_m=5), photo=photo)
     assert any("assunta 2,70 m" in n for n in notes)
     assert not any("stimata dalla foto" in n for n in notes)
+
+
+def test_the_spec_keeps_what_the_client_asked() -> None:
+    drains = ClientRequest(intent="do_not_touch", element="scarichi", words="non spostare gli scarichi")
+    works = [ClientRequest(intent="do", words=f"lavoro {n}") for n in range(CLIENT_REQUESTS_MAX)]
+    analysis = InsightAnalysis(summary="s", client_requests=[*works, drains, drains])
+    spec = spec_from_analysis(analysis, {}, library_version="1", now=datetime(2026, 12, 26, tzinfo=UTC))
+    # Over the bound the works are cut, never the limit the model wrote last.
+    assert spec.client_requests == [drains, *works[:-1]]

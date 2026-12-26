@@ -21,7 +21,7 @@ from src.schemas.intervention_spec import (
 )
 from src.schemas.quote import QuoteFinancials, QuoteRevision, RevisionRoomSpec
 from src.services.assembly_library import load_library
-from src.services.client_requests import merge_requests
+from src.services.client_requests import merge_requests, with_constraints
 from src.services.insight_engine import InsightAnalysis
 from src.services.quote_build import _has_no_works, expand_stored_spec, price_book_units
 from src.services.quote_drafts import build_revision
@@ -122,6 +122,17 @@ def test_a_repeated_do_does_not_cancel_its_constraint() -> None:
     assert merge_requests(first, [paint]) == first
 
 
+def test_a_work_skipped_by_one_analysis_does_not_cancel_its_constraint() -> None:
+    paint, stone = _request("do", "pareti"), _request("do_not_touch", "pareti", "non quella in pietra")
+    doors = _request("do", "porte")
+    register = merge_requests([stone, paint], [doors])  # this analysis forgets the painting
+    assert register == [stone, doors, paint]
+    assert merge_requests(register, [paint]) == [stone, paint]  # the next one repeats it: no news
+    # The limit repeated without its work, in other words: the work is known all the same.
+    again = _request("do_not_touch", "pareti", "la parete in pietra no")
+    assert merge_requests([stone, paint], [again]) == [again, paint]
+
+
 def test_different_intents_of_one_analysis_all_stay() -> None:
     paint, stone = _request("do", "pareti"), _request("do_not_touch", "pareti", "non quella in pietra")
     assert merge_requests([], [paint, stone]) == [stone, paint]
@@ -152,6 +163,15 @@ def test_past_thirty_the_works_go_first(caplog: pytest.LogCaptureFixture) -> Non
 
 def _spec(*requests: ClientRequest, **fields: object) -> RoomInterventionSpec:
     return RoomInterventionSpec.model_validate({**_BARE_SPEC, "client_requests": list(requests), **fields})
+
+
+def test_constraints_alone_leave_the_works_of_the_register() -> None:
+    paint, floor = _request("do", "pareti"), _request("do", "pavimento")
+    old, new = _request("keep", "porte"), _request("only_part", "porte", "solo la porta del bagno")
+    stored = _spec(DRAINS, old, paint, unmapped_work_requests=["Vespaio"])
+    changed = with_constraints(stored, [floor, new])  # the works of this analysis are not saved: nor is `floor`
+    assert changed.client_requests == [new, DRAINS, paint]
+    assert changed.model_copy(update={"client_requests": stored.client_requests}) == stored
 
 
 def test_a_card_recalculation_keeps_the_requests() -> None:
@@ -209,10 +229,10 @@ async def test_a_room_the_client_takes_out_leaves_no_requests(monkeypatch: pytes
     store = _Store(_spec(DRAINS))
     monkeypatch.setattr(quote_tools, "get_spec_store", lambda: store)
     leaving = SimpleNamespace(
-        unit=SimpleNamespace(spec_key="r1"), before=_spec(DRAINS),
+        unit=SimpleNamespace(spec_key="r1", section_id="r1"), before=_spec(DRAINS),
         analysed=SimpleNamespace(fresh=_spec(_request("keep", "porte")), validated=_NO_WORKS),
     )
-    await quote_tools._empty_the_card([leaving], "p1")
+    await quote_tools._empty_the_card([leaving], "p1", {"r1"})
     assert store.current is not None and store.current.client_requests == []
 
 
