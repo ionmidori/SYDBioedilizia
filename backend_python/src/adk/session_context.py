@@ -108,6 +108,12 @@ _GUEST_RULE = (
     "NON chiamare il tool premium e NON richiamare request_login nello stesso turno.\n"
     "3) DOPO IL LOGIN (lo stato autenticazione di questo blocco cambia) esegui il tool premium."
 )
+# In place of the room lines: "STANZA ATTIVA: nessuna" is what makes the rooms protocol
+# call select_room, and the room tools refuse a guest (tools._ROOMS_LOGIN_REQUIRED).
+_GUEST_ROOMS_LINE = (
+    "STANZE: non disponibili per un ospite. Prosegui senza stanze e non chiamare select_room, assign_media_to_room, "
+    "rename_room o get_room_context. Con più foto insieme dai comunque l'elenco della regola 2bis."
+)
 _LOGGED_IN_RULE = (
     "STATO AUTENTICAZIONE: L'utente è GIA' LOGGATO con un account verificato. "
     "NON DEVI MAI USARE il tool request_login per nessun motivo. "
@@ -205,13 +211,14 @@ def session_context_block(
     active_room_id: str | None = None,
     house_quote: dict[str, Any] | None = None,
 ) -> str:
+    is_guest = context.get("is_guest", True)
     quote = f"\n{house_quote_line(house_quote)}" if house_quote is not None else ""
     return (
         "## CONTESTO SESSIONE (dati di sistema, aggiornati a ogni turno)\n"
-        f"{_GUEST_RULE if context.get('is_guest', True) else _LOGGED_IN_RULE}\n"
+        f"{_GUEST_RULE if is_guest else _LOGGED_IN_RULE}\n"
         f"SESSION_ID: {context.get('session_id', '')}\n"
         f"PHONE_ON_FILE: {'true' if context.get('phone_on_file') else 'false'}\n"
-        f"{rooms_block(rooms or [], active_room_id)}"
+        f"{_GUEST_ROOMS_LINE if is_guest else rooms_block(rooms or [], active_room_id)}"
         f"{quote}"
     )
 

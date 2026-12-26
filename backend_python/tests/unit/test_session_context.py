@@ -110,12 +110,16 @@ async def test_on_a_tool_continuation_the_block_follows_the_tool_result():
 
 
 @pytest.mark.parametrize(
-    ("is_guest", "marker"), [(True, "OSPITE ANONIMO"), (False, "GIA' LOGGATO")]
+    ("is_guest", "marker", "rooms"),
+    [
+        (True, "OSPITE ANONIMO", "STANZE: non disponibili per un ospite"),
+        (False, "GIA' LOGGATO", "- r_bagno · Bagno · bagno · 5 mq, doccia walk-in"),
+    ],
 )
-def test_provider_reads_the_session_state(is_guest, marker):
+def test_provider_reads_the_session_state(is_guest, marker, rooms):
     block = session_context_instruction(SimpleNamespace(state=_state(is_guest)))
     assert block.startswith("## CONTESTO SESSIONE") and marker in block
-    assert "- r_bagno · Bagno · bagno · 5 mq, doccia walk-in" in block
+    assert rooms in block
     assert COMPANY_BLOCK_HEADER in block and block.index("CONTESTO SESSIONE") < block.index(COMPANY_BLOCK_HEADER)
 
 
