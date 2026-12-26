@@ -2122,7 +2122,7 @@ async def suggest_quote_items_wrapper(
                  for r in units],
                 all_rooms,
                 to_quote=bool(to_quote),
-                current=replace(current, items=[
+                current=replace(current, home_drops=frozenset(home_drops), items=[
                     i for i in current.items if i.room_id != DEFAULT_ROOM_ID or i.sku not in home_drops
                 ]) if current is not None and home_drops else current,
                 archived_room_ids=archived_room_ids,

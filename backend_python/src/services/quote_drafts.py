@@ -37,7 +37,6 @@ from google.cloud.firestore_v1 import DELETE_FIELD, FieldFilter, Query, async_tr
 from pydantic import ValidationError
 
 from src.db.projects.freeze import ensure_not_frozen
-from src.schemas.intervention_spec import RoomInterventionSpec
 from src.schemas.price_range import PriceEstimate
 from src.schemas.quote import (
     ManualWorkItem,
@@ -145,10 +144,6 @@ async def read_recent_revisions(transaction: Any, quote_ref: Any, up_to: int) ->
         .limit(AI_REVISION_LOOKBACK)
     )
     return [snap.to_dict() or {} for snap in await query.get(transaction=transaction)]
-
-
-def last_ai_revision(revisions: list[dict[str, Any]]) -> dict[str, Any] | None:
-    return next((r for r in revisions if r.get("actor_kind") == "ai"), None)
 
 
 def build_revision(
@@ -347,16 +342,21 @@ async def read_quote_status(db: Any, project_id: str, *, transaction: Any | None
     )
 
 
-async def _drafted_specs(quote_ref: Any, version: int) -> dict[str | None, RoomInterventionSpec]:
-    """What the last AI draft up to `version` was computed from, by section. Empty when there is
-    none or it cannot be read: the quote is recomputed all the same."""
+async def _history(quote_ref: Any, version: int) -> tuple[list[RevisionRoomSpec], frozenset[tuple[str | None, str]]]:
+    """`CurrentQuote.drafted_specs` and `once_quoted`, from the revisions up to `version`. What
+    cannot be read is left out: the quote is recomputed all the same."""
     try:
-        revision = last_ai_revision(await read_recent_revisions(None, quote_ref, version)) or {}
-        specs = [RevisionRoomSpec.model_validate(s) for s in revision.get("specs") or []]
-    except (GoogleAPIError, ValidationError) as exc:
-        logger.warning("[QuoteDrafts] Last AI draft not readable.", extra={"error_type": type(exc).__name__})
-        return {}
-    return {s.room_id: s.spec for s in specs}
+        revisions = await read_recent_revisions(None, quote_ref, version)
+    except GoogleAPIError as exc:
+        logger.warning("[QuoteDrafts] AI draft not readable.", extra={"error_type": type(exc).__name__})
+        return [], frozenset()
+    specs: list[RevisionRoomSpec] = []
+    for stored in (s for r in revisions if r.get("actor_kind") == "ai" for s in r.get("specs") or []):
+        try:
+            specs.append(RevisionRoomSpec.model_validate(stored))
+        except ValidationError as exc:
+            logger.warning("[QuoteDrafts] AI draft not readable.", extra={"errors": exc.error_count()})
+    return specs, frozenset((i.get("room_id"), str(i.get("sku"))) for r in revisions for i in _listed(r.get("items")))
 
 
 async def read_current_quote(db: Any, project_id: str) -> CurrentQuote | None:
@@ -376,10 +376,12 @@ async def read_current_quote(db: Any, project_id: str) -> CurrentQuote | None:
     if not snap.exists or data.get("status") == QuoteStatus.DELETED:
         return None
     version = int(data.get("version") or 1)
+    drafted_specs, once_quoted = await _history(quote_doc_ref(db, project_id), version)
     try:
         return CurrentQuote(
             version=version,
-            drafted_specs=await _drafted_specs(quote_doc_ref(db, project_id), version),
+            drafted_specs=drafted_specs,
+            once_quoted=once_quoted,
             items=[QuoteItem.model_validate(i) for i in data.get("items") or []],
             rooms=[QuoteRoom.model_validate(r) for r in data.get("rooms") or []],
             manual_work=[

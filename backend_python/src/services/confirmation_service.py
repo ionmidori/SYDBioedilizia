@@ -194,7 +194,7 @@ def _computed(
             s.spec, library, units, room_type=s.room_type,
             quoted_skus=section_skus(current, s.section_id, has_quote=has_quote),
         )
-        expansion = without_removed(expansion, current, s.section_id, library, units, room_type=s.room_type)
+        expansion = without_removed(expansion, s.spec, current, s.section_id, library, units, room_type=s.room_type)
         computed.append((s, _with_team_checks(s, expansion, library, units, current)))
     return computed
 
@@ -388,7 +388,9 @@ async def _recalculate_latest(
         )
         computed = _computed(units.sections, library, prices, current, has_quote=status is not None)
         blocked = [s.key for s, expansion in computed if expansion.missing_measures]
-        if blocked or not any(expansion.lines for _, expansion in computed):
+        # The team may have replaced every computed line with its own.
+        team_lines = current is not None and any(i.manual_override for i in current.items)
+        if blocked or not (team_lines or any(expansion.lines for _, expansion in computed)):
             return _Recalculation(computed, blocked, recalculated=False, precision=precision)
         outcome, saved_precision = await _recalculate(project_id, user_id, computed, units, status, current)
         if outcome is not DraftSaveOutcome.STALE:

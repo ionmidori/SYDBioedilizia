@@ -24,7 +24,7 @@ from src.core.money import sum_amounts
 from src.schemas.learning_ledger import LearningLedgerEntry, LedgerRoom
 from src.schemas.quote import QuoteItem, QuoteRequest, QuoteRevision
 from src.services.quote_diff import diff_items
-from src.services.quote_drafts import AI_REVISION_LOOKBACK, last_ai_revision, read_recent_revisions
+from src.services.quote_drafts import AI_REVISION_LOOKBACK, read_recent_revisions
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +33,10 @@ LEARNING_LEDGER_COLLECTION = "learning_ledger"
 
 def ledger_ref(db: Any, doc_id: str) -> Any:
     return db.collection(LEARNING_LEDGER_COLLECTION).document(doc_id)
+
+
+def last_ai_revision(revisions: list[dict[str, Any]]) -> dict[str, Any] | None:
+    return next((r for r in revisions if r.get("actor_kind") == "ai"), None)
 
 
 def build_entry(

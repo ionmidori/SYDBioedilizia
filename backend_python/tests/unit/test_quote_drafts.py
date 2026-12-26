@@ -525,30 +525,32 @@ def _spec_of(mq: float) -> RoomInterventionSpec:
     )
 
 
+BATH_6, BATH_8 = (RevisionRoomSpec(room_id="bagno1", spec=_spec_of(mq)) for mq in (6, 8))
+
+
 async def _draft_edited_by_the_team(db: FakeDb) -> None:
     """Two AI drafts of the bathroom, then an edit of the technician (version 3, without specs)."""
-    for mq in (6, 8):
-        await apply_ai_draft(
-            FakeTransaction(db), db, PID, _ai_quote(), _request(), NOW,
-            specs=[RevisionRoomSpec(room_id="bagno1", spec=_spec_of(mq))],
-        )
+    for sku, spec in (("PAV-002", BATH_6), ("PAV-001", BATH_8)):
+        await apply_ai_draft(FakeTransaction(db), db, PID, _ai_quote(sku), _request(), NOW, specs=[spec])
     db.docs[QUOTE_PATH]["version"] = 3
-    db.docs[(*QUOTE_PATH, "revisions", "3")] = {"version": 3, "actor_kind": "admin", "specs": []}
+    db.docs[(*QUOTE_PATH, "revisions", "3")] = {"version": 3, "actor_kind": "admin", "specs": [], "items": []}
 
 
-async def test_read_current_quote_gives_the_specs_of_the_last_ai_draft():
+async def test_read_current_quote_gives_the_specs_of_the_ai_drafts():
+    """Newest first, with every line the quote has had: what tells the ones the team took out."""
     db = FakeDb()
     await _draft_edited_by_the_team(db)
 
     current = await read_current_quote(db, PID)
 
-    assert current is not None
-    assert (current.version, current.drafted_specs) == (3, {"bagno1": _spec_of(8)})
+    assert current is not None and current.version == 3
+    assert current.drafted_specs == [BATH_8, BATH_6]
+    assert current.once_quoted == {(None, "PAV-001"), (None, "PAV-002")}
 
 
 @pytest.mark.parametrize("broken", ["invalid", "unavailable"])
 async def test_an_unreadable_ai_draft_removes_nothing(broken: str, monkeypatch, caplog: pytest.LogCaptureFixture):
-    """The quote is read all the same, as if no AI draft was known."""
+    """The quote is read all the same, as if that draft was not known."""
     db = FakeDb()
     await _draft_edited_by_the_team(db)
     if broken == "invalid":
@@ -561,5 +563,6 @@ async def test_an_unreadable_ai_draft_removes_nothing(broken: str, monkeypatch, 
     current = await read_current_quote(db, PID)
 
     assert current is not None
-    assert [i.sku for i in current.items] == ["PAV-001"] and current.drafted_specs == {}
-    assert "Last AI draft not readable" in caplog.text and PID not in caplog.text
+    assert [i.sku for i in current.items] == ["PAV-001"]
+    assert current.drafted_specs == ([BATH_6] if broken == "invalid" else [])
+    assert "AI draft not readable" in caplog.text and PID not in caplog.text
