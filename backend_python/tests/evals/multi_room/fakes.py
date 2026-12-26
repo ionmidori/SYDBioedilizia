@@ -870,9 +870,10 @@ def _one_wall_only_problems(run: MultiRoomRun) -> list[str]:
     if not parts:
         listed = [(r.intent, r.element, r.words) for r in register]
         return [*found, f"no part of the walls among the client's requests: {listed}"]
-    warnings = run.quotes.requests[-1].ai_warnings if run.quotes.requests else []
-    if not any(_WALL_PAINT in w.skus and f"«{part.words}»" in w.message for w in warnings for part in parts):
-        found.append(f"no warning on the quantity of {_WALL_PAINT}: {[(w.kind, w.skus) for w in warnings]}")
+    for n, request in enumerate(run.quotes.requests, 1):  # one per run of the set
+        warnings = request.ai_warnings
+        if not any(_WALL_PAINT in w.skus and f"«{part.words}»" in w.message for w in warnings for part in parts):
+            found.append(f"quote {n}: no warning on the quantity of {_WALL_PAINT}: {[(w.kind, w.skus) for w in warnings]}")
     return found
 
 

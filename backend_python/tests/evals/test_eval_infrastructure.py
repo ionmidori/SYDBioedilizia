@@ -1108,7 +1108,9 @@ class TestOneWallOnlySet:
     SET = "one_wall_only.test.json"
     REPLY = "Ho registrato la richiesta di preventivo. Controlla la scheda qui sotto e premi «Invia richiesta»."
 
-    async def _problems(self, *asked: tuple[str, str, str], sku: str = "PIT-001") -> list[str]:
+    async def _problems(
+        self, *asked: tuple[str, str, str], sku: str = "PIT-001", unwarned_before: bool = False
+    ) -> list[str]:
         """What the check says when the analysis lists `asked` (intent, element, words) and paints with `sku`."""
         analysis = InsightAnalysis(
             summary="Tinteggiatura di una parete", completeness_score=0.9,
@@ -1118,6 +1120,8 @@ class TestOneWallOnlySet:
         with multi_room_backend(self.SET) as run, patch("src.tools.quote_tools.get_insight_engine") as engine:
             engine.return_value.analyze_project_for_quote = AsyncMock(return_value=analysis)
             await suggest_quote_items_wrapper(session_id="eval", project_id="eval", user_id="u")
+            if unwarned_before:  # an earlier run of the set, saved without its warning
+                run.quotes.requests.insert(0, _eval_request())
             run.responses.texts = {"inv1": [self.REPLY]}
             run.tool_calls.calls = {"inv1": [("quote", "suggest_quote_items")]}
             return BACKEND_CHECKS[self.SET](run)
@@ -1137,6 +1141,10 @@ class TestOneWallOnlySet:
     async def test_check_reports_a_missing_warning(self) -> None:
         [problem] = await self._problems(("only_part", "pareti", "solo la parete del divano"), sku="PAV-001")
         assert "no warning on the quantity of PIT-001" in problem
+
+    async def test_check_reads_every_run_not_only_the_last(self) -> None:
+        [problem] = await self._problems(("only_part", "pareti", "solo la parete del divano"), unwarned_before=True)
+        assert problem.startswith("quote 1: no warning on the quantity of PIT-001")
 
 
 class TestPrezzarioFallbackSet:
