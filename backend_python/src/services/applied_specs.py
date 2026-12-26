@@ -3,8 +3,8 @@
 A change analysed while the team has the quote never writes a room's spec: it stays with the
 proposal, and with the AI revision written when the team applies it. The specs become the
 rooms' then, in the same transaction: a room computed again later (another room asked in the
-chat, the card) gives the lines the team accepted. When the team restores a revision older
-than the proposal, the specs of that revision come back.
+chat, the card) gives the lines the team accepted. When the team restores another revision,
+the specs of that revision come back, and the new revision keeps them: it may be restored too.
 
 Only units with a room: a chat without rooms keeps its spec as it is. Reads first
 (`read_applied`, `read_restored`), then `write_specs`: Firestore transactions."""
@@ -16,18 +16,25 @@ from typing import Any
 from pydantic import ValidationError
 
 from src.repositories.spec_store import StoredRoomSpec, read_room_spec, write_room_spec
+from src.schemas.confirmation import ChoiceConfirmation, ConfirmationUpdate, MeasureConfirmation
 from src.schemas.intervention_spec import RoomInterventionSpec
 from src.schemas.quote import RevisionRoomSpec
-from src.services.client_requests import merge_requests
+from src.services.client_requests import constraints, merge_requests, with_constraints
 from src.services.quote_drafts import read_recent_revisions
 from src.services.quote_proposal import PROPOSAL_APPLIED_REASON
-from src.services.spec_confirmation import apply_confirmations
+from src.services.spec_confirmation import confirm
 
 
 @dataclass(frozen=True)
 class SpecWrite:
     room: StoredRoomSpec
-    spec: RoomInterventionSpec | None  # None: the room had no spec before the proposal
+    spec: RoomInterventionSpec
+
+
+@dataclass(frozen=True)
+class RestoredSpecs:
+    writes: list[SpecWrite]
+    specs: list[RevisionRoomSpec]  # for the revision the restore writes
 
 
 def write_specs(transaction: Any, writes: Sequence[SpecWrite]) -> None:
@@ -35,30 +42,18 @@ def write_specs(transaction: Any, writes: Sequence[SpecWrite]) -> None:
         write_room_spec(transaction, write.room, write.spec)
 
 
-def _by_room(specs: Sequence[RevisionRoomSpec]) -> dict[str, RoomInterventionSpec]:
-    return {s.room_id: s.spec for s in specs if s.room_id is not None}
-
-
-def _revision_specs(revision: Mapping[str, Any]) -> dict[str, RoomInterventionSpec]:
-    """The specs of a stored revision by room; none when they do not read (another release)."""
-    try:
-        return _by_room([RevisionRoomSpec.model_validate(s) for s in revision.get("specs") or []])
-    except ValidationError:
-        return {}
-
-
-def _applied(room: StoredRoomSpec, spec: RoomInterventionSpec) -> SpecWrite | None:
+def _applied(room: StoredRoomSpec, spec: RoomInterventionSpec) -> RoomInterventionSpec | None:
     """The proposal's spec, unless the room has a newer one or was cleared since. It has the
     client's confirmations already (the card is closed while the team has the quote); their
     limits may have reached the stored spec after it."""
     if room.cleared_at is not None:
-        return SpecWrite(room, spec) if room.cleared_at < spec.generated_at else None
+        return spec if room.cleared_at < spec.generated_at else None
     if room.spec is None:
-        return SpecWrite(room, spec)
+        return spec
     if room.spec.generated_at >= spec.generated_at:
         return None
     requests = merge_requests(room.spec.client_requests, spec.client_requests)
-    return SpecWrite(room, spec.model_copy(update={"client_requests": requests}))
+    return spec.model_copy(update={"client_requests": requests})
 
 
 async def read_applied(
@@ -66,42 +61,70 @@ async def read_applied(
 ) -> list[SpecWrite]:
     """What to write when the team applies a proposal with `specs`."""
     writes: list[SpecWrite] = []
-    for room_id, spec in _by_room(specs).items():
-        room = await read_room_spec(transaction, db, project_id, room_id)
-        if room is not None and (write := _applied(room, spec)) is not None:
-            writes.append(write)
+    for unit in specs:
+        room = await read_room_spec(transaction, db, project_id, unit.room_id) if unit.room_id is not None else None
+        if room is not None and (spec := _applied(room, unit.spec)) is not None:
+            writes.append(SpecWrite(room, spec))
     return writes
+
+
+def _revision_specs(revision: Mapping[str, Any]) -> dict[str, RoomInterventionSpec]:
+    """The specs of a stored revision by room; none when they do not read (another release)."""
+    try:
+        return {
+            s["room_id"]: RoomInterventionSpec.from_stored(s["spec"])
+            for s in revision.get("specs") or [] if s["room_id"] is not None
+        }
+    except ValidationError:
+        return {}
+
+
+def _back_to(spec: RoomInterventionSpec, stored: RoomInterventionSpec) -> RoomInterventionSpec:
+    """An earlier spec of the room with what the client confirmed and ruled out in the `stored` one.
+    Not a new analysis (`apply_confirmations`): its old values are no news to ask or to check."""
+    measures = [MeasureConfirmation(name=m.name, value=m.value) for m in stored.measures if m.source == "confirmed"]
+    choices = [ChoiceConfirmation(element=c.element, action=c.action) for c in stored.element_choices if c.confirmed]
+    if measures or choices:
+        spec = confirm(spec, ConfirmationUpdate(measures=measures, element_choices=choices))
+    return with_constraints(spec, stored.client_requests)
+
+
+def _without_works(stored: RoomInterventionSpec) -> RoomInterventionSpec:
+    """A room the restored revision does not quote: what the client confirmed and ruled out stays."""
+    return stored.model_copy(update={
+        "packages": [], "extra_items": [], "unmapped_work_requests": [], "prezzario_lines": [],
+        "missing_measures": [], "conflicts": {}, "admin_checks": [],
+        "client_requests": constraints(stored.client_requests),
+    })
 
 
 async def read_restored(
     transaction: Any, db: Any, project_id: str, quote_ref: Any, *, version: int, current: int
-) -> list[SpecWrite]:
+) -> RestoredSpecs:
     """What to write when the team restores the revision `version` of a quote now at `current`.
 
-    A room goes back only from the spec of a proposal applied after `version`: one analysed
-    again since is the client's. It keeps what the client confirmed or ruled out meanwhile."""
+    A room goes back only from a spec the team put there after `version` (a proposal applied, a
+    revision restored): one analysed again since is the client's. Like the lines taken out,
+    it looks at the last revisions only (`read_recent_revisions`)."""
     revisions = await read_recent_revisions(transaction, quote_ref, current)
-    source = next((r for r in revisions if r["version"] <= version and r.get("actor_kind") == "ai"), {})
-    before = _revision_specs(source)
-    if not before:
-        return []  # nobody knows what the rooms had
-    undone: dict[str, set[datetime]] = {}
+    source = next((r for r in revisions if r["version"] <= version and r.get("specs")), {})
+    specs = _revision_specs(source)
+    if not specs:
+        return RestoredSpecs([], [])  # nobody knows what the rooms had
+    put_by_team: dict[str, set[datetime]] = {}
     for revision in revisions:
-        if revision["version"] > version and revision.get("reason") == PROPOSAL_APPLIED_REASON:
+        by_team = revision.get("actor_kind") == "admin" or revision.get("reason") == PROPOSAL_APPLIED_REASON
+        if revision["version"] > version and by_team:
             for room_id, spec in _revision_specs(revision).items():
-                undone.setdefault(room_id, set()).add(spec.generated_at)
-    applied_again = source.get("reason") == PROPOSAL_APPLIED_REASON
+                put_by_team.setdefault(room_id, set()).add(spec.generated_at)
     writes: list[SpecWrite] = []
-    for room_id in before.keys() | undone.keys() if applied_again else undone:
+    for room_id, analysed_at in put_by_team.items():
         room = await read_room_spec(transaction, db, project_id, room_id)
-        if room is None:
+        if room is None or room.spec is None or room.spec.generated_at not in analysed_at:
             continue
-        spec = before.get(room_id)
-        if applied_again and spec is not None and (write := _applied(room, spec)) is not None:
-            writes.append(write)
-        elif room.spec is not None and room.spec.generated_at in undone.get(room_id, ()):
-            if spec is None:
-                writes.append(SpecWrite(room, None))
-            elif spec.generated_at != room.spec.generated_at:
-                writes.append(SpecWrite(room, apply_confirmations(spec, room.spec)[0]))
-    return writes
+        if room_id not in specs:
+            specs[room_id] = _without_works(room.spec)
+        spec = _back_to(specs[room_id], room.spec)
+        if spec != room.spec:
+            writes.append(SpecWrite(room, spec))
+    return RestoredSpecs(writes, [RevisionRoomSpec(room_id=room_id, spec=spec) for room_id, spec in specs.items()])

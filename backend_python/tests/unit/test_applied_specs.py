@@ -26,7 +26,7 @@ from src.schemas.quote import QuoteItem, RevisionRoomSpec
 from src.services import admin_quotes as svc
 from src.services.quote_build import BuiltDraft, build_draft, build_draft_keeping
 from src.services.quote_drafts import build_revision, read_current_quote
-from src.services.quote_proposal import PROPOSAL_APPLIED_REASON, proposal_payload
+from src.services.quote_proposal import proposal_payload
 from src.utils.datetime_utils import utc_now
 from tests.unit.firestore_fakes import FakeDb, FakeTransaction
 from tests.unit.test_confirmation_service import _confirmed_home, _measure
@@ -52,6 +52,7 @@ def _bath(at: int, **fields: Any) -> RoomInterventionSpec:
 FIRST = _bath(0)
 WITH_POINTS = _bath(4, extra_items=[StoredExtraItem(sku=POINTS, qty=2)])
 AT_8_MQ = _bath(4, measures=[StoredMeasure(name="mq", value=8, source="declared")])
+DRAINS = ClientRequest(intent="do_not_touch", element="scarichi", words="non spostate gli scarichi")
 FLOOR_ONLY = _bath(4, packages=[StoredPackage(assembly_id="ASM-PAVIMENTO")])
 
 
@@ -84,7 +85,7 @@ def _home(stored: RoomInterventionSpec | None = FIRST, **room: Any) -> FakeDb:
 
 
 async def _apply(db: FakeDb, spec: RoomInterventionSpec, *, based_on: int = 1) -> None:
-    """The team applies the proposal analysed as `spec`: version 2."""
+    """The team applies the proposal analysed as `spec`, made on version `based_on`."""
     built = _draft(spec)
     proposal = QuoteProposal(
         based_on_version=based_on, created_at=_hours(5), summary="Modifica", items=built.quote.items,
@@ -93,7 +94,8 @@ async def _apply(db: FakeDb, spec: RoomInterventionSpec, *, based_on: int = 1) -
     )
     db.put("projects", PID, "private_data", "quote_proposal", proposal_payload(proposal))
     await svc.apply_proposal_tx(
-        FakeTransaction(db), db, PID, ADMIN, 1, _hours(6), proposal_created_at=proposal.created_at
+        FakeTransaction(db), db, PID, ADMIN, db.get_data(*QUOTE)["version"], _hours(6),
+        proposal_created_at=proposal.created_at,
     )
 
 
@@ -165,12 +167,11 @@ async def test_the_applied_spec_leaves_the_rest_of_the_room_alone() -> None:
 
 async def test_a_limit_stored_meanwhile_is_kept() -> None:
     """While the team has the quote, only the client's limits reach the stored spec."""
-    drains = ClientRequest(intent="do_not_touch", element="scarichi", words="non spostate gli scarichi")
-    db = _home(FIRST.model_copy(update={"client_requests": [drains]}))
+    db = _home(FIRST.model_copy(update={"client_requests": [DRAINS]}))
     await _apply(db, WITH_POINTS)
 
     stored = (await _specs(db))["bagno1"]
-    assert stored.client_requests == [drains] and stored.extra_items == WITH_POINTS.extra_items
+    assert stored.client_requests == [DRAINS] and stored.extra_items == WITH_POINTS.extra_items
 
 
 async def test_a_newer_stored_spec_is_kept() -> None:
@@ -243,38 +244,99 @@ async def test_the_proposal_restored_after_going_back_stays() -> None:
 
 
 async def test_going_back_keeps_what_the_client_said() -> None:
-    drains = ClientRequest(intent="do_not_touch", element="scarichi", words="non spostate gli scarichi")
     confirmed = StoredMeasure(name="mq", value=6, source="confirmed")
     db = _home()
-    await _apply(db, WITH_POINTS.model_copy(update={"client_requests": [drains], "measures": [confirmed]}))
+    await _apply(db, WITH_POINTS.model_copy(update={"client_requests": [DRAINS], "measures": [confirmed]}))
     await _restore(db, 1, expected=2)
 
     stored = (await _specs(db))["bagno1"]
-    assert stored.extra_items == [] and stored.client_requests == [drains] and stored.measures == [confirmed]
+    assert stored.extra_items == [] and stored.client_requests == [DRAINS] and stored.measures == [confirmed]
 
 
-async def test_going_back_takes_out_the_spec_of_a_room_the_proposal_added() -> None:
-    """Else the client's card would quote again a room the team took out with the proposal."""
+async def test_going_back_takes_the_works_out_of_a_room_the_proposal_added() -> None:
+    """Else the client's card would quote again a room the team took out with the proposal. What
+    the client confirmed or ruled out there is kept: they may ask for the room again."""
+    confirmed = StoredMeasure(name="mq", value=6, source="confirmed")
+    asked = ClientRequest(intent="do", element="sanitari", words="cambiamo i sanitari")
     db = _home(stored=None)
-    revision = db.get_data(*QUOTE, "revisions", "1")
-    db.put(*QUOTE, "revisions", "1", {**revision, "specs": [{"room_id": "cucina1", "spec": FIRST.model_dump()}]})
-    await _apply(db, WITH_POINTS)
-    assert await _specs(db) == {"bagno1": WITH_POINTS}
+    db.put(*QUOTE, "revisions", "1", {
+        **db.get_data(*QUOTE, "revisions", "1"), "specs": [{"room_id": "cucina1", "spec": FIRST.model_dump()}],
+    })
+    proposed = WITH_POINTS.model_copy(update={"measures": [confirmed], "client_requests": [DRAINS, asked]})
+    await _apply(db, proposed)
     await _restore(db, 1, expected=2)
 
-    assert await _specs(db) == {}
+    stored = (await _specs(db))["bagno1"]
+    assert not (stored.packages or stored.extra_items or stored.unmapped_work_requests)
+    assert stored.measures == [confirmed] and stored.client_requests == [DRAINS]
 
-
-async def test_going_back_to_the_first_of_two_proposals() -> None:
-    db = _home()
-    await _apply(db, WITH_POINTS)
-    _put_draft(db, 3, second := _bath(8, packages=[StoredPackage(assembly_id="ASM-PAVIMENTO")]))
-    revision = db.get_data(*QUOTE, "revisions", "3")
-    db.put(*QUOTE, "revisions", "3", {**revision, "reason": PROPOSAL_APPLIED_REASON})
-    db.put(*ROOM_DATA, {"doc_type": "room", "intervention_spec": second.model_dump()})
     await _restore(db, 2, expected=3)
+    assert (await _specs(db))["bagno1"].packages == WITH_POINTS.packages
 
-    assert await _specs(db) == {"bagno1": WITH_POINTS}
+
+async def _dem_002(db: FakeDb) -> float:
+    return _bathroom((await _with_the_kitchen(db)).quote.items)["DEM-002"]
+
+
+async def test_a_restored_revision_restored_again_stays() -> None:
+    """1: 6 m2. 2: a proposal at 8. 3: back to 1. 4: an edit. 5: back to 3, that is 6 m2."""
+    db = _home()
+    await _apply(db, AT_8_MQ)
+    await _restore(db, 1, expected=2)
+    items = [QuoteItem.model_validate(i) for i in db.get_data(*QUOTE)["items"]]
+    await svc.edit_tx(FakeTransaction(db), db, PID, ADMIN, 3, _hours(10), items=items)
+    await _restore(db, 3, expected=4)
+
+    assert await _dem_002(db) == 6
+
+
+async def test_going_back_too_far_then_to_a_later_draft() -> None:
+    """1: 6 m2. 2: the client's draft at 8. 3: a proposal. 4: back to 1. 5: back to 2, that is 8 m2."""
+    second = _bath(1, measures=[StoredMeasure(name="mq", value=8, source="declared")])
+    db = _home(second)
+    _put_draft(db, 2, second)
+    await _apply(db, WITH_POINTS, based_on=2)
+    await _restore(db, 1, expected=3)
+    assert await _dem_002(db) == 6
+    await _restore(db, 2, expected=4)
+
+    assert await _dem_002(db) == 8
+
+
+async def test_going_back_keeps_a_limit_that_lifted_an_old_request() -> None:
+    old = FIRST.model_copy(update={"client_requests": [
+        ClientRequest(intent="do", element="pavimento", words="rifacciamo il pavimento")]})
+    keep = ClientRequest(intent="keep", element="pavimento", words="il pavimento resta")
+    db = _home(old)
+    _put_draft(db, 1, old)
+    await _apply(db, WITH_POINTS.model_copy(update={"client_requests": [keep]}))
+    await _restore(db, 1, expected=2)
+
+    assert keep in (await _specs(db))["bagno1"].client_requests
+
+
+async def test_going_back_makes_no_new_value_to_confirm() -> None:
+    """The client confirmed 8 m2 after the first draft: its 6 are no new word from them."""
+    confirmed = StoredMeasure(name="mq", value=8, source="confirmed")
+    db = _home()
+    await _apply(db, WITH_POINTS.model_copy(update={"measures": [confirmed]}))
+    await _restore(db, 1, expected=2)
+
+    stored = (await _specs(db))["bagno1"]
+    assert stored.measures == [confirmed] and stored.admin_checks == []
+
+
+async def test_an_old_photo_measure_loses_its_scrap_when_it_comes_back() -> None:
+    """Before P0.3 a photo measure had +5%: read like every stored spec, it is net."""
+    db = _home()
+    revision = db.get_data(*QUOTE, "revisions", "1")
+    spec = FIRST.model_dump() | {"measures": [{"name": "mq", "value": 10.5, "source": "photo"}]}
+    del spec["photo_net"]
+    db.put(*QUOTE, "revisions", "1", {**revision, "specs": [{"room_id": "bagno1", "spec": spec}]})
+    await _apply(db, WITH_POINTS)
+    await _restore(db, 1, expected=2)
+
+    assert [m.value for m in (await _specs(db))["bagno1"].measures] == [10]
 
 
 @pytest.mark.parametrize("known", [True, False], ids=["another-analysis", "no-specs-in-the-revision"])

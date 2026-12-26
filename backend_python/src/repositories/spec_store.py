@@ -104,10 +104,10 @@ async def _read_room(room: Any, transaction: Any) -> tuple[dict[str, Any] | None
     return data, room_private.join(data, private).get(room_private.SPEC_FIELD)
 
 
-def _write_room(transaction: Any, room: Any, data: Mapping[str, Any], spec: RoomInterventionSpec | None) -> None:
+def _write_room(transaction: Any, room: Any, data: Mapping[str, Any], spec: RoomInterventionSpec) -> None:
     """Written for the room again: the room is active again (no longer archived)."""
     room_private.save(
-        transaction, room, data, {room_private.SPEC_FIELD: spec.model_dump() if spec is not None else DELETE_FIELD},
+        transaction, room, data, {room_private.SPEC_FIELD: spec.model_dump()},
         room_changes={"updated_at": utc_now(), _CLEARED_FIELD: None},
     )
 
@@ -125,8 +125,8 @@ async def read_room_spec(transaction: Any, db: Any, project_id: str, room_id: st
     return StoredRoomSpec(ref, data, data.get(_CLEARED_FIELD), spec)
 
 
-def write_room_spec(transaction: Any, room: StoredRoomSpec, spec: RoomInterventionSpec | None) -> None:
-    """Replace the spec of a room read with `read_room_spec` (None: take it away)."""
+def write_room_spec(transaction: Any, room: StoredRoomSpec, spec: RoomInterventionSpec) -> None:
+    """Replace the spec of a room read with `read_room_spec`."""
     _write_room(transaction, room.ref, room.data, spec)
 
 

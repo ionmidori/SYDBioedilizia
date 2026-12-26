@@ -325,7 +325,7 @@ async def restore_revision_tx(
     they are; the price range comes back with the revision (removed if it had none).
     The AI checks and the work quoted by hand stay only when project-wide or about
     a section the revision has (the revision does not store them). The rooms' specs go back
-    too when the revision is older than an applied proposal (`applied_specs`)."""
+    too, when the team had put there the ones of a proposal (`applied_specs`)."""
     ref, quote = await _read(transaction, db, project_id)
     _check_version(project_id, quote, expected_version)
     _check_lock(project_id, quote, admin_uid, now)
@@ -337,7 +337,7 @@ async def restore_revision_tx(
     # The specs stay with the revision they were made for: not parsed (like get_revision).
     old = QuoteRevision(**{k: v for k, v in (snap.to_dict() or {}).items() if k != "specs"})
     status = transition(quote.get("status", ""), QuoteEvent.EDIT)
-    spec_writes = await read_restored(
+    restored = await read_restored(
         transaction, db, project_id, ref, version=version, current=expected_version
     )
 
@@ -375,11 +375,11 @@ async def restore_revision_tx(
     )
     revision = build_revision(
         new_version, items, financials, notes, "admin", admin_uid, now,
-        reason=RESTORED_REASON.format(version=version), rooms=sections, estimate=old.estimate,
+        reason=RESTORED_REASON.format(version=version), rooms=sections, specs=restored.specs, estimate=old.estimate,
     )
     revision["diff"] = [c.model_dump(exclude_none=True) for c in diff_items(previous_items, items_dump)]
     transaction.set(revision_ref(ref, new_version), revision)
-    write_specs(transaction, spec_writes)
+    write_specs(transaction, restored.writes)
     return _result(project_id, quote, status.value, new_version)
 
 

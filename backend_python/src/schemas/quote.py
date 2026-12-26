@@ -203,7 +203,8 @@ class QuoteRevision(BaseModel):
     reason: str | None = Field(default=None)
     diff: list[RevisionChange] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=utc_now)
-    # AI revisions only: what the lines were computed from, for the learning ledger.
+    # What the lines were computed from: on an AI revision, for the learning ledger; on a
+    # restored one, for the next restore (services/applied_specs.py).
     # The room's own spec is rewritten even when no draft is, so the revision keeps
     # its copy. exclude=True: never in an API response (no TypeScript twin), so
     # build_revision writes it explicitly.
