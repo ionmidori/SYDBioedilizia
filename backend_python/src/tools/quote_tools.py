@@ -2063,7 +2063,16 @@ async def suggest_quote_items_wrapper(
         if stored_specs is not None and latest is not None:
             stored_specs = latest  # the rooms the draft keeps follow the card too
         leaving = _leaving(results, current_quote, taken_out)
-        results, left_out = _without_idle_rooms(results, round_)
+        analysed = results
+        results, left_out = _without_idle_rooms(analysed, round_)
+        # A room may be left out only because its one line was: the technician still reads why.
+        unassigned += [
+            QuoteAiWarning(
+                kind=w.kind, message=w.message, room_id=r.unit.section_id, room_label=_room_label(r), skus=list(w.skus),
+            )
+            for r in analysed if all(r is not kept for kept in results)
+            for w in r.expansion.warnings if w.kind == "constraint_applied"
+        ]
         # Only sections the quote prices, and no work for any: a removal if the client asked one
         # (the draft drops them), else a request that changes nothing.
         emptied = _already_quoted(results, current_quote) or []

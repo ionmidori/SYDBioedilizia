@@ -20,7 +20,7 @@ from src.services.quote_drafts import DraftSaveOutcome, DraftSaveResult
 from src.tools import quote_tools
 from src.utils.datetime_utils import utc_now
 from tests.unit.test_quote_relay_proposal import RELAYED, WITH_THE_TEAM
-from tests.unit.test_room_quote import ROOMS, _file, _project, _quote, _room, _s, _stored
+from tests.unit.test_room_quote import ROOMS, _earlier_call, _file, _project, _quote, _room, _s, _stored
 
 CAMERA = _room("camera1", "Camera", "camera")
 BAGNO = ROOMS[1]
@@ -844,3 +844,20 @@ async def test_a_room_left_with_nothing_does_not_stop_the_quote_of_the_home():
     quote, request = mocks["saved"].await_args.args[2:4]
     assert [(i.room_id, i.sku) for i in quote.items] == [("cucina1", "CUC-TOP-002")]
     assert [w.room_id for w in request.ai_warnings if w.kind == "constraint_applied"] == ["bagno1"]
+
+
+async def test_the_team_hears_of_the_drain_of_a_room_left_out():
+    """A room nobody talked about since the last call, with no work but the drain: left out
+    with a note to the client, while the technician still reads what was taken out."""
+    only_drain = _analysis(suggestions=(_s(MOVED_DRAIN, 1),), asked=(DRAINS,))
+    kitchen = _analysis(suggestions=(_s("CUC-TOP-002", 3),))
+    history = [{"id": "u1", "role": "user", "content": "Rifacciamo il bagno", "room_id": "bagno1"}, *_earlier_call("ok"),
+               {"id": "u2", "role": "user", "content": "In cucina un top in quarzo", "room_id": "cucina1"}]
+    with _project(rooms=ROOMS[:3], history=history, analyses={"Bagno": only_drain, "Cucina": kitchen}) as mocks, \
+         patch.object(quote_tools, "read_current_quote", AsyncMock(return_value=None)), \
+         patch.object(quote_tools, "read_quote_status", AsyncMock(return_value=None)):
+        reply = await _quote()
+
+    assert "**Bagno**: non ho lavori da quotare" in reply
+    [warning] = [w for w in mocks["saved"].await_args.args[3].ai_warnings if w.kind == "constraint_applied"]
+    assert (warning.room_id, warning.room_label, warning.skus) == ("bagno1", "Bagno", [MOVED_DRAIN])
