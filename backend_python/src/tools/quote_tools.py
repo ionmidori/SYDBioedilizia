@@ -30,7 +30,7 @@ from src.schemas.quote import ManualWorkItem, QuoteAiWarning, QuoteItem, QuoteRe
 from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, ROOM_TYPES, PhotoEstimate, RoomSchema
 from src.services.assembly_library import load_library
 from src.services.card_event import CARD_EVENT_TEXTS
-from src.services.client_requests import constraints, with_constraints, without_requests
+from src.services.client_requests import constraints, merge_requests, with_constraints, without_requests
 from src.services.insight_engine import InsightAnalysis, InsightEngineError, SKUItemSuggestion, get_insight_engine
 from src.services.intervention_expansion import (
     MAIN_MEASURES,
@@ -42,7 +42,6 @@ from src.services.intervention_expansion import (
     brief_measures,
     calculated_notes,
     conflicting_measures,
-    expand,
     main_measures_covered,
     measure_sources,
     repeated_packages,
@@ -63,6 +62,7 @@ from src.services.quote_build import (
     BuiltDraft,
     UnitBuild,
     build_draft_keeping,
+    expand_checked,
     expand_stored_spec,
     price_book_units,
 )
@@ -1109,10 +1109,14 @@ def _expansion(
 ) -> Expansion:
     """The unit's lines, computed by code, with what the client confirmed on the card
     (`stored`); an item of another room (`room_type`) is quoted by hand; a work outside
-    the price book found in the prezzario (`prezzario`) is priced from it."""
+    the price book found in the prezzario (`prezzario`) is priced from it. Checked against
+    the client's requests, the stored ones included: the analysis may not repeat a limit, and
+    its spec is not always saved."""
     for_expansion, used = expansion_inputs(analysis, measures, stored)
-    return expand(
-        for_expansion, library or _NO_LIBRARY, price_book_units(), used, room_type=room_type, prezzario=prezzario
+    requests = merge_requests(stored.client_requests if stored is not None else [], analysis.client_requests)
+    return expand_checked(
+        for_expansion, library or _NO_LIBRARY, price_book_units(), used, requests,
+        room_type=room_type, prezzario=prezzario,
     )
 
 

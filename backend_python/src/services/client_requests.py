@@ -1,15 +1,65 @@
 """The register of what the client asked for in a room (`RoomInterventionSpec.client_requests`).
 
-It only records: no line, quantity or amount is computed from it. The model reads
-the latest messages, not the whole chat: a limit said long ago ("non spostare gli
-scarichi") stays until the client says something else about it. Pure: no I/O.
+The model reads the latest messages, not the whole chat: a limit said long ago ("non
+spostare gli scarichi") stays until the client says something else about it. Each draft
+is checked against it (`request_warnings`): the technician reads what does not match, no
+line, quantity or amount changes. The warnings quote the client: never log them. Pure: no I/O.
 """
 import logging
-from collections.abc import Iterable, Sequence
+import re
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 
-from src.schemas.intervention_spec import CLIENT_REQUESTS_MAX, ClientRequest, RoomInterventionSpec
+from src.schemas.assembly_library import AssemblyLibrary
+from src.schemas.intervention_spec import (
+    CLIENT_REQUESTS_MAX,
+    ClientRequest,
+    RequestElement,
+    RoomInterventionSpec,
+    work_key,
+)
+from src.services.insight_engine import InsightAnalysis
+from src.services.intervention_expansion import ExpandedLine, Expansion, ExpansionWarning, requested_actions
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class ElementCodes:
+    """The price-book lines that work on one element of the room."""
+    label: str  # what the technician reads
+    anywhere: frozenset[str] = frozenset()
+    # Lines that a package also has for other reasons: they count only outside the packages.
+    single: frozenset[str] = frozenset()
+    packages: frozenset[str] = frozenset()  # every line of these packages
+
+
+def _codes(label: str, anywhere: str = "", *, single: str = "", packages: str = "") -> ElementCodes:
+    return ElementCodes(label, frozenset(anywhere.split()), frozenset(single.split()), frozenset(packages.split()))
+
+
+ELEMENT_CODES: Mapping[RequestElement, ElementCodes] = {
+    "scarichi": _codes("scarichi", "IMP-ID-002 IMP-ID-003", single="IMP-ID-001"),
+    "punti_acqua": _codes("punti acqua", "IMP-ID-001"),
+    "pavimento": _codes("pavimento", "DEM-002 PAV-001 PAV-002 PAV-003 PAV-004 PAV-005 TERM-PAV-001"),
+    "rivestimento_pareti": _codes("rivestimento delle pareti", "DEM-003 BAG-RIV-001"),
+    "pareti": _codes(
+        "pareti", "PIT-002 PIT-003 CS-003", single="PIT-001 MUR-004 MUR-005", packages="ASM-PARETI-BIANCHE",
+    ),
+    "tramezzi": _codes("tramezzi", "DEM-001 MUR-001 MUR-002 MUR-003"),
+    "soffitto": _codes("soffitto", "CS-001 CS-002", packages="ASM-SOFFITTO"),
+    "sanitari": _codes("sanitari", "DEM-006 BAG-SAN-001 BAG-SAN-002"),
+    "box_doccia": _codes("box doccia", "DEM-007 BAG-BOX-001 IMP-ID-002"),
+    "rubinetteria": _codes("rubinetteria", "IMP-ID-004"),
+    "infissi": _codes("infissi", "DEM-004 INF-FIN-001 INF-FIN-002 PIT-004"),
+    "porte": _codes("porte", "DEM-005 INF-POR-001 INF-POR-002 INF-POR-003"),
+    "impianto_elettrico": _codes(
+        "impianto elettrico", "IMP-EL-001 IMP-EL-002 IMP-EL-003 IMP-EL-004 IMP-EL-005 IMP-EL-006",
+    ),
+    # TERM-PAV-001 is a floor work too: it breaks the floor.
+    "riscaldamento": _codes("riscaldamento", "TERM-RAD-001 TERM-PAV-001 TERM-CAL-001 TERM-FANCOIL-001"),
+    "altro": _codes("altro"),
+}
 
 
 def _subject(request: ClientRequest) -> tuple[str, str]:
@@ -68,6 +118,152 @@ def with_constraints(spec: RoomInterventionSpec, fresh: Sequence[ClientRequest])
     })
 
 
+def without_lifted_limits(requests: Iterable[ClientRequest], replaced: Collection[str]) -> list[ClientRequest]:
+    """The register after the client chose on the card to replace some elements: they are no
+    longer ones to keep. A limit said later comes back with the next analysis."""
+    return [r for r in requests if r.intent not in ("keep", "do_not_touch") or r.element not in replaced]
+
+
 def without_requests(spec: RoomInterventionSpec) -> RoomInterventionSpec:
     """The spec with an empty register."""
     return spec.model_copy(update={"client_requests": []})
+
+
+# ── The draft against the register ────────────────────────────────────────────
+
+
+def _lines_on(element: RequestElement, expansion: Expansion) -> list[ExpandedLine]:
+    """The lines of the draft that work on the element."""
+    codes = ELEMENT_CODES[element]
+    return [
+        line for line in expansion.lines
+        if line.sku in codes.anywhere
+        or (line.assembly_id is None and line.sku in codes.single)
+        or line.assembly_id in codes.packages
+    ]
+
+
+def _lines_against(
+    limit: ClientRequest, expansion: Expansion, analysis: InsightAnalysis, library: AssemblyLibrary
+) -> list[ExpandedLine]:
+    """The lines that work on what the client limits. Not those of a package that already does
+    as they say (`element_choices`): what is left of its lines is how the element is kept.
+    Taking it off to put it back keeps it, but touches it."""
+    lines = _lines_on(limit.element, expansion)
+    respected = {"keep": ("keep", "reuse"), "do_not_touch": ("keep",)}.get(limit.intent, ())
+    if requested_actions(analysis).get(limit.element) not in respected:
+        return lines
+    keeping = {a.id for a in library.assemblies if any(e.element == limit.element for e in a.elements)}
+    return [line for line in lines if line.assembly_id not in keeping]
+
+
+def _by_hand_against(
+    limit: ClientRequest, expansion: Expansion, analysis: InsightAnalysis, library: AssemblyLibrary
+) -> list[str]:
+    """The works on what the client limits that no price-book line prices: the supplies of a
+    package and, on what is not to be touched, taking it off to put it back."""
+    elements = [e for a in library.assemblies for e in a.elements if e.element == limit.element]
+    against = {("package", work) for e in elements for work in e.supply_manual}
+    if limit.intent == "do_not_touch" and requested_actions(analysis).get(limit.element) == "reuse":
+        against |= {("reuse", e.reuse_work) for e in elements if e.reuse_work}
+    return [m.work for m in expansion.manual_work if (m.origin, m.work) in against]
+
+
+def _with_quantity(line: ExpandedLine, units: Mapping[str, str]) -> str:
+    qty = f"{line.qty.normalize():f}".replace(".", ",")
+    return f"{line.sku} ({qty} {units[line.sku]})" if line.sku in units else f"{line.sku} ({qty})"
+
+
+def _against(
+    limit: ClientRequest, lines: Sequence[ExpandedLine], by_hand: Sequence[str], units: Mapping[str, str]
+) -> ExpansionWarning:
+    works = [*(_with_quantity(line, units) for line in lines), *(f"«{work}» da quotare a mano" for work in by_hand)]
+    found = ", ".join(works)
+    if limit.intent == "only_part":
+        message = f"Il cliente chiede solo una parte («{limit.words}»): controlla {found or 'le quantità'}."
+    else:
+        verb = "tenere" if limit.intent == "keep" else "non toccare"
+        label = ELEMENT_CODES[limit.element].label
+        message = f"Il cliente chiede di {verb}: {label} («{limit.words}»), ma la bozza ha {found}: verificare."
+    return ExpansionWarning("constraint_violated", message, tuple(dict.fromkeys(line.sku for line in lines)))
+
+
+# A price-book or package code inside a text: "PAV-001", "ASM-BAGNO-FULL".
+_CODE = re.compile(r"[A-Z0-9]+(?:-[A-Z0-9]+)+")
+_WORDS_SHOWN = 5
+
+
+def _quoted_words(requests: Sequence[ClientRequest]) -> str:
+    words = [f"«{request.words}»" for request in requests]
+    more = len(words) - _WORDS_SHOWN
+    return ", ".join(words[:_WORDS_SHOWN]) + (f" e altre {more}" if more > 0 else "")
+
+
+@dataclass(frozen=True)
+class _Placed:
+    """What the draft holds, as `ClientRequest.covered_by` may name it."""
+    codes: frozenset[str]
+    texts: frozenset[str]
+
+    @classmethod
+    def of(cls, expansion: Expansion, analysis: InsightAnalysis, library: AssemblyLibrary) -> "_Placed":
+        chosen = {choice.assembly_id for choice in analysis.packages}
+        packages = {a.id: a.name for a in library.assemblies if a.id in chosen}
+        works = [*(m.work for m in expansion.manual_work), *analysis.unmapped_work_requests, *packages.values()]
+        return cls(
+            codes=frozenset({
+                *packages, *(line.sku for line in expansion.lines),
+                *(sku for warning in expansion.warnings for sku in warning.skus),
+            }),
+            texts=frozenset(work_key(work) for work in works) - {""},
+        )
+
+    def names(self, covered_by: Iterable[str]) -> bool:
+        """Whether one of the references is in the draft."""
+        return any(self._has(reference) for reference in covered_by)
+
+    def _has(self, reference: str) -> bool:
+        if not self.codes.isdisjoint(_CODE.findall(reference.upper())):
+            return True
+        named = work_key(reference)
+        return bool(named) and any(named in text or text in named for text in self.texts)
+
+
+def request_warnings(
+    requests: Sequence[ClientRequest],
+    expansion: Expansion,
+    analysis: InsightAnalysis,
+    library: AssemblyLibrary,
+    units: Mapping[str, str],
+) -> list[ExpansionWarning]:
+    """What the technician should check in the draft of a room: the lines that go against a
+    limit of the client, the requests found nowhere, the limits no line can tell about.
+    Nothing for a room without works: it leaves the quote, or was never in it."""
+    if not (expansion.lines or expansion.manual_work):
+        return []
+    placed = _Placed.of(expansion, analysis, library)
+    warnings: list[ExpansionWarning] = []
+    unplaced: list[ClientRequest] = []
+    unreadable: list[ClientRequest] = []
+    for request in requests:
+        if request.intent != "do" and request.element == "altro":
+            unreadable.append(request)  # no line works on "altro": the code cannot tell
+        elif request.intent in ("keep", "do_not_touch"):
+            lines = _lines_against(request, expansion, analysis, library)
+            by_hand = _by_hand_against(request, expansion, analysis, library)
+            if lines or by_hand:
+                warnings.append(_against(request, lines, by_hand, units))
+        elif not (lines := _lines_on(request.element, expansion)) and not placed.names(request.covered_by):
+            unplaced.append(request)
+        elif request.intent == "only_part":
+            warnings.append(_against(request, lines, (), units))
+    if unplaced:
+        warnings.append(ExpansionWarning(
+            "request_unplaced", f"Richieste del cliente non trovate nella bozza, verificare: {_quoted_words(unplaced)}.",
+        ))
+    if unreadable:
+        warnings.append(ExpansionWarning(
+            "request_unplaced",
+            f"Limiti del cliente che il controllo non copre, verificare: {_quoted_words(unreadable)}.",
+        ))
+    return list(dict.fromkeys(warnings))

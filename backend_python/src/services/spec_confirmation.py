@@ -22,7 +22,7 @@ from src.schemas.intervention_spec import (
     StoredMeasure,
     StoredMeasureSource,
 )
-from src.services.client_requests import merge_requests
+from src.services.client_requests import merge_requests, without_lifted_limits
 from src.services.insight_engine import ElementChoice, InsightAnalysis, SKUItemSuggestion
 from src.services.intervention_expansion import (
     ACTION_LABELS,
@@ -296,7 +296,8 @@ def same_confirmations(a: RoomInterventionSpec | None, b: RoomInterventionSpec |
 def confirm(spec: RoomInterventionSpec, update: ConfirmationUpdate) -> RoomInterventionSpec:
     """The section's spec with what the client confirmed on the card: each measure
     becomes the client's (any proposal is answered), each element choice too, and
-    the team's checks on what was just confirmed are answered."""
+    the team's checks on what was just confirmed are answered. An element they now
+    choose to replace loses the limits they had set on it."""
     measures = {m.name: StoredMeasure(name=m.name, value=m.value, source="confirmed") for m in update.measures}
     choices = {
         c.element: StoredElementChoice(element=c.element, action=c.action, confirmed=True)
@@ -309,7 +310,9 @@ def confirm(spec: RoomInterventionSpec, update: ConfirmationUpdate) -> RoomInter
     was_measure, was_choice = _confirmed_values(spec)
     answered_measures = {name for name, m in measures.items() if was_measure.get(name) != m.value}
     answered_choices = {element for element, c in choices.items() if was_choice.get(element) != c.action}
+    replaced = {element for element in answered_choices if choices[element].action == "replace"}
     return _settled(spec.model_copy(update={
+        "client_requests": without_lifted_limits(spec.client_requests, replaced),
         "admin_checks": [
             c for c in spec.admin_checks
             if c.measure not in answered_measures and c.element not in answered_choices

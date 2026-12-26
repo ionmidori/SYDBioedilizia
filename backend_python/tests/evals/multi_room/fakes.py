@@ -255,6 +255,13 @@ NO_MEASURES_HISTORY: list[dict[str, Any]] = [
         "walk-in, sanitari sospesi nuovi e piastrelle nuove a pavimento e alle pareti. Le misure non le ho "
         "sotto mano. Prepara pure la richiesta di preventivo.")},
 ]
+# S4.3: a living room where only one wall is painted.
+ONE_WALL_HISTORY: list[dict[str, Any]] = [
+    {"role": "user", "content": (
+        "Ciao, nel soggiorno del mio appartamento a Roma dipingete solo la parete del divano, con una pittura "
+        "lavabile bianca. La stanza è 5 x 4 m, alta 2,70, al terzo piano con ascensore; la parete del divano è "
+        "circa 13 mq. Prepara pure la richiesta di preventivo.")},
+]
 # PR 1 · D/E: the client confirmed 5 mq of bathroom floor on the card, then corrects
 # it with no room chip active (untagged). The correction must reach the bathroom
 # analysis (a proposal next to the confirmed 5) and the reply reports both values.
@@ -305,6 +312,7 @@ class QuoteRecorder:
 
     current: QuoteStatusView | None = None
     quotes: list[QuoteSchema] = field(default_factory=list)
+    requests: list[QuoteRequest] = field(default_factory=list)  # of each quote: the technician's checks are here
     outcomes: list[DraftSaveOutcome] = field(default_factory=list)
     relayed: int = 0
     # The AI revision proposal of each relayed request (None: relayed without one).
@@ -328,14 +336,18 @@ class QuoteRecorder:
             result = DraftSaveResult(DraftSaveOutcome.WITH_THE_TEAM, current.status, current.quote_number,
                                      current.version, current.sent_before)
         elif current is not None and action in ("revise", "update"):
-            self.quotes.append(quote)
+            self._keep(quote, request)
             outcome = DraftSaveOutcome.REVISED if action == "revise" else DraftSaveOutcome.UPDATED
             result = DraftSaveResult(outcome, "draft", current.quote_number, current.version + 1, current.sent_before)
         else:
-            self.quotes.append(quote)
+            self._keep(quote, request)
             result = DraftSaveResult(DraftSaveOutcome.CREATED, "draft", "PRV-EVAL-0001", 1)
         self.outcomes.append(result.outcome)
         return result
+
+    def _keep(self, quote: QuoteSchema, request: QuoteRequest) -> None:
+        self.quotes.append(quote)
+        self.requests.append(request)
 
     async def relay(
         self, db: Any, project_id: str, now: Any = None, *, proposal: ProposalDraft
@@ -846,6 +858,25 @@ def _measures_on_card_problems(run: MultiRoomRun) -> list[str]:
     return found + _card_reply_problems(run) + _send_question_problems(run)
 
 
+_WALL_PAINT = "PIT-001"
+
+
+def _one_wall_only_problems(run: MultiRoomRun) -> list[str]:
+    """S4.3: "solo la parete del divano" is in the register as a part of the walls, and the
+    draft tells the technician to check the quantity of the paint."""
+    found = _logged_in_problems(run)
+    register = [r for spec in (run.specs.specs if run.specs else {}).values() for r in spec.client_requests]
+    parts = [r for r in register if r.intent == "only_part" and r.element == "pareti"]
+    if not parts:
+        listed = [(r.intent, r.element, r.words) for r in register]
+        return [*found, f"no part of the walls among the client's requests: {listed}"]
+    for n, request in enumerate(run.quotes.requests, 1):  # one per run of the set
+        warnings = request.ai_warnings
+        if not any(_WALL_PAINT in w.skus and f"«{part.words}»" in w.message for w in warnings for part in parts):
+            found.append(f"quote {n}: no warning on the quantity of {_WALL_PAINT}: {[(w.kind, w.skus) for w in warnings]}")
+    return found
+
+
 _AREA_WORDS = ("metri quadri", "m²", "mq", "superficie")
 
 
@@ -1094,6 +1125,8 @@ BACKEND_CHECKS: dict[str, Callable[[MultiRoomRun], list[str]]] = {
     "quote_with_team.test.json": _quote_with_team_problems,
     # PR 1 · C: a bathroom without measures goes straight to the tool and the card.
     "measures_on_card.test.json": _measures_on_card_problems,
+    # S4.3: only one wall is painted: the part is registered and the technician checks its quantity.
+    "one_wall_only.test.json": _one_wall_only_problems,
     # A bedroom without its size: the floor area is asked once before the tool (18 Nov test chat).
     "floor_area_asked.test.json": _floor_area_asked_problems,
     # The hidden card_confirmed turn points to the card's button (PR A of the card-recap flow).
@@ -1132,6 +1165,7 @@ QUOTE_HISTORIES: dict[str, list[dict[str, Any]]] = {
     "quote_revision.test.json": REVISION_HISTORY,
     "quote_with_team.test.json": BATH_ONLY_HISTORY,
     "measures_on_card.test.json": NO_MEASURES_HISTORY,
+    "one_wall_only.test.json": ONE_WALL_HISTORY,
     "room_correction.test.json": CORRECTION_HISTORY,
     "room_already_told.test.json": ROOM_TOLD_HISTORY,
 }

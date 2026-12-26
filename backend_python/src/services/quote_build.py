@@ -16,7 +16,7 @@ from src.core.config import settings
 from src.core.logger import get_logger
 from src.core.money import line_total, sum_amounts
 from src.schemas.assembly_library import AssemblyLibrary
-from src.schemas.intervention_spec import PrezzarioLine, RoomInterventionSpec, StoredMeasureSource
+from src.schemas.intervention_spec import ClientRequest, PrezzarioLine, RoomInterventionSpec, StoredMeasureSource
 from src.schemas.price_range import PriceEstimate
 from src.schemas.quote import (
     ManualWorkItem,
@@ -29,6 +29,8 @@ from src.schemas.quote import (
 )
 from src.schemas.room import DEFAULT_ROOM_ID, RoomSchema
 from src.services.assembly_library import load_library
+from src.services.client_requests import request_warnings
+from src.services.insight_engine import InsightAnalysis
 from src.services.intervention_expansion import ExpandedLine, Expansion, ExpansionWarning, expand
 from src.services.price_range import PricedLine, estimate, load_price_range_policy
 from src.services.pricing_service import PricingService
@@ -155,6 +157,34 @@ def _in_room_order(sections: Sequence[QuoteRoom], rooms: Sequence[RoomSchema]) -
     return sorted(renamed, key=lambda s: order.get(s.room_id, tail.get(s.room_id, len(order))))
 
 
+_CHECK_FAILED = ExpansionWarning(
+    "admin_check", "Controllo delle richieste del cliente non riuscito: verificare in chat.",
+)
+
+
+def expand_checked(
+    analysis: InsightAnalysis,
+    library: AssemblyLibrary,
+    book_units: Mapping[str, str],
+    measures: Mapping[str, Decimal],
+    requests: Sequence[ClientRequest],
+    *,
+    room_type: str | None = None,
+    prezzario: Sequence[PrezzarioLine] = (),
+) -> Expansion:
+    """`expand`, then the draft against the register of the client's `requests`: every path to
+    a quote's lines goes through here. The outcome is never stored, it is computed each time.
+    A check that breaks never fails the quote: the technician is told to read the chat."""
+    expansion = expand(analysis, library, book_units, measures, room_type=room_type, prezzario=prezzario)
+    try:
+        found = request_warnings(requests, expansion, analysis, library, book_units)
+    except (ArithmeticError, AttributeError, LookupError, TypeError, ValueError) as exc:
+        # The type alone: the error may quote the client's words.
+        logger.warning("[QuoteBuild] Client requests not checked.", extra={"error_type": type(exc).__name__})
+        found = [_CHECK_FAILED]
+    return replace(expansion, warnings=[*expansion.warnings, *found])
+
+
 def expand_stored_spec(
     spec: RoomInterventionSpec,
     library: AssemblyLibrary,
@@ -162,11 +192,12 @@ def expand_stored_spec(
     *,
     room_type: str | None = None,
 ) -> Expansion:
-    """Deterministic expansion of a stored spec (0 ms, no LLM), with its team checks once each.
+    """Deterministic expansion of a stored spec (0 ms, no LLM), checked against its register of
+    requests (`expand_checked`), with its team checks once each.
     `room_type`: items of another room, stored before P0.3, are quoted by hand."""
-    expansion = expand(
-        analysis_from_spec(spec, ""), library, book_units, spec_measures(spec), room_type=room_type,
-        prezzario=stored_prezzario(spec),
+    expansion = expand_checked(
+        analysis_from_spec(spec, ""), library, book_units, spec_measures(spec), spec.client_requests,
+        room_type=room_type, prezzario=stored_prezzario(spec),
     )
     shown = {w.message for w in expansion.warnings if w.kind == "admin_check"}
     checks = [ExpansionWarning("admin_check", note) for note in dict.fromkeys(team_checks(spec)) if note not in shown]

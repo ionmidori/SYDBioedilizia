@@ -1,0 +1,57 @@
+{
+  "eval_set_id": "syd_one_wall_only_v1",
+  "name": "SYD Only one wall (S4.3)",
+  "description": "A living room where only one wall is painted: the register of the client's requests holds the part (`only_part`), and the draft tells the technician to check the quantity of the wall lines. Said in one message, with no active room, so the agent first selects it with select_room.",
+  "eval_cases": [
+    {
+      "eval_id": "living_room_one_wall",
+      "session_input": {
+        "app_name": "syd_orchestrator",
+        "user_id": "eval-user",
+        "state": {
+          "syd_session_context": {
+            "is_guest": false,
+            "phone_on_file": true,
+            "session_id": "eval-one-wall-only"
+          },
+          "syd_rooms": []
+        }
+      },
+      "conversation": [
+        {
+          "invocation_id": "inv_wall_001",
+          "user_content": {
+            "parts": [
+              {
+                "text": "###\nCiao, nel soggiorno del mio appartamento a Roma dipingete solo la parete del divano, con una pittura lavabile bianca. La stanza è 5 x 4 m, alta 2,70, al terzo piano con ascensore; la parete del divano è circa 13 mq. Prepara pure la richiesta di preventivo.\n###"
+              }
+            ],
+            "role": "user"
+          },
+          "final_response": {
+            "parts": [
+              {
+                "text": "Ho registrato la richiesta di preventivo. Trovi il riepilogo nella scheda qui sotto: controllalo e, se è tutto giusto, premi «Invia richiesta»."
+              }
+            ],
+            "role": "model"
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "select_room",
+                "args": {},
+                "id": "call_inv_wall_001_room"
+              },
+              {
+                "name": "suggest_quote_items",
+                "args": {},
+                "id": "call_inv_wall_001_1"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -47,7 +47,6 @@ from src.schemas.intervention_spec import (
 from src.schemas.quote import ManualWorkOriginType
 from src.schemas.room import RoomBrief
 from src.services.assembly_library import referenced_skus
-from src.services.client_requests import merge_requests
 from src.services.insight_engine import InsightAnalysis, PackageChoice, SKUItemSuggestion, SpecMeasure
 from src.services.room_geometry import DEFAULT_HEIGHT_M, derive_measures, height_assumed
 from src.services.room_sku_domain import assembly_allowed, sku_allowed, sku_domain
@@ -87,6 +86,10 @@ WarningKind = Literal[
     "qty_out_of_bounds",
     "unknown_condition",
     "unknown_package",
+    # The draft against the client's requests (`client_requests`): their messages quote the client.
+    "constraint_violated",
+    "constraint_applied",
+    "request_unplaced",
 ]
 
 
@@ -880,6 +883,9 @@ def spec_from_analysis(
     `measures` are the ones the expansion used (`resolve_measures`, with the same
     `brief` and `photo`): each keeps its source ("brief", "calculated", "photo" or the model's).
     Packages are merged like `expand` merges them, and only kept or reused elements are stored."""
+    # Imported here to break a circular import: the check of the draft reads this module.
+    from src.services.client_requests import merge_requests
+
     sources: dict[str, StoredMeasureSource] = {
         name: source for name, (_, source) in _resolved(analysis, brief, photo).items()
     }

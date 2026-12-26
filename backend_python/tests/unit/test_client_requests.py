@@ -1,15 +1,18 @@
 """S4.2: what the client asked for in a room, or ruled out, stays in the room's spec.
 
-The register only records: works, measures and amounts never depend on it.
+The draft is checked against it (S4.3): works, measures and amounts never depend on it.
 """
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
+from decimal import Decimal
 from types import SimpleNamespace
+from typing import get_args
 
 import pytest
 from src.schemas.admin_quote import QuoteProposal
-from src.schemas.confirmation import ConfirmationUpdate, MeasureConfirmation
+from src.schemas.assembly_library import AssemblyLibrary, ElementAction
+from src.schemas.confirmation import ChoiceConfirmation, ConfirmationUpdate, MeasureConfirmation
 from src.schemas.intervention_spec import (
     CLIENT_REQUESTS_MAX,
     ClientRequest,
@@ -20,10 +23,17 @@ from src.schemas.intervention_spec import (
     StoredPackage,
 )
 from src.schemas.quote import QuoteFinancials, QuoteRevision, RevisionRoomSpec
+from src.services import quote_build
 from src.services.assembly_library import load_library
-from src.services.client_requests import merge_requests, with_constraints
-from src.services.insight_engine import InsightAnalysis
-from src.services.quote_build import _has_no_works, expand_stored_spec, price_book_units
+from src.services.client_requests import (
+    ELEMENT_CODES,
+    merge_requests,
+    request_warnings,
+    with_constraints,
+)
+from src.services.insight_engine import ElementChoice, InsightAnalysis, PackageChoice, SKUItemSuggestion
+from src.services.intervention_expansion import ExpansionWarning, expand
+from src.services.quote_build import _has_no_works, expand_checked, expand_stored_spec, price_book_units
 from src.services.quote_drafts import build_revision
 from src.services.quote_proposal import proposal_payload
 from src.services.spec_confirmation import confirm
@@ -89,8 +99,10 @@ def test_a_field_of_a_newer_backend_is_ignored() -> None:
     assert request == ClientRequest(intent="do_not_touch", element="scarichi", words="non spostare gli scarichi")
 
 
-def _request(intent: RequestIntent, element: RequestElement = "altro", words: str = "") -> ClientRequest:
-    return ClientRequest(intent=intent, element=element, words=words or f"{intent} {element}")
+def _request(
+    intent: RequestIntent, element: RequestElement = "altro", words: str = "", covered_by: tuple[str, ...] = ()
+) -> ClientRequest:
+    return ClientRequest(intent=intent, element=element, words=words or f"{intent} {element}", covered_by=list(covered_by))
 
 
 DRAINS = _request("do_not_touch", "scarichi")
@@ -265,3 +277,280 @@ def test_a_proposal_and_a_revision_keep_the_requests() -> None:
 
     proposal = QuoteProposal(based_on_version=1, created_at=T0, financials=QuoteFinancials(), specs=specs)
     assert QuoteProposal.model_validate(proposal_payload(proposal)).specs == specs
+
+
+def test_every_constraint_code_is_in_the_price_book() -> None:
+    library, units = load_library(), price_book_units()
+    assert library is not None
+    assert set(ELEMENT_CODES) == set(get_args(RequestElement))
+    for element, codes in ELEMENT_CODES.items():
+        assert codes.anywhere | codes.single <= set(units), element
+        assert codes.packages <= {assembly.id for assembly in library.assemblies}, element
+        assert not codes.anywhere & codes.single, element
+        # Only "altro" has no line the code can look for.
+        assert bool(codes.anywhere or codes.single or codes.packages) == (element != "altro")
+
+
+MEASURES = {name: Decimal(value) for name, value in {
+    "mq": 6, "mq_pareti": 30, "mq_parete": 8, "ml_pensili": 3, "n_finestre": 1, "n_porte": 2, "n_radiatori": 1,
+}.items()}
+
+
+def _library() -> AssemblyLibrary:
+    library = load_library()
+    assert library is not None
+    return library
+
+
+def _works(
+    *packages: str, items: Mapping[str, float] | None = None, choices: Mapping[str, ElementAction] | None = None,
+    by_hand: tuple[str, ...] = (), asked: tuple[ClientRequest, ...] = (),
+) -> InsightAnalysis:
+    return InsightAnalysis(
+        summary="",
+        packages=[PackageChoice(assembly_id=package) for package in packages],
+        suggestions=[SKUItemSuggestion(sku=s, qty=q, ai_reasoning="", phase="Lavori") for s, q in (items or {}).items()],
+        element_choices=[ElementChoice(element=e, action=a) for e, a in (choices or {}).items()],
+        unmapped_work_requests=list(by_hand), client_requests=list(asked),
+    )
+
+
+def _warned(analysis: InsightAnalysis, *requests: ClientRequest) -> list[ExpansionWarning]:
+    """What the check of the draft tells the technician, with the real library and price book."""
+    library, units = _library(), price_book_units()
+    return request_warnings(requests, expand(analysis, library, units, MEASURES), analysis, library, units)
+
+
+BATHROOM = "ASM-BAGNO-FULL"
+WALLS = "ASM-PARETI-BIANCHE"
+
+
+def test_a_package_line_against_a_constraint_only_warns() -> None:
+    floor = _request("keep", "pavimento", "il pavimento resta")
+    [warning] = _warned(_works(BATHROOM), floor)
+    assert warning.kind == "constraint_violated"
+    assert "DEM-002" in warning.skus
+    assert warning.message.startswith("Il cliente chiede di tenere: pavimento («il pavimento resta»), ma la bozza ha DEM-002 (6 mq)")
+    assert "6,3 mq" in warning.message
+    assert warning.message.endswith(": verificare.")
+    [untouched] = _warned(_works(BATHROOM), _request("do_not_touch", "pavimento", "il pavimento no"))
+    assert untouched.message.startswith("Il cliente chiede di non toccare: pavimento («il pavimento no»)")
+
+
+def test_drains_left_alone_do_not_warn_on_a_whole_bathroom() -> None:
+    # The bathroom's new water points are no moved drain; asked for alone, they are.
+    assert _warned(_works(BATHROOM), DRAINS) == []
+    [warning] = _warned(_works(items={"IMP-ID-001": 1}), DRAINS)
+    assert warning.skus == ("IMP-ID-001",)
+
+
+def test_a_moved_drain_against_the_limit_warns() -> None:
+    [warning] = _warned(_works(BATHROOM, items={"IMP-ID-003": 1}), DRAINS)
+    assert (warning.kind, warning.skus) == ("constraint_violated", ("IMP-ID-003",))
+    assert "IMP-ID-003 (1 cad)" in warning.message
+
+
+def test_a_wall_limit_ignores_ceiling_windows_and_doors() -> None:
+    walls = _request("do_not_touch", "pareti")
+    assert _warned(_works("ASM-SOFFITTO", "ASM-INFISSI", "ASM-PORTE-INTERNE"), walls) == []
+
+
+def test_only_one_wall_warns_with_the_quantity() -> None:
+    wall = _request("only_part", "pareti", "solo la parete del divano")
+    [warning] = _warned(_works(WALLS), wall)
+    assert warning.kind == "constraint_violated"
+    assert warning.message.startswith("Il cliente chiede solo una parte («solo la parete del divano»): controlla ")
+    assert "PIT-001 (30 mq)" in warning.message
+    assert set(warning.skus) == {"MUR-005", "PIT-001"}
+
+
+def test_two_limits_on_one_element_warn_once_each() -> None:
+    entrance = _request("keep", "porte", "la porta d'ingresso resta")
+    kitchen = _request("do_not_touch", "porte", "non toccare quella della cucina")
+    warnings = _warned(_works("ASM-PORTE-INTERNE"), entrance, kitchen)
+    assert [w.kind for w in warnings] == ["constraint_violated"] * 2
+    assert "d'ingresso" in warnings[0].message and "della cucina" in warnings[1].message
+
+
+@pytest.mark.parametrize("action", ["keep", "reuse"])
+def test_an_element_chosen_on_the_card_does_not_warn_twice(action: ElementAction) -> None:
+    fixtures = _request("keep", "sanitari", "i sanitari li teniamo")
+    assert _warned(_works(BATHROOM, choices={"sanitari": action}), fixtures) == []
+    # Replacing them is what the limit rules out, not a way of keeping it.
+    assert len(_warned(_works(BATHROOM, choices={"sanitari": "replace"}), fixtures)) == 1
+    # The choice is about the package's lines: a single one beside them is another work.
+    [warning] = _warned(_works(BATHROOM, items={"BAG-SAN-002": 1}, choices={"sanitari": action}), fixtures)
+    assert warning.skus == ("BAG-SAN-002",)
+
+
+@pytest.mark.parametrize("covered_by", [
+    "BAG-RIV-001",  # a line of the draft
+    "ASM-BAGNO-FULL",
+    "ristrutturazione bagno  COMPLETA",  # the package by its name
+    "Gres alle pareti (BAG-RIV-001)",
+    "Nicchia nella doccia (da valutare)",  # a work quoted by hand
+    "nicchia",
+    "Nicchia nella doccia, su misura",
+    "TERM-PAV-001",  # out of the draft, but a warning already names it
+])
+def test_covered_by_reads_a_code_a_package_or_a_text(covered_by: str) -> None:
+    works = _works(BATHROOM, items={"TERM-PAV-001": 20_000}, by_hand=("Nicchia nella doccia",))
+    assert _warned(works, _request("do", words="una richiesta", covered_by=(covered_by,))) == []
+
+
+def test_an_unknown_covered_by_falls_back_to_the_element() -> None:
+    floor = _request("do", "pavimento", "rifare il pavimento", covered_by=("PAV-999", "ASM-SCONOSCIUTO"))
+    assert _warned(_works(BATHROOM), floor) == []
+    assert _warned(_works(BATHROOM), _request("do", "pavimento")) == []
+    [warning] = _warned(_works(WALLS), floor)
+    assert (warning.kind, warning.skus) == ("request_unplaced", ())
+    # A package the library does not have gives no line, chosen or not.
+    [unknown] = _warned(_works(WALLS, "ASM-SCONOSCIUTO"), floor)
+    assert unknown.kind == "request_unplaced"
+
+
+def test_unplaced_requests_share_one_warning() -> None:
+    analysis = _works(BATHROOM, by_hand=("Vespaio",))
+    asked = [_request("do", words=f"richiesta {n}") for n in range(7)]
+    [warning] = _warned(analysis, *asked[:2])
+    assert warning.kind == "request_unplaced"
+    assert warning.message == (
+        "Richieste del cliente non trovate nella bozza, verificare: «richiesta 0», «richiesta 1»."
+    )
+    [many] = _warned(analysis, *asked)
+    assert many.message.endswith("«richiesta 4» e altre 2.")
+
+
+def test_a_limit_the_check_cannot_read_is_told_apart() -> None:
+    mirror = _request("keep", words="lo specchio antico resta")
+    [warning] = _warned(_works(BATHROOM), mirror)
+    assert warning.kind == "request_unplaced"
+    assert warning.message == "Limiti del cliente che il controllo non copre, verificare: «lo specchio antico resta»."
+
+
+def test_a_room_without_works_is_not_checked() -> None:
+    assert _warned(_works(), _request("do", "pavimento"), _request("keep", words="lo specchio resta")) == []
+
+
+def test_every_request_has_an_outcome() -> None:
+    """Nothing the client asked is lost in silence, but a limit the draft respects."""
+    everything = _works(items={sku: 1 for codes in ELEMENT_CODES.values() for sku in codes.anywhere | codes.single})
+    for element in get_args(RequestElement):
+        limits = [_request(intent, element) for intent in get_args(RequestIntent) if intent != "do"]
+        expected = "request_unplaced" if element == "altro" else "constraint_violated"
+        assert {w.kind for limit in limits for w in _warned(everything, limit)} == {expected}
+        assert all(_warned(everything, limit) for limit in limits)
+        assert bool(_warned(everything, _request("do", element))) == (element == "altro")
+        # A draft with nothing on the element: a work or a part of it is missing, a limit is respected.
+        other = _works(items={"CLIM-001": 1})
+        assert [w.kind for w in _warned(other, _request("do", element))] == ["request_unplaced"]
+        assert [w.kind for w in _warned(other, _request("only_part", element))] == ["request_unplaced"]
+        for intent in ("keep", "do_not_touch"):
+            assert bool(_warned(other, _request(intent, element))) == (element == "altro")
+
+
+@pytest.mark.parametrize("stored, fresh", [
+    ([DRAINS, _request("keep", "pareti")], [_request("do", "pareti"), _request("do", "porte")]),
+    ([_request("do", "pareti"), _request("keep", "pareti")], [_request("do", "pareti"), _request("keep", "porte")]),
+    ([_request("keep", "pavimento")], [_request("do", "pavimento"), _request("keep", "pavimento", "solo la soglia")]),
+])
+def test_merging_the_register_twice_changes_nothing(stored: list[ClientRequest], fresh: list[ClientRequest]) -> None:
+    """The lines are computed again after the spec is stored: with the same register."""
+    once = merge_requests(stored, fresh)
+    assert merge_requests(once, fresh) == once
+
+
+FLOOR_STAYS = _request("keep", "pavimento", "il pavimento resta")
+
+
+@pytest.mark.parametrize("package", [BATHROOM, WALLS, "ASM-CUCINA-FULL"])
+def test_without_limits_lines_and_amounts_are_the_same(package: str) -> None:
+    analysis, library, units = _works(package), _library(), price_book_units()
+    today = expand(analysis, library, units, MEASURES)
+    assert today.lines
+    assert expand_checked(analysis, library, units, MEASURES, []) == today
+    checked = expand_checked(analysis, library, units, MEASURES, [DRAINS, FLOOR_STAYS, _request("do", words="altro")])
+    assert (checked.lines, checked.manual_work) == (today.lines, today.manual_work)
+    assert checked.warnings[:len(today.warnings)] == today.warnings
+    assert len(checked.warnings) > len(today.warnings)
+
+
+def test_a_failing_check_never_fails_the_quote(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def broken(*_args: object) -> list[ExpansionWarning]:
+        raise ValueError(FLOOR_STAYS.words)
+
+    monkeypatch.setattr(quote_build, "request_warnings", broken)
+    analysis, library, units = _works(BATHROOM), _library(), price_book_units()
+    with caplog.at_level(logging.INFO):
+        checked = expand_checked(analysis, library, units, MEASURES, [FLOOR_STAYS])
+    today = expand(analysis, library, units, MEASURES)
+    assert checked.lines == today.lines
+    assert checked.warnings == [*today.warnings, ExpansionWarning(
+        "admin_check", "Controllo delle richieste del cliente non riuscito: verificare in chat.",
+    )]
+    [record] = [r for r in caplog.records if r.name == "src.services.quote_build"]
+    assert vars(record)["error_type"] == "ValueError"
+    assert FLOOR_STAYS.words not in str(vars(record))
+
+
+def test_a_part_quoted_by_hand_is_not_called_missing() -> None:
+    paper = _request("only_part", "pareti", "carta da parati solo dietro il divano", covered_by=("Carta da parati",))
+    [warning] = _warned(_works(by_hand=("Carta da parati (da valutare)",)), paper)
+    assert warning == ExpansionWarning(
+        "constraint_violated",
+        "Il cliente chiede solo una parte («carta da parati solo dietro il divano»): controlla le quantità.",
+    )
+
+
+def test_a_package_work_quoted_by_hand_goes_against_a_limit_too() -> None:
+    taps = _request("keep", "rubinetteria", "i rubinetti li teniamo")
+    [warning] = _warned(_works(BATHROOM), taps)
+    assert warning.kind == "constraint_violated"
+    assert "ma la bozza ha «Rubinetteria (fornitura)» da quotare a mano: verificare." in warning.message
+    assert _warned(_works(BATHROOM, choices={"rubinetteria": "keep"}), taps) == []
+
+
+def test_what_is_not_to_be_touched_is_not_taken_off_and_put_back() -> None:
+    fixtures = _request("do_not_touch", "sanitari", "i sanitari non si toccano")
+    [warning] = _warned(_works(BATHROOM, choices={"sanitari": "reuse"}), fixtures)
+    assert warning.skus == ("DEM-006",)
+    assert _warned(_works(BATHROOM, choices={"sanitari": "keep"}), fixtures) == []
+
+
+@pytest.mark.parametrize("element, work", [
+    ("rubinetteria", "Rimontaggio della rubinetteria esistente"),
+    ("box_doccia", "Smontaggio e rimontaggio del box doccia esistente"),
+])
+def test_a_refit_quoted_only_by_hand_touches_the_element_too(element: RequestElement, work: str) -> None:
+    refit = _works(BATHROOM, choices={element: "reuse"})
+    [warning] = _warned(refit, _request("do_not_touch", element))
+    assert f"«{work}» da quotare a mano" in warning.message
+    assert _warned(refit, _request("keep", element)) == []
+
+
+def _replace_on_card(spec: RoomInterventionSpec, element: str = "sanitari") -> RoomInterventionSpec:
+    return confirm(spec, ConfirmationUpdate(element_choices=[ChoiceConfirmation(element=element, action="replace")]))
+
+
+def test_replacing_an_element_on_the_card_lifts_its_older_limits() -> None:
+    keep, part = _request("keep", "sanitari"), _request("only_part", "sanitari")
+    floor = _request("do_not_touch", "pavimento")
+    confirmed = _replace_on_card(_spec(keep, part, floor, _request("do_not_touch", "sanitari")))
+    # The other limits hold, and so does a part: "sostituisci" does not say how much.
+    assert confirmed.client_requests == [part, floor]
+
+
+def test_a_limit_said_after_the_card_choice_still_warns() -> None:
+    keep = _request("keep", "sanitari", "no, i sanitari li teniamo")
+    replaced = _replace_on_card(_spec(
+        packages=[StoredPackage(assembly_id=BATHROOM)],
+        measures=[StoredMeasure(name=n, value=float(v), source="declared") for n, v in MEASURES.items()],
+    ))
+    later = with_constraints(replaced, [keep])
+    for spec in (later, _replace_on_card(later)):  # the same choice sent again is no new answer
+        [warning] = [
+            w for w in expand_stored_spec(spec, _library(), price_book_units()).warnings if w.kind == "constraint_violated"
+        ]
+        assert keep.words in warning.message

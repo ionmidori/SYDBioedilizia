@@ -13,19 +13,20 @@ For live eval runs, use: uv run python tests/evals/run_evals.py
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from google.adk.evaluation.eval_set import EvalSet
 from google.genai import types
 from src.core.exceptions import RoomNotFoundError
 from src.core.money import line_total
-from src.schemas.intervention_spec import PrezzarioLine, prezzario_label
+from src.schemas.intervention_spec import ClientRequest, PrezzarioLine, prezzario_label
 from src.schemas.quote import QuoteItem
 from src.services.card_event import CARD_CONFIRMED_TEXT
-from src.services.insight_engine import UnmappedWorkEstimate
+from src.services.insight_engine import InsightAnalysis, SKUItemSuggestion, UnmappedWorkEstimate
 from src.services.pricing_service import PricingService
 from src.services.quote_room_scope import MessageScope, RoomScopeKind
+from src.tools.quote_tools import suggest_quote_items_wrapper
 from tests.evals.multi_room.fakes import (
     BACKEND_CHECKS,
     GUEST_SETS,
@@ -34,6 +35,7 @@ from tests.evals.multi_room.fakes import (
     FakeRoomRepository,
     PrezzarioRecorder,
     ResponseRecorder,
+    multi_room_backend,
     several_photos_files,
 )
 from tests.evals.multi_room.photos import with_photo
@@ -1098,6 +1100,51 @@ class TestCompanyInfoEval:
         tools[6] = ["request_login"]
         problems = BACKEND_CHECKS[self.COMPANY.name](self._run(self.GOOD_REPLIES, tools))
         assert problems == ["turn 7: 1 login requests, expected 0"]
+
+
+class TestOneWallOnlySet:
+    """S4.3: the check of the set on the tool's own reply to a stubbed analysis (no model)."""
+
+    SET = "one_wall_only.test.json"
+    REPLY = "Ho registrato la richiesta di preventivo. Controlla la scheda qui sotto e premi «Invia richiesta»."
+
+    async def _problems(
+        self, *asked: tuple[str, str, str], sku: str = "PIT-001", unwarned_before: bool = False
+    ) -> list[str]:
+        """What the check says when the analysis lists `asked` (intent, element, words) and paints with `sku`."""
+        analysis = InsightAnalysis(
+            summary="Tinteggiatura di una parete", completeness_score=0.9,
+            suggestions=[SKUItemSuggestion(sku=sku, qty=13, ai_reasoning="Parete del divano", phase="Tinteggiatura")],
+            client_requests=[ClientRequest.model_validate(dict(zip(("intent", "element", "words"), a, strict=True))) for a in asked],
+        )
+        with multi_room_backend(self.SET) as run, patch("src.tools.quote_tools.get_insight_engine") as engine:
+            engine.return_value.analyze_project_for_quote = AsyncMock(return_value=analysis)
+            await suggest_quote_items_wrapper(session_id="eval", project_id="eval", user_id="u")
+            if unwarned_before:  # an earlier run of the set, saved without its warning
+                run.quotes.requests.insert(0, _eval_request())
+            run.responses.texts = {"inv1": [self.REPLY]}
+            run.tool_calls.calls = {"inv1": [("quote", "suggest_quote_items")]}
+            return BACKEND_CHECKS[self.SET](run)
+
+    def test_the_history_is_the_message_of_the_set(self) -> None:
+        case = EvalSet.model_validate_json((EVALS_DIR / "multi_room" / self.SET).read_text(encoding="utf-8")).eval_cases[0]
+        [message] = QUOTE_HISTORIES[self.SET]
+        assert message["content"] in case.conversation[-1].user_content.parts[0].text
+
+    async def test_check_passes_on_the_part_and_its_warning(self) -> None:
+        assert await self._problems(("only_part", "pareti", "solo la parete del divano")) == []
+
+    async def test_check_reports_a_part_nobody_registered(self) -> None:
+        [problem] = await self._problems(("do", "pareti", "dipingere la parete del divano"))
+        assert "no part of the walls among the client's requests" in problem
+
+    async def test_check_reports_a_missing_warning(self) -> None:
+        [problem] = await self._problems(("only_part", "pareti", "solo la parete del divano"), sku="PAV-001")
+        assert "no warning on the quantity of PIT-001" in problem
+
+    async def test_check_reads_every_run_not_only_the_last(self) -> None:
+        [problem] = await self._problems(("only_part", "pareti", "solo la parete del divano"), unwarned_before=True)
+        assert problem.startswith("quote 1: no warning on the quantity of PIT-001")
 
 
 class TestPrezzarioFallbackSet:
