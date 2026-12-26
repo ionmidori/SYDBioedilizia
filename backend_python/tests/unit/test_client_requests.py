@@ -19,13 +19,20 @@ from src.schemas.intervention_spec import (
     RequestElement,
     RequestIntent,
     RoomInterventionSpec,
+    StoredElementChoice,
     StoredMeasure,
     StoredPackage,
 )
 from src.schemas.quote import QuoteFinancials, QuoteRevision, RevisionRoomSpec
 from src.services import quote_build
 from src.services.assembly_library import load_library
-from src.services.client_requests import ELEMENT_CODES, merge_requests, request_warnings, with_constraints
+from src.services.client_requests import (
+    ELEMENT_CODES,
+    merge_requests,
+    request_warnings,
+    still_open,
+    with_constraints,
+)
 from src.services.insight_engine import ElementChoice, InsightAnalysis, PackageChoice, SKUItemSuggestion
 from src.services.intervention_expansion import ExpansionWarning, expand
 from src.services.quote_build import _has_no_works, expand_checked, expand_stored_spec, price_book_units
@@ -488,3 +495,43 @@ def test_a_failing_check_never_fails_the_quote(
     [record] = [r for r in caplog.records if r.name == "src.services.quote_build"]
     assert vars(record)["error_type"] == "ValueError"
     assert FLOOR_STAYS.words not in str(vars(record))
+
+
+def test_a_part_quoted_by_hand_is_not_called_missing() -> None:
+    paper = _request("only_part", "pareti", "carta da parati solo dietro il divano", covered_by=("Carta da parati",))
+    [warning] = _warned(_works(by_hand=("Carta da parati (da valutare)",)), paper)
+    assert warning == ExpansionWarning(
+        "constraint_violated",
+        "Il cliente chiede solo una parte («carta da parati solo dietro il divano»): controlla le quantità.",
+    )
+
+
+def test_a_package_work_quoted_by_hand_goes_against_a_limit_too() -> None:
+    taps = _request("keep", "rubinetteria", "i rubinetti li teniamo")
+    [warning] = _warned(_works(BATHROOM), taps)
+    assert warning.kind == "constraint_violated"
+    assert "ma la bozza ha «Rubinetteria (fornitura)» da quotare a mano: verificare." in warning.message
+    assert _warned(_works(BATHROOM, choices={"rubinetteria": "keep"}), taps) == []
+
+
+def test_what_is_not_to_be_touched_is_not_taken_off_and_put_back() -> None:
+    fixtures = _request("do_not_touch", "sanitari", "i sanitari non si toccano")
+    [warning] = _warned(_works(BATHROOM, choices={"sanitari": "reuse"}), fixtures)
+    assert warning.skus == ("DEM-006",)
+    assert _warned(_works(BATHROOM, choices={"sanitari": "keep"}), fixtures) == []
+
+
+@pytest.mark.parametrize("confirmed, warned", [(True, False), (False, True)])
+def test_what_the_client_replaces_on_the_card_is_no_longer_kept(confirmed: bool, warned: bool) -> None:
+    replace = StoredElementChoice(element="sanitari", action="replace", confirmed=confirmed)
+    spec = _spec(
+        _request("keep", "sanitari"), packages=[StoredPackage(assembly_id=BATHROOM)], element_choices=[replace],
+        measures=[StoredMeasure(name=n, value=float(v), source="declared") for n, v in MEASURES.items()],
+    )
+    warnings = expand_stored_spec(spec, _library(), price_book_units()).warnings
+    assert any(w.kind == "constraint_violated" for w in warnings) == warned
+    # The other limits hold, and so does a part: "sostituisci" does not say how much.
+    part = _request("only_part", "sanitari")
+    assert still_open([_request("keep", "sanitari"), part, DRAINS], [replace.model_copy(update={"confirmed": True})]) == [
+        part, DRAINS,
+    ]

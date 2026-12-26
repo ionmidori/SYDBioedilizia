@@ -30,7 +30,7 @@ from src.schemas.quote import ManualWorkItem, QuoteAiWarning, QuoteItem, QuoteRe
 from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, ROOM_TYPES, PhotoEstimate, RoomSchema
 from src.services.assembly_library import load_library
 from src.services.card_event import CARD_EVENT_TEXTS
-from src.services.client_requests import constraints, merge_requests, with_constraints, without_requests
+from src.services.client_requests import constraints, merge_requests, still_open, with_constraints, without_requests
 from src.services.insight_engine import InsightAnalysis, InsightEngineError, SKUItemSuggestion, get_insight_engine
 from src.services.intervention_expansion import (
     MAIN_MEASURES,
@@ -1113,7 +1113,8 @@ def _expansion(
     the client's requests, the stored ones included: the analysis may not repeat a limit, and
     its spec is not always saved."""
     for_expansion, used = expansion_inputs(analysis, measures, stored)
-    requests = merge_requests(stored.client_requests if stored is not None else [], analysis.client_requests)
+    known, choices = (stored.client_requests, stored.element_choices) if stored is not None else ([], [])
+    requests = still_open(merge_requests(known, analysis.client_requests), choices)
     return expand_checked(
         for_expansion, library or _NO_LIBRARY, price_book_units(), used, requests,
         room_type=room_type, prezzario=prezzario,

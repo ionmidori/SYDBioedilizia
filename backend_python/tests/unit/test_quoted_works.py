@@ -710,3 +710,18 @@ async def test_a_room_taken_out_has_no_warnings():
         await _quote()
 
     assert [w for w in mocks["built"]().ai_warnings if w.room_id == "camera1"] == []
+
+
+async def test_a_choice_on_the_card_wins_over_an_older_limit_in_a_new_analysis():
+    keep = ClientRequest(intent="keep", element="pavimento", words="il pavimento resta")
+    spec = _stored(
+        packages=[{"assembly_id": "ASM-CUCINA-FULL"}],
+        element_choices=[{"element": "pavimento", "action": "replace", "confirmed": True}],
+    ).model_copy(update={"client_requests": [keep]})
+    kitchen = _analysis("ASM-CUCINA-FULL", measures={"mq": 10, "mq_pareti": 30, "ml_pensili": 3})
+    with _asked(kitchen, relay=False, current=None, spec=spec, room=ROOMS[2], words="Rifacciamo la cucina") as mocks:
+        await _quote()
+
+    built = mocks["built"]()
+    assert FLOOR in _works(built, "cucina1")
+    assert [w for w in built.ai_warnings if w.kind == "constraint_violated"] == []
