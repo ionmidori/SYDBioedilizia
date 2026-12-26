@@ -2045,7 +2045,7 @@ async def suggest_quote_items_wrapper(
         # Only sections the quote prices, and no work for any: a removal if the client asked one
         # (the draft drops them), else a request that changes nothing.
         emptied = _already_quoted(results, current_quote) or []
-        if emptied and not leaving and len(emptied) == 1 and takes_it_out(words):
+        if len(emptied) == 1 and takes_it_out(words):
             leaving = results  # "toglila": there is one it can be about
             taken_out = {r.unit.section_id for r in results if r.unit.section_id}
         removed = [_room_label(r) for r in leaving] if emptied else []

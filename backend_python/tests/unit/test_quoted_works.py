@@ -666,10 +666,12 @@ async def test_a_room_left_without_works_keeps_the_limits():
     assert written.client_requests == [keep_window, DRAINS]
 
 
-@pytest.mark.parametrize("words", ["Togli la camera", "Toglila"])
-async def test_a_room_taken_out_whole_loses_its_limits(words):
+@pytest.mark.parametrize("words, dropped", [
+    ("Togli la camera", ()), ("Toglila", ()), ("Toglila", ("ASM-INFISSI",)),  # the analysis may name its works
+])
+async def test_a_room_taken_out_whole_loses_its_limits(words, dropped):
     spec = WINDOW_SPEC.model_copy(update={"client_requests": [DRAINS]})
-    with _asked(_analysis(asked=(KEEP_DOORS,)), relay=False, current=WITH_KITCHEN, spec=spec,
+    with _asked(_analysis(dropped=dropped, asked=(KEEP_DOORS,)), relay=False, current=WITH_KITCHEN, spec=spec,
                 others=(ROOMS[2],), words=words) as mocks:
         reply = await _quote()
 

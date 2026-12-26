@@ -123,6 +123,9 @@ class TestBuildSystemPrompt:
         assert all(f"`{name}`" in phase for name in (*get_args(RequestIntent), "element", "words", "covered_by"))
         # A record: the works are chosen as before.
         assert "L'elenco registra e basta" in phase
+        # An example without them teaches to leave them out.
+        examples = prompt.split("**Esempio ")[1:]
+        assert len(examples) == 2 and all("- client_requests: " in example for example in examples)
 
     def test_system_prompt_excludes_furniture(self, engine: InsightEngine) -> None:
         """System prompt must explicitly exclude furniture from scope."""

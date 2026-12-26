@@ -126,7 +126,7 @@ def test_static_instruction_has_no_turn_data():
 _PROMPT_CEILINGS = {"syd_orchestrator": 26_952, "triage": 23_352, "design": 29_375, "quote": 43_739}
 _ALL_PROMPTS_CEILING = 123_418
 _TOOLS_CEILINGS = {"syd_orchestrator": 4_866, "triage": 5_933, "design": 8_372, "quote": 7_195}
-_INSIGHT_RULES_CEILING = 11_687  # without the price book and the packages, which grow with the data
+_INSIGHT_RULES_CEILING = 11_820  # without the price book and the packages, which grow with the data
 
 
 def _declared_length(tool) -> int:

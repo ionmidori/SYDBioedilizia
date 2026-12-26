@@ -686,6 +686,8 @@ rifare tutto, moderno con doccia walk-in. La finestra va bene così."
 - element_choices: nessuno (si sostituisce tutto; la finestra non è in un pacchetto scelto)
 - suggestions: nessuna (le voci del bagno le calcola il backend)
 - unmapped_work_requests: nessuna
+- client_requests: `do` `altro` "lo voglio rifare tutto", covered_by `ASM-BAGNO-FULL`; `keep` `infissi`
+  "la finestra va bene così"
 **NON incluso**: specchio, lampade, accessori ← arredamento. Il mobile lavabo (`BAG-MOB-001`) solo
 se il cliente lo vuole.
 
