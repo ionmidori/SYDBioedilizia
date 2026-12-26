@@ -19,6 +19,7 @@ from src.schemas.room import DEFAULT_ROOM_ID
 from src.services.insight_engine import InsightAnalysis
 from src.services.intervention_expansion import TAKEN_OUT_AGAIN_KIND
 from src.services.quote_build import BuiltDraft, build_draft
+from src.services.quote_drafts import DraftSaveOutcome, DraftSaveResult
 from src.tools import quote_tools
 from src.utils.datetime_utils import utc_now
 from tests.unit.test_quote_carry_over_specs import BATH, _edited_quote, _expanded, _moved
@@ -27,6 +28,7 @@ from tests.unit.test_quoted_works import _analysis
 from tests.unit.test_room_quote import ROOMS, _file, _project, _quote, _s
 
 TILES, DRAINS, CONTAINER = "BAG-RIV-001", "IMP-ID-001", "SMAL-001"
+KEPT_OUT = "erano state modificate da SYD Bioedilizia, quindi non le ho reinserite"
 WHOLE_BATH = _analysis("ASM-BAGNO-FULL", measures={"mq": 6})
 KITCHEN_TOP = _analysis(suggestions=(_s("CUC-TOP-002", 3),))
 STORED = BATH.model_copy(update={"generated_at": utc_now() - timedelta(days=2)})
@@ -125,15 +127,55 @@ async def test_an_untouched_quote_is_the_same() -> None:
     assert [i for i in quote.items if i.room_id == "bagno1"] and _places(quote, TILES) == [("bagno1", 13.86)]
 
 
+@pytest.mark.parametrize("relay", [True, False], ids=["with_the_team", "client_draft"])
 @pytest.mark.parametrize("bath", [WHOLE_BATH, _analysis(suggestions=(_s(TILES, 13.86),))], ids=["package", "line"])
-async def test_a_request_for_that_line_alone_reaches_the_team(bath: InsightAnalysis) -> None:
-    """Nothing changes in the quote, but "nothing to change" would hide the client's request."""
-    with _asked(_without(TILES), bath=bath, kitchen=_analysis()) as mocks:
+async def test_a_request_for_that_line_alone_reaches_the_team(bath: InsightAnalysis, relay: bool) -> None:
+    """Nothing changes in the quote, but "nothing to change" would hide the client's request, and
+    "Ho preparato la modifica" would promise a work that is not there."""
+    with _asked(_without(TILES), bath=bath, kitchen=_analysis(), relay=relay) as mocks:
         reply = await _quote()
-    quote, checks = _outcome(mocks)
+    quote, checks = _outcome(mocks, relay=relay)
 
-    assert "Ho preparato la modifica" in reply
+    assert KEPT_OUT in reply and "premi «Invia richiesta»" in reply
+    assert "Ho preparato" not in reply and "Ho registrato" not in reply
     assert _places(quote, TILES) == [] and len(checks) == 1
+
+
+async def test_that_line_asked_while_the_team_takes_the_quote() -> None:
+    with _asked(_without(TILES), kitchen=_analysis(), relay=False) as mocks:
+        mocks["saved"].return_value = DraftSaveResult(DraftSaveOutcome.WITH_THE_TEAM, "in_review", "PRV-2026-0042", 5)
+        reply = await _quote()
+
+    assert KEPT_OUT in reply and mocks["staged"].await_count == 1
+
+
+async def test_a_sent_quote_stays_valid_when_that_line_is_asked() -> None:
+    with _asked(_without(TILES), kitchen=_analysis(), relay=False) as mocks:
+        mocks["saved"].return_value = DraftSaveResult(
+            DraftSaveOutcome.REVISED, "draft", "PRV-2026-0042", 5, sent_before=True)
+        reply = await _quote()
+
+    assert KEPT_OUT in reply and "resta valido" in reply
+
+
+@pytest.mark.parametrize("relay", [True, False], ids=["with_the_team", "client_draft"])
+async def test_a_new_work_is_confirmed_as_before(relay: bool) -> None:
+    """The bathroom is analysed at each request: who asks for a kitchen top hears of the top."""
+    with _asked(_without(TILES), relay=relay) as mocks:
+        reply = await _quote()
+
+    assert KEPT_OUT not in reply and ("Ho preparato la modifica" if relay else "Ho registrato") in reply
+    assert len(_outcome(mocks, relay=relay)[1]) == 1
+
+
+def test_that_reply_answers_an_earlier_removal() -> None:
+    """New talk in the room's chip, after it, asks for the room again."""
+    history = [
+        {"role": "user", "content": "Togli il bagno dal preventivo"},
+        {"role": "tool", "content": quote_tools._kept_out_reply()},
+        {"role": "user", "content": "Vorrei ritinteggiare", "room_id": "bagno1"},
+    ]
+    assert quote_tools._rooms_taken_out(history, ROOMS) == set()
 
 
 async def test_an_old_check_of_another_room_does_not_make_a_change() -> None:
