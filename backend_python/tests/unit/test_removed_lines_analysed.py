@@ -28,7 +28,7 @@ from tests.unit.test_quoted_works import _analysis
 from tests.unit.test_room_quote import ROOMS, _file, _project, _quote, _s
 
 TILES, DRAINS, CONTAINER = "BAG-RIV-001", "IMP-ID-001", "SMAL-001"
-KEPT_OUT = "erano state modificate da SYD Bioedilizia, quindi non le ho reinserite"
+KEPT_OUT = "erano state tolte o spostate da SYD Bioedilizia, quindi non le ho reinserite"
 WHOLE_BATH = _analysis("ASM-BAGNO-FULL", measures={"mq": 6})
 KITCHEN_TOP = _analysis(suggestions=(_s("CUC-TOP-002", 3),))
 STORED = BATH.model_copy(update={"generated_at": utc_now() - timedelta(days=2)})

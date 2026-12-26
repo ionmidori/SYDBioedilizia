@@ -1446,8 +1446,9 @@ def _kept_out_reply() -> str:
     """The request gives again only works the team had taken out (`without_removed`): it is ready
     for the team, but the quote has nothing new."""
     return (
-        "Queste lavorazioni erano state modificate da SYD Bioedilizia, quindi non le ho reinserite. "
-        f"Se premi «{SEND_BUTTON}», SYD Bioedilizia valuterà se rimetterle."
+        "Le lavorazioni del preventivo sono rimaste le stesse. Alcune voci erano state tolte o spostate da "
+        "SYD Bioedilizia, quindi non le ho reinserite. "
+        f"Se premi «{SEND_BUTTON}», SYD Bioedilizia riceverà quello che mi hai chiesto e valuterà se rimetterle."
     )
 
 
