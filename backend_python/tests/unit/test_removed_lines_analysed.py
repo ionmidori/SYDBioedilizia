@@ -13,7 +13,7 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from src.schemas.intervention_spec import RoomInterventionSpec, StoredExtraItem
+from src.schemas.intervention_spec import RoomInterventionSpec, StoredExtraItem, StoredMeasure
 from src.schemas.quote import QuoteItem
 from src.schemas.room import DEFAULT_ROOM_ID
 from src.services.insight_engine import InsightAnalysis
@@ -166,6 +166,28 @@ async def test_a_new_work_is_confirmed_as_before(relay: bool) -> None:
 
     assert KEPT_OUT not in reply and ("Ho preparato la modifica" if relay else "Ho registrato") in reply
     assert len(_outcome(mocks, relay=relay)[1]) == 1
+
+
+async def test_a_new_measure_is_told_before_that_line() -> None:
+    """The lines stay on the confirmed 6 m² and the 8 wait on the card: the client must hear it."""
+    confirmed = STORED.model_copy(update={"measures": [StoredMeasure(name="mq", value=6, source="confirmed")]})
+    bath = _analysis("ASM-BAGNO-FULL", measures={"mq": 8})
+    items = [i for i in _bath_lines(confirmed) if i.sku != TILES]
+    with _asked(items, bath=bath, kitchen=_analysis(), relay=False, spec=confirmed):
+        reply = await _quote()
+
+    assert reply.startswith(quote_tools.MEASURES_TO_REPORT) and "calcolato su 6" in reply and KEPT_OUT in reply
+
+
+async def test_works_that_leave_are_not_hidden_by_that_line() -> None:
+    """The client keeps the floor: its lines leave the quote, so something did change."""
+    bath = _analysis("ASM-BAGNO-FULL", measures={"mq": 6}, choices={"pavimento": "keep"})
+    with _asked(_without(TILES), bath=bath, kitchen=_analysis()) as mocks:
+        reply = await _quote()
+    quote, checks = _outcome(mocks)
+
+    assert len(quote.items) < len(_without(TILES)) and len(checks) == 1
+    assert KEPT_OUT not in reply and "Ho preparato la modifica" in reply
 
 
 def test_that_reply_answers_an_earlier_removal() -> None:

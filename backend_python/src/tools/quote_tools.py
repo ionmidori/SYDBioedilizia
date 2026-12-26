@@ -2226,10 +2226,11 @@ async def suggest_quote_items_wrapper(
             return any(w.kind == TAKEN_OUT_AGAIN_KIND and w.room_id in analysed_ids for w in built.ai_warnings)
 
         def only_kept_out() -> bool:
-            """Those lines are all the request has: the draft adds nothing to the quote."""
-            return current_quote is not None and given_again() and not asks_more() and not adds_works(
-                current_quote.items, built.quote.items, current_quote.manual_work, built.manual_work
-            )
+            """Those lines are all the request has: the draft has the works of the quote, no more and no fewer."""
+            if current_quote is None or asks_more() or not given_again():
+                return False
+            before_after = (current_quote.items, built.quote.items, current_quote.manual_work, built.manual_work)
+            return not adds_works(*before_after) and not only_drops(*before_after)
 
         def model_slip() -> bool:
             """The proposal only drops lines of the team's quote and the client asked no
@@ -2321,7 +2322,8 @@ async def suggest_quote_items_wrapper(
                 "aggiornato via email."
             )
         if only_kept_out():
-            return _kept_out_reply() + still_valid + _left_out_note(left_out)
+            to_complete = f"\n\n{_CARD_DRAFT_NOTE}" if any(r.card_to_confirm for r in results) else ""
+            return _measures_block(results) + _kept_out_reply() + still_valid + _left_out_note(left_out) + to_complete
         headline += _manual_work_note(built.manual_work) + _left_out_note(left_out)
         # What this request analysed: the carried sections are the team's business.
         carried_ids = {room.room_id for room in carried.rooms}
