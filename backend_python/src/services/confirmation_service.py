@@ -15,7 +15,7 @@ access token (section key and quote number instead).
 """
 import asyncio
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, get_args
 
 from google.api_core.exceptions import NotFound
@@ -72,6 +72,7 @@ from src.services.quote_drafts import (
 )
 from src.services.quote_followup import has_pending_proposal
 from src.services.quote_state import ai_draft_action
+from src.services.quoted_works import team_line_checks
 from src.services.spec_confirmation import confirm, measure_needs_answer
 from src.utils.datetime_utils import utc_now
 
@@ -181,12 +182,25 @@ def _computed(
     """The lines of each section. `current`: the quote they go into, whose lines are never taken
     out (`section_skus`); the card, which shows no line, does without it."""
     return [
-        (s, expand_stored_spec(
+        (s, _with_team_checks(s, expand_stored_spec(
             s.spec, library, units, room_type=s.room_type,
             quoted_skus=section_skus(current, s.section_id, has_quote=has_quote),
-        ))
+        ), library, units, current))
         for s in sections
     ]
+
+
+def _with_team_checks(
+    section: _Section, expansion: Expansion, library: AssemblyLibrary, units: dict[str, str],
+    current: CurrentQuote | None,
+) -> Expansion:
+    """The lines with the checks on the ones the team edited in this room (`team_line_checks`)."""
+    if current is None or section.section_id in (None, DEFAULT_ROOM_ID):
+        return expansion
+    all_replaced = section.spec.model_copy(update={"element_choices": []})
+    unchosen = expand_stored_spec(all_replaced, library, units, room_type=section.room_type)
+    checks = team_line_checks(current, section.key, expansion, unchosen)
+    return replace(expansion, warnings=[*expansion.warnings, *checks])
 
 
 def _options(element: AssemblyElement) -> list[ElementAction]:
@@ -319,14 +333,15 @@ async def _recalculate(
     to_quote = bool(builds) and builds[0].section_id is not None
     db = get_async_firestore_client()
     # Only the sections with a spec are recomputed: the others of the current draft
-    # stay (a quote made before the rooms, a room without a spec, the team's lines),
-    # except the rooms the client cleared (D7).
+    # stay (a quote made before the rooms, a room without a spec), except the rooms the
+    # client cleared (D7). The team's lines stay in the recomputed sections too.
     built, _carried = build_draft_keeping(
         project_id, user_id, builds, units.rooms, to_quote=to_quote,
         current=current,
         archived_room_ids={r.room_id for r in units.rooms if r.cleared_at is not None},
         keep_archived=False,
         rest_of_home_quoted=any(b.section_id == DEFAULT_ROOM_ID and b.expansion.lines for b in builds),
+        team_lines=[i for i in current.items if i.manual_override] if current is not None else (),
     )
     now = utc_now()
     dossier = await gather_dossier_inputs(db, project_id, user_id, now)

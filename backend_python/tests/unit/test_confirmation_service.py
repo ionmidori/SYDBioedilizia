@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from google.api_core.exceptions import NotFound
 from src.core.exceptions import AppException
+from src.core.money import line_total
 from src.repositories.spec_store import CHAT_SPEC_KEY
 from src.schemas.assembly_library import MEASURE_LABELS, ElementAction
 from src.schemas.confirmation import ConfirmationUpdate, ElementChoiceState, ElementOption, MeasureState
@@ -30,6 +31,7 @@ from src.services.intervention_expansion import ACTION_LABELS
 from src.services.pricing_service import PricingService
 from src.services.quote_carry_over import LEGACY_SECTION_ID, CurrentQuote
 from src.services.quote_drafts import DraftSaveOutcome, DraftSaveResult, QuoteStatusView
+from src.services.quoted_works import team_line_note
 from src.tools import quote_tools
 from src.utils.datetime_utils import utc_now
 
@@ -669,3 +671,126 @@ async def test_the_drain_stays_out_after_a_card_recalculation() -> None:
 async def test_a_quote_the_card_cannot_read_keeps_the_drain() -> None:
     limited = WITH_DRAIN.model_copy(update={"client_requests": [DRAINS]})
     assert await _drain_after_the_card(limited, None, _draft()) == (True, ["constraint_violated"])
+
+
+# ── The lines the technician edited stay in the draft ─────────────────────────
+
+BATH_AT_8_MQ = _measure("mq", 8)
+
+
+async def _recalculated(
+    update: ConfirmationUpdate, items: list[QuoteItem] | None = None, *,
+    specs: dict[str, RoomInterventionSpec] | None = None, rooms: list[RoomSchema] | None = None,
+) -> tuple[Any, list[str]]:
+    """The draft after the client confirms the bathroom, from a quote with `items` (None: no
+    quote yet), and what it says about the lines the technician edited."""
+    current = CurrentQuote(items=items, rooms=[], manual_work=[], version=1) if items is not None else None
+    with _project(specs or {"bagno1": BAGNO}, _draft(), current=current, rooms=rooms) as mocks:
+        result = await confirm_section(PID, UID, "bagno1", update)
+    assert result.recalculated
+    _db, _pid, quote, request = mocks["saved"].await_args.args
+    return quote, [w.message for w in request.ai_warnings if "riga modificata da SYD" in w.message]
+
+
+async def _quoted_bath() -> list[QuoteItem]:
+    quote, _ = await _recalculated(_measure("mq", 6))
+    return quote.items
+
+
+def _edited(item: QuoteItem, **changes: Any) -> QuoteItem:
+    """`item` as `normalise_items` stores it once the technician changes it."""
+    line = item.model_copy(update={**changes, "manual_override": True})
+    return line.model_copy(update={"total": line_total(line.qty, line.unit_price)})
+
+
+def _with_edit(items: list[QuoteItem], sku: str, **changes: Any) -> list[QuoteItem]:
+    assert any(i.sku == sku for i in items)
+    return [_edited(i, **changes) if i.sku == sku else i for i in items]
+
+
+def _lines_of(quote: Any, sku: str) -> list[tuple[float, float, bool]]:
+    return [(i.qty, i.unit_price, i.manual_override) for i in quote.items if i.sku == sku]
+
+
+async def test_confirm_keeps_the_lines_the_team_edited() -> None:
+    """The technician added a line and changed a price; the client then confirms a measure."""
+    items = _with_edit(await _quoted_bath(), "BAG-RIV-001", unit_price=45.0)
+    added = _edited(items[0], sku="TEAM-1", description="Nicchia", qty=1, unit_price=300.0)
+    quote, _ = await _recalculated(BATH_AT_8_MQ, [*items, added])
+
+    assert _lines_of(quote, "TEAM-1") == [(1, 300.0, True)]
+    assert _lines_of(quote, "BAG-RIV-001") == [(13.86, 45.0, True)]
+    assert _lines_of(quote, "DEM-002") == [(8, 18.5, False)]  # the others follow the new measure
+    # 4602.44 computed, less 18.48 x 38 of listed tiles, plus the two lines of the technician.
+    assert quote.financials.subtotal == Decimal("4823.90")
+    assert sum(r.room_subtotal for r in quote.rooms) == quote.financials.subtotal
+    assert quote.estimate.low < quote.financials.grand_total < quote.estimate.high
+
+
+async def test_confirming_twice_keeps_one_team_line() -> None:
+    items = _with_edit(await _quoted_bath(), "BAG-RIV-001", unit_price=45.0)
+    first, _ = await _recalculated(BATH_AT_8_MQ, items)
+    second, _ = await _recalculated(BATH_AT_8_MQ, first.items)
+
+    assert _lines_of(second, "BAG-RIV-001") == [(13.86, 45.0, True)]
+    assert second.items == first.items and second.financials == first.financials
+
+
+async def test_a_team_line_beside_a_computed_one_keeps_both() -> None:
+    items = await _quoted_bath()
+    toilet = next(i for i in items if i.sku == "BAG-SAN-001")
+    quote, _ = await _recalculated(_measure("mq", 6), [*items, _edited(toilet, unit_price=77.0)])
+
+    assert _lines_of(quote, "BAG-SAN-001") == [(1, 550.0, False), (1, 77.0, True)]
+    assert quote.financials.subtotal == Decimal("4175.08")
+
+
+async def test_after_a_clear_the_rooms_left_keep_the_team_lines() -> None:
+    items = _with_edit(await _quoted_bath(), "BAG-RIV-001", unit_price=45.0)
+    current = CurrentQuote(items=items, rooms=[], manual_work=[], version=1)
+    with _project({"bagno1": BAGNO}, _draft(), current=current) as mocks:  # "cucina1" cleared
+        assert await confirmation_service.recalculate_after_clear(PID, UID) is True
+
+    assert _lines_of(_saved_quote(mocks["saved"]), "BAG-RIV-001") == [(13.86, 45.0, True)]
+
+
+async def test_a_new_measure_flags_the_line_the_team_edited() -> None:
+    items = _with_edit(await _quoted_bath(), "BAG-RIV-001", unit_price=45.0)
+    _, unchanged = await _recalculated(_measure("mq", 6), items)
+    quote, checks = await _recalculated(BATH_AT_8_MQ, items)
+    _, again = await _recalculated(BATH_AT_8_MQ, quote.items)
+
+    assert unchanged == []  # only the price differs: nothing new to check
+    assert checks == again == [team_line_note("BAG-RIV-001")]
+
+
+async def test_a_kept_element_flags_the_line_the_team_edited() -> None:
+    """The client keeps the sanitary ware the technician had repriced: the line stays, to check."""
+    items = _with_edit(await _quoted_bath(), "BAG-SAN-001", unit_price=700.0)
+    keep = ConfirmationUpdate.model_validate({"element_choices": [{"element": "sanitari", "action": "keep"}]})
+    quote, checks = await _recalculated(keep, items)
+
+    assert _lines_of(quote, "BAG-SAN-001") == [(1, 700.0, True)]
+    assert quote.financials.subtotal == Decimal("4248.08")
+    assert checks == [team_line_note("BAG-SAN-001")]
+
+
+async def test_a_cleared_room_loses_the_team_lines_too() -> None:
+    """D7: what the client cleared leaves the draft, whoever wrote it."""
+    items = await _quoted_bath()
+    in_the_kitchen = _edited(items[0], sku="TEAM-1", room_id="cucina1")
+    cleared = ROOMS[2].model_copy(update={"cleared_at": utc_now()})
+    quote, _ = await _recalculated(
+        _measure("mq", 6), [*items, in_the_kitchen], rooms=[ROOMS[0], ROOMS[1], cleared]
+    )
+    assert quote.items == items
+
+
+async def test_without_team_lines_the_draft_is_the_same() -> None:
+    """The quote it replaces changes nothing when the technician edited none of its lines."""
+    first, _ = await _recalculated(BATH_AT_8_MQ)
+    quote, checks = await _recalculated(BATH_AT_8_MQ, await _quoted_bath())
+
+    assert (quote.items, quote.rooms, quote.financials, quote.estimate) == (
+        first.items, first.rooms, first.financials, first.estimate)
+    assert quote.financials.subtotal == Decimal("4602.44") and checks == []

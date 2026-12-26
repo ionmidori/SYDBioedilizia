@@ -375,3 +375,19 @@ def test_a_room_leaves_when_the_client_asks_or_keeps_every_element() -> None:
     kept, _ = _keeping(_emptied("bagno1", "Bagno", packages=[{"assembly_id": "ASM-PARETI-BIANCHE"}]), kitchen)
 
     assert {i.sku for i in asked.quote.items} == {i.sku for i in kept.quote.items} == {"CUC-TOP-002"}
+
+
+def test_team_lines_in_generale_are_not_doubled() -> None:
+    """"Generale" with a spec of its own (quotes of before 30 Nov 2026) is recomputed like a
+    room, but its team lines are already carried by `sections_to_carry`."""
+    team = [_old("TEAM-GEN", DEFAULT_ROOM_ID, override=True), _old("TEAM-BAG", "bagno1", override=True)]
+    built, _ = build_draft_keeping(
+        PID, UID,
+        [_unit("bagno1", "Bagno", _line("BAG-SAN-001", "1", origin="extra")),
+         _unit(DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, _line("PIT-001", "10", origin="extra"))],
+        ROOMS, to_quote=True, current=CurrentQuote(items=team, rooms=[], manual_work=[]), archived_room_ids=set(),
+        keep_archived=False, rest_of_home_quoted=True, team_lines=team,
+    )
+
+    assert sorted(i.sku for i in built.quote.items) == ["BAG-SAN-001", "PIT-001", "TEAM-BAG", "TEAM-GEN"]
+    assert sum(r.room_subtotal for r in built.quote.rooms) == built.quote.financials.subtotal

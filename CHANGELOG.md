@@ -75,6 +75,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **House details**: once saved, they are shown and can be edited again. The budget can be
   up to 100 million euros.
 - **"Riprova" in the chat**: a message sent again keeps its photos and stays one message.
+- **Lines edited by the technician (admin)**: they stay in the draft when the client confirms a
+  room's card, with their price and quantity. "Da verificare" says when the calculation now
+  gives another quantity, or when the client keeps that element.
 - **Quote emails (admin)**: a send that was interrupted is tried again on its own; after
   the last attempt it shows as failed, and the quote can be sent again. `ResultUnknown`
   means that the client may have received it: ask before sending again.

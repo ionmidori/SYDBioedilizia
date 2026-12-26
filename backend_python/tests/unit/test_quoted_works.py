@@ -15,8 +15,10 @@ from src.schemas.intervention_spec import ClientRequest, PrezzarioLine, RoomInte
 from src.schemas.quote import ManualWorkItem, QuoteItem, QuoteRoom
 from src.schemas.room import RoomSchema
 from src.services.insight_engine import ElementChoice, InsightAnalysis, PackageChoice, SKUItemSuggestion, SpecMeasure
+from src.services.intervention_expansion import ExpandedLine, Expansion, ExpansionWarning
 from src.services.quote_carry_over import CurrentQuote
 from src.services.quote_drafts import DraftSaveOutcome, DraftSaveResult
+from src.services.quoted_works import team_line_checks, team_line_note
 from src.tools import quote_tools
 from src.utils.datetime_utils import utc_now
 from tests.unit.test_quote_relay_proposal import RELAYED, WITH_THE_TEAM
@@ -861,3 +863,36 @@ async def test_the_team_hears_of_the_drain_of_a_room_left_out():
     assert "**Bagno**: non ho lavori da quotare" in reply
     [warning] = [w for w in mocks["saved"].await_args.args[3].ai_warnings if w.kind == "constraint_applied"]
     assert (warning.room_id, warning.room_label, warning.skus) == ("bagno1", "Bagno", [MOVED_DRAIN])
+
+
+# ── The technician's lines when the card recalculates (no analysis) ───────────
+
+
+def _expansion(*lines: tuple[str, str], warnings: tuple[str, ...] = ()) -> Expansion:
+    return Expansion(
+        lines=[ExpandedLine(sku=sku, qty=Decimal(qty), reasoning="", origin="package") for sku, qty in lines],
+        warnings=[ExpansionWarning("admin_check", message) for message in warnings],
+    )
+
+
+@pytest.mark.parametrize("items, computed, unchosen, flagged", [
+    pytest.param((_line(PAINT, 30, manual_override=True),), ((PAINT, "38"),), ((PAINT, "38"),), True, id="other_quantity"),
+    pytest.param((_line(PAINT, 30, manual_override=True),), (), ((PAINT, "30"),), True, id="element_kept_by_the_client"),
+    pytest.param((_line(PAINT, 38, manual_override=True),), ((PAINT, "38"),), ((PAINT, "38"),), False, id="only_the_price"),
+    pytest.param((_line("TEAM-1", 2, manual_override=True),), ((PAINT, "38"),), ((PAINT, "38"),), False, id="only_the_team_has_it"),
+    pytest.param((_line(PAINT, 38), _line(PAINT, 5, manual_override=True)), ((PAINT, "38"),), ((PAINT, "38"),), False,
+                 id="beside_a_computed_line"),
+    pytest.param((_line(PAINT, 30, "bagno1", manual_override=True),), ((PAINT, "38"),), ((PAINT, "38"),), False,
+                 id="another_room"),
+])
+def test_team_line_checks_only_where_the_calculation_differs(items, computed, unchosen, flagged):
+    checks = team_line_checks(_quoted(*items), "camera1", _expansion(*computed), _expansion(*unchosen))
+    assert [(c.kind, c.message, c.skus) for c in checks] == (
+        [("admin_check", team_line_note(PAINT), (PAINT,))] if flagged else []
+    )
+
+
+def test_a_team_line_check_is_not_said_twice():
+    """The last analysis left the same check in the spec."""
+    said = _expansion((PAINT, "38"), warnings=(team_line_note(PAINT),))
+    assert team_line_checks(_quoted(_line(PAINT, 30, manual_override=True)), "camera1", said, said) == []
