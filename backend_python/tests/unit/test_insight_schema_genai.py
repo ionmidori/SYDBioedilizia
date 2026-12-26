@@ -12,10 +12,13 @@ No draft quote was ever saved → nothing to submit → no admin email.
 The test converts the model through the SAME transformer the SDK uses for
 response_schema, so any future unsupported-keyword regression fails here.
 """
+from typing import get_args
+
 import pytest
 from google.genai import _transformers as genai_transformers
 from pydantic import BaseModel, ValidationError
 from src.schemas.assembly_library import FORMULA_VARIABLES, AssemblyLibrary
+from src.schemas.intervention_spec import RequestElement, RequestIntent
 from src.services import assembly_library, price_book
 from src.services.insight_engine import InsightAnalysis, SKUItemSuggestion, response_schema_for
 
@@ -86,6 +89,16 @@ def test_dynamic_schema_converts_to_genai_schema(
 ) -> None:
     schema = genai_transformers.t_schema(None, response_schema_for(library, seed_skus, room_type=room_type))
     _assert_no_additional_properties(schema.model_dump(exclude_none=True))
+
+
+@pytest.mark.parametrize("room_type", [None, "cucina"])
+def test_the_response_schema_lists_the_request_elements(
+    library: AssemblyLibrary, seed_skus: list[str], room_type: str | None
+) -> None:
+    props = _genai_properties(response_schema_for(library, seed_skus, room_type=room_type))
+    request = props["client_requests"]["items"]["properties"]
+    assert request["intent"]["enum"] == list(get_args(RequestIntent))
+    assert request["element"]["enum"] == list(get_args(RequestElement))
 
 
 def test_dynamic_schema_enumerates_packages_skus_and_measures(

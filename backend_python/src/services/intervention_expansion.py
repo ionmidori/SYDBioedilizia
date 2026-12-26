@@ -47,6 +47,7 @@ from src.schemas.intervention_spec import (
 from src.schemas.quote import ManualWorkOriginType
 from src.schemas.room import RoomBrief
 from src.services.assembly_library import referenced_skus
+from src.services.client_requests import merge_requests
 from src.services.insight_engine import InsightAnalysis, PackageChoice, SKUItemSuggestion, SpecMeasure
 from src.services.room_geometry import DEFAULT_HEIGHT_M, derive_measures, height_assumed
 from src.services.room_sku_domain import assembly_allowed, sku_allowed, sku_domain
@@ -901,6 +902,7 @@ def spec_from_analysis(
         ],
         unmapped_work_requests=[r.strip() for r in analysis.unmapped_work_requests if r.strip()],
         prezzario_lines=list(prezzario),
+        client_requests=merge_requests([], analysis.client_requests),
         library_version=library_version,
         generated_at=now,
     )

@@ -18,7 +18,7 @@ from types import GenericAlias
 from typing import Annotated, Any, Literal, cast
 
 from google.genai import types as genai_types
-from pydantic import BaseModel, Field, JsonValue, ValidationError, create_model, field_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, create_model, field_validator
 
 from src.core.chat_timing import current_trace_id, record_genai_usage
 from src.core.config import settings
@@ -31,7 +31,7 @@ from src.schemas.assembly_library import (
     ElementAction,
     formula_variables,
 )
-from src.schemas.intervention_spec import PrezzarioUnit
+from src.schemas.intervention_spec import ClientRequest, PrezzarioUnit, readable_requests
 from src.services.assembly_library import load_library
 from src.services.pricing_service import PricingService
 from src.services.room_sku_domain import allowed_skus, assembly_allowed, sku_allowed
@@ -114,6 +114,9 @@ class UnmappedWorkEstimate(BaseModel):
 class InsightAnalysis(BaseModel):
     """Structured output produced by InsightEngine.analyze_project_for_quote()."""
     # NO extra="forbid" — see SKUItemSuggestion (used as Gemini response_schema).
+    # An answer that does not parse is logged with its error: never with the client's words in it.
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     suggestions: list[SKUItemSuggestion] = Field(
         default_factory=list,
         description="Single price-book items NOT covered by the chosen packages."
@@ -137,6 +140,10 @@ class InsightAnalysis(BaseModel):
             "Works of the list \"Lavori già nel preventivo di questa stanza\" (their code, or their text) the client "
             "asks to take out or to replace. Empty when there is no such list or the client asks none"
         ),
+    )
+    client_requests: list[ClientRequest] = Field(
+        default_factory=list,
+        description="Every work and every limit the client asked for in this room, in their words (a record: it changes no other field)",
     )
     summary: str = Field(..., description="Brief summary of the identified project requirements.")
     completeness_score: float = Field(
@@ -189,6 +196,12 @@ class InsightAnalysis(BaseModel):
             except ValidationError:
                 logger.info("[InsightEngine] Invalid work estimate dropped.")
         return kept
+
+    @field_validator("client_requests", mode="before")
+    @classmethod
+    def _readable_requests(cls, value: object) -> list[ClientRequest]:
+        """A broken request is dropped, not an error (`readable_requests`)."""
+        return readable_requests(value)
 
     @field_validator("measures")
     @classmethod
@@ -600,13 +613,18 @@ Le fonti:
 Tutte le altre misure (`mq_parete` = la parete da abbattere, `ml_*`, `n_*`) non si stimano: se il
 cliente non le ha dette e la foto non le mostra, omettile (il backend le chiede al cliente).
 
-**FASE 3 — ELEMENTI DA TENERE**
+**FASE 3 — ELEMENTI DA TENERE E RICHIESTE**
 In `element_choices` metti solo gli elementi che il cliente NON vuole sostituire:
 - `keep`: il cliente vuole tenere l'elemento (es. "i sanitari li teniamo", "il pavimento resta").
   Se intorno si demolisce, il backend prevede smontaggio e rimontaggio e lo segnala al tecnico.
 - `reuse`: solo quando il cliente dice esplicitamente di smontarlo e rimontarlo (es. "smontate
   i sanitari e rimontateli dopo").
 Un elemento non indicato si sostituisce.
+In `client_requests` elenca ogni lavoro e ogni limite chiesto dal cliente per questa stanza, anche se già
+in `element_choices`: `intent` (`do` fare, `keep` tenere, `do_not_touch` non toccare né spostare, `only_part`
+solo una parte), `element` (`altro` se nessuno corrisponde), `words` (le sue parole, copiate) e `covered_by`
+(codici o testi della specifica che la soddisfano). Se cambia idea, solo l'ultima richiesta.
+L'elenco registra e basta: pacchetti, voci e misure si scelgono come sempre.
 
 **FASE 4 — VOCI SINGOLE E RICHIESTE FUORI LISTINO**
 - `suggestions`: solo lavori del listino che i pacchetti scelti non comprendono, con quantità
@@ -642,10 +660,8 @@ Assegna `completeness_score` (0.0-1.0):
    es. tinteggiatura delle pareti → `PIT-001` in `suggestions`, soffitto → `ASM-SOFFITTO`.
 3. **Fase WBS obbligatoria**: ogni voce in `suggestions` ha il campo `phase` compilato.
 4. **Quantità plausibili** nelle `suggestions`: es. 10-14 punti luce per 70mq; non 100 prese per 10mq.
-5. **Arredamento**: niente mobili, cucine componibili, elettrodomestici, tende, lampade, salvo le
-   ECCEZIONI SULL'ARREDO (mobile lavabo del bagno in `suggestions`; arredo chiesto esplicitamente dal
-   cliente in un'altra stanza in `unmapped_work_requests` con "(da valutare)"). Un arredo visto solo
-   nel render non va da nessuna parte.
+5. **Arredamento**: vale l'elenco ESCLUSO, salvo le ECCEZIONI SULL'ARREDO. Un arredo visto solo nel render
+   non va da nessuna parte.
 6. **IVA**: non applicarla — gestita dal backend automaticamente.
 7. **Parete portante**: se il cliente la conferma, scegli `if_portante` (il backend avvisa il tecnico);
    se è solo sospettata, chiedilo in `missing_info` e abbassa lo score.
@@ -670,6 +686,8 @@ rifare tutto, moderno con doccia walk-in. La finestra va bene così."
 - element_choices: nessuno (si sostituisce tutto; la finestra non è in un pacchetto scelto)
 - suggestions: nessuna (le voci del bagno le calcola il backend)
 - unmapped_work_requests: nessuna
+- client_requests: `do` `altro` "lo voglio rifare tutto", covered_by `ASM-BAGNO-FULL`; `keep` `infissi`
+  "la finestra va bene così"
 **NON incluso**: specchio, lampade, accessori ← arredamento. Il mobile lavabo (`BAG-MOB-001`) solo
 se il cliente lo vuole.
 
@@ -682,6 +700,9 @@ nuovi. Vorrei spostare la colonna di scarico e fare un vespaio aerato sotto il p
 - suggestions: `IMP-ID-003` qty 1, fase Impianti (spostamento colonna di scarico, fuori dal pacchetto)
 - unmapped_work_requests: "Vespaio aerato sotto il pavimento" (nessuna voce di listino)
 - unmapped_work_estimates: "Vespaio aerato sotto il pavimento", qty 6, unit `mq` (il pavimento è di 6 mq)
+- client_requests: `keep` `sanitari` "i sanitari li teniamo"; `do` `scarichi` "spostare la colonna di
+  scarico", covered_by `IMP-ID-003`; `do` `pavimento` "fare un vespaio aerato", covered_by "Vespaio
+  aerato sotto il pavimento"
 
 ## Auto-Verifica Obbligatoria (Self-Correction)
 
@@ -689,11 +710,8 @@ PRIMA di restituire il risultato, esegui questo controllo su ogni voce di `sugge
 e ogni richiesta di `unmapped_work_requests`:
 → "Questa voce è un lavoro edile/impiantistico che richiede un operaio specializzato in cantiere?"
 → Se SÌ: includi. Se NO (è un mobile, un elettrodomestico, una lampada): rimuovi, salvo le
-  ECCEZIONI SULL'ARREDO (mobile lavabo del bagno; arredo chiesto dal cliente, "da valutare").
+  ECCEZIONI SULL'ARREDO.
 
-RICORDA: SYD Bioedilizia fa SOLO ristrutturazione edile strutturale (con le eccezioni sull'arredo).
-Il preventivo copre ESCLUSIVAMENTE i lavori per trasformare fisicamente lo spazio.
-Pacchetti in `packages` con le loro misure in `measures`: le quantità le calcola il backend.
 Analizza la conversazione e produci la risposta strutturata.
 """
 

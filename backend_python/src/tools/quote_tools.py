@@ -25,12 +25,12 @@ from src.repositories.conversation_repository import ConversationRepository
 from src.repositories.room_repository import get_room_repository
 from src.repositories.spec_store import CHAT_SPEC_KEY, chat_on_card, get_spec_store
 from src.schemas.assembly_library import AssemblyLibrary
-from src.schemas.intervention_spec import PrezzarioLine, RoomInterventionSpec, StoredAdminCheck
+from src.schemas.intervention_spec import ClientRequest, PrezzarioLine, RoomInterventionSpec, StoredAdminCheck
 from src.schemas.quote import ManualWorkItem, QuoteAiWarning, QuoteItem, QuoteRequest
 from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, ROOM_TYPES, PhotoEstimate, RoomSchema
 from src.services.assembly_library import load_library
 from src.services.card_event import CARD_EVENT_TEXTS
-from src.services.client_requests import without_requests
+from src.services.client_requests import constraints, with_constraints, without_requests
 from src.services.insight_engine import InsightAnalysis, InsightEngineError, SKUItemSuggestion, get_insight_engine
 from src.services.intervention_expansion import (
     MAIN_MEASURES,
@@ -1023,6 +1023,30 @@ async def _save_spec(
         return None
 
 
+class _NoActiveSpec(Exception):
+    """The unit has no spec to add to (its room was cleared): nothing is written."""
+
+
+async def _save_constraints(project_id: str, section_key: str, requests: Sequence[ClientRequest]) -> None:
+    """Add the client's new limits to the unit's stored spec, when the rest of the
+    analysis is not saved on it. Best-effort like `_save_spec`; a room the client
+    cleared is never brought back by a limit."""
+    if not constraints(requests):
+        return
+
+    def change(current: RoomInterventionSpec | None) -> RoomInterventionSpec:
+        if current is None:
+            raise _NoActiveSpec
+        return with_constraints(current, requests)
+
+    try:
+        await get_spec_store().update(project_id, section_key, change)
+    except _NoActiveSpec:
+        logger.info("[QuoteTool] No active spec for the client's limits.", extra={"section_key": section_key})
+    except GoogleAPIError as exc:
+        _spec_warning(section_key, exc)
+
+
 def _loses_the_works(fresh: RoomInterventionSpec, stored: RoomInterventionSpec | None) -> bool:
     """The new spec has no work and the stored one has: saved, the card would lose them."""
 
@@ -1062,12 +1086,16 @@ async def _saved_for_the_card(
     return list(await asyncio.gather(*(saved(r) for r in results)))
 
 
-async def _empty_the_card(leaving: list[_UnitResult], project_id: str) -> None:
-    """The rooms the client takes out leave the card too, or its next recalculation would
-    quote their stored works again."""
+async def _empty_the_card(off_card: list[_UnitResult], project_id: str, taken_out: Collection[str]) -> None:
+    """The rooms left without works leave the card too, or its next recalculation would
+    quote their stored works again. Only one the client takes out whole (`taken_out`, by
+    id) loses its limits: "tenete il pavimento che c'è" empties the room and still holds."""
     await asyncio.gather(*(
-        _save_spec(project_id, r.unit.spec_key, r.analysed.fresh, r.before, r.analysed.validated, leaving=True)
-        for r in leaving if r.analysed.fresh is not None
+        _save_spec(
+            project_id, r.unit.spec_key, r.analysed.fresh, r.before, r.analysed.validated,
+            leaving=r.unit.section_id in taken_out,
+        )
+        for r in off_card if r.analysed.fresh is not None
     ))
 
 
@@ -1111,7 +1139,8 @@ async def _analyse(
     the card (`stored_specs`, None: not readable), and the spec stored (not with
     `persist_specs` False: a proposal for the team leaves the card as it is; nor,
     for a room the quote prices (`priced`), one without works over the works stored:
-    `_empty_the_card` does it when the client takes the room out)."""
+    `_empty_the_card` does it when the client takes the room out). When it is not
+    stored, only the client's new limits are added to the stored one."""
     # 7. Analyze with Insight Engine (uses Gemini response_schema structured output)
     room_type = unit.room.room_type if unit.room else None
     analysis = await get_insight_engine().analyze_project_for_quote(
@@ -1161,7 +1190,9 @@ async def _analyse(
     fresh = _build_spec(unit, validated, measures, library, expansion, calculation, prezzario, work_notes)
     spec: RoomInterventionSpec | None = None
     keeps_stored = fresh is not None and priced and _loses_the_works(fresh, stored)
-    if fresh is not None and stored_specs is not None and persist_specs and not keeps_stored:
+    if fresh is not None and stored is not None and (keeps_stored or not persist_specs):
+        await _save_constraints(project_id, unit.spec_key, fresh.client_requests)
+    elif fresh is not None and stored_specs is not None and persist_specs:
         spec = await _save_spec(project_id, unit.spec_key, fresh, stored, validated)
         if spec is not None and not same_confirmations(spec, stored):
             # The client confirmed on the card during the analysis: the lines follow it.
@@ -2014,8 +2045,9 @@ async def suggest_quote_items_wrapper(
         # Only sections the quote prices, and no work for any: a removal if the client asked one
         # (the draft drops them), else a request that changes nothing.
         emptied = _already_quoted(results, current_quote) or []
-        if emptied and not leaving and len(emptied) == 1 and takes_it_out(words):
+        if len(emptied) == 1 and takes_it_out(words):
             leaving = results  # "toglila": there is one it can be about
+            taken_out = {r.unit.section_id for r in results if r.unit.section_id}
         removed = [_room_label(r) for r in leaving] if emptied else []
         if emptied and not removed:
             if takes_it_out(words):
@@ -2104,7 +2136,7 @@ async def suggest_quote_items_wrapper(
             built, carried = draft(results, current_quote)
         off_card = [*leaving, *(r for r in results if r.emptied and all(r is not o for o in leaving))]
         if off_card and not relay and stored_specs is not None:
-            await _empty_the_card(off_card, target_project_id)
+            await _empty_the_card(off_card, target_project_id, taken_out)
         if removed:
             summary = headline = f"Da togliere dal preventivo: {', '.join(removed)}"
         elif to_quote:
@@ -2150,7 +2182,7 @@ async def suggest_quote_items_wrapper(
             # The status changed during the analysis: draft as usual (the save
             # re-checks it), with the specs the card shows saved now.
             results = await _saved_for_the_card(results, target_project_id, stored_specs, priced_ids)
-            await _empty_the_card(off_card, target_project_id)
+            await _empty_the_card(off_card, target_project_id, taken_out)
             results = _with_late_confirmations(results, await _stored_specs(target_project_id))
             # The quote went back to the client: the draft keeps what the client still has (no D8).
             relay = False
