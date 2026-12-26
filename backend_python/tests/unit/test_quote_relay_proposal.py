@@ -2,15 +2,20 @@
 quote, but becomes an AI revision proposal for the team (relay plan, PR 3).
 Nothing is written on the quote, on the room specs or on the card."""
 from contextlib import contextmanager
+from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
+from src.core.money import line_total
+from src.schemas.quote import QuoteItem
 from src.services.insight_engine import InsightAnalysis, InsightEngineError
+from src.services.quote_carry_over import CurrentQuote
 from src.services.quote_drafts import QuoteStatusView
 from src.services.quote_followup import ProposalStaged
 from src.services.quote_proposal import ProposalDraft
 from src.services.quote_step import SEND_BUTTON
 from src.tools import quote_tools
-from tests.unit.test_room_quote import ANALYSES, _bathroom, _project, _quote, _s, _stored
+from src.utils.datetime_utils import utc_now
+from tests.unit.test_room_quote import _FLAT_HISTORY, ANALYSES, _bathroom, _project, _quote, _s, _stored
 
 WITH_THE_TEAM = QuoteStatusView(
     status="in_review", delivery_status=None, quote_number="PRV-2026-0042", version=3, sent_before=False,
@@ -130,3 +135,83 @@ async def test_a_card_confirmation_during_the_run_still_reaches_the_draft():
     quote = mocks["saved"].await_args.args[2]
     bagno = {i.sku: i.qty for i in quote.items if i.room_id == "bagno1"}
     assert bagno["BAG-RIV-001"] == 18.48 and bagno["MUR-004"] == 17.6  # 8 * 2.2 * 1.05, 8 * 2.2
+
+
+async def test_a_proposal_of_a_chat_without_rooms_keeps_the_team_s_line_when_more_is_asked():
+    """The team's 3 sqm stay; the 13.86 the client's words give reach the team as a check."""
+    with _relay(rooms=[], files=[], history=_FLAT_HISTORY, engine=AsyncMock(return_value=_bathroom()), specs={}) as mocks:
+        await _quote()
+        built = _proposal(mocks["relay"]).built.quote
+    edited = [
+        i.model_copy(update={"qty": 3, "total": line_total(3, i.unit_price), "manual_override": True})
+        if i.sku == "BAG-RIV-001" else i for i in built.items
+    ]
+    current = CurrentQuote(items=edited, rooms=[], manual_work=[], version=3)
+    with _relay(rooms=[], files=[], history=_FLAT_HISTORY, engine=AsyncMock(return_value=_bathroom()), specs={}) as mocks, \
+         patch.object(quote_tools, "read_current_quote", AsyncMock(return_value=current)):
+        reply = await _quote()
+
+    proposal = _proposal(mocks["relay"])
+    assert proposal is not None and reply == quote_tools._staged_reply("PRV-2026-0042")
+    assert next(i.qty for i in proposal.built.quote.items if i.sku == "BAG-RIV-001") == 3
+    assert [w.skus for w in proposal.built.ai_warnings if w.kind == "admin_check"] == [["BAG-RIV-001"]]
+
+
+async def test_a_line_removed_from_a_chat_without_rooms_stays_out_of_the_proposal_and_the_client_is_told():
+    engine = AsyncMock(return_value=_bathroom())
+    with _relay(rooms=[], files=[], history=_FLAT_HISTORY, engine=engine, specs={}) as mocks:
+        await _quote()
+        first = _proposal(mocks["relay"]).built
+    built = first.quote
+    items = [i for i in built.items if i.sku != "BAG-RIV-001"]
+    current = CurrentQuote(items=items, rooms=[], manual_work=first.manual_work, version=3,
+                           taken_out={(None, "BAG-RIV-001"): utc_now() - timedelta(days=1)})
+    with _relay(rooms=[], files=[], history=_FLAT_HISTORY, engine=engine, specs={}) as mocks, \
+         patch.object(quote_tools, "read_current_quote", AsyncMock(return_value=current)):
+        reply = await _quote()
+
+    proposal = _proposal(mocks["relay"])
+    assert proposal is not None and reply == quote_tools._kept_out_reply()
+    assert "BAG-RIV-001" not in {i.sku for i in proposal.built.quote.items}
+    assert not any(word in reply.lower() for word in ("tecnico", "team", "revisione"))
+
+
+def _asked(*suggestions: tuple[str, float]) -> AsyncMock:
+    return AsyncMock(return_value=InsightAnalysis(
+        summary="Lavori", completeness_score=0.9, suggestions=[_s(sku, qty) for sku, qty in suggestions],
+    ))
+
+
+def _team_line(item: QuoteItem, qty: float) -> QuoteItem:
+    return item.model_copy(update={"qty": qty, "total": line_total(qty, item.unit_price), "manual_override": True})
+
+
+async def _flat_proposal(engine: AsyncMock) -> list[QuoteItem]:
+    with _relay(rooms=[], files=[], history=_FLAT_HISTORY, engine=engine, specs={}) as mocks:
+        await _quote()
+        return _proposal(mocks["relay"]).built.quote.items
+
+
+async def test_a_removal_asked_in_a_chat_without_rooms_keeps_the_team_s_line_with_a_check():
+    """The analysis of a chat without rooms cannot name the quoted work it takes out."""
+    riv, san = await _flat_proposal(_asked(("BAG-RIV-001", 10), ("BAG-SAN-001", 1)))
+    current = CurrentQuote(items=[_team_line(riv, 3), san], rooms=[], manual_work=[], version=3)
+    history = [*_FLAT_HISTORY, {"role": "user", "content": "Togli il rivestimento"}]
+    with _relay(rooms=[], files=[], history=history, engine=_asked(("BAG-SAN-001", 1)), specs={}) as mocks, \
+         patch.object(quote_tools, "read_current_quote", AsyncMock(return_value=current)):
+        await _quote()
+
+    built = _proposal(mocks["relay"]).built
+    assert next(i.qty for i in built.quote.items if i.sku == "BAG-RIV-001") == 3
+    assert [w.skus for w in built.ai_warnings if w.kind == "admin_check"] == [["BAG-RIV-001"]]
+
+
+async def test_a_team_line_beside_a_computed_one_does_not_hide_a_model_slip():
+    """The computed line shows any new quantity itself: nothing more is asked."""
+    riv, san = await _flat_proposal(_asked(("BAG-RIV-001", 10), ("BAG-SAN-001", 1)))
+    current = CurrentQuote(items=[riv, san, _team_line(riv, 2)], rooms=[], manual_work=[], version=3)
+    with _relay(rooms=[], files=[], history=_FLAT_HISTORY, engine=_asked(("BAG-RIV-001", 10)), specs={}) as mocks, \
+         patch.object(quote_tools, "read_current_quote", AsyncMock(return_value=current)):
+        await _quote()
+
+    mocks["relay"].assert_not_awaited()

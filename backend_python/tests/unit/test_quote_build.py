@@ -6,7 +6,7 @@ from decimal import Decimal
 
 import pytest
 from src.core.config import settings
-from src.core.money import to_cents
+from src.core.money import line_total, to_cents
 from src.schemas.intervention_spec import PrezzarioLine, RoomInterventionSpec, StoredMeasure, StoredMeasureSource
 from src.schemas.quote import ManualWorkItem, QuoteAiWarning, QuoteItem, QuoteRoom, RevisionRoomSpec
 from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, RoomSchema
@@ -20,6 +20,7 @@ from src.services.quote_carry_over import (
     CarriedSections,
     CurrentQuote,
 )
+from src.services.quoted_works import team_line_note
 from src.utils.datetime_utils import utc_now
 
 # A guest's project id is an access token: never in the logs.
@@ -391,3 +392,48 @@ def test_team_lines_in_generale_are_not_doubled() -> None:
 
     assert sorted(i.sku for i in built.quote.items) == ["BAG-SAN-001", "PIT-001", "TEAM-BAG", "TEAM-GEN"]
     assert sum(r.room_subtotal for r in built.quote.rooms) == built.quote.financials.subtotal
+
+
+# ── A chat without rooms: the team's lines (26 Dec 2026) ─────────────────────
+
+
+def _team(sku: str, qty: float, price: float) -> QuoteItem:
+    return _old(sku, None).model_copy(update={
+        "qty": qty, "unit_price": price, "total": line_total(qty, price), "manual_override": True,
+    })
+
+
+def _flat(*items: QuoteItem, units: list[UnitBuild] | None = None):
+    built, carried = build_draft_keeping(
+        PID, UID, [_unit(None, None, _line("BAG-RIV-001", "10", "mq"))] if units is None else units, ROOMS,
+        to_quote=False, current=CurrentQuote(items=list(items), rooms=[], manual_work=[]),
+        archived_room_ids=set(), keep_archived=False, rest_of_home_quoted=False,
+    )
+    assert carried.empty
+    return built
+
+
+def test_without_rooms_the_team_line_replaces_the_computed_one_with_a_check() -> None:
+    built = _flat(_team("BAG-RIV-001", 30, 80))
+    assert [(i.sku, i.qty, i.unit_price, i.manual_override) for i in built.quote.items] == [
+        ("BAG-RIV-001", 30, 80, True)
+    ]
+    assert built.quote.financials.subtotal == line_total(30, 80)
+    assert [(w.message, w.room_id) for w in built.ai_warnings] == [(team_line_note("BAG-RIV-001"), None)]
+
+
+def test_without_rooms_a_price_alone_needs_no_check() -> None:
+    built = _flat(_team("BAG-RIV-001", 10, 80))
+    assert built.quote.financials.subtotal == line_total(10, 80) and built.ai_warnings == []
+
+
+def test_without_rooms_a_team_line_beside_a_computed_one_stays_beside_it() -> None:
+    computed = _old("BAG-RIV-001", None)
+    built = _flat(computed, _team("BAG-RIV-001", 2, 80))
+    assert sorted((i.qty, i.manual_override) for i in built.quote.items) == [(2, True), (10, False)]
+
+
+def test_without_rooms_and_without_units_no_line_is_kept() -> None:
+    """A full chat clear starts again, as a cleared room does (D7)."""
+    built = _flat(_team("BAG-RIV-001", 30, 80), units=[])
+    assert built.quote.items == [] and built.ai_warnings == []

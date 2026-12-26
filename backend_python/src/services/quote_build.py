@@ -234,11 +234,12 @@ def without_removed(
 ) -> Expansion:
     """The lines of a room, computed from its `spec`, but the ones the team deleted or moved to
     another section (`CurrentQuote.taken_out`; a project-wide line is looked for in "Generale").
+    `section_id` None: a chat without rooms, one section for every line.
     When the analysis that made the spec is newer than the edit, the team is told: only they
     can tell the client's new request from the model repeating itself."""
-    if current is None or section_id is None:
+    if current is None:
         return expansion
-    project_wide = load_rules().project_wide_skus
+    project_wide = load_rules().project_wide_skus if section_id is not None else frozenset[str]()
     given = {line.sku for line in expansion.lines}
     gone, given_again = set[str](), list[str]()
     for (section, sku), when in current.taken_out.items():
@@ -384,6 +385,9 @@ def build_draft(
         })
     else:
         carried = NOTHING_CARRIED
+        if manual_overrides:
+            items = _apply_manual_overrides(quote.items, manual_overrides, beside)
+            quote = quote.model_copy(update={"items": items, "financials": PricingService.calculate_financials(items)})
     manual_work = [*_manual_work(units), *carried.manual_work]
     quote = quote.model_copy(update={"estimate": _estimate(units, quote.financials, len(manual_work))})
     if quote.financials.grand_total < _SUSPICIOUS_GRAND_TOTAL and len(quote.items) > 1:
@@ -399,19 +403,42 @@ def build_draft(
     )
 
 
-def _home_checks(current: CurrentQuote, items: Sequence[QuoteItem]) -> list[QuoteAiWarning]:
-    """The team's checks on the lines it edited in "Generale" (`team_line_checks`);
-    `items`: the computed lines, before the team's replace them."""
-    computed = Expansion(lines=[
-        ExpandedLine(sku=i.sku, qty=to_decimal(i.qty), reasoning="", origin="extra")
-        for i in items if i.room_id == DEFAULT_ROOM_ID
-    ])
+def _team_checks(
+    current: CurrentQuote, items: Sequence[QuoteItem], section_id: str | None, label: str | None,
+    said: Sequence[QuoteAiWarning] = (),
+) -> list[QuoteAiWarning]:
+    """The team's checks on the lines it edited in "Generale", or in a chat without rooms
+    (`section_id` None), where no other step makes them (`team_line_checks`); `items`: the
+    computed lines, before the team's replace them; `said`: the warnings the draft has."""
+    computed = Expansion(
+        lines=[
+            ExpandedLine(sku=i.sku, qty=to_decimal(i.qty), reasoning="", origin="extra")
+            for i in items if i.room_id == section_id
+        ],
+        warnings=[ExpansionWarning("admin_check", w.message) for w in said],
+    )
     return [
-        QuoteAiWarning(
-            kind=w.kind, message=w.message, room_id=DEFAULT_ROOM_ID, room_label=DEFAULT_ROOM_LABEL, skus=list(w.skus),
-        )
-        for w in team_line_checks(current, DEFAULT_ROOM_ID, computed, computed)
+        QuoteAiWarning(kind=w.kind, message=w.message, room_id=section_id, room_label=label, skus=list(w.skus))
+        for w in team_line_checks(current, section_id, computed, computed)
     ]
+
+
+def _keeping_without_rooms(
+    project_id: str, user_id: str, units: Sequence[UnitBuild], rooms: Sequence[RoomSchema], current: CurrentQuote
+) -> BuiltDraft:
+    """The draft of a chat without rooms with the team's lines in the place of the computed ones.
+    No unit (a full chat clear): it starts again, without them."""
+    own = [i for i in current.items if i.room_id is None] if units else []
+    computed = build_draft(project_id, user_id, units, rooms, to_quote=False)
+    team = [i for i in own if i.manual_override]
+    if not team:
+        return computed
+    beside = {(i.room_id, i.sku) for i in own if not i.manual_override}
+    built = build_draft(
+        project_id, user_id, units, rooms, to_quote=False, manual_overrides=team, beside=beside,
+    )
+    checks = _team_checks(current, computed.quote.items, None, None, computed.ai_warnings)
+    return replace(built, ai_warnings=[*built.ai_warnings, *checks])
 
 
 def _has_no_works(unit: UnitBuild) -> bool:
@@ -452,8 +479,10 @@ def build_draft_keeping(
     (24 Dec 2026: a priced kitchen dropped in silence next to a new room's works).
     `team_lines`: the lines the team edited in the rooms `units` replace, kept as they are
     (the ones of "Generale" are always carried by `sections_to_carry`: never added here)."""
-    if not to_quote or current is None:
+    if current is None:
         return build_draft(project_id, user_id, units, rooms, to_quote=to_quote), NOTHING_CARRIED
+    if not to_quote:
+        return _keeping_without_rooms(project_id, user_id, units, rooms, current), NOTHING_CARRIED
 
     quoted_ids = {i.room_id for i in current.items} | {w.room_id for w in current.manual_work}
     units = [
@@ -511,7 +540,7 @@ def build_draft_keeping(
         )
     )
 
-    checks = _home_checks(current, built.quote.items)
+    checks = _team_checks(current, built.quote.items, DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL)
     final_built = replace(final_built, ai_warnings=[*final_built.ai_warnings, *checks])
 
     if not reexpanded_ids:

@@ -4,6 +4,7 @@ import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
+from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -27,7 +28,7 @@ from src.schemas.intervention_spec import (
 from src.schemas.quote import QuoteItem, QuoteRoom, RevisionRoomSpec
 from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, RoomSchema
 from src.services import confirmation_service
-from src.services.confirmation_service import confirm_section, confirmation_state
+from src.services.confirmation_service import confirm_section, confirmation_state, recalculate_after_clear
 from src.services.intervention_expansion import ACTION_LABELS
 from src.services.pricing_service import PricingService
 from src.services.quote_carry_over import LEGACY_SECTION_ID, CurrentQuote
@@ -870,3 +871,61 @@ async def test_a_quote_of_team_lines_only_is_recalculated_too() -> None:
         "bagno1", BATH_AT_8_MQ, _edited_home([team], items), specs={"bagno1": BAGNO}
     )
     assert quote.items == [team]
+
+
+# ── A chat without rooms: the team's lines (26 Dec 2026) ─────────────────────
+
+
+async def _chat_draft() -> list[QuoteItem]:
+    with _project({CHAT_SPEC_KEY: BAGNO}, None) as mocks:
+        await confirm_section(PID, UID, CHAT_SPEC_KEY, _measure("mq", 6))
+    return _saved_quote(mocks["saved"]).items
+
+
+def _edited(item: QuoteItem, **change: Any) -> QuoteItem:
+    line = item.model_copy(update={**change, "manual_override": True})
+    return line.model_copy(update={"total": line_total(line.qty, line.unit_price)})
+
+
+def _team_edit(items: list[QuoteItem], case: str) -> CurrentQuote:
+    sku = "BAG-RIV-001"
+    line = next(i for i in items if i.sku == sku)
+    taken_out = {}
+    if case == "removed":
+        items = [i for i in items if i.sku != sku]
+        taken_out = {(None, sku): utc_now() + timedelta(seconds=1)}
+    elif case == "added":
+        items = [*items, _edited(line, sku="CUC-TOP-002", qty=2, unit_price=150)]
+    else:
+        change = {"quantity": {"qty": 30}, "price": {"unit_price": 80}, "both": {"qty": 30, "unit_price": 80}}[case]
+        items = [_edited(i, **change) if i.sku == sku else i for i in items]
+    return CurrentQuote(items=items, rooms=[], manual_work=[], version=1, taken_out=taken_out)
+
+
+@pytest.mark.parametrize("case", ["quantity", "price", "both", "added", "removed"])
+async def test_the_card_of_a_chat_without_rooms_keeps_the_team_s_lines(case: str) -> None:
+    current = _team_edit(await _chat_draft(), case)
+    with _project({CHAT_SPEC_KEY: BAGNO}, _draft(), current=current) as mocks:
+        await confirm_section(PID, UID, CHAT_SPEC_KEY, _measure("mq", 6))
+
+    quote = _saved_quote(mocks["saved"])
+    assert sorted((i.sku, i.qty, i.total) for i in quote.items) == sorted((i.sku, i.qty, i.total) for i in current.items)
+
+
+async def test_the_card_of_a_chat_without_rooms_tells_the_team_an_element_is_kept() -> None:
+    items = [_edited(i, qty=30) if i.sku == "PAV-001" else i for i in await _chat_draft()]
+    current = CurrentQuote(items=items, rooms=[], manual_work=[], version=1)
+    keep = ConfirmationUpdate.model_validate({"element_choices": [{"element": "pavimento", "action": "keep"}]})
+    with _project({CHAT_SPEC_KEY: BAGNO}, _draft(), current=current) as mocks:
+        await confirm_section(PID, UID, CHAT_SPEC_KEY, keep)
+
+    assert next(i.qty for i in _saved_quote(mocks["saved"]).items if i.sku == "PAV-001") == 30
+    notes = [w.message for w in mocks["saved"].await_args.args[3].ai_warnings]
+    assert notes.count(team_line_note("PAV-001")) == 1
+
+
+async def test_a_full_clear_of_a_chat_without_rooms_leaves_a_draft_without_lines() -> None:
+    current = _team_edit(await _chat_draft(), "added")
+    with _project({}, _draft(), current=current) as mocks:
+        assert await recalculate_after_clear(PID, UID)
+    assert _saved_quote(mocks["saved"]).items == []
