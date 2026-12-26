@@ -59,6 +59,7 @@ from src.services.quote_build import (
     expand_stored_spec,
     price_book_units,
     section_skus,
+    without_removed,
 )
 from src.services.quote_carry_over import CurrentQuote
 from src.services.quote_dossier import gather_dossier_inputs
@@ -185,14 +186,17 @@ def _computed(
     current: CurrentQuote | None = None, *, has_quote: bool = True,
 ) -> list[tuple[_Section, Expansion]]:
     """The lines of each section. `current`: the quote they go into, whose lines are never taken
-    out (`section_skus`); the card, which shows no line, does without it."""
-    return [
-        (s, _with_team_checks(s, expand_stored_spec(
+    out (`section_skus`), and the ones the team took out do not come back (`without_removed`);
+    the card, which shows no line, does without it."""
+    computed: list[tuple[_Section, Expansion]] = []
+    for s in sections:
+        expansion = expand_stored_spec(
             s.spec, library, units, room_type=s.room_type,
             quoted_skus=section_skus(current, s.section_id, has_quote=has_quote),
-        ), library, units, current))
-        for s in sections
-    ]
+        )
+        expansion = without_removed(expansion, current, s.section_id, library, units, room_type=s.room_type)
+        computed.append((s, _with_team_checks(s, expansion, library, units, current)))
+    return computed
 
 
 def _with_team_checks(

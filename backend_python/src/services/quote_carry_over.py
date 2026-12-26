@@ -12,9 +12,10 @@ the team's edits are kept; `build_draft` recomputes subtotals and totals.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
+from src.schemas.intervention_spec import RoomInterventionSpec
 from src.schemas.quote import ManualWorkItem, QuoteAiWarning, QuoteItem, QuoteRoom
 from src.schemas.room import DEFAULT_ROOM_ID
 
@@ -47,6 +48,9 @@ class CurrentQuote:
     manual_work: list[ManualWorkItem]
     # The version read: a proposal carrying these lines is made on it (quote_followup.stage_proposal).
     version: int | None = None
+    # By section, the spec the last AI draft computed its lines from: a line it gives and the quote
+    # no longer has was taken out by the team (quote_build.without_removed).
+    drafted_specs: Mapping[str | None, RoomInterventionSpec] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

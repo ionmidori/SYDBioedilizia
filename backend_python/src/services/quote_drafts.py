@@ -33,10 +33,11 @@ from enum import StrEnum
 from typing import Any
 
 from google.api_core.exceptions import GoogleAPIError
-from google.cloud.firestore_v1 import DELETE_FIELD, async_transactional
+from google.cloud.firestore_v1 import DELETE_FIELD, FieldFilter, Query, async_transactional
 from pydantic import ValidationError
 
 from src.db.projects.freeze import ensure_not_frozen
+from src.schemas.intervention_spec import RoomInterventionSpec
 from src.schemas.price_range import PriceEstimate
 from src.schemas.quote import (
     ManualWorkItem,
@@ -60,6 +61,8 @@ from src.utils.datetime_utils import utc_now
 logger = logging.getLogger(__name__)
 
 REVISIONS_SUBCOLLECTION = "revisions"
+# How many revisions back the last AI revision is looked for.
+AI_REVISION_LOOKBACK = 20
 CLIENT_REVISION_REASON = "Nuova richiesta del cliente in chat"
 
 # Reads in the draft's transaction: False when the draft was computed from older data
@@ -130,6 +133,22 @@ def quote_doc_ref(db: Any, project_id: str) -> Any:
 
 def revision_ref(quote_ref: Any, version: int) -> Any:
     return quote_ref.collection(REVISIONS_SUBCOLLECTION).document(str(version))
+
+
+async def read_recent_revisions(transaction: Any, quote_ref: Any, up_to: int) -> list[dict[str, Any]]:
+    """The last `AI_REVISION_LOOKBACK` revisions with version <= `up_to`, newest first
+    (one-field query: no composite index)."""
+    query = (
+        quote_ref.collection(REVISIONS_SUBCOLLECTION)
+        .where(filter=FieldFilter("version", "<=", up_to))
+        .order_by("version", direction=Query.DESCENDING)
+        .limit(AI_REVISION_LOOKBACK)
+    )
+    return [snap.to_dict() or {} for snap in await query.get(transaction=transaction)]
+
+
+def last_ai_revision(revisions: list[dict[str, Any]]) -> dict[str, Any] | None:
+    return next((r for r in revisions if r.get("actor_kind") == "ai"), None)
 
 
 def build_revision(
@@ -328,6 +347,18 @@ async def read_quote_status(db: Any, project_id: str, *, transaction: Any | None
     )
 
 
+async def _drafted_specs(quote_ref: Any, version: int) -> dict[str | None, RoomInterventionSpec]:
+    """What the last AI draft up to `version` was computed from, by section. Empty when there is
+    none or it cannot be read: the quote is recomputed all the same."""
+    try:
+        revision = last_ai_revision(await read_recent_revisions(None, quote_ref, version)) or {}
+        specs = [RevisionRoomSpec.model_validate(s) for s in revision.get("specs") or []]
+    except (GoogleAPIError, ValidationError) as exc:
+        logger.warning("[QuoteDrafts] Last AI draft not readable.", extra={"error_type": type(exc).__name__})
+        return {}
+    return {s.room_id: s.spec for s in specs}
+
+
 async def read_current_quote(db: Any, project_id: str) -> CurrentQuote | None:
     """The lines, sections and hand-quoted work of the stored quote, for the
     sections a new AI draft keeps (src/services/quote_carry_over.py). None when
@@ -344,9 +375,11 @@ async def read_current_quote(db: Any, project_id: str) -> CurrentQuote | None:
     data: dict[str, Any] = (snap.to_dict() or {}) if snap.exists else {}
     if not snap.exists or data.get("status") == QuoteStatus.DELETED:
         return None
+    version = int(data.get("version") or 1)
     try:
         return CurrentQuote(
-            version=int(data.get("version") or 1),
+            version=version,
+            drafted_specs=await _drafted_specs(quote_doc_ref(db, project_id), version),
             items=[QuoteItem.model_validate(i) for i in data.get("items") or []],
             rooms=[QuoteRoom.model_validate(r) for r in data.get("rooms") or []],
             manual_work=[

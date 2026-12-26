@@ -812,3 +812,60 @@ async def test_a_line_taken_out_of_the_quote_meanwhile_does_not_come_back(delete
 
     assert result.recalculated and mocks["saved"].await_count == 2
     assert _lines_of(_saved_quote(mocks["saved"]), "TEAM-1") == []
+
+
+# ── Lines the technician took out: a confirmation does not bring them back ───
+
+KITCHEN = _spec(PENSILI, StoredMeasure(name="mq", value=12, source="declared"), package="ASM-CUCINA-FULL")
+HOME = {"bagno1": BAGNO, "cucina1": KITCHEN}
+
+
+async def _confirmed_home(
+    section_key: str, update: ConfirmationUpdate, current: CurrentQuote | None = None,
+    specs: dict[str, RoomInterventionSpec] | None = None,
+) -> Any:
+    """The draft of bathroom and kitchen after a confirmation, replacing `current`."""
+    with _project(specs or HOME, _draft(), current=current) as mocks:
+        assert (await confirm_section(PID, UID, section_key, update)).recalculated
+    return _saved_quote(mocks["saved"])
+
+
+def _drafted_home(items: list[QuoteItem], specs: dict[str, RoomInterventionSpec] | None = None) -> CurrentQuote:
+    return CurrentQuote(items=items, rooms=[], manual_work=[], version=1, drafted_specs=dict(specs or HOME))
+
+
+@pytest.mark.parametrize(("section_key", "mq"), [("cucina1", 12), ("bagno1", 8)], ids=["other-room", "same-room"])
+async def test_confirm_leaves_out_the_lines_the_team_took_out(section_key: str, mq: float) -> None:
+    items = (await _confirmed_home("cucina1", _measure("mq", 12))).items
+    whole = await _confirmed_home(section_key, _measure("mq", mq), _drafted_home(items))
+    tiles = sum(i.total for i in whole.items if i.sku == "BAG-RIV-001")
+    quote = await _confirmed_home(
+        section_key, _measure("mq", mq), _drafted_home([i for i in items if i.sku != "BAG-RIV-001"])
+    )
+
+    assert tiles > 0 and quote.items == [i for i in whole.items if i.sku != "BAG-RIV-001"]
+    assert quote.financials.subtotal == whole.financials.subtotal - tiles
+    assert sum(r.room_subtotal for r in quote.rooms) == quote.financials.subtotal
+
+
+async def test_confirm_counts_once_a_line_the_team_moved() -> None:
+    items = (await _confirmed_home("cucina1", _measure("mq", 12))).items
+    moved = [_edited(i, room_id="cucina1") if (i.room_id, i.sku) == ("bagno1", "IMP-ID-001") else i for i in items]
+    quote = await _confirmed_home("cucina1", _measure("mq", 12), _drafted_home(moved))
+
+    assert quote.financials.subtotal == sum(i.total for i in items)
+    assert [i.room_id for i in quote.items if i.sku == "IMP-ID-001"] == ["cucina1", "cucina1"]
+
+
+async def test_a_choice_on_the_card_brings_its_lines_back() -> None:
+    """The client kept the tiles, then has them replaced while another room was still missing a
+    measure: the last AI draft never had those lines, so nobody took them out."""
+    keeps = BAGNO.model_copy(update={"element_choices": [
+        StoredElementChoice(element="rivestimento_pareti", action="keep", confirmed=True)
+    ]})
+    before = await _confirmed_home("cucina1", _measure("mq", 12), specs={**HOME, "bagno1": keeps})
+    assert _lines_of(before, "BAG-RIV-001") == []
+    quote = await _confirmed_home(
+        "cucina1", _measure("mq", 12), _drafted_home(before.items, {**HOME, "bagno1": keeps})
+    )
+    assert _lines_of(quote, "BAG-RIV-001") == [(13.86, 38.0, False)]

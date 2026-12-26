@@ -222,6 +222,34 @@ def expand_stored_spec(
     return replace(expansion, warnings=[*expansion.warnings, *checks])
 
 
+def without_removed(
+    expansion: Expansion,
+    current: CurrentQuote | None,
+    section_id: str | None,
+    library: AssemblyLibrary,
+    book_units: Mapping[str, str],
+    *,
+    room_type: str | None = None,
+) -> Expansion:
+    """The lines of a room computed again from its spec, but the ones the team took out of the
+    quote or moved to another section: the last AI draft gave them (`CurrentQuote.drafted_specs`)
+    and the quote no longer has them there (in "Generale" for the project-wide ones). Not told
+    from today's spec: a line it gives for the first time is the client's, from the card."""
+    drafted = current.drafted_specs.get(section_id) if current is not None else None
+    if drafted is None or section_id is None:
+        return expansion
+    here = section_skus(current, section_id, has_quote=True) or frozenset()
+    general = section_skus(current, DEFAULT_ROOM_ID, has_quote=True) or frozenset()
+    project_wide = load_rules().project_wide_skus
+    before = expand_stored_spec(drafted, library, book_units, room_type=room_type, quoted_skus=here)
+    gone = {line.sku for line in before.lines if line.sku not in (general if line.sku in project_wide else here)}
+    return replace(
+        expansion,
+        lines=[line for line in expansion.lines if line.sku not in gone],
+        warnings=[w for w in expansion.warnings if not w.skus or not gone.issuperset(w.skus)],
+    )
+
+
 def _apply_manual_overrides(
     items: list[QuoteItem], overrides: Sequence[QuoteItem], beside: Collection[tuple[str | None, str]] = ()
 ) -> list[QuoteItem]:
@@ -275,8 +303,12 @@ def _reexpand_carried_units(
         if rid in archived_room_ids and not keep_archived:
             continue
         spec = stored_specs[rid]
-        expansion = expand_stored_spec(
-            spec, library, book_units, room_type=room.room_type, quoted_skus=section_skus(current, rid, has_quote=True),
+        expansion = without_removed(
+            expand_stored_spec(
+                spec, library, book_units, room_type=room.room_type,
+                quoted_skus=section_skus(current, rid, has_quote=True),
+            ),
+            current, rid, library, book_units, room_type=room.room_type,
         )
         if not (expansion.lines or expansion.manual_work):
             continue

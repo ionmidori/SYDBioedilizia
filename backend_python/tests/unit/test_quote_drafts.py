@@ -4,6 +4,7 @@ Regression for quote_tools.py doing a plain `set()`: a second chat request
 replaced admin-edited items and even reset approved quotes to `draft`.
 """
 from datetime import UTC, datetime
+from unittest.mock import AsyncMock
 
 import pytest
 from google.api_core.exceptions import ServiceUnavailable
@@ -515,3 +516,50 @@ async def test_read_current_quote_none_when_firestore_fails(monkeypatch):
 
     monkeypatch.setattr("src.services.quote_drafts.quote_doc_ref", broken)
     assert await read_current_quote(db, PID) is None
+
+
+def _spec_of(mq: float) -> RoomInterventionSpec:
+    return RoomInterventionSpec(
+        measures=[StoredMeasure(name="mq", value=mq, source="declared")],
+        packages=[StoredPackage(assembly_id="ASM-BAGNO-FULL")], library_version="2.1.0", generated_at=NOW,
+    )
+
+
+async def _draft_edited_by_the_team(db: FakeDb) -> None:
+    """Two AI drafts of the bathroom, then an edit of the technician (version 3, without specs)."""
+    for mq in (6, 8):
+        await apply_ai_draft(
+            FakeTransaction(db), db, PID, _ai_quote(), _request(), NOW,
+            specs=[RevisionRoomSpec(room_id="bagno1", spec=_spec_of(mq))],
+        )
+    db.docs[QUOTE_PATH]["version"] = 3
+    db.docs[(*QUOTE_PATH, "revisions", "3")] = {"version": 3, "actor_kind": "admin", "specs": []}
+
+
+async def test_read_current_quote_gives_the_specs_of_the_last_ai_draft():
+    db = FakeDb()
+    await _draft_edited_by_the_team(db)
+
+    current = await read_current_quote(db, PID)
+
+    assert current is not None
+    assert (current.version, current.drafted_specs) == (3, {"bagno1": _spec_of(8)})
+
+
+@pytest.mark.parametrize("broken", ["invalid", "unavailable"])
+async def test_an_unreadable_ai_draft_removes_nothing(broken: str, monkeypatch, caplog: pytest.LogCaptureFixture):
+    """The quote is read all the same, as if no AI draft was known."""
+    db = FakeDb()
+    await _draft_edited_by_the_team(db)
+    if broken == "invalid":
+        db.docs[(*QUOTE_PATH, "revisions", "2")]["specs"] = [{"room_id": "bagno1", "spec": {"packages": 1}}]
+    else:
+        monkeypatch.setattr(
+            "src.services.quote_drafts.read_recent_revisions", AsyncMock(side_effect=ServiceUnavailable("down"))
+        )
+
+    current = await read_current_quote(db, PID)
+
+    assert current is not None
+    assert [i.sku for i in current.items] == ["PAV-001"] and current.drafted_specs == {}
+    assert "Last AI draft not readable" in caplog.text and PID not in caplog.text

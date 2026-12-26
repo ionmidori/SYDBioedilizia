@@ -18,40 +18,21 @@ from collections.abc import Collection
 from datetime import datetime
 from typing import Any
 
-from google.cloud.firestore_v1 import FieldFilter, Query
 from pydantic import ValidationError
 
 from src.core.money import sum_amounts
 from src.schemas.learning_ledger import LearningLedgerEntry, LedgerRoom
 from src.schemas.quote import QuoteItem, QuoteRequest, QuoteRevision
 from src.services.quote_diff import diff_items
-from src.services.quote_drafts import REVISIONS_SUBCOLLECTION
+from src.services.quote_drafts import AI_REVISION_LOOKBACK, last_ai_revision, read_recent_revisions
 
 logger = logging.getLogger(__name__)
 
 LEARNING_LEDGER_COLLECTION = "learning_ledger"
-# How many revisions back (from the approved one) the last AI revision is looked for.
-AI_REVISION_LOOKBACK = 20
 
 
 def ledger_ref(db: Any, doc_id: str) -> Any:
     return db.collection(LEARNING_LEDGER_COLLECTION).document(doc_id)
-
-
-async def read_recent_revisions(transaction: Any, quote_ref: Any, up_to: int) -> list[dict[str, Any]]:
-    """The last `AI_REVISION_LOOKBACK` revisions with version <= `up_to`, newest first
-    (one-field query: no composite index)."""
-    query = (
-        quote_ref.collection(REVISIONS_SUBCOLLECTION)
-        .where(filter=FieldFilter("version", "<=", up_to))
-        .order_by("version", direction=Query.DESCENDING)
-        .limit(AI_REVISION_LOOKBACK)
-    )
-    return [snap.to_dict() or {} for snap in await query.get(transaction=transaction)]
-
-
-def last_ai_revision(revisions: list[dict[str, Any]]) -> dict[str, Any] | None:
-    return next((r for r in revisions if r.get("actor_kind") == "ai"), None)
 
 
 def build_entry(
