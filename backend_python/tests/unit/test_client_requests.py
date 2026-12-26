@@ -111,8 +111,20 @@ def test_the_latest_word_on_an_element_wins() -> None:
     keep, replace = _request("keep", "pavimento"), _request("do", "pavimento")
     assert merge_requests([keep], [replace]) == [replace]
     assert merge_requests([replace], [keep]) == [keep]
-    part = _request("only_part", "pavimento")
-    assert merge_requests([keep, DRAINS], [part]) == [part, DRAINS]
+    assert merge_requests([keep, DRAINS], [replace]) == [DRAINS, replace]
+
+
+@pytest.mark.parametrize("element, one, other", [
+    ("porte", "non toccare la porta d'ingresso", "la porta del bagno resta"),
+    ("infissi", "non toccare la finestra grande", "la finestra piccola resta"),
+])
+def test_two_limits_on_one_element_both_stay(element: RequestElement, one: str, other: str) -> None:
+    """A room may have two doors or two windows: a limit names the element, not which one."""
+    first, second = _request("do_not_touch", element, one), _request("keep", element, other)
+    assert merge_requests([first], [second]) == [second, first]
+    # The same words are the same limit: the latest intent wins.
+    again = _request("keep", element, one.upper())
+    assert merge_requests([first, second], [again]) == [again, second]
 
 
 def test_a_repeated_do_does_not_cancel_its_constraint() -> None:
@@ -130,7 +142,7 @@ def test_a_work_skipped_by_one_analysis_does_not_cancel_its_constraint() -> None
     assert merge_requests(register, [paint]) == [stone, paint]  # the next one repeats it: no news
     # The limit repeated without its work, in other words: the work is known all the same.
     again = _request("do_not_touch", "pareti", "la parete in pietra no")
-    assert merge_requests([stone, paint], [again]) == [again, paint]
+    assert merge_requests([stone, paint], [again]) == [again, stone, paint]
 
 
 def test_different_intents_of_one_analysis_all_stay() -> None:
@@ -170,7 +182,7 @@ def test_constraints_alone_leave_the_works_of_the_register() -> None:
     old, new = _request("keep", "porte"), _request("only_part", "porte", "solo la porta del bagno")
     stored = _spec(DRAINS, old, paint, unmapped_work_requests=["Vespaio"])
     changed = with_constraints(stored, [floor, new])  # the works of this analysis are not saved: nor is `floor`
-    assert changed.client_requests == [new, DRAINS, paint]
+    assert changed.client_requests == [new, DRAINS, old, paint]
     assert changed.model_copy(update={"client_requests": stored.client_requests}) == stored
 
 

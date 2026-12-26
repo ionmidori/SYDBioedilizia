@@ -17,10 +17,14 @@ def _subject(request: ClientRequest) -> tuple[str, str]:
     return request.element, request.words.casefold() if request.element == "altro" else ""
 
 
+def _wording(request: ClientRequest) -> tuple[str, str]:
+    return request.element, request.words.casefold()
+
+
 def _distinct(requests: Iterable[ClientRequest]) -> list[ClientRequest]:
-    unique: dict[tuple[str, str, str], ClientRequest] = {}
+    unique: dict[tuple[str, ...], ClientRequest] = {}
     for request in requests:
-        unique.setdefault((request.intent, request.element, request.words.casefold()), request)
+        unique.setdefault((request.intent, *_wording(request)), request)
     return list(unique.values())
 
 
@@ -31,7 +35,8 @@ def constraints(requests: Iterable[ClientRequest]) -> list[ClientRequest]:
 
 def merge_requests(stored: Sequence[ClientRequest], fresh: Sequence[ClientRequest]) -> list[ClientRequest]:
     """The register after a new analysis: its works, its limits, and the stored limits
-    the client said nothing new about.
+    the client did not lift: a new work on their element does, another limit does not
+    (it may be about another door of the room), unless it says the same words.
 
     A work already in the register is no news: repeated without its limit ("dipingi
     le pareti", once "ma non quella in pietra"), it does not cancel it. So the work of
@@ -39,10 +44,10 @@ def merge_requests(stored: Sequence[ClientRequest], fresh: Sequence[ClientReques
     known_works = {_subject(r) for r in stored if r.intent == "do"}
     limited = {_subject(r) for r in constraints(stored)}
     works = {_subject(r) for r in fresh if r.intent == "do"}
-    news = {_subject(r) for r in fresh if r.intent != "do" or _subject(r) not in known_works}
+    restated = {_wording(r) for r in constraints(fresh)}
     merged = _distinct([
         *constraints(fresh),
-        *(r for r in constraints(stored) if _subject(r) not in news),
+        *(r for r in constraints(stored) if _subject(r) not in works - known_works and _wording(r) not in restated),
         *(r for r in fresh if r.intent == "do"),
         *(r for r in stored if r.intent == "do" and _subject(r) in limited - works),
     ])
