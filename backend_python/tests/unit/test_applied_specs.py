@@ -1,0 +1,300 @@
+"""The rooms' stored specs follow the quote when the team applies a proposal, or goes back on it
+(src/services/applied_specs.py).
+
+A proposal is analysed while the team has the quote: its specs stay with it. Once applied, a
+room computed again from its old spec lost the works the proposal had added (26 Dec 2026: two
+light points in the bathroom), and brought back the ones it had taken out."""
+from dataclasses import replace
+from datetime import timedelta
+from decimal import Decimal
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+from src.core.exceptions import ProposalOutdatedError
+from src.repositories import spec_store
+from src.repositories.spec_store import SpecStore
+from src.schemas.admin_quote import QuoteProposal
+from src.schemas.intervention_spec import (
+    ClientRequest,
+    RoomInterventionSpec,
+    StoredExtraItem,
+    StoredMeasure,
+    StoredPackage,
+)
+from src.schemas.quote import QuoteItem, RevisionRoomSpec
+from src.services import admin_quotes as svc
+from src.services.quote_build import BuiltDraft, build_draft, build_draft_keeping
+from src.services.quote_drafts import build_revision, read_current_quote
+from src.services.quote_proposal import PROPOSAL_APPLIED_REASON, proposal_payload
+from src.utils.datetime_utils import utc_now
+from tests.unit.firestore_fakes import FakeDb, FakeTransaction
+from tests.unit.test_confirmation_service import _confirmed_home, _measure
+from tests.unit.test_quote_carry_over_specs import BATH, ROOMS, UID, _expanded, _line, _unit
+
+PID, ADMIN = "p1", "admin-a"
+QUOTE = ("projects", PID, "private_data", "quote")
+ROOM = ("projects", PID, "rooms", "bagno1")
+ROOM_DATA = ("projects", PID, "private_data", "room_bagno1")
+T0 = utc_now() - timedelta(days=1)
+POINTS = "IMP-EL-003"
+
+
+def _hours(n: int) -> Any:
+    return T0 + timedelta(hours=n)
+
+
+def _bath(at: int, **fields: Any) -> RoomInterventionSpec:
+    return BATH.model_copy(update={"generated_at": _hours(at), **fields})
+
+
+# The bathroom as first quoted, and as the client's change (analysed at 4) makes it.
+FIRST = _bath(0)
+WITH_POINTS = _bath(4, extra_items=[StoredExtraItem(sku=POINTS, qty=2)])
+AT_8_MQ = _bath(4, measures=[StoredMeasure(name="mq", value=8, source="declared")])
+FLOOR_ONLY = _bath(4, packages=[StoredPackage(assembly_id="ASM-PAVIMENTO")])
+
+
+def _draft(spec: RoomInterventionSpec) -> BuiltDraft:
+    return build_draft(PID, UID, [_expanded("bagno1", "Bagno", "bagno", spec)], ROOMS, to_quote=True)
+
+
+def _put_draft(db: FakeDb, version: int, spec: RoomInterventionSpec) -> None:
+    built = _draft(spec)
+    db.put(*QUOTE, "revisions", str(version), build_revision(
+        version, built.quote.items, built.quote.financials, None, "ai", None, _hours(version),
+        rooms=built.quote.rooms, specs=built.specs,
+    ))
+    db.put(*QUOTE, {
+        "status": "in_review", "version": version, "user_id": UID,
+        "items": [i.model_dump(mode="json") for i in built.quote.items],
+        "rooms": [r.model_dump(mode="json") for r in built.quote.rooms],
+        "financials": built.quote.financials.model_dump(mode="json"),
+    })
+
+
+def _home(stored: RoomInterventionSpec | None = FIRST, **room: Any) -> FakeDb:
+    """The team has the quote of the first bathroom (version 1)."""
+    db = FakeDb()
+    _put_draft(db, 1, FIRST)
+    db.put(*ROOM, {"label": "Bagno", "room_type": "bagno", **room})
+    if stored is not None:
+        db.put(*ROOM_DATA, {"doc_type": "room", "intervention_spec": stored.model_dump(), "photo_estimate": {"mq": 6}})
+    return db
+
+
+async def _apply(db: FakeDb, spec: RoomInterventionSpec, *, based_on: int = 1) -> None:
+    """The team applies the proposal analysed as `spec`: version 2."""
+    built = _draft(spec)
+    proposal = QuoteProposal(
+        based_on_version=based_on, created_at=_hours(5), summary="Modifica", items=built.quote.items,
+        rooms=built.quote.rooms, financials=built.quote.financials,
+        specs=[RevisionRoomSpec(room_id="bagno1", spec=spec)],
+    )
+    db.put("projects", PID, "private_data", "quote_proposal", proposal_payload(proposal))
+    await svc.apply_proposal_tx(
+        FakeTransaction(db), db, PID, ADMIN, 1, _hours(6), proposal_created_at=proposal.created_at
+    )
+
+
+async def _restore(db: FakeDb, version: int, *, expected: int) -> None:
+    await svc.restore_revision_tx(
+        FakeTransaction(db), db, PID, ADMIN, expected, _hours(6 + expected), version=version
+    )
+
+
+async def _specs(db: FakeDb) -> dict[str, RoomInterventionSpec]:
+    with patch.object(spec_store, "get_async_firestore_client", return_value=db):
+        return await SpecStore().load_all(PID)
+
+
+async def _with_the_kitchen(db: FakeDb) -> BuiltDraft:
+    """The client then asks for a kitchen top: the bathroom is computed again from its spec."""
+    built, _ = build_draft_keeping(
+        PID, UID, [_unit("cucina1", "Cucina", _line("CUC-TOP-002", "3", origin="extra"))], ROOMS,
+        to_quote=True, current=await read_current_quote(db, PID), archived_room_ids=set(), keep_archived=True,
+        rest_of_home_quoted=False, stored_specs=await _specs(db),
+    )
+    return built
+
+
+def _bathroom(items: list[QuoteItem]) -> dict[str, float]:
+    return {i.sku: i.qty for i in items if i.room_id == "bagno1"}
+
+
+# ── The proposal applied ──────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("spec", [WITH_POINTS, FLOOR_ONLY, AT_8_MQ], ids=["added", "taken-out", "new-measure"])
+async def test_an_applied_proposal_stays_when_another_room_is_asked(spec: RoomInterventionSpec) -> None:
+    db = _home()
+    await _apply(db, spec)
+    built = await _with_the_kitchen(db)
+
+    assert _bathroom(built.quote.items) == _bathroom(_draft(spec).quote.items)
+
+
+async def test_the_added_points_keep_their_amount() -> None:
+    db = _home()
+    await _apply(db, WITH_POINTS)
+
+    assert (await _with_the_kitchen(db)).quote.financials.subtotal == Decimal("5078.08")
+
+
+async def test_an_applied_proposal_stays_when_the_client_confirms_the_card() -> None:
+    db = _home()
+    await _apply(db, WITH_POINTS)
+    current, specs = await read_current_quote(db, PID), await _specs(db)
+    assert current is not None
+    current = replace(current, version=1)  # the one the card's fakes hold
+    same = await _confirmed_home("bagno1", _measure("mq", 6), current, specs)
+    larger = await _confirmed_home("bagno1", _measure("mq", 8), current, specs)
+
+    assert same.financials.subtotal == Decimal("4238.08")
+    # The client's new measure wins: the lines follow it, the points stay.
+    assert _bathroom(larger.items)["DEM-002"] == 8 and _bathroom(larger.items)[POINTS] == 2
+
+
+async def test_the_applied_spec_leaves_the_rest_of_the_room_alone() -> None:
+    db = _home()
+    await _apply(db, WITH_POINTS)
+
+    assert (await _specs(db))["bagno1"] == WITH_POINTS
+    assert db.get_data(*ROOM_DATA)["photo_estimate"] == {"mq": 6}
+    assert db.get_data(*ROOM)["label"] == "Bagno"
+
+
+async def test_a_limit_stored_meanwhile_is_kept() -> None:
+    """While the team has the quote, only the client's limits reach the stored spec."""
+    drains = ClientRequest(intent="do_not_touch", element="scarichi", words="non spostate gli scarichi")
+    db = _home(FIRST.model_copy(update={"client_requests": [drains]}))
+    await _apply(db, WITH_POINTS)
+
+    stored = (await _specs(db))["bagno1"]
+    assert stored.client_requests == [drains] and stored.extra_items == WITH_POINTS.extra_items
+
+
+async def test_a_newer_stored_spec_is_kept() -> None:
+    newer = _bath(5, measures=[StoredMeasure(name="mq", value=7, source="confirmed")])
+    db = _home(newer)
+    await _apply(db, WITH_POINTS)
+
+    assert (await _specs(db))["bagno1"] == newer
+
+
+async def test_a_stored_spec_that_does_not_read_is_never_overwritten() -> None:
+    db = _home()
+    unreadable = {"doc_type": "room", "intervention_spec": {"from_a_newer_backend": True}}
+    db.put(*ROOM_DATA, unreadable)
+    await _apply(db, WITH_POINTS)
+
+    assert db.get_data(*ROOM_DATA) == unreadable
+
+
+async def test_a_room_cleared_after_the_analysis_stays_cleared() -> None:
+    db = _home(cleared_at=_hours(5))
+    await _apply(db, WITH_POINTS)
+
+    assert db.get_data(*ROOM)["cleared_at"] == _hours(5) and await _specs(db) == {}
+
+
+async def test_a_room_asked_again_after_a_clear_is_active_again() -> None:
+    db = _home(cleared_at=_hours(3))
+    await _apply(db, WITH_POINTS)
+
+    assert await _specs(db) == {"bagno1": WITH_POINTS}
+
+
+async def test_a_deleted_room_is_not_written_back() -> None:
+    db = _home()
+    del db.docs[ROOM], db.docs[ROOM_DATA]
+    await _apply(db, WITH_POINTS)
+
+    assert db.get_data(*ROOM) is None and db.get_data(*ROOM_DATA) is None
+
+
+async def test_an_outdated_proposal_writes_no_spec() -> None:
+    db = _home()
+    with pytest.raises(ProposalOutdatedError):
+        await _apply(db, WITH_POINTS, based_on=7)
+
+    assert await _specs(db) == {"bagno1": FIRST}
+
+
+# ── The team goes back on it ──────────────────────────────────────────────────
+
+@pytest.mark.parametrize("spec", [WITH_POINTS, FLOOR_ONLY, AT_8_MQ], ids=["added", "taken-out", "new-measure"])
+async def test_a_revision_restored_after_a_proposal_stays_too(spec: RoomInterventionSpec) -> None:
+    db = _home()
+    await _apply(db, spec)
+    await _restore(db, 1, expected=2)
+    built = await _with_the_kitchen(db)
+
+    assert _bathroom(built.quote.items) == _bathroom(_draft(FIRST).quote.items)
+    assert built.quote.financials.subtotal == Decimal("4938.08")
+
+
+async def test_the_proposal_restored_after_going_back_stays() -> None:
+    db = _home()
+    await _apply(db, WITH_POINTS)
+    await _restore(db, 1, expected=2)
+    await _restore(db, 2, expected=3)
+
+    assert _bathroom((await _with_the_kitchen(db)).quote.items)[POINTS] == 2
+
+
+async def test_going_back_keeps_what_the_client_said() -> None:
+    drains = ClientRequest(intent="do_not_touch", element="scarichi", words="non spostate gli scarichi")
+    confirmed = StoredMeasure(name="mq", value=6, source="confirmed")
+    db = _home()
+    await _apply(db, WITH_POINTS.model_copy(update={"client_requests": [drains], "measures": [confirmed]}))
+    await _restore(db, 1, expected=2)
+
+    stored = (await _specs(db))["bagno1"]
+    assert stored.extra_items == [] and stored.client_requests == [drains] and stored.measures == [confirmed]
+
+
+async def test_going_back_takes_out_the_spec_of_a_room_the_proposal_added() -> None:
+    """Else the client's card would quote again a room the team took out with the proposal."""
+    db = _home(stored=None)
+    revision = db.get_data(*QUOTE, "revisions", "1")
+    db.put(*QUOTE, "revisions", "1", {**revision, "specs": [{"room_id": "cucina1", "spec": FIRST.model_dump()}]})
+    await _apply(db, WITH_POINTS)
+    assert await _specs(db) == {"bagno1": WITH_POINTS}
+    await _restore(db, 1, expected=2)
+
+    assert await _specs(db) == {}
+
+
+async def test_going_back_to_the_first_of_two_proposals() -> None:
+    db = _home()
+    await _apply(db, WITH_POINTS)
+    _put_draft(db, 3, second := _bath(8, packages=[StoredPackage(assembly_id="ASM-PAVIMENTO")]))
+    revision = db.get_data(*QUOTE, "revisions", "3")
+    db.put(*QUOTE, "revisions", "3", {**revision, "reason": PROPOSAL_APPLIED_REASON})
+    db.put(*ROOM_DATA, {"doc_type": "room", "intervention_spec": second.model_dump()})
+    await _restore(db, 2, expected=3)
+
+    assert await _specs(db) == {"bagno1": WITH_POINTS}
+
+
+@pytest.mark.parametrize("known", [True, False], ids=["another-analysis", "no-specs-in-the-revision"])
+async def test_a_spec_not_of_the_proposal_is_left_alone(known: bool) -> None:
+    """The client analysed the room again since, or nobody knows what was there before."""
+    db = _home()
+    await _apply(db, WITH_POINTS)
+    later = _bath(9) if known else WITH_POINTS
+    db.put(*ROOM_DATA, {"doc_type": "room", "intervention_spec": later.model_dump()})
+    if not known:
+        db.put(*QUOTE, "revisions", "1", {**db.get_data(*QUOTE, "revisions", "1"), "specs": []})
+    await _restore(db, 1, expected=2)
+
+    assert (await _specs(db))["bagno1"] == later
+
+
+async def test_restoring_without_a_proposal_writes_no_spec() -> None:
+    db = _home()
+    _put_draft(db, 2, _bath(1, measures=[StoredMeasure(name="mq", value=8, source="declared")]))
+    before = db.get_data(*ROOM_DATA)
+    await _restore(db, 1, expected=2)
+
+    assert db.get_data(*ROOM_DATA) == before

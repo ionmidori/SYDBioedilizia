@@ -24,6 +24,7 @@ import asyncio
 import hashlib
 import json
 from collections.abc import Awaitable, Callable, Iterable, Mapping
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
@@ -79,6 +80,54 @@ def _valid(key: str, data: object) -> RoomInterventionSpec | None:
             extra={"section_key": key, "errors": exc.error_count()},
         )
         return None
+
+
+@dataclass(frozen=True)
+class StoredRoomSpec:
+    """A room's spec as read in a transaction, and what writing it again needs."""
+    ref: Any
+    data: dict[str, Any]  # the room document
+    cleared_at: datetime | None
+    spec: RoomInterventionSpec | None  # None: none, or the client cleared the room
+
+
+async def _read_room(room: Any, transaction: Any) -> tuple[dict[str, Any] | None, object | None]:
+    """The room document (None: no such room) and its stored spec, not validated yet. The spec
+    of a room the client cleared is not read: it starts again from nothing."""
+    snap = await room.get(transaction=transaction)
+    if not snap.exists:
+        return None, None
+    data = snap.to_dict() or {}
+    if data.get(_CLEARED_FIELD) is not None:
+        return data, None
+    private = await room_private.load(room, transaction=transaction)
+    return data, room_private.join(data, private).get(room_private.SPEC_FIELD)
+
+
+def _write_room(transaction: Any, room: Any, data: Mapping[str, Any], spec: RoomInterventionSpec | None) -> None:
+    """Written for the room again: the room is active again (no longer archived)."""
+    room_private.save(
+        transaction, room, data, {room_private.SPEC_FIELD: spec.model_dump() if spec is not None else DELETE_FIELD},
+        room_changes={"updated_at": utc_now(), _CLEARED_FIELD: None},
+    )
+
+
+async def read_room_spec(transaction: Any, db: Any, project_id: str, room_id: str) -> StoredRoomSpec | None:
+    """The room's spec for a write in the caller's `transaction` (`write_room_spec`, after every
+    read). None when nothing may be written: no such room, or a spec that does not read."""
+    ref = db.collection(PROJECTS).document(project_id).collection(ROOMS).document(room_id)
+    data, stored = await _read_room(ref, transaction)
+    if data is None:
+        return None
+    spec = None if stored is None else _valid(room_id, stored)
+    if stored is not None and spec is None:
+        return None
+    return StoredRoomSpec(ref, data, data.get(_CLEARED_FIELD), spec)
+
+
+def write_room_spec(transaction: Any, room: StoredRoomSpec, spec: RoomInterventionSpec | None) -> None:
+    """Replace the spec of a room read with `read_room_spec` (None: take it away)."""
+    _write_room(transaction, room.ref, room.data, spec)
 
 
 class SpecStore:
@@ -170,16 +219,10 @@ class SpecStore:
                 await guard(transaction)
             await ensure_not_frozen(db, project_id, transaction=transaction)
             # Every read before the first write (Firestore transactions).
-            room_snap = await room.get(transaction=transaction) if room is not None else None
-            room_data = (room_snap.to_dict() or {}) if room_snap is not None and room_snap.exists else None
+            room_data, stored = await _read_room(room, transaction) if room is not None else (None, None)
             if room is not None and room_data is None and section_key != DEFAULT_ROOM_ID:
                 raise NotFound(f"room {section_key}")
-            # A room the client cleared starts again from nothing: its old spec is not read.
             room_cleared = room_data is not None and room_data.get(_CLEARED_FIELD) is not None
-            stored = None
-            if room_data is not None and not room_cleared:
-                private = await room_private.load(room, transaction=transaction)
-                stored = room_private.join(room_data, private).get(room_private.SPEC_FIELD)
             project_archived = False
             # "Generale" reads its project copy until its room has a spec of its own.
             if stored is None and not room_cleared and section_key in (CHAT_SPEC_KEY, DEFAULT_ROOM_ID):
@@ -193,11 +236,7 @@ class SpecStore:
                 return None
             spec = change(current)
             if room_data is not None:
-                # Written for the room again: the room is active again (no longer archived).
-                room_private.save(
-                    transaction, room, room_data, {room_private.SPEC_FIELD: spec.model_dump()},
-                    room_changes={"updated_at": utc_now(), _CLEARED_FIELD: None},
-                )
+                _write_room(transaction, room, room_data, spec)
             elif project_archived:
                 # The archive mark goes with the new spec (the document exists: it holds the mark).
                 transaction.update(
