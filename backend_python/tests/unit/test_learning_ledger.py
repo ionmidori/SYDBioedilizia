@@ -3,6 +3,7 @@ to the AI draft, anonymous, built by a pure function that never raises."""
 import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from typing import get_args
 
 import pytest
 from pydantic import ValidationError
@@ -10,6 +11,7 @@ from src.schemas.intervention_spec import ClientRequest, PrezzarioLine, RoomInte
 from src.schemas.learning_ledger import LearningLedgerEntry
 from src.schemas.quote import ManualWorkItem, QuoteFinancials, QuoteItem, QuoteRoom, RevisionRoomSpec
 from src.services import learning_ledger as ledger
+from src.services.intervention_expansion import WarningKind
 from src.services.quote_carry_over import CurrentQuote
 from src.services.quote_diff import diff_items
 from src.services.quote_drafts import build_revision
@@ -235,6 +237,21 @@ def test_a_reduced_work_leaves_no_client_text_in_the_entry():
     assert "Mario Rossi" not in text and "citofono" not in text and "Vespaio" not in text
     assert entry.ai_warnings[-1].skus == ["PRZ A 3.01.15.f."]
     assert entry.ai_warnings[0].message == "Controlla i mq"
+
+
+@pytest.mark.parametrize("kind", ["constraint_violated", "constraint_applied", "request_unplaced"])
+def test_the_ledger_replaces_the_request_warnings(kind: str):
+    """These checks quote the client: the entry keeps their kind and codes, never the words."""
+    assert kind in get_args(WarningKind)
+    quote = _quote([_item("PIT-001")])
+    quote["request"]["ai_warnings"].append(
+        {"kind": kind, "message": "Il cliente chiede: «la porta di Mario Rossi resta»", "skus": ["DEM-005"]}
+    )
+    entry = _build(quote, _ai_revision([_item("PIT-001")]))
+    assert entry is not None
+    assert "Mario Rossi" not in json.dumps(entry.model_dump(), default=str)
+    warning = entry.ai_warnings[-1]
+    assert (warning.kind, warning.skus) == (kind, ["DEM-005"]) and warning.message
 
 
 def test_the_entry_rejects_a_field_it_does_not_know():

@@ -224,8 +224,8 @@ class RoomInterventionSpec(BaseModel):
     admin_checks: list[StoredAdminCheck] = Field(
         default_factory=list, max_length=ADMIN_CHECKS_MAX, exclude_if=lambda checks: not checks
     )
-    # What the client asked for or ruled out (`services/client_requests.py`): a record, no
-    # line is computed from it. Left out of a dump when empty, like `admin_checks`.
+    # What the client asked for or ruled out (`services/client_requests.py`): the draft is
+    # checked against it. Left out of a dump when empty, like `admin_checks`.
     client_requests: list[ClientRequest] = Field(
         default_factory=list, max_length=CLIENT_REQUESTS_MAX, exclude_if=lambda requests: not requests
     )

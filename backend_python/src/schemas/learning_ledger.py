@@ -12,6 +12,7 @@ an access token), client data, the site address, the admin notes, a room name
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Literal
 
@@ -29,7 +30,13 @@ from src.schemas.quote import (
 )
 from src.schemas.room import RoomType
 
-REDUCED_WORKS_MESSAGE = "Lavori del preventivo tolti o ridotti"
+# The warnings that may quote the client's own words, each with the text the entry keeps instead.
+_MESSAGE_WITHOUT_CLIENT_WORDS: Mapping[str, str] = {
+    REDUCED_WORKS_KIND: "Lavori del preventivo tolti o ridotti",
+    "constraint_violated": "Bozza contro un limite del cliente",
+    "constraint_applied": "Voce tolta per un limite del cliente",
+    "request_unplaced": "Richieste del cliente non trovate nella bozza",
+}
 
 
 class LedgerRoom(BaseModel):
@@ -88,12 +95,12 @@ class LearningLedgerEntry(BaseModel):
     @field_validator("ai_warnings")
     @classmethod
     def _without_client_text_in_warnings(cls, entries: list[QuoteAiWarning]) -> list[QuoteAiWarning]:
-        # The room name is the client's choice and may carry personal data; a reduced work may be
-        # named in the client's own words (a request, a prezzario line): its SKUs are enough here.
+        # The room name is the client's choice and may carry personal data; a warning may name a
+        # work or a request in the client's own words: its kind and SKUs are enough here.
         return [
-            entry.model_copy(update={"room_label": None} | (
-                {"message": REDUCED_WORKS_MESSAGE} if entry.kind == REDUCED_WORKS_KIND else {}
-            ))
+            entry.model_copy(update={
+                "room_label": None, "message": _MESSAGE_WITHOUT_CLIENT_WORDS.get(entry.kind, entry.message),
+            })
             for entry in entries
         ]
 

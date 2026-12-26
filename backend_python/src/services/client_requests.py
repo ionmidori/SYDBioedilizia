@@ -1,8 +1,9 @@
 """The register of what the client asked for in a room (`RoomInterventionSpec.client_requests`).
 
-It only records: no line, quantity or amount is computed from it. The model reads
-the latest messages, not the whole chat: a limit said long ago ("non spostare gli
-scarichi") stays until the client says something else about it. Pure: no I/O.
+The model reads the latest messages, not the whole chat: a limit said long ago ("non
+spostare gli scarichi") stays until the client says something else about it. Each draft
+is checked against it (`request_warnings`): the technician reads what does not match, no
+line, quantity or amount changes. The warnings quote the client: never log them. Pure: no I/O.
 """
 import logging
 import re

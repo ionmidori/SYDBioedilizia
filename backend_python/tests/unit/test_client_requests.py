@@ -1,6 +1,6 @@
 """S4.2: what the client asked for in a room, or ruled out, stays in the room's spec.
 
-The register only records: works, measures and amounts never depend on it.
+The draft is checked against it (S4.3): works, measures and amounts never depend on it.
 """
 import logging
 from collections.abc import Callable, Mapping

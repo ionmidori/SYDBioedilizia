@@ -9,6 +9,7 @@ Client area "Preventivi" endpoints — PR client-quotes-section.
 """
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from main import app as main_app
@@ -335,6 +336,18 @@ class TestGetQuoteClientView:
         admin = self._get(self._approved() | {"request": request}, role="admin").json()
         assert admin["request"]["manual_work"][0]["work"] == "Vespaio aerato"
         assert admin["request"]["ai_warnings"][0]["kind"] == "price_book_mismatch"
+
+    @pytest.mark.parametrize("kind", ["constraint_violated", "constraint_applied", "request_unplaced"])
+    def test_the_client_never_sees_the_request_warnings(self, kind):
+        warning = {"kind": kind, "message": "Il cliente chiede di tenere: porte", "skus": ["DEM-005"]}
+
+        def quote() -> dict:
+            return self._approved() | {"request": {"summary": "Rifare il bagno", "ai_warnings": [warning]}}
+
+        body = self._get(quote()).json()
+        assert body["request"]["summary"] == "Rifare il bagno"
+        assert body["request"]["ai_warnings"] == []
+        assert self._get(quote(), role="admin").json()["request"]["ai_warnings"][0]["kind"] == kind
 
     def test_owner_never_sees_the_reasoning_of_the_lines(self):
         # The reasoning names library formulas and coefficients (e.g. "mq * 2.2 * 1.05 con mq=6").
