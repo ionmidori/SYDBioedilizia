@@ -14,7 +14,7 @@ from typing import Any
 
 from src.core.config import settings
 from src.core.logger import get_logger
-from src.core.money import line_total, sum_amounts
+from src.core.money import line_total, sum_amounts, to_decimal
 from src.schemas.assembly_library import AssemblyLibrary
 from src.schemas.intervention_spec import ClientRequest, PrezzarioLine, RoomInterventionSpec, StoredMeasureSource
 from src.schemas.price_range import PriceEstimate
@@ -27,7 +27,7 @@ from src.schemas.quote import (
     QuoteSchema,
     RevisionRoomSpec,
 )
-from src.schemas.room import DEFAULT_ROOM_ID, RoomSchema
+from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, RoomSchema
 from src.services.assembly_library import load_library
 from src.services.client_requests import request_warnings, without_forbidden
 from src.services.insight_engine import InsightAnalysis
@@ -48,6 +48,7 @@ from src.services.quote_carry_over import (
     CurrentQuote,
     sections_to_carry,
 )
+from src.services.quoted_works import team_line_checks
 from src.services.room_aggregation import aggregate_rooms, load_rules, room_sections, with_subtotals
 from src.services.spec_confirmation import analysis_from_spec, spec_measures, team_checks
 
@@ -232,21 +233,19 @@ def without_removed(
     expansion: Expansion, spec: RoomInterventionSpec, current: CurrentQuote | None, section_id: str | None
 ) -> Expansion:
     """The lines of a room, computed from its `spec`, but the ones the team deleted or moved to
-    another section (`CurrentQuote.taken_out`). When the analysis that made the spec is newer
-    than the edit, the team is told: only they can tell the client's new request from the
-    model repeating itself. The project-wide lines (out of "Generale") are of every room: a
-    newer analysis brings them back."""
+    another section (`CurrentQuote.taken_out`; a project-wide line is looked for in "Generale").
+    When the analysis that made the spec is newer than the edit, the team is told: only they
+    can tell the client's new request from the model repeating itself."""
     if current is None or section_id is None:
         return expansion
     project_wide = load_rules().project_wide_skus
     given = {line.sku for line in expansion.lines}
     gone, given_again = set[str](), list[str]()
     for (section, sku), when in current.taken_out.items():
-        newer = spec.generated_at > when
-        if section != (DEFAULT_ROOM_ID if sku in project_wide else section_id) or (newer and sku in project_wide):
+        if section != (DEFAULT_ROOM_ID if sku in project_wide else section_id):
             continue
         gone.add(sku)
-        if newer and sku in given:
+        if spec.generated_at > when and sku in given:
             given_again.append(sku)
     return replace(
         expansion,
@@ -365,10 +364,12 @@ def build_draft(
         project_wide = load_rules().project_wide_skus
         joined = [i for i in carried.items if i.sku in project_wide and not i.manual_override]
         kept = [i for i in carried.items if i.sku not in project_wide or i.manual_override]
+        # The team's lines of "Generale" replace the computed ones, like the ones of a room.
+        home = [i for i in kept if i.room_id == DEFAULT_ROOM_ID and i.manual_override]
+        kept = [i for i in kept if i not in home]
         labels = {r.room_id: r.label for r in rooms} | {LEGACY_SECTION_ID: LEGACY_SECTION_LABEL}
         items = aggregate_rooms([*quote.items, *joined], labels)
-        if manual_overrides:
-            items = _apply_manual_overrides(items, manual_overrides, beside)
+        items = _apply_manual_overrides(items, [*manual_overrides, *home], beside)
         sections = room_sections(rooms, items)
         if not carried.empty:
             items = [*items, *kept]
@@ -396,6 +397,21 @@ def build_draft(
         ai_warnings=[*_ai_warnings(units), *carried.warnings],
         specs=[RevisionRoomSpec(room_id=u.section_id, spec=u.spec) for u in units if u.spec is not None],
     )
+
+
+def _home_checks(current: CurrentQuote, items: Sequence[QuoteItem]) -> list[QuoteAiWarning]:
+    """The team's checks on the lines it edited in "Generale" (`team_line_checks`);
+    `items`: the computed lines, before the team's replace them."""
+    computed = Expansion(lines=[
+        ExpandedLine(sku=i.sku, qty=to_decimal(i.qty), reasoning="", origin="extra")
+        for i in items if i.room_id == DEFAULT_ROOM_ID
+    ])
+    return [
+        QuoteAiWarning(
+            kind=w.kind, message=w.message, room_id=DEFAULT_ROOM_ID, room_label=DEFAULT_ROOM_LABEL, skus=list(w.skus),
+        )
+        for w in team_line_checks(current, DEFAULT_ROOM_ID, computed, computed)
+    ]
 
 
 def _has_no_works(unit: UnitBuild) -> bool:
@@ -495,6 +511,9 @@ def build_draft_keeping(
         )
     )
 
+    checks = _home_checks(current, built.quote.items)
+    final_built = replace(final_built, ai_warnings=[*final_built.ai_warnings, *checks])
+
     if not reexpanded_ids:
         carried = fallback
     else:
@@ -505,6 +524,14 @@ def build_draft_keeping(
             warnings=[*(w for w in final_built.ai_warnings if w.room_id in reexpanded_ids), *fallback.warnings],
         )
 
+    # A team line that took a computed one's place is one of the draft's works, not a carried one.
+    computed = {i.sku for i in built.quote.items if i.room_id == DEFAULT_ROOM_ID}
+    carried = replace(carried, items=[
+        i for i in carried.items
+        if not (i.room_id == DEFAULT_ROOM_ID and i.manual_override and i.sku in computed - {
+            sku for room_id, sku in beside if room_id == DEFAULT_ROOM_ID
+        })
+    ])
     if carried.empty:
         return final_built, NOTHING_CARRIED
     logger.info(

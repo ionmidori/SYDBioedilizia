@@ -92,7 +92,8 @@ def sections_to_carry(
     rooms) go to "Richiesta precedente", unless the analysis quoted the rest of
     the home again (they would be duplicates): the same holds for a
     "Richiesta precedente" carried by an earlier request. The lines the team
-    added to "Generale" (`manual_override`) stay beside a new "Generale".
+    added to "Generale" (`manual_override`) are always carried (`build_draft` puts each in the
+    place of the computed line of its code, unless the quote had both).
     """
     if current is None:
         return NOTHING_CARRIED
