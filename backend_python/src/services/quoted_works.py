@@ -516,14 +516,15 @@ def team_line_checks(
     has, or still beside a computed one of the same code, is no news."""
     room = [i for i in current.items if i.room_id == section_id]
     beside = {i.sku for i in room if not i.manual_override}
+    edited = _quantities((i.sku, i.qty) for i in room if i.manual_override)
     computed, given = _lines(expansion), _lines(unchosen)
     said = {w.message for w in expansion.warnings}
     return [
-        ExpansionWarning("admin_check", note, (i.sku,))
-        for i in room
-        if i.manual_override and i.sku in given and not (i.sku in beside and i.sku in computed)
-        and _cents(computed.get(i.sku, 0)) != _cents(i.qty)
-        and (note := team_line_note(i.sku)) not in said
+        ExpansionWarning("admin_check", note, (sku,))
+        for sku, qty in edited.items()
+        if sku in given and not (sku in beside and sku in computed)
+        and _cents(computed.get(sku, 0)) != _cents(qty)
+        and (note := team_line_note(sku)) not in said
     ]
 
 

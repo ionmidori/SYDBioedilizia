@@ -884,6 +884,10 @@ def _expansion(*lines: tuple[str, str], warnings: tuple[str, ...] = ()) -> Expan
                  id="beside_a_computed_line"),
     pytest.param((_line(PAINT, 38), _line(PAINT, 5, manual_override=True)), (), ((PAINT, "38"),), True,
                  id="beside_a_line_the_client_no_longer_wants"),
+    pytest.param((_line(PAINT, 20, manual_override=True), _line(PAINT, 18, manual_override=True)), ((PAINT, "38"),),
+                 ((PAINT, "38"),), False, id="split_in_two_same_total"),
+    pytest.param((_line(PAINT, 20, manual_override=True), _line(PAINT, 10, manual_override=True)), ((PAINT, "38"),),
+                 ((PAINT, "38"),), True, id="split_in_two_other_total"),
     pytest.param((_line(PAINT, 30, "bagno1", manual_override=True),), ((PAINT, "38"),), ((PAINT, "38"),), False,
                  id="another_room"),
 ])

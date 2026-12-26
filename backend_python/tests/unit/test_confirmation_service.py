@@ -797,15 +797,17 @@ async def test_without_team_lines_the_draft_is_the_same() -> None:
     assert quote.financials.subtotal == Decimal("4602.44") and checks == []
 
 
-async def test_a_line_taken_out_of_the_quote_meanwhile_does_not_come_back() -> None:
-    """The chat took the technician's line out after the card had read the quote: the draft
-    computed from the old one is not saved, it is computed again from the new one."""
+@pytest.mark.parametrize("deleted", [False, True], ids=["changed", "deleted"])
+async def test_a_line_taken_out_of_the_quote_meanwhile_does_not_come_back(deleted: bool) -> None:
+    """The chat took the technician's line out (or the quote was deleted) after the card had read
+    the quote: the draft computed from the old one is not saved, it is computed again."""
     items = await _quoted_bath()
     before = CurrentQuote(items=[*items, _edited(items[0], sku="TEAM-1")], rooms=[], manual_work=[], version=1)
-    after = CurrentQuote(items=items, rooms=[], manual_work=[], version=2)
+    after = None if deleted else CurrentQuote(items=items, rooms=[], manual_work=[], version=2)
+    status = None if deleted else replace(_draft(), version=2)
     with _project({"bagno1": BAGNO}, _draft()) as mocks, \
          patch.object(confirmation_service, "read_current_quote", AsyncMock(side_effect=[before, after, after])):
-        mocks["meanwhile"] = [lambda: mocks.update(status_in_transaction=replace(_draft(), version=2))]
+        mocks["meanwhile"] = [lambda: mocks.update(status_in_transaction=status)]
         result = await confirm_section(PID, UID, "bagno1", BATH_AT_8_MQ)
 
     assert result.recalculated and mocks["saved"].await_count == 2
