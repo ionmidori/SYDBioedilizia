@@ -830,3 +830,17 @@ async def test_a_chat_without_rooms_leaves_the_drain_out_too():
     quote, request = mocks["saved"].await_args.args[2:4]
     assert "BAG-RIV-001" in {i.sku for i in quote.items} and MOVED_DRAIN not in {i.sku for i in quote.items}
     assert _about_the_drain(request) == ["constraint_applied"]
+
+
+async def test_a_room_left_with_nothing_does_not_stop_the_quote_of_the_home():
+    """Its only proposed work was the drain: no work to quote there, not a failed analysis."""
+    only_drain = _analysis(suggestions=(_s(MOVED_DRAIN, 1),), asked=(DRAINS,))
+    kitchen = _analysis(suggestions=(_s("CUC-TOP-002", 3),))
+    with _project(rooms=ROOMS[:3], analyses={"Bagno": only_drain, "Cucina": kitchen}) as mocks, \
+         patch.object(quote_tools, "read_current_quote", AsyncMock(return_value=None)), \
+         patch.object(quote_tools, "read_quote_status", AsyncMock(return_value=None)):
+        await _quote()
+
+    quote, request = mocks["saved"].await_args.args[2:4]
+    assert [(i.room_id, i.sku) for i in quote.items] == [("cucina1", "CUC-TOP-002")]
+    assert [w.room_id for w in request.ai_warnings if w.kind == "constraint_applied"] == ["bagno1"]

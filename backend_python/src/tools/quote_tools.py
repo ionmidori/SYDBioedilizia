@@ -642,8 +642,14 @@ class _UnitResult:
 
     @property
     def proposed_lines(self) -> bool:
-        """The model chose packages or single lines, whether or not any survived."""
-        return bool(self.analysis.packages or self.analysis.suggestions)
+        """The model chose packages or single lines, whether or not any survived. Not a line
+        taken out for the client's limit: that one failed nothing."""
+        return bool(self.analysis.packages) or any(s.sku not in self.taken_out for s in self.analysis.suggestions)
+
+    @property
+    def taken_out(self) -> set[str]:
+        """The codes left out because the client rules them out (`expand_checked`)."""
+        return {sku for w in self.expansion.warnings if w.kind == "constraint_applied" for sku in w.skus}
 
     @property
     def needs_info(self) -> bool:
@@ -2173,7 +2179,7 @@ async def suggest_quote_items_wrapper(
             if current_quote is None or drops_works or asks_removal(words) or any(r.analysed.work_notes for r in results):
                 return False
             # A line taken out for the client's limit is told to the team: they may have changed idea.
-            if any(w.kind == "constraint_applied" for r in results for w in r.expansion.warnings):
+            if any(r.taken_out for r in results):
                 return False
             before_after = (current_quote.items, built.quote.items, current_quote.manual_work, built.manual_work)
             return only_drops(*before_after) or (

@@ -640,7 +640,8 @@ def test_a_quoted_or_edited_line_is_never_taken_out(item: SKUItemSuggestion, edi
 @pytest.mark.parametrize("do", [
     _request("do", "scarichi", "spostate pure lo scarico"),
     _request("do", "sanitari", "il wc sull'altra parete", covered_by=("Spostamento scarico (imp-id-003)",)),
-], ids=["on_the_drains", "naming_the_code"])
+    _request("only_part", "scarichi", "spostate solo lo scarico del lavandino"),
+], ids=["on_the_drains", "naming_the_code", "only_one_drain"])
 def test_a_do_on_the_drains_or_naming_the_code_blocks_the_removal(do: ClientRequest) -> None:
     works = _works(items={MOVED_DRAIN: 1})
     checked = expand_checked(works, _library(), price_book_units(), MEASURES, [DRAINS, do], quoted_skus=frozenset())

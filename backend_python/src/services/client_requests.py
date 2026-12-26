@@ -218,7 +218,7 @@ def without_forbidden(
 ) -> tuple[InsightAnalysis, list[ExpansionWarning]]:
     """The analysis without the moved drain the client rules out, and what to tell the
     technician. It stays when the room's quote already has it (`quoted_skus`; None: not
-    known) or the client asked for it too: then `request_warnings` tells. The spec keeps
+    known) or the client asked for it too, for one drain at least: then `request_warnings` tells. The spec keeps
     it: each recalculation takes it out again, or not, from the register of that moment."""
     limits = [r for r in requests if r.element == "scarichi" and r.intent in ("keep", "do_not_touch")]
     moved = [s for s in analysis.suggestions if s.sku == _MOVED_DRAIN]
@@ -226,7 +226,7 @@ def without_forbidden(
         return analysis, []
     if any(
         r.element == "scarichi" or any(_MOVED_DRAIN in _codes_in(reference) for reference in r.covered_by)
-        for r in requests if r.intent == "do"
+        for r in requests if r.intent in ("do", "only_part")
     ):
         return analysis, []
     line = _with_quantity(_MOVED_DRAIN, sum_quantities(to_decimal(s.qty) for s in moved), units)
