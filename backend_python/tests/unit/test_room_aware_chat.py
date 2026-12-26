@@ -71,9 +71,21 @@ def test_session_block_lists_rooms_and_active_room():
 
 
 def test_session_block_without_rooms():
-    block = session_context_block({"is_guest": True, "session_id": "s"})
+    block = session_context_block({"is_guest": False, "session_id": "s"})
     assert "nessuna stanza ancora" in block
     assert "STANZA ATTIVA: nessuna" in block
+
+
+@pytest.mark.parametrize("rooms", [[], [room_index_entry("r_bagno", "Bagno", "bagno")]])
+def test_a_guest_is_told_to_go_on_without_rooms(rooms):
+    """"STANZA ATTIVA: nessuna" is what makes rule 0 of ROOMS_PROTOCOL call select_room, which
+    refuses a guest: one model call wasted (eval guest_render, 26 Dec 2026)."""
+    block = session_context_block({"is_guest": True, "session_id": "s"}, rooms, "r_bagno")
+    assert "STANZA ATTIVA" not in block and "STANZE DEL PROGETTO" not in block and "r_bagno" not in block
+    [line] = [line for line in block.splitlines() if line.startswith("STANZE:")]
+    for tool in ("select_room", "assign_media_to_room", "rename_room", "get_room_context"):
+        assert tool in line
+    assert "regola 2bis" in line  # several photos: the list in words stays
 
 
 def test_room_label_cannot_break_out_of_its_line():
