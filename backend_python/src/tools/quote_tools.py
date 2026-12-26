@@ -36,6 +36,7 @@ from src.services.intervention_expansion import (
     MAIN_MEASURES,
     MAX_QTY,
     MIN_QTY,
+    TAKEN_OUT_AGAIN_KIND,
     ExpandedLine,
     Expansion,
     ExpansionWarning,
@@ -66,6 +67,7 @@ from src.services.quote_build import (
     expand_stored_spec,
     price_book_units,
     section_skus,
+    without_removed,
 )
 from src.services.quote_carry_over import CarriedSections, CurrentQuote, priced_labels
 from src.services.quote_change_check import QuoteChange, asks_quote_change
@@ -1593,6 +1595,16 @@ def _emptied_reply(labels: Sequence[str], quote_number: str | None) -> str:
     )
 
 
+def _all_taken_out_reply(quote_number: str | None) -> str:
+    """Only works the team had taken out (`without_removed`): nothing written, nothing relayed."""
+    reference = f" (preventivo **{quote_number}**)" if quote_number else ""
+    return (
+        f"Quello che mi chiedi è stato tolto da SYD Bioedilizia e il preventivo{reference} resterebbe senza "
+        "lavorazioni, quindi non l'ho modificato. Contatta SYD Bioedilizia per parlarne, oppure dimmi quali "
+        "altri lavori vuoi aggiungere."
+    )
+
+
 def _joined(labels: Sequence[str]) -> str:
     """"**Bagno**", "**Bagno** e **Cucina**", "**Bagno**, **Cucina** e **Studio**"."""
     bold = [f"**{label}**" for label in labels]
@@ -2114,12 +2126,23 @@ async def suggest_quote_items_wrapper(
             too, D8) but the ones the client takes out; the confirmations no section
             took are a check for the team."""
             home_drops = {sku for r in units for sku in r.analysed.home_drops}
+            if current is not None and not relay:
+                # A room the client cleared starts again: also from what the team had taken out before.
+                cleared = {r.room_id: r.cleared_at for r in all_rooms if r.cleared_at is not None}
+                current = replace(current, taken_out={
+                    (section, sku): when for (section, sku), when in current.taken_out.items()
+                    if section not in cleared or when > cleared[section]
+                })
             units = [*units, *(r for r in leaving if all(r.unit.section_id != u.unit.section_id for u in units))]
             built, carried = build_draft_keeping(
                 target_project_id,
                 final_user_id,
-                [UnitBuild(section_id=r.unit.section_id, label=_section_label(r), expansion=r.expansion, spec=r.spec)
-                 for r in units],
+                [UnitBuild(
+                    section_id=r.unit.section_id, label=_section_label(r), spec=r.spec,
+                    # Here, not in the analysis: a room left without lines must not stop the quote.
+                    expansion=without_removed(r.expansion, r.spec, current, r.unit.section_id)
+                    if r.spec is not None else r.expansion,
+                ) for r in units],
                 all_rooms,
                 to_quote=bool(to_quote),
                 current=replace(current, items=[
@@ -2151,6 +2174,8 @@ async def suggest_quote_items_wrapper(
         )
         if removed and not (built.quote.items or built.manual_work):
             return _emptied_reply(removed, quote_number)
+        if not (built.quote.items or built.manual_work):
+            return _all_taken_out_reply(quote_number)
         # "Togli il top" and the analysis did not say which quoted work it is: they were all kept.
         unread_removal = (
             current_quote is not None and asks_removal(words) and not leaving
@@ -2189,6 +2214,10 @@ async def suggest_quote_items_wrapper(
                 return False
             # A line taken out for the client's limit is told to the team: they may have changed idea.
             if any(r.taken_out for r in results):
+                return False
+            # Nor is a line the team had taken out, given again: maybe the client asked for it.
+            analysed_ids = {r.unit.section_id for r in results}
+            if any(w.kind == TAKEN_OUT_AGAIN_KIND and w.room_id in analysed_ids for w in built.ai_warnings):
                 return False
             before_after = (current_quote.items, built.quote.items, current_quote.manual_work, built.manual_work)
             return only_drops(*before_after) or (
