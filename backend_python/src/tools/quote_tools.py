@@ -36,6 +36,7 @@ from src.services.intervention_expansion import (
     MAIN_MEASURES,
     MAX_QTY,
     MIN_QTY,
+    TAKEN_OUT_AGAIN_KIND,
     ExpandedLine,
     Expansion,
     ExpansionWarning,
@@ -66,6 +67,7 @@ from src.services.quote_build import (
     expand_stored_spec,
     price_book_units,
     section_skus,
+    without_removed,
 )
 from src.services.quote_carry_over import CarriedSections, CurrentQuote, priced_labels
 from src.services.quote_change_check import QuoteChange, asks_quote_change
@@ -2118,8 +2120,12 @@ async def suggest_quote_items_wrapper(
             built, carried = build_draft_keeping(
                 target_project_id,
                 final_user_id,
-                [UnitBuild(section_id=r.unit.section_id, label=_section_label(r), expansion=r.expansion, spec=r.spec)
-                 for r in units],
+                [UnitBuild(
+                    section_id=r.unit.section_id, label=_section_label(r), spec=r.spec,
+                    # Here, not in the analysis: a room left without lines must not stop the quote.
+                    expansion=without_removed(r.expansion, r.spec, current, r.unit.section_id)
+                    if r.spec is not None else r.expansion,
+                ) for r in units],
                 all_rooms,
                 to_quote=bool(to_quote),
                 current=replace(current, items=[
@@ -2189,6 +2195,10 @@ async def suggest_quote_items_wrapper(
                 return False
             # A line taken out for the client's limit is told to the team: they may have changed idea.
             if any(r.taken_out for r in results):
+                return False
+            # Nor is a line the team had taken out, given again: maybe the client asked for it.
+            analysed_ids = {r.unit.section_id for r in results}
+            if any(w.kind == TAKEN_OUT_AGAIN_KIND and w.room_id in analysed_ids for w in built.ai_warnings):
                 return False
             before_after = (current_quote.items, built.quote.items, current_quote.manual_work, built.manual_work)
             return only_drops(*before_after) or (

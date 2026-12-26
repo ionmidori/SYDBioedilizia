@@ -49,7 +49,7 @@ class CurrentQuote:
     # The version read: a proposal carrying these lines is made on it (quote_followup.stage_proposal).
     version: int | None = None
     # The lines, by (section, SKU), the team deleted or moved elsewhere, with when: a room computed
-    # again from its spec does not bring them back (quote_build.without_removed).
+    # or analysed again does not bring them back (quote_build.without_removed).
     taken_out: Mapping[tuple[str | None, str], datetime] = field(default_factory=dict)
 
 

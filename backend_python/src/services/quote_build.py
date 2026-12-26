@@ -31,7 +31,13 @@ from src.schemas.room import DEFAULT_ROOM_ID, RoomSchema
 from src.services.assembly_library import load_library
 from src.services.client_requests import request_warnings, without_forbidden
 from src.services.insight_engine import InsightAnalysis
-from src.services.intervention_expansion import ExpandedLine, Expansion, ExpansionWarning, expand
+from src.services.intervention_expansion import (
+    TAKEN_OUT_AGAIN_KIND,
+    ExpandedLine,
+    Expansion,
+    ExpansionWarning,
+    expand,
+)
 from src.services.price_range import PricedLine, estimate, load_price_range_policy
 from src.services.pricing_service import PricingService
 from src.services.quote_carry_over import (
@@ -225,20 +231,37 @@ def expand_stored_spec(
 def without_removed(
     expansion: Expansion, spec: RoomInterventionSpec, current: CurrentQuote | None, section_id: str | None
 ) -> Expansion:
-    """The lines of a room computed again from its `spec`, but the ones the team deleted or moved
-    to another section (`CurrentQuote.taken_out`; the project-wide ones from "Generale"). A line
-    taken out before the analysis that made the spec stays: that analysis gave it again."""
+    """The lines of a room, computed from its `spec`, but the ones the team deleted or moved to
+    another section (`CurrentQuote.taken_out`). When the analysis that made the spec is newer
+    than the edit, the team is told: only they can tell the client's new request from the
+    model repeating itself. The project-wide lines (out of "Generale") are of every room: a
+    newer analysis brings them back."""
     if current is None or section_id is None:
         return expansion
     project_wide = load_rules().project_wide_skus
-    gone = {
-        sku for (section, sku), when in current.taken_out.items()
-        if section == (DEFAULT_ROOM_ID if sku in project_wide else section_id) and when >= spec.generated_at
-    }
+    given = {line.sku for line in expansion.lines}
+    gone, given_again = set[str](), list[str]()
+    for (section, sku), when in current.taken_out.items():
+        newer = spec.generated_at > when
+        if section != (DEFAULT_ROOM_ID if sku in project_wide else section_id) or (newer and sku in project_wide):
+            continue
+        gone.add(sku)
+        if newer and sku in given:
+            given_again.append(sku)
     return replace(
         expansion,
         lines=[line for line in expansion.lines if line.sku not in gone],
-        warnings=[w for w in expansion.warnings if not w.skus or not gone.issuperset(w.skus)],
+        warnings=[
+            *(w for w in expansion.warnings if not w.skus or not gone.issuperset(w.skus)),
+            *(ExpansionWarning(TAKEN_OUT_AGAIN_KIND, _taken_out_note(sku), (sku,)) for sku in given_again),
+        ],
+    )
+
+
+def _taken_out_note(sku: str) -> str:
+    return (
+        f"{sku}: riga tolta o spostata da SYD, riproposta dalla nuova analisi e lasciata fuori: "
+        "verificare se il cliente la chiede di nuovo"
     )
 
 

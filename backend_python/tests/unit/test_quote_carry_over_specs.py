@@ -30,7 +30,14 @@ from src.schemas.quote import QuoteItem
 from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, RoomSchema
 from src.services.assembly_library import load_library
 from src.services.insight_engine import InsightAnalysis
-from src.services.intervention_expansion import ExpandedLine, Expansion, ExpansionWarning, LineOrigin, expand
+from src.services.intervention_expansion import (
+    TAKEN_OUT_AGAIN_KIND,
+    ExpandedLine,
+    Expansion,
+    ExpansionWarning,
+    LineOrigin,
+    expand,
+)
 from src.services.pricing_service import PricingService
 from src.services.quote_build import (
     BuiltDraft,
@@ -561,12 +568,24 @@ def test_the_checks_on_a_line_the_team_took_out_leave_with_it() -> None:
     assert [w.message for w in left.warnings] == ["piastrelle e sanitari", "nota"]
 
 
-def test_a_line_asked_again_in_a_newer_analysis_comes_back() -> None:
-    """The technician took the tiles out, the client asked for them again; that analysis was
-    stored but another room was still missing a measure, so no draft was saved."""
-    asked_again = BATH.model_copy(update={"generated_at": utc_now() + timedelta(minutes=5)})
+def test_a_line_given_again_by_a_newer_analysis_stays_out_with_a_check() -> None:
+    """The technician took the tiles out, then an analysis gave them again: only the technician
+    can tell whether the client asked for them. The same at every recalculation."""
+    given_again = BATH.model_copy(update={"generated_at": utc_now() + timedelta(minutes=5)})
     no_tiles = [i for i in _bath_draft() if i.sku != "BAG-RIV-001"]
-    assert _places(_with_the_kitchen(no_tiles, asked_again), "BAG-RIV-001") == [("bagno1", 13.86)]
+    first = _with_the_kitchen(no_tiles, given_again)
+    second = _with_the_kitchen(first.quote.items, given_again)
+
+    assert _places(first, "BAG-RIV-001") == []
+    assert [w.skus for w in first.ai_warnings if w.kind == TAKEN_OUT_AGAIN_KIND] == [["BAG-RIV-001"]]
+    assert (second.quote.items, second.ai_warnings) == (first.quote.items, first.ai_warnings)
+
+
+def test_a_line_the_team_put_back_is_quoted_without_a_check() -> None:
+    given_again = BATH.model_copy(update={"generated_at": utc_now() + timedelta(minutes=5)})
+    built = _with_the_kitchen(_bath_draft(), given_again)
+    assert _places(built, "BAG-RIV-001") == [("bagno1", 13.86)]
+    assert not [w for w in built.ai_warnings if w.kind == TAKEN_OUT_AGAIN_KIND]
 
 
 def test_a_room_whose_lines_the_team_replaced_all_is_still_recomputed() -> None:

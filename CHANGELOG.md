@@ -80,6 +80,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gives another quantity, or when the client keeps that element.
 - **Lines taken out or moved by the technician (admin)** no longer come back, nor are counted
   twice, when the client asks for works in another room or confirms a room's card.
+- **Lines taken out or moved by the technician (admin)** stay out also when the chat analyses their
+  room again. "Da verificare" says when the new analysis gives one again: the client may have asked
+  for it.
 - **Quote emails (admin)**: a send that was interrupted is tried again on its own; after
   the last attempt it shows as failed, and the quote can be sent again. `ResultUnknown`
   means that the client may have received it: ask before sending again.

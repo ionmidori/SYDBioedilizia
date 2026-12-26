@@ -17,7 +17,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from decimal import ROUND_HALF_UP, Context, Decimal, DivisionByZero, InvalidOperation, Overflow
 from textwrap import shorten
-from typing import Literal
+from typing import Final, Literal
 
 from src.core.logger import get_logger
 from src.core.money import round_half_up, sum_quantities, to_decimal
@@ -90,7 +90,10 @@ WarningKind = Literal[
     "constraint_violated",
     "constraint_applied",
     "request_unplaced",
+    # A line the team took out, given again by a newer analysis (`quote_build.without_removed`).
+    "taken_out_again",
 ]
+TAKEN_OUT_AGAIN_KIND: Final = "taken_out_again"
 
 
 class MissingMeasure(Exception):
