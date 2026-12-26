@@ -389,7 +389,8 @@ def build_draft_keeping(
     A quoted room whose unit has no works is untouched too: a section leaves the quote only
     when the client asked it (`removed_room_ids`), never because an analysis found nothing
     (24 Dec 2026: a priced kitchen dropped in silence next to a new room's works).
-    `team_lines`: the lines the team edited in the rooms `units` replace, kept as they are."""
+    `team_lines`: the lines the team edited in the rooms `units` replace, kept as they are
+    (the ones of "Generale" are always carried by `sections_to_carry`: never added here)."""
     if not to_quote or current is None:
         return build_draft(project_id, user_id, units, rooms, to_quote=to_quote), NOTHING_CARRIED
 
@@ -404,7 +405,7 @@ def build_draft_keeping(
     unit_ids = {u.section_id for u in units}
     overrides = [
         *(i for i in current.items if i.room_id in reexpanded_ids and i.manual_override),
-        *(i for i in team_lines if i.room_id in unit_ids),
+        *(i for i in team_lines if i.room_id in unit_ids and i.room_id != DEFAULT_ROOM_ID),
     ]
 
     beside = {(i.room_id, i.sku) for i in current.items if not i.manual_override}

@@ -7,7 +7,7 @@ another section meanwhile): no model call, the same pipeline as the quote tool
 (`quote_build`), saved as an AI revision. Only a quote the client can still
 change (none yet, or a draft): any other is the team's (409, nothing written),
 checked again in the spec write's transaction. The draft is saved only while the
-specs are still the ones it was computed from (checked in the save's transaction);
+specs and the quote are still the ones it was computed from (checked in the save's transaction);
 otherwise it is computed again, a few times at most: never older than the specs.
 
 Ownership is the route's job. Never logs the project id: for guests it is an
@@ -15,7 +15,7 @@ access token (section key and quote number instead).
 """
 import asyncio
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, get_args
 
 from google.api_core.exceptions import NotFound
@@ -72,6 +72,7 @@ from src.services.quote_drafts import (
 )
 from src.services.quote_followup import has_pending_proposal
 from src.services.quote_state import ai_draft_action
+from src.services.quoted_works import team_line_checks
 from src.services.spec_confirmation import confirm, measure_needs_answer
 from src.utils.datetime_utils import utc_now
 
@@ -164,11 +165,16 @@ def _still_editable(project_id: str) -> TransactionGuard:
     return guard
 
 
-def _same_specs(project_id: str, stamp: str) -> DraftGuard:
-    """The draft save's check, in its transaction: the specs are still the ones the
-    draft was computed from (another confirmation may have landed meanwhile)."""
+def _same_sources(project_id: str, stamp: str, current: CurrentQuote | None) -> DraftGuard:
+    """The draft save's check, in its transaction: the specs and the quote are still the ones
+    the draft was computed from (another confirmation may have landed meanwhile, or the chat
+    may have taken out a line of the team that this draft keeps)."""
 
     async def guard(transaction: Any) -> bool:
+        if current is not None and current.version is not None:
+            status = await read_quote_status(get_async_firestore_client(), project_id, transaction=transaction)
+            if status is None or status.version != current.version:
+                return False
         return spec_fingerprint(await get_spec_store().load_all(project_id, transaction=transaction)) == stamp
 
     return guard
@@ -181,12 +187,25 @@ def _computed(
     """The lines of each section. `current`: the quote they go into, whose lines are never taken
     out (`section_skus`); the card, which shows no line, does without it."""
     return [
-        (s, expand_stored_spec(
+        (s, _with_team_checks(s, expand_stored_spec(
             s.spec, library, units, room_type=s.room_type,
             quoted_skus=section_skus(current, s.section_id, has_quote=has_quote),
-        ))
+        ), library, units, current))
         for s in sections
     ]
+
+
+def _with_team_checks(
+    section: _Section, expansion: Expansion, library: AssemblyLibrary, units: dict[str, str],
+    current: CurrentQuote | None,
+) -> Expansion:
+    """The lines with the checks on the ones the team edited in this room (`team_line_checks`)."""
+    if current is None or section.section_id in (None, DEFAULT_ROOM_ID):
+        return expansion
+    all_replaced = section.spec.model_copy(update={"element_choices": []})
+    unchosen = expand_stored_spec(all_replaced, library, units, room_type=section.room_type)
+    checks = team_line_checks(current, section.key, expansion, unchosen)
+    return replace(expansion, warnings=[*expansion.warnings, *checks])
 
 
 def _options(element: AssemblyElement) -> list[ElementAction]:
@@ -306,8 +325,8 @@ async def _recalculate(
     status: QuoteStatusView | None,
     current: CurrentQuote | None,
 ) -> tuple[DraftSaveOutcome, int | None]:
-    """Save the draft computed from the sections, only if the specs are still the
-    ones read (STALE otherwise, nothing written); the outcome and the draft's
+    """Save the draft computed from the sections, only if the specs and the quote are still
+    the ones read (STALE otherwise, nothing written); the outcome and the draft's
     precision. 409 when the team took the quote since the spec write."""
     builds = [
         UnitBuild(
@@ -319,21 +338,22 @@ async def _recalculate(
     to_quote = bool(builds) and builds[0].section_id is not None
     db = get_async_firestore_client()
     # Only the sections with a spec are recomputed: the others of the current draft
-    # stay (a quote made before the rooms, a room without a spec, the team's lines),
-    # except the rooms the client cleared (D7).
+    # stay (a quote made before the rooms, a room without a spec), except the rooms the
+    # client cleared (D7). The team's lines stay in the recomputed sections too.
     built, _carried = build_draft_keeping(
         project_id, user_id, builds, units.rooms, to_quote=to_quote,
         current=current,
         archived_room_ids={r.room_id for r in units.rooms if r.cleared_at is not None},
         keep_archived=False,
         rest_of_home_quoted=any(b.section_id == DEFAULT_ROOM_ID and b.expansion.lines for b in builds),
+        team_lines=[i for i in current.items if i.manual_override] if current is not None else (),
     )
     now = utc_now()
     dossier = await gather_dossier_inputs(db, project_id, user_id, now)
     saved = await save_ai_draft(
         db, project_id, built.quote, _request(built, status, project_id),
         now=now, dossier=dossier, specs=built.specs, editable_only=True,
-        guard=_same_specs(project_id, units.stamp),
+        guard=_same_sources(project_id, units.stamp, current),
     )
     if saved.outcome is DraftSaveOutcome.NOT_EDITABLE:
         raise QuoteNotEditableError()

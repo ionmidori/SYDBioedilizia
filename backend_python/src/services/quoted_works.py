@@ -36,7 +36,7 @@ from src.schemas.intervention_spec import (
 from src.schemas.quote import REDUCED_WORKS_KIND, ManualWorkItem, QuoteAiWarning, QuoteItem
 from src.schemas.room import DEFAULT_ROOM_ID
 from src.services.insight_engine import ElementChoice, InsightAnalysis, PackageChoice, SpecMeasure
-from src.services.intervention_expansion import MIN_QTY, ExpandedLine, Expansion, KeptItem
+from src.services.intervention_expansion import MIN_QTY, ExpandedLine, Expansion, ExpansionWarning, KeptItem
 from src.services.quote_carry_over import CurrentQuote
 from src.services.room_aggregation import load_rules
 from src.utils.data_sanitizer import sanitize_line
@@ -459,7 +459,7 @@ def add_quoted_works(
     team_lines = tuple(i for i in quoted.team_lines if i.sku not in gone_team)
     asked = new_skus | set[str]().union(*(_skus(by_id.get(p.assembly_id)) for p in new_packages))
     notes += [
-        f"{line.sku}: riga modificata da SYD, lasciata com'è: verificare con la nuova richiesta"
+        team_line_note(line.sku)
         for line in team_lines if line.sku in asked
     ]
 
@@ -500,6 +500,32 @@ def add_quoted_works(
         kept=bool(kept or items or requests or team_lines),
         home_drops=frozenset(gone_skus & quoted.home_skus),
     )
+
+
+def team_line_note(sku: str) -> str:
+    """The team's check on a line it edited, kept as it is next to what the client asks now."""
+    return f"{sku}: riga modificata da SYD, lasciata com'è: verificare con la nuova richiesta"
+
+
+def team_line_checks(
+    current: CurrentQuote, section_id: str, expansion: Expansion, unchosen: Expansion
+) -> list[ExpansionWarning]:
+    """The team's checks on the lines it edited in a room computed again without an analysis: the
+    ones the room's spec gives in another quantity, or no longer because the client keeps the
+    element (`unchosen`: the lines without the client's element choices). A line only the team
+    has, or still beside a computed one of the same code, is no news."""
+    room = [i for i in current.items if i.room_id == section_id]
+    beside = {i.sku for i in room if not i.manual_override}
+    edited = _quantities((i.sku, i.qty) for i in room if i.manual_override)
+    computed, given = _lines(expansion), _lines(unchosen)
+    said = {w.message for w in expansion.warnings}
+    return [
+        ExpansionWarning("admin_check", note, (sku,))
+        for sku, qty in edited.items()
+        if sku in given and not (sku in beside and sku in computed)
+        and _cents(computed.get(sku, 0)) != _cents(qty)
+        and (note := team_line_note(sku)) not in said
+    ]
 
 
 def reduced_works(
