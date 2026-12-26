@@ -83,6 +83,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Lines taken out or moved by the technician (admin)** stay out also when the chat analyses their
   room again. "Da verificare" says when the new analysis gives one again: the client may have asked
   for it.
+- **Changes of the client applied by the technician (admin)** stay in the quote when the client then
+  asks for works in another room or confirms a room's card: the works they added no longer disappear,
+  and the ones they took out no longer come back.
 - **Quote emails (admin)**: a send that was interrupted is tried again on its own; after
   the last attempt it shows as failed, and the quote can be sent again. `ResultUnknown`
   means that the client may have received it: ask before sending again.
