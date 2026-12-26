@@ -223,41 +223,17 @@ def expand_stored_spec(
 
 
 def without_removed(
-    expansion: Expansion,
-    spec: RoomInterventionSpec,
-    current: CurrentQuote | None,
-    section_id: str | None,
-    library: AssemblyLibrary,
-    book_units: Mapping[str, str],
-    *,
-    room_type: str | None = None,
+    expansion: Expansion, spec: RoomInterventionSpec, current: CurrentQuote | None, section_id: str | None
 ) -> Expansion:
-    """The lines of a room computed again from its `spec`, but the ones the team took out of the
-    quote or moved to another section (from "Generale" for the project-wide ones): the last AI
-    draft made from the same analysis gives them, and the quote had them and has them no more.
-    A line it never had (a new choice on the card, a newer library) or asked again since then
-    (a newer analysis) is not the team's doing."""
+    """The lines of a room computed again from its `spec`, but the ones the team deleted or moved
+    to another section (`CurrentQuote.taken_out`; the project-wide ones from "Generale"). A line
+    taken out before the analysis that made the spec stays: the client asked for it again."""
     if current is None or section_id is None:
         return expansion
-    same_analysis = (
-        d.spec for d in current.drafted_specs if (d.room_id, d.spec.generated_at) == (section_id, spec.generated_at)
-    )
-    drafted = next(same_analysis, None)
-    if drafted is None:
-        return expansion
-    before = expand_stored_spec(
-        drafted, library, book_units, room_type=room_type,
-        quoted_skus=section_skus(current, section_id, has_quote=True),
-    )
-    lost = (
-        current.once_quoted
-        - {(i.room_id, i.sku) for i in current.items}
-        - {(DEFAULT_ROOM_ID, sku) for sku in current.home_drops}
-    )
     project_wide = load_rules().project_wide_skus
     gone = {
-        line.sku for line in before.lines
-        if (DEFAULT_ROOM_ID if line.sku in project_wide else section_id, line.sku) in lost
+        sku for (section, sku), when in current.taken_out.items()
+        if section == (DEFAULT_ROOM_ID if sku in project_wide else section_id) and when >= spec.generated_at
     }
     return replace(
         expansion,
@@ -335,8 +311,8 @@ def _reexpand_carried_units(
         )
         if not (in_current or only_project_wide):
             continue
-        # Last: a room whose lines the team all took out still goes into the draft with its spec.
-        expansion = without_removed(expansion, spec, current, rid, library, book_units, room_type=room.room_type)
+        # Last: a room whose lines the team all took out is still a recomputed one.
+        expansion = without_removed(expansion, spec, current, rid)
         reexpanded.append(UnitBuild(section_id=rid, label=room.label, expansion=expansion, spec=spec))
     return reexpanded
 

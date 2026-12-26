@@ -60,7 +60,7 @@ from src.utils.datetime_utils import utc_now
 logger = logging.getLogger(__name__)
 
 REVISIONS_SUBCOLLECTION = "revisions"
-# How many revisions back the last AI revision is looked for.
+# How many revisions back the last AI draft and the team's removals are looked for.
 AI_REVISION_LOOKBACK = 20
 CLIENT_REVISION_REASON = "Nuova richiesta del cliente in chat"
 
@@ -342,21 +342,25 @@ async def read_quote_status(db: Any, project_id: str, *, transaction: Any | None
     )
 
 
-async def _history(quote_ref: Any, version: int) -> tuple[list[RevisionRoomSpec], frozenset[tuple[str | None, str]]]:
-    """`CurrentQuote.drafted_specs` and `once_quoted`, from the revisions up to `version`. What
-    cannot be read is left out: the quote is recomputed all the same."""
+async def _taken_out(quote_ref: Any, version: int) -> dict[tuple[str | None, str], datetime]:
+    """`CurrentQuote.taken_out`, from the revisions up to `version`: what an edit of the team no
+    longer has of the revision before it, until a later one has it again. Empty when they cannot
+    be read: the quote is recomputed all the same."""
     try:
         revisions = await read_recent_revisions(None, quote_ref, version)
     except GoogleAPIError as exc:
-        logger.warning("[QuoteDrafts] AI draft not readable.", extra={"error_type": type(exc).__name__})
-        return [], frozenset()
-    specs: list[RevisionRoomSpec] = []
-    for stored in (s for r in revisions if r.get("actor_kind") == "ai" for s in r.get("specs") or []):
-        try:
-            specs.append(RevisionRoomSpec.model_validate(stored))
-        except ValidationError as exc:
-            logger.warning("[QuoteDrafts] AI draft not readable.", extra={"errors": exc.error_count()})
-    return specs, frozenset((i.get("room_id"), str(i.get("sku"))) for r in revisions for i in _listed(r.get("items")))
+        logger.warning("[QuoteDrafts] Revisions not readable.", extra={"error_type": type(exc).__name__})
+        return {}
+    taken: dict[tuple[str | None, str], datetime] = {}
+    before: set[tuple[str | None, str]] = set()
+    for revision in reversed(revisions):
+        lines = {(i.get("room_id"), str(i.get("sku"))) for i in _listed(revision.get("items"))}
+        when = revision.get("created_at")
+        if revision.get("actor_kind") == "admin" and isinstance(when, datetime):
+            taken |= dict.fromkeys(before - lines, when)
+        taken = {line: at for line, at in taken.items() if line not in lines}
+        before = lines
+    return taken
 
 
 async def read_current_quote(db: Any, project_id: str) -> CurrentQuote | None:
@@ -376,12 +380,11 @@ async def read_current_quote(db: Any, project_id: str) -> CurrentQuote | None:
     if not snap.exists or data.get("status") == QuoteStatus.DELETED:
         return None
     version = int(data.get("version") or 1)
-    drafted_specs, once_quoted = await _history(quote_doc_ref(db, project_id), version)
+    taken_out = await _taken_out(quote_doc_ref(db, project_id), version)
     try:
         return CurrentQuote(
             version=version,
-            drafted_specs=drafted_specs,
-            once_quoted=once_quoted,
+            taken_out=taken_out,
             items=[QuoteItem.model_validate(i) for i in data.get("items") or []],
             rooms=[QuoteRoom.model_validate(r) for r in data.get("rooms") or []],
             manual_work=[

@@ -12,10 +12,11 @@ the team's edits are kept; `build_draft` recomputes subtotals and totals.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 
-from src.schemas.quote import ManualWorkItem, QuoteAiWarning, QuoteItem, QuoteRoom, RevisionRoomSpec
+from src.schemas.quote import ManualWorkItem, QuoteAiWarning, QuoteItem, QuoteRoom
 from src.schemas.room import DEFAULT_ROOM_ID
 
 # The section of the lines stored before the quote had rooms (room_id None).
@@ -47,12 +48,9 @@ class CurrentQuote:
     manual_work: list[ManualWorkItem]
     # The version read: a proposal carrying these lines is made on it (quote_followup.stage_proposal).
     version: int | None = None
-    # Its recent revisions, to tell the lines the team took out (quote_build.without_removed): what
-    # the AI drafts were computed from, newest first, and every (section, SKU) the quote has had.
-    drafted_specs: Sequence[RevisionRoomSpec] = ()
-    once_quoted: frozenset[tuple[str | None, str]] = frozenset()
-    # The lines of "Generale" the client drops for a room, already off `items`: not the team's doing.
-    home_drops: frozenset[str] = frozenset()
+    # The lines, by (section, SKU), the team deleted or moved elsewhere, with when: a room computed
+    # again from its spec does not bring them back (quote_build.without_removed).
+    taken_out: Mapping[tuple[str | None, str], datetime] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

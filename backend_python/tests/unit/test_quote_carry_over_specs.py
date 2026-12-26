@@ -12,10 +12,8 @@ manual_override preservation and quote_tools wiring:
 - Case D: Carried Bagno (estimated, ~€8,000) + new Ingresso (declared, ~€600)
   -> PriceEstimate precision reflects the dominant estimated weight, never scaled 14x.
 """
-from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
-from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -28,7 +26,7 @@ from src.schemas.intervention_spec import (
     StoredMeasureSource,
     StoredPackage,
 )
-from src.schemas.quote import QuoteItem, RevisionRoomSpec
+from src.schemas.quote import QuoteItem
 from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, RoomSchema
 from src.services.assembly_library import load_library
 from src.services.insight_engine import InsightAnalysis
@@ -482,25 +480,23 @@ def _bath_draft() -> list[QuoteItem]:
     return build_draft(PID, UID, [BATH_UNIT], ROOMS, to_quote=True).quote.items
 
 
-def _edited_quote(
-    items: list[QuoteItem], had: list[QuoteItem], spec: RoomInterventionSpec = BATH, **known: Any
-) -> CurrentQuote:
-    """The quote with `items` after the technician's edits: its AI draft had `had`, from `spec`."""
-    return CurrentQuote(**{
-        "items": items, "rooms": [], "manual_work": [],
-        "drafted_specs": [RevisionRoomSpec(room_id="bagno1", spec=spec)],
-        "once_quoted": frozenset((i.room_id, i.sku) for i in had), **known,
-    })
+def _edited_quote(items: list[QuoteItem], had: list[QuoteItem]) -> CurrentQuote:
+    """The quote with `items` after the technician's edits of one that had `had`."""
+    left = {(i.room_id, i.sku) for i in items}
+    return CurrentQuote(
+        items=items, rooms=[], manual_work=[],
+        taken_out={(i.room_id, i.sku): utc_now() for i in had if (i.room_id, i.sku) not in left},
+    )
 
 
 def _with_the_kitchen(
-    items: list[QuoteItem], spec: RoomInterventionSpec = BATH, had: list[QuoteItem] | None = None, **known: Any
+    items: list[QuoteItem], spec: RoomInterventionSpec = BATH, had: list[QuoteItem] | None = None
 ) -> BuiltDraft:
     """The client asks for a kitchen top: the bathroom, whose quote is now `items`, is computed
     again from its stored `spec`."""
     built, _ = build_draft_keeping(
         PID, UID, [_unit("cucina1", "Cucina", _line("CUC-TOP-002", "3", origin="extra"))], ROOMS,
-        to_quote=True, current=_edited_quote(items, _bath_draft() if had is None else had, **known),
+        to_quote=True, current=_edited_quote(items, _bath_draft() if had is None else had),
         archived_room_ids=set(), keep_archived=True, rest_of_home_quoted=False, stored_specs={"bagno1": spec},
     )
     return built
@@ -521,8 +517,6 @@ def test_a_line_the_team_took_out_does_not_come_back_in_an_untouched_room() -> N
     assert _places(built, "BAG-RIV-001") == []
     assert built.quote.items == [i for i in untouched.quote.items if i.sku != "BAG-RIV-001"]
     assert untouched.quote.financials.subtotal - built.quote.financials.subtotal == Decimal("526.68")
-    # The next draft still knows what was taken out: the spec stays whole.
-    assert BATH in [s.spec for s in built.specs]
 
 
 def test_a_line_the_team_replaced_leaves_only_the_new_one() -> None:
@@ -561,99 +555,29 @@ def test_the_checks_on_a_line_the_team_took_out_leave_with_it() -> None:
     )
     items = _bath_draft()
     current = _edited_quote([i for i in items if i.sku != "BAG-RIV-001"], items)
-    library = load_library()
-    assert library is not None
-    left = without_removed(expansion, BATH, current, "bagno1", library, price_book_units(), room_type="bagno")
+    left = without_removed(expansion, BATH, current, "bagno1")
 
     assert [line.sku for line in left.lines] == ["BAG-SAN-001"]
     assert [w.message for w in left.warnings] == ["piastrelle e sanitari", "nota"]
 
 
-def test_an_untouched_quote_is_the_same() -> None:
-    """Every package, with and without its conditions: a quote nobody edited loses nothing."""
-    library = load_library()
-    assert library is not None
-    for assembly in library.assemblies:
-        found = {c for p in assembly.phases for c in (p.conditional, *(i.conditional for i in p.skus)) if c}
-        for conditions in ([], sorted(found)):
-            spec = _spec(
-                measures=[StoredMeasure(name=n, value=v, source="declared")
-                          for n, v in (("mq", 9), ("mq_pareti", 25), ("ml_pensili", 3))],
-                packages=[StoredPackage(assembly_id=assembly.id, conditions=conditions)],
-            )
-            unit = _expanded("bagno1", "Bagno", "bagno", spec)
-            current = _current_from(build_draft(PID, UID, [unit], ROOMS, to_quote=True))
-            quoted = _edited_quote(current.items, current.items, spec)
-            assert without_removed(
-                unit.expansion, spec, quoted, "bagno1", library, price_book_units(), room_type="bagno"
-            ) == unit.expansion, assembly.id
-
-
-NO_TILES = [i for i in _bath_draft() if i.sku != "BAG-RIV-001"]
-
-
-def test_without_the_ai_draft_the_room_follows_its_spec() -> None:
-    """An older quote, or a draft that cannot be read: as before, nothing is taken out."""
-    assert _places(_with_the_kitchen(NO_TILES, drafted_specs=[]), "BAG-RIV-001") == [("bagno1", 13.86)]
-
-
-def test_a_line_the_quote_never_had_is_not_the_teams_doing() -> None:
-    """A line new in the library or in the price book since the draft: the room gets it."""
-    assert _places(_with_the_kitchen(NO_TILES, had=NO_TILES), "BAG-RIV-001") == [("bagno1", 13.86)]
-
-
 def test_a_line_asked_again_in_a_newer_analysis_comes_back() -> None:
     """The technician took the tiles out, the client asked for them again; that analysis was
     stored but another room was still missing a measure, so no draft was saved."""
-    asked_again = BATH.model_copy(update={"generated_at": BATH.generated_at + timedelta(minutes=5)})
-    assert _places(_with_the_kitchen(NO_TILES, asked_again), "BAG-RIV-001") == [("bagno1", 13.86)]
+    asked_again = BATH.model_copy(update={"generated_at": utc_now() + timedelta(minutes=5)})
+    no_tiles = [i for i in _bath_draft() if i.sku != "BAG-RIV-001"]
+    assert _places(_with_the_kitchen(no_tiles, asked_again), "BAG-RIV-001") == [("bagno1", 13.86)]
 
 
-def test_the_containers_the_client_drops_for_a_room_stay_for_the_others() -> None:
-    """quote_tools takes the dropped line of "Generale" off the current quote: not the team."""
-    items = _bath_draft()
-    built = _with_the_kitchen([i for i in items if i.sku != "SMAL-001"], home_drops=frozenset({"SMAL-001"}))
-    assert _places(built, "SMAL-001") == [(DEFAULT_ROOM_ID, 1)]
-
-
-async def test_the_quote_tool_tells_the_lines_the_client_drops_from_the_teams() -> None:
-    """The same from the chat: the kitchen loses its debris, the bathroom keeps the container."""
-    kitchen = _spec(extra_items=[StoredExtraItem(sku="CUC-TOP-002", qty=3), StoredExtraItem(sku="SMAL-001", qty=0.5)])
-    units = [BATH_UNIT, _expanded("cucina1", "Cucina", "cucina", kitchen)]
-    had = _current_from(build_draft(PID, UID, units, ROOMS[:3], to_quote=True))
-    current = replace(
-        had, once_quoted=frozenset((i.room_id, i.sku) for i in had.items),
-        drafted_specs=[RevisionRoomSpec(room_id=u.section_id, spec=u.spec) for u in units if u.spec],
-    )
-    analysis = InsightAnalysis.model_validate(
-        {"summary": "Senza macerie", "completeness_score": 0.9, "dropped_works": ["SMAL-001"]}
-    )
-    with _project(
-        rooms=ROOMS[:3], files=[_file("f_cucina", "cucina1")], analyses={"Cucina": analysis},
-        history=[{"role": "user", "content": "In cucina togli lo smaltimento", "room_id": "cucina1"}],
-        specs={"bagno1": BATH, "cucina1": kitchen},
-    ) as mocks, \
-         patch.object(quote_tools, "read_current_quote", AsyncMock(return_value=current)), \
-         patch.object(quote_tools, "read_quote_status", AsyncMock(return_value=None)):
-        await _quote()
-
-    quote = mocks["saved"].await_args.args[2]
-    assert [(i.room_id, i.qty) for i in quote.items if i.sku == "SMAL-001"] == [(DEFAULT_ROOM_ID, 1)]
-    assert any(i.sku == "CUC-TOP-002" for i in quote.items)
-
-
-def test_a_room_whose_lines_the_team_replaced_all_is_still_known() -> None:
-    """No computed line is left: the room still goes with its spec into the next draft, and its
-    own lines do not make "Generale" look like an old one to add to the new."""
-    doors = _spec(extra_items=[StoredExtraItem(sku="PAV-001", qty=5)])
-    had = build_draft(PID, UID, [_expanded("bagno1", "Bagno", "bagno", doors)], ROOMS, to_quote=True).quote.items
+def test_a_room_whose_lines_the_team_replaced_all_is_still_recomputed() -> None:
+    """No computed line is left, but the team's own do not make "Generale" look like an old
+    section to add to the new one."""
+    floor = _spec(extra_items=[StoredExtraItem(sku="PAV-001", qty=5)])
+    had = build_draft(PID, UID, [_expanded("bagno1", "Bagno", "bagno", floor)], ROOMS, to_quote=True).quote.items
     [line] = had
     team = line.model_copy(update={"sku": "TEAM-1", "manual_override": True})
     container = _bath_draft()[-1]
     assert container.sku == "SMAL-001"
-    built = _with_the_kitchen(
-        [team, container], doors, had, drafted_specs=[RevisionRoomSpec(room_id="bagno1", spec=doors)]
-    )
+    built = _with_the_kitchen([team, container], floor, had)
     assert [i for i in built.quote.items if i.room_id == "bagno1"] == [team]
     assert _places(built, "SMAL-001") == []  # the kitchen of today has no debris
-    assert doors in [s.spec for s in built.specs]

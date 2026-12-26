@@ -194,7 +194,7 @@ def _computed(
             s.spec, library, units, room_type=s.room_type,
             quoted_skus=section_skus(current, s.section_id, has_quote=has_quote),
         )
-        expansion = without_removed(expansion, s.spec, current, s.section_id, library, units, room_type=s.room_type)
+        expansion = without_removed(expansion, s.spec, current, s.section_id)
         computed.append((s, _with_team_checks(s, expansion, library, units, current)))
     return computed
 
