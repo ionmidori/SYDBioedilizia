@@ -29,7 +29,7 @@ from src.schemas.quote import (
 )
 from src.schemas.room import DEFAULT_ROOM_ID, RoomSchema
 from src.services.assembly_library import load_library
-from src.services.client_requests import request_warnings
+from src.services.client_requests import request_warnings, without_forbidden
 from src.services.insight_engine import InsightAnalysis
 from src.services.intervention_expansion import ExpandedLine, Expansion, ExpansionWarning, expand
 from src.services.price_range import PricedLine, estimate, load_price_range_policy
@@ -157,9 +157,21 @@ def _in_room_order(sections: Sequence[QuoteRoom], rooms: Sequence[RoomSchema]) -
     return sorted(renamed, key=lambda s: order.get(s.room_id, tail.get(s.room_id, len(order))))
 
 
-_CHECK_FAILED = ExpansionWarning(
-    "admin_check", "Controllo delle richieste del cliente non riuscito: verificare in chat.",
-)
+_CHECK_ERRORS = (ArithmeticError, AttributeError, LookupError, TypeError, ValueError)
+
+
+def _check_failed(exc: Exception) -> ExpansionWarning:
+    # The type alone: the error may quote the client's words.
+    logger.warning("[QuoteBuild] Client requests not checked.", extra={"error_type": type(exc).__name__})
+    return ExpansionWarning("admin_check", "Controllo delle richieste del cliente non riuscito: verificare in chat.")
+
+
+def section_skus(current: CurrentQuote | None, section_id: str | None, *, has_quote: bool) -> frozenset[str] | None:
+    """The codes the current quote has in a section (None: a chat without rooms), the team's
+    lines included; None when there is a quote and it cannot be read (`read_current_quote`)."""
+    if current is None:
+        return None if has_quote else frozenset()
+    return frozenset(item.sku for item in current.items if item.room_id == section_id)
 
 
 def expand_checked(
@@ -169,20 +181,24 @@ def expand_checked(
     measures: Mapping[str, Decimal],
     requests: Sequence[ClientRequest],
     *,
+    quoted_skus: Collection[str] | None = None,
     room_type: str | None = None,
     prezzario: Sequence[PrezzarioLine] = (),
 ) -> Expansion:
-    """`expand`, then the draft against the register of the client's `requests`: every path to
-    a quote's lines goes through here. The outcome is never stored, it is computed each time.
+    """`expand`, with the draft checked against the register of the client's `requests`: every
+    path to a quote's lines goes through here. The outcome is never stored, it is computed each
+    time. `quoted_skus`: what the room's quote has already (`section_skus`), never taken out.
     A check that breaks never fails the quote: the technician is told to read the chat."""
-    expansion = expand(analysis, library, book_units, measures, room_type=room_type, prezzario=prezzario)
     try:
-        found = request_warnings(requests, expansion, analysis, library, book_units)
-    except (ArithmeticError, AttributeError, LookupError, TypeError, ValueError) as exc:
-        # The type alone: the error may quote the client's words.
-        logger.warning("[QuoteBuild] Client requests not checked.", extra={"error_type": type(exc).__name__})
-        found = [_CHECK_FAILED]
-    return replace(expansion, warnings=[*expansion.warnings, *found])
+        allowed, found = without_forbidden(analysis, requests, quoted_skus, book_units)
+    except _CHECK_ERRORS as exc:
+        allowed, found = analysis, [_check_failed(exc)]
+    expansion = expand(allowed, library, book_units, measures, room_type=room_type, prezzario=prezzario)
+    try:
+        found += request_warnings(requests, expansion, allowed, library, book_units)
+    except _CHECK_ERRORS as exc:
+        found.append(_check_failed(exc))
+    return replace(expansion, warnings=[*expansion.warnings, *dict.fromkeys(found)])
 
 
 def expand_stored_spec(
@@ -191,13 +207,15 @@ def expand_stored_spec(
     book_units: Mapping[str, str],
     *,
     room_type: str | None = None,
+    quoted_skus: Collection[str] | None = None,
 ) -> Expansion:
     """Deterministic expansion of a stored spec (0 ms, no LLM), checked against its register of
     requests (`expand_checked`), with its team checks once each.
-    `room_type`: items of another room, stored before P0.3, are quoted by hand."""
+    `room_type`: items of another room, stored before P0.3, are quoted by hand;
+    `quoted_skus`: see `expand_checked`."""
     expansion = expand_checked(
         analysis_from_spec(spec, ""), library, book_units, spec_measures(spec), spec.client_requests,
-        room_type=room_type, prezzario=stored_prezzario(spec),
+        quoted_skus=quoted_skus, room_type=room_type, prezzario=stored_prezzario(spec),
     )
     shown = {w.message for w in expansion.warnings if w.kind == "admin_check"}
     checks = [ExpansionWarning("admin_check", note) for note in dict.fromkeys(team_checks(spec)) if note not in shown]
@@ -257,7 +275,9 @@ def _reexpand_carried_units(
         if rid in archived_room_ids and not keep_archived:
             continue
         spec = stored_specs[rid]
-        expansion = expand_stored_spec(spec, library, book_units, room_type=room.room_type)
+        expansion = expand_stored_spec(
+            spec, library, book_units, room_type=room.room_type, quoted_skus=section_skus(current, rid, has_quote=True),
+        )
         if not (expansion.lines or expansion.manual_work):
             continue
         in_current = rid in current_section_ids

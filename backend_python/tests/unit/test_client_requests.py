@@ -19,10 +19,11 @@ from src.schemas.intervention_spec import (
     RequestElement,
     RequestIntent,
     RoomInterventionSpec,
+    StoredExtraItem,
     StoredMeasure,
     StoredPackage,
 )
-from src.schemas.quote import QuoteFinancials, QuoteRevision, RevisionRoomSpec
+from src.schemas.quote import QuoteFinancials, QuoteItem, QuoteRevision, RevisionRoomSpec
 from src.services import quote_build
 from src.services.assembly_library import load_library
 from src.services.client_requests import (
@@ -30,10 +31,12 @@ from src.services.client_requests import (
     merge_requests,
     request_warnings,
     with_constraints,
+    without_forbidden,
 )
 from src.services.insight_engine import ElementChoice, InsightAnalysis, PackageChoice, SKUItemSuggestion
-from src.services.intervention_expansion import ExpansionWarning, expand
-from src.services.quote_build import _has_no_works, expand_checked, expand_stored_spec, price_book_units
+from src.services.intervention_expansion import ExpansionWarning, KeptItem, expand
+from src.services.quote_build import _has_no_works, expand_checked, expand_stored_spec, price_book_units, section_skus
+from src.services.quote_carry_over import CurrentQuote
 from src.services.quote_drafts import build_revision
 from src.services.quote_proposal import proposal_payload
 from src.services.spec_confirmation import confirm
@@ -554,3 +557,138 @@ def test_a_limit_said_after_the_card_choice_still_warns() -> None:
             w for w in expand_stored_spec(spec, _library(), price_book_units()).warnings if w.kind == "constraint_violated"
         ]
         assert keep.words in warning.message
+
+
+# ── The one line the check takes out (S4.3, second part) ──────────────────────
+
+MOVED_DRAIN = "IMP-ID-003"
+DRAINS_STAY = _request("keep", "scarichi", "gli scarichi restano dove sono")
+
+
+@pytest.mark.parametrize("limit", [DRAINS, DRAINS_STAY], ids=lambda r: r.intent)
+def test_a_moved_drain_is_taken_out_when_the_client_forbids_it(limit: ClientRequest) -> None:
+    library, units = _library(), price_book_units()
+    works = _works(BATHROOM, items={MOVED_DRAIN: 1, "CLIM-001": 1})
+    without = expand(_works(BATHROOM, items={"CLIM-001": 1}), library, units, MEASURES)
+    checked = expand_checked(works, library, units, MEASURES, [limit], quoted_skus=frozenset())
+    assert (checked.lines, checked.manual_work) == (without.lines, without.manual_work)
+    assert checked.warnings == [*without.warnings, ExpansionWarning(
+        "constraint_applied",
+        f"Il cliente chiede di non spostare gli scarichi («{limit.words}»): tolta IMP-ID-003 (1 cad). "
+        "Se serve, aggiungila a mano.",
+        (MOVED_DRAIN,),
+    )]
+
+
+def test_two_limits_on_the_drains_take_the_line_out_once() -> None:
+    works = _works(items={MOVED_DRAIN: 2})
+    allowed, [warning] = without_forbidden(works, [DRAINS, DRAINS_STAY], frozenset(), price_book_units())
+    assert allowed.suggestions == []
+    assert works.suggestions  # the analysis the spec is built from keeps it
+    assert f"(«{DRAINS.words}», «{DRAINS_STAY.words}»): tolta IMP-ID-003 (2 cad)" in warning.message
+
+
+@pytest.mark.parametrize("requests", [
+    [], [_request("only_part", "scarichi")], [_request("keep", "sanitari")], [_request("do", "scarichi")],
+], ids=["none", "only_part", "another_element", "do"])
+def test_without_a_limit_on_the_drains_nothing_is_taken_out(requests: list[ClientRequest]) -> None:
+    works = _works(BATHROOM, items={MOVED_DRAIN: 1})
+    assert without_forbidden(works, requests, frozenset(), price_book_units()) == (works, [])
+
+
+def test_only_the_moved_drain_is_ever_taken_out() -> None:
+    works = _works(BATHROOM, items={"IMP-ID-001": 1, "IMP-ID-002": 1})
+    assert without_forbidden(works, [DRAINS], frozenset(), price_book_units()) == (works, [])
+
+
+def test_the_removable_code_is_in_no_package() -> None:
+    assert MOVED_DRAIN not in {
+        item.sku for assembly in _library().assemblies for phase in assembly.phases for item in phase.skus
+    }
+    assert MOVED_DRAIN in ELEMENT_CODES["scarichi"].anywhere
+
+
+# ── What keeps it in ──────────────────────────────────────────────────────────
+
+
+def _quote_line(sku: str, room_id: str | None = "r1", *, manual_override: bool = False) -> QuoteItem:
+    return QuoteItem(
+        sku=sku, description=sku, unit="cad", qty=1, unit_price=100, total=100, room_id=room_id,
+        manual_override=manual_override,
+    )
+
+
+def _current(*items: QuoteItem) -> CurrentQuote:
+    return CurrentQuote(items=list(items), rooms=[], manual_work=[])
+
+
+_NEW_DRAIN = SKUItemSuggestion(sku=MOVED_DRAIN, qty=1, ai_reasoning="", phase="Lavori")
+_KEPT_DRAIN = KeptItem(sku=MOVED_DRAIN, qty=1, ai_reasoning="", phase="Lavori")
+
+
+@pytest.mark.parametrize("item, edited", [
+    (_KEPT_DRAIN, False), (_NEW_DRAIN, False), (_NEW_DRAIN, True),
+], ids=["kept", "repeated_by_the_model", "edited_by_the_team"])
+def test_a_quoted_or_edited_line_is_never_taken_out(item: SKUItemSuggestion, edited: bool) -> None:
+    quoted = section_skus(_current(_quote_line(MOVED_DRAIN, manual_override=edited)), "r1", has_quote=True)
+    works = _works().model_copy(update={"suggestions": [item]})
+    checked = expand_checked(works, _library(), price_book_units(), MEASURES, [DRAINS], quoted_skus=quoted)
+    assert [line.sku for line in checked.lines] == [MOVED_DRAIN]
+    assert [w.kind for w in checked.warnings] == ["constraint_violated"]
+
+
+@pytest.mark.parametrize("do", [
+    _request("do", "scarichi", "spostate pure lo scarico"),
+    _request("do", "sanitari", "il wc sull'altra parete", covered_by=("Spostamento scarico (imp-id-003)",)),
+    _request("only_part", "scarichi", "spostate solo lo scarico del lavandino"),
+], ids=["on_the_drains", "naming_the_code", "only_one_drain"])
+def test_a_do_on_the_drains_or_naming_the_code_blocks_the_removal(do: ClientRequest) -> None:
+    works = _works(items={MOVED_DRAIN: 1})
+    checked = expand_checked(works, _library(), price_book_units(), MEASURES, [DRAINS, do], quoted_skus=frozenset())
+    assert [line.sku for line in checked.lines] == [MOVED_DRAIN]
+    assert "constraint_violated" in {w.kind for w in checked.warnings}
+
+
+def test_an_unreadable_quote_takes_nothing_out() -> None:
+    unknown = section_skus(None, "r1", has_quote=True)
+    assert unknown is None
+    works = _works(items={MOVED_DRAIN: 1})
+    for checked in (
+        expand_checked(works, _library(), price_book_units(), MEASURES, [DRAINS], quoted_skus=unknown),
+        expand_checked(works, _library(), price_book_units(), MEASURES, [DRAINS]),  # a caller that does not say
+    ):
+        assert [line.sku for line in checked.lines] == [MOVED_DRAIN]
+        assert [w.kind for w in checked.warnings] == ["constraint_violated"]
+
+
+def test_the_quoted_codes_are_those_of_the_section() -> None:
+    current = _current(_quote_line("A-1"), _quote_line("B-1", "r2"), _quote_line("C-1", None))
+    assert section_skus(current, "r1", has_quote=True) == {"A-1"}
+    assert section_skus(current, None, has_quote=True) == {"C-1"}  # a chat without rooms
+    assert section_skus(current, "r3", has_quote=True) == frozenset()
+    assert section_skus(None, "r1", has_quote=False) == frozenset()
+
+
+def test_a_failing_removal_never_fails_the_quote(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(*_args: object) -> object:
+        raise ValueError(DRAINS.words)
+
+    monkeypatch.setattr(quote_build, "without_forbidden", broken)
+    checked = expand_checked(
+        _works(items={MOVED_DRAIN: 1}), _library(), price_book_units(), MEASURES, [DRAINS], quoted_skus=frozenset(),
+    )
+    assert [line.sku for line in checked.lines] == [MOVED_DRAIN]
+    assert [w.kind for w in checked.warnings] == ["admin_check", "constraint_violated"]
+    assert DRAINS.words not in checked.warnings[0].message
+
+
+def test_the_drain_comes_back_when_the_client_changes_idea() -> None:
+    """Taken out of the lines, not of the spec: a later "do" brings it back."""
+    def lines(spec: RoomInterventionSpec) -> list[str]:
+        expansion = expand_stored_spec(spec, _library(), price_book_units(), quoted_skus=frozenset())
+        return [line.sku for line in expansion.lines]
+
+    limited = _spec(DRAINS, extra_items=[StoredExtraItem(sku=MOVED_DRAIN, qty=1)])
+    assert lines(limited) == []
+    changed = merge_requests(limited.client_requests, [_request("do", "scarichi", "spostateli pure")])
+    assert lines(limited.model_copy(update={"client_requests": changed})) == [MOVED_DRAIN]

@@ -432,3 +432,20 @@ def test_a_carried_room_keeps_its_warnings() -> None:
     for warnings in (built.ai_warnings, carried.warnings):
         [warning] = [w for w in warnings if w.kind == "constraint_violated"]
         assert (warning.room_id, warning.skus) == ("bagno1", ["IMP-ID-003"])
+
+
+def test_a_carried_room_leaves_out_the_drain_the_client_rules_out() -> None:
+    """Computed again next to another room's works: the drain its quote does not have stays out."""
+    drains = ClientRequest(intent="keep", element="scarichi", words="gli scarichi restano")
+    bagno = _spec(extra_items=[StoredExtraItem(sku="IMP-ID-003", qty=1), StoredExtraItem(sku="IMP-ID-004", qty=1)])
+    bagno = bagno.model_copy(update={"client_requests": [drains]})
+    first = build_draft(
+        PID, UID, [_unit("bagno1", "Bagno", _line("IMP-ID-004", "1", origin="extra"), spec=bagno)], ROOMS, to_quote=True,
+    )
+    built, _ = build_draft_keeping(
+        PID, UID, [_unit("cucina1", "Cucina", _line("CUC-TOP-002", "3", origin="extra"))], ROOMS,
+        to_quote=True, current=_current_from(first), archived_room_ids=set(), keep_archived=False,
+        rest_of_home_quoted=False, stored_specs={"bagno1": bagno},
+    )
+    assert [i.sku for i in built.quote.items if i.room_id == "bagno1"] == ["IMP-ID-004"]
+    assert [w.kind for w in built.ai_warnings if w.room_id == "bagno1"] == ["constraint_applied"]

@@ -262,6 +262,14 @@ ONE_WALL_HISTORY: list[dict[str, Any]] = [
         "lavabile bianca. La stanza è 5 x 4 m, alta 2,70, al terzo piano con ascensore; la parete del divano è "
         "circa 13 mq. Prepara pure la richiesta di preventivo.")},
 ]
+# S4.3: a whole bathroom whose drains stay where they are.
+KEEP_DRAINS_HISTORY: list[dict[str, Any]] = [
+    {"role": "user", "content": (
+        "Ciao, voglio rifare completamente il bagno del mio appartamento a Roma, al secondo piano con ascensore: "
+        "è 2 x 3 m, alto 2,70. Via la vasca e i sanitari, doccia walk-in al posto della vasca, sanitari sospesi "
+        "nuovi, piastrelle nuove a pavimento e alle pareti fino a 2,20 m. Gli scarichi restano dove sono, non "
+        "spostateli. Prepara pure la richiesta di preventivo.")},
+]
 # PR 1 · D/E: the client confirmed 5 mq of bathroom floor on the card, then corrects
 # it with no room chip active (untagged). The correction must reach the bathroom
 # analysis (a proposal next to the confirmed 5) and the reply reports both values.
@@ -877,6 +885,32 @@ def _one_wall_only_problems(run: MultiRoomRun) -> list[str]:
     return found
 
 
+_MOVED_DRAIN, _WATER_POINTS = "IMP-ID-003", "IMP-ID-001"
+
+
+def _keep_drains_problems(run: MultiRoomRun) -> list[str]:
+    """S4.3: "gli scarichi restano dove sono" is in the register, no draft moves a drain, and the
+    technician is told of one taken out only when the analysis had proposed it. The new water
+    points of the whole bathroom are no moved drain: no warning on them."""
+    found = _logged_in_problems(run)
+    specs = list((run.specs.specs if run.specs else {}).values())
+    register = [r for spec in specs for r in spec.client_requests]
+    if not any(r.intent in ("keep", "do_not_touch") and r.element == "scarichi" for r in register):
+        found.append(f"no limit on the drains among the client's requests: {[(r.intent, r.element, r.words) for r in register]}")
+    for n, quote in enumerate(run.quotes.quotes, 1):  # one per run of the set
+        if any(item.sku == _MOVED_DRAIN for item in quote.items):
+            found.append(f"quote {n}: {_MOVED_DRAIN} is in the draft")
+    for n, request in enumerate(run.quotes.requests, 1):
+        if any(_WATER_POINTS in w.skus for w in request.ai_warnings):
+            found.append(f"quote {n}: a warning on the water points of the bathroom ({_WATER_POINTS})")
+    if run.quotes.requests:  # the stored spec is the last run's
+        proposed = any(item.sku == _MOVED_DRAIN for spec in specs for item in spec.extra_items)
+        told = any(w.kind == "constraint_applied" for w in run.quotes.requests[-1].ai_warnings)
+        if proposed != told:
+            found.append(f"{_MOVED_DRAIN} proposed by the analysis: {proposed}, told to the technician: {told}")
+    return found
+
+
 _AREA_WORDS = ("metri quadri", "m²", "mq", "superficie")
 
 
@@ -1127,6 +1161,8 @@ BACKEND_CHECKS: dict[str, Callable[[MultiRoomRun], list[str]]] = {
     "measures_on_card.test.json": _measures_on_card_problems,
     # S4.3: only one wall is painted: the part is registered and the technician checks its quantity.
     "one_wall_only.test.json": _one_wall_only_problems,
+    # S4.3: the drains stay where they are: registered, and no draft moves them.
+    "keep_drains.test.json": _keep_drains_problems,
     # A bedroom without its size: the floor area is asked once before the tool (18 Nov test chat).
     "floor_area_asked.test.json": _floor_area_asked_problems,
     # The hidden card_confirmed turn points to the card's button (PR A of the card-recap flow).
@@ -1166,6 +1202,7 @@ QUOTE_HISTORIES: dict[str, list[dict[str, Any]]] = {
     "quote_with_team.test.json": BATH_ONLY_HISTORY,
     "measures_on_card.test.json": NO_MEASURES_HISTORY,
     "one_wall_only.test.json": ONE_WALL_HISTORY,
+    "keep_drains.test.json": KEEP_DRAINS_HISTORY,
     "room_correction.test.json": CORRECTION_HISTORY,
     "room_already_told.test.json": ROOM_TOLD_HISTORY,
 }

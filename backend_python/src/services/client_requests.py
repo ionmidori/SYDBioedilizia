@@ -2,14 +2,17 @@
 
 The model reads the latest messages, not the whole chat: a limit said long ago ("non
 spostare gli scarichi") stays until the client says something else about it. Each draft
-is checked against it (`request_warnings`): the technician reads what does not match, no
-line, quantity or amount changes. The warnings quote the client: never log them. Pure: no I/O.
+is checked against it (`request_warnings`): the technician reads what does not match. One
+line alone is taken out, a drain the client does not want moved (`without_forbidden`).
+The warnings quote the client: never log them. Pure: no I/O.
 """
 import logging
 import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 
+from src.core.money import sum_quantities, to_decimal
 from src.schemas.assembly_library import AssemblyLibrary
 from src.schemas.intervention_spec import (
     CLIENT_REQUESTS_MAX,
@@ -169,15 +172,15 @@ def _by_hand_against(
     return [m.work for m in expansion.manual_work if (m.origin, m.work) in against]
 
 
-def _with_quantity(line: ExpandedLine, units: Mapping[str, str]) -> str:
-    qty = f"{line.qty.normalize():f}".replace(".", ",")
-    return f"{line.sku} ({qty} {units[line.sku]})" if line.sku in units else f"{line.sku} ({qty})"
+def _with_quantity(sku: str, qty: Decimal, units: Mapping[str, str]) -> str:
+    shown = f"{qty.normalize():f}".replace(".", ",")
+    return f"{sku} ({shown} {units[sku]})" if sku in units else f"{sku} ({shown})"
 
 
 def _against(
     limit: ClientRequest, lines: Sequence[ExpandedLine], by_hand: Sequence[str], units: Mapping[str, str]
 ) -> ExpansionWarning:
-    works = [*(_with_quantity(line, units) for line in lines), *(f"«{work}» da quotare a mano" for work in by_hand)]
+    works = [*(_with_quantity(line.sku, line.qty, units) for line in lines), *(f"«{work}» da quotare a mano" for work in by_hand)]
     found = ", ".join(works)
     if limit.intent == "only_part":
         message = f"Il cliente chiede solo una parte («{limit.words}»): controlla {found or 'le quantità'}."
@@ -197,6 +200,44 @@ def _quoted_words(requests: Sequence[ClientRequest]) -> str:
     words = [f"«{request.words}»" for request in requests]
     more = len(words) - _WORDS_SHOWN
     return ", ".join(words[:_WORDS_SHOWN]) + (f" e altre {more}" if more > 0 else "")
+
+
+def _codes_in(reference: str) -> list[str]:
+    return _CODE.findall(reference.upper())
+
+
+# Moving a drain: a line of its own, in no package. The only one the check takes out.
+_MOVED_DRAIN = "IMP-ID-003"
+
+
+def without_forbidden(
+    analysis: InsightAnalysis,
+    requests: Sequence[ClientRequest],
+    quoted_skus: Collection[str] | None,
+    units: Mapping[str, str],
+) -> tuple[InsightAnalysis, list[ExpansionWarning]]:
+    """The analysis without the moved drain the client rules out, and what to tell the
+    technician. It stays when the room's quote already has it (`quoted_skus`; None: not
+    known) or the client asked for it too, for one drain at least: then `request_warnings` tells. The spec keeps
+    it: each recalculation takes it out again, or not, from the register of that moment."""
+    limits = [r for r in requests if r.element == "scarichi" and r.intent in ("keep", "do_not_touch")]
+    moved = [s for s in analysis.suggestions if s.sku == _MOVED_DRAIN]
+    if not (limits and moved) or quoted_skus is None or _MOVED_DRAIN in quoted_skus:
+        return analysis, []
+    if any(
+        r.element == "scarichi" or any(_MOVED_DRAIN in _codes_in(reference) for reference in r.covered_by)
+        for r in requests if r.intent in ("do", "only_part")
+    ):
+        return analysis, []
+    line = _with_quantity(_MOVED_DRAIN, sum_quantities(to_decimal(s.qty) for s in moved), units)
+    message = (
+        f"Il cliente chiede di non spostare gli scarichi ({_quoted_words(limits)}): tolta {line}. "
+        "Se serve, aggiungila a mano."
+    )
+    allowed = analysis.model_copy(update={
+        "suggestions": [s for s in analysis.suggestions if s.sku != _MOVED_DRAIN],
+    })
+    return allowed, [ExpansionWarning("constraint_applied", message, (_MOVED_DRAIN,))]
 
 
 @dataclass(frozen=True)
@@ -223,7 +264,7 @@ class _Placed:
         return any(self._has(reference) for reference in covered_by)
 
     def _has(self, reference: str) -> bool:
-        if not self.codes.isdisjoint(_CODE.findall(reference.upper())):
+        if not self.codes.isdisjoint(_codes_in(reference)):
             return True
         named = work_key(reference)
         return bool(named) and any(named in text or text in named for text in self.texts)

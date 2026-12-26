@@ -30,6 +30,7 @@ from src.services.intervention_expansion import ACTION_LABELS
 from src.services.pricing_service import PricingService
 from src.services.quote_carry_over import LEGACY_SECTION_ID, CurrentQuote
 from src.services.quote_drafts import DraftSaveOutcome, DraftSaveResult, QuoteStatusView
+from src.tools import quote_tools
 from src.utils.datetime_utils import utc_now
 
 # A guest's project id is an access token: never in the logs.
@@ -619,3 +620,52 @@ async def test_a_card_recalculation_keeps_the_warnings() -> None:
     [warning] = [w for w in mocks["saved"].await_args.args[3].ai_warnings if w.kind == "constraint_violated"]
     assert warning.room_id == "bagno1"
     assert "«il pavimento resta»" in warning.message and "DEM-002 (8 mq)" in warning.message
+
+
+# ── The drain the client does not want moved (S4.3) ───────────────────────────
+
+DRAINS = ClientRequest(intent="do_not_touch", element="scarichi", words="non spostate gli scarichi")
+MOVED_DRAIN = "IMP-ID-003"
+WITH_DRAIN = BAGNO.model_copy(update={"extra_items": [StoredExtraItem(sku=MOVED_DRAIN, qty=1)]})
+
+
+def _quote_with(*skus: str) -> CurrentQuote:
+    items = [QuoteItem(sku=s, description=s, unit="cad", qty=1, unit_price=100, total=100, room_id="bagno1") for s in skus]
+    return CurrentQuote(items=items, rooms=[QuoteRoom(room_id="bagno1", room_label="Bagno", room_type="bagno")], manual_work=[], version=1)
+
+
+async def _drain_after_the_card(
+    spec: RoomInterventionSpec, current: CurrentQuote | None, status: QuoteStatusView | None = None
+) -> tuple[bool, list[str]]:
+    """Whether the recalculated draft moves the drain, and what it says about the limit."""
+    with _project({"bagno1": spec}, status, current=current) as mocks:
+        result = await confirm_section(PID, UID, "bagno1", _measure("mq", 8))
+    assert result.recalculated
+    _db, _pid, quote, request = mocks["saved"].await_args.args
+    assert mocks["stored"]["bagno1"].extra_items == WITH_DRAIN.extra_items  # the spec keeps it
+    kinds = [w.kind for w in request.ai_warnings if w.kind.startswith("constraint")]
+    return any(i.sku == MOVED_DRAIN for i in quote.items), kinds
+
+
+async def test_a_limit_added_after_the_quote_keeps_the_quoted_drain(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The limit joins the stored spec, whose drain nobody marked as quoted: the quote tells."""
+    store = MagicMock()
+    written: list[RoomInterventionSpec] = []
+    store.update = AsyncMock(side_effect=lambda _pid, _key, change: written.append(change(WITH_DRAIN)))
+    monkeypatch.setattr(quote_tools, "get_spec_store", lambda: store)
+    await quote_tools._save_constraints(PID, "bagno1", [DRAINS])
+
+    [limited] = written
+    assert not limited.extra_items[0].kept
+    assert await _drain_after_the_card(limited, _quote_with(MOVED_DRAIN), _draft()) == (True, ["constraint_violated"])
+
+
+async def test_the_drain_stays_out_after_a_card_recalculation() -> None:
+    limited = WITH_DRAIN.model_copy(update={"client_requests": [DRAINS]})
+    assert await _drain_after_the_card(limited, _quote_with("DEM-002"), _draft()) == (False, ["constraint_applied"])
+    assert await _drain_after_the_card(limited, None) == (False, ["constraint_applied"])  # the first draft
+
+
+async def test_a_quote_the_card_cannot_read_keeps_the_drain() -> None:
+    limited = WITH_DRAIN.model_copy(update={"client_requests": [DRAINS]})
+    assert await _drain_after_the_card(limited, None, _draft()) == (True, ["constraint_violated"])

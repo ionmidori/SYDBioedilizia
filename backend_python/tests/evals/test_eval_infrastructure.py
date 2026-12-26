@@ -23,7 +23,13 @@ from src.core.money import line_total
 from src.schemas.intervention_spec import ClientRequest, PrezzarioLine, prezzario_label
 from src.schemas.quote import QuoteItem
 from src.services.card_event import CARD_CONFIRMED_TEXT
-from src.services.insight_engine import InsightAnalysis, SKUItemSuggestion, UnmappedWorkEstimate
+from src.services.insight_engine import (
+    InsightAnalysis,
+    PackageChoice,
+    SKUItemSuggestion,
+    SpecMeasure,
+    UnmappedWorkEstimate,
+)
 from src.services.pricing_service import PricingService
 from src.services.quote_room_scope import MessageScope, RoomScopeKind
 from src.tools.quote_tools import suggest_quote_items_wrapper
@@ -33,6 +39,7 @@ from tests.evals.multi_room.fakes import (
     PREZZARIO_WORK,
     QUOTE_HISTORIES,
     FakeRoomRepository,
+    MultiRoomRun,
     PrezzarioRecorder,
     ResponseRecorder,
     multi_room_backend,
@@ -1145,6 +1152,56 @@ class TestOneWallOnlySet:
     async def test_check_reads_every_run_not_only_the_last(self) -> None:
         [problem] = await self._problems(("only_part", "pareti", "solo la parete del divano"), unwarned_before=True)
         assert problem.startswith("quote 1: no warning on the quantity of PIT-001")
+
+
+class TestKeepDrainsSet:
+    """S4.3: the check of the set on the tool's own reply to a stubbed analysis (no model)."""
+
+    SET = "keep_drains.test.json"
+    LIMIT = ("do_not_touch", "scarichi", "gli scarichi restano dove sono")
+
+    async def _run(self, *asked: tuple[str, str, str], sku: str | None = None) -> tuple[MultiRoomRun, list[str]]:
+        """The run and what the check says when the analysis of a whole bathroom lists `asked`
+        (intent, element, words), with `sku` as a line of its own."""
+        analysis = InsightAnalysis(
+            summary="Bagno da rifare", completeness_score=0.9,
+            packages=[PackageChoice(assembly_id="ASM-BAGNO-FULL")],
+            measures=[SpecMeasure(name="mq", value=6, source="declared"),
+                      SpecMeasure(name="mq_pareti", value=20, source="declared")],
+            suggestions=[SKUItemSuggestion(sku=sku, qty=1, ai_reasoning="Scarico", phase="Impianti")] if sku else [],
+            client_requests=[ClientRequest.model_validate(dict(zip(("intent", "element", "words"), a, strict=True))) for a in asked],
+        )
+        with multi_room_backend(self.SET) as run, patch("src.tools.quote_tools.get_insight_engine") as engine:
+            engine.return_value.analyze_project_for_quote = AsyncMock(return_value=analysis)
+            await suggest_quote_items_wrapper(session_id="eval", project_id="eval", user_id="u")
+            run.responses.texts = {"inv1": [TestOneWallOnlySet.REPLY]}
+            run.tool_calls.calls = {"inv1": [("quote", "suggest_quote_items")]}
+            assert run.quotes.quotes
+            return run, BACKEND_CHECKS[self.SET](run)
+
+    def test_the_history_is_the_message_of_the_set(self) -> None:
+        case = EvalSet.model_validate_json((EVALS_DIR / "multi_room" / self.SET).read_text(encoding="utf-8")).eval_cases[0]
+        [message] = QUOTE_HISTORIES[self.SET]
+        assert message["content"] in case.conversation[-1].user_content.parts[0].text
+
+    @pytest.mark.parametrize("sku", [None, "IMP-ID-003"], ids=["not_proposed", "taken_out"])
+    async def test_check_passes_when_the_drains_stay(self, sku: str | None) -> None:
+        assert (await self._run(self.LIMIT, sku=sku))[1] == []
+
+    async def test_check_reports_a_limit_nobody_registered(self) -> None:
+        _run, problems = await self._run(("do", "sanitari", "sanitari nuovi"), sku="IMP-ID-003")
+        assert "no limit on the drains" in problems[0]
+        assert problems[1] == "quote 1: IMP-ID-003 is in the draft"
+
+    async def test_check_reports_a_drain_taken_out_in_silence(self) -> None:
+        run, _ = await self._run(self.LIMIT, sku="IMP-ID-003")
+        run.quotes.requests[-1].ai_warnings.clear()
+        [problem] = BACKEND_CHECKS[self.SET](run)
+        assert problem == "IMP-ID-003 proposed by the analysis: True, told to the technician: False"
+
+    async def test_check_reports_a_warning_on_the_water_points(self) -> None:
+        _run, [problem] = await self._run(self.LIMIT, ("keep", "punti_acqua", "i punti acqua"))
+        assert "a warning on the water points" in problem
 
 
 class TestPrezzarioFallbackSet:
