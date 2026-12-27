@@ -390,7 +390,8 @@ async def _recalculate_latest(
         blocked = [s.key for s, expansion in computed if expansion.missing_measures]
         # The team may have replaced every computed line with its own.
         team_lines = current is not None and any(i.manual_override for i in current.items)
-        if blocked or not (team_lines or any(expansion.lines for _, expansion in computed)):
+        works = any(expansion.lines or expansion.manual_work for _, expansion in computed)
+        if blocked or not (team_lines or works):
             return _Recalculation(computed, blocked, recalculated=False, precision=precision)
         outcome, saved_precision = await _recalculate(project_id, user_id, computed, units, status, current)
         if outcome is not DraftSaveOutcome.STALE:

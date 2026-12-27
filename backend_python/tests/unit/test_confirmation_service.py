@@ -929,3 +929,15 @@ async def test_a_full_clear_of_a_chat_without_rooms_leaves_a_draft_without_lines
     with _project({}, _draft(), current=current) as mocks:
         assert await recalculate_after_clear(PID, UID)
     assert _saved_quote(mocks["saved"]).items == []
+
+
+async def test_a_room_quoted_only_by_hand_is_recalculated() -> None:
+    """A draft with only works by hand keeps them up to date too (L4, A4): a bathroom package
+    in the kitchen is quoted by hand."""
+    with _project({"cucina1": BAGNO}, _draft()) as mocks:
+        result = await confirm_section(PID, UID, "cucina1", _measure("mq", 8))
+
+    assert result.recalculated
+    request = mocks["saved"].await_args.args[3]
+    assert [m.room_id for m in request.manual_work] == ["cucina1"]
+    assert _saved_quote(mocks["saved"]).items == []

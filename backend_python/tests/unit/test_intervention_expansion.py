@@ -14,6 +14,7 @@ from src.schemas.intervention_spec import (
     ClientRequest,
     PrezzarioLine,
     RoomInterventionSpec,
+    StoredExtraItem,
     StoredMeasure,
     StoredPackage,
 )
@@ -818,3 +819,57 @@ def test_a_reuse_line_must_be_a_line_of_the_package() -> None:
     data["assemblies"][0]["elements"][0]["reuse_skus"] = ["ALTRA"]
     with pytest.raises(ValidationError, match="ALTRA"):
         AssemblyLibrary.model_validate(data)
+
+
+# ── Stored drafts (L4, A4) ────────────────────────────────────────────────────
+
+
+_UPDATED = "Prezzi e pacchetti aggiornati: ricontrollare caldaia, infissi, cappa e vecchia cucina"
+_PARTITION = "Costruzione tramezzi in cartongesso (lastra singola, senza isolamento)"
+
+
+def _stored(library_version: str, **spec: object) -> RoomInterventionSpec:
+    return RoomInterventionSpec(
+        library_version=library_version, generated_at=datetime(2026, 12, 1, tzinfo=UTC), **spec
+    )
+
+
+@pytest.mark.parametrize("kept", [False, True], ids=["a single line", "a kept line"])
+def test_a_stored_item_out_of_the_price_book_goes_by_hand(units: dict[str, str], kept: bool) -> None:
+    library = _one_line_library("mq")
+    book = {sku: unit for sku, unit in units.items() if sku != "MUR-001"}
+    spec = _stored("t", extra_items=[StoredExtraItem(sku="MUR-001", qty=4, kept=kept)])
+
+    result = expand_stored_spec(spec, library, book)
+
+    assert result.lines == []
+    assert [(m.work, m.origin, m.sku) for m in result.manual_work] == [
+        (f"{_PARTITION} (MUR-001) (da valutare)", "price_book", "MUR-001")
+    ]
+    # A code the model made up in a new analysis is still dropped.
+    assert _run(library, book, _analysis(extras=[("MUR-001", 4)])).manual_work == []
+
+
+def test_a_stored_item_that_was_never_replaced_is_named_by_its_package(units: dict[str, str]) -> None:
+    spec = _stored("t", extra_items=[StoredExtraItem(sku="PIT-001", qty=4), StoredExtraItem(sku="ZZZ", qty=1)])
+    result = expand_stored_spec(spec, _one_line_library("mq"), {})
+
+    assert [m.work for m in result.manual_work] == ["n (PIT-001) (da valutare)", "Voce di listino (ZZZ) (da valutare)"]
+
+
+@pytest.mark.parametrize(("stored", "current", "flagged"), [
+    ("2.1.0", "3.0.0", [_UPDATED]),
+    ("3.0.0", "3.1.0", []),
+    ("2.1.0", "2.2.0", []),
+    ("", "3.0.0", []),
+    ("2.1.0", "", []),
+])
+def test_a_room_of_an_older_library_is_flagged_once(
+    units: dict[str, str], stored: str, current: str, flagged: list[str]
+) -> None:
+    library = _one_line_library("mq").model_copy(update={"version": current})
+    spec = _stored(
+        stored, measures=[StoredMeasure(name="mq", value=6, source="declared")],
+        packages=[StoredPackage(assembly_id="ASM-T")],
+    )
+    assert _checks(expand_stored_spec(spec, library, units)) == flagged

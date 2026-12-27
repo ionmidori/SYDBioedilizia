@@ -48,6 +48,7 @@ from src.schemas.quote import ManualWorkOriginType
 from src.schemas.room import RoomBrief
 from src.services.assembly_library import referenced_skus
 from src.services.insight_engine import InsightAnalysis, PackageChoice, SKUItemSuggestion, SpecMeasure
+from src.services.price_book_update import load_update
 from src.services.room_geometry import DEFAULT_HEIGHT_M, derive_measures, fallback_measures, height_assumed
 from src.services.room_sku_domain import assembly_allowed, sku_allowed, sku_domain
 from src.vision.measure_room import RoomMeasurements
@@ -654,6 +655,13 @@ class KeptItem(SKUItemSuggestion):
     model's response schema: only the code makes one."""
 
 
+def _gone_from_price_book(sku: str, notes: Mapping[str, str], draft: _Draft) -> None:
+    """A line the quote had on a code the price book no longer has: by hand, never lost."""
+    retired = load_update().retired.get(sku)
+    name = (retired.description if retired else None) or notes.get(sku) or "Voce di listino"
+    draft.add_manual(f"{name} ({sku}) (da valutare)", "price_book", sku)
+
+
 def _add_extras(
     suggestions: Sequence[SKUItemSuggestion],
     covered: set[str],
@@ -666,7 +674,8 @@ def _add_extras(
     """The model's single lines outside the packages. A SKU the chosen packages
     cover (`covered`: their lines before the element choices) is dropped: the
     package line wins, and a line an element choice removed stays removed.
-    An unknown SKU is left out (quote_tools reports it). A SKU of another room
+    An unknown SKU is left out (quote_tools reports it), unless the quote already had it
+    (a stored or kept line): then it is quoted by hand. A SKU of another room
     (`room_type`, `room_sku_domain`) becomes work quoted by hand. A `KeptItem` is another
     work than the packages': it is added to theirs, whatever the room."""
     for suggestion in suggestions:
@@ -675,7 +684,10 @@ def _add_extras(
             logger.info("[Expansion] Extra line already in a package: dropped.", extra={"sku": suggestion.sku})
             continue
         if suggestion.sku not in price_book_units:
-            logger.info("[Expansion] Extra line not in the price book: dropped.", extra={"sku": suggestion.sku})
+            if kept or suggestion.ai_reasoning == STORED_EXTRA_REASONING:
+                _gone_from_price_book(suggestion.sku, notes or {}, draft)
+            else:
+                logger.info("[Expansion] Extra line not in the price book: dropped.", extra={"sku": suggestion.sku})
             continue
         if not kept and room_type is not None and not sku_allowed(suggestion.sku, room_type):
             _out_of_room(suggestion, room_type, notes or {}, draft)

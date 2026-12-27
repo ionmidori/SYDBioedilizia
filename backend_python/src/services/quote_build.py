@@ -216,6 +216,15 @@ def expand_checked(
     return replace(expansion, warnings=[*expansion.warnings, *dict.fromkeys(found)])
 
 
+_OLDER_LIBRARY = "Prezzi e pacchetti aggiornati: ricontrollare caldaia, infissi, cappa e vecchia cucina"
+
+
+def _older_library(stored: str, current: str) -> bool:
+    """Whether a spec was computed with an earlier major version of the packages."""
+    old, new = stored.split(".")[0], current.split(".")[0]
+    return old.isdigit() and new.isdigit() and int(old) < int(new)
+
+
 def expand_stored_spec(
     spec: RoomInterventionSpec,
     library: AssemblyLibrary,
@@ -225,7 +234,8 @@ def expand_stored_spec(
     quoted_skus: Collection[str] | None = None,
 ) -> Expansion:
     """Deterministic expansion of a stored spec (0 ms, no LLM), checked against its register of
-    requests (`expand_checked`), with its team checks once each.
+    requests (`expand_checked`), with its team checks once each, and one more when the packages
+    changed since (`_older_library`).
     `room_type`: items of another room, stored before P0.3, are quoted by hand;
     `quoted_skus`: see `expand_checked`."""
     expansion = expand_checked(
@@ -233,7 +243,8 @@ def expand_stored_spec(
         quoted_skus=quoted_skus, room_type=room_type, prezzario=stored_prezzario(spec),
     )
     shown = {w.message for w in expansion.warnings if w.kind == "admin_check"}
-    checks = [ExpansionWarning("admin_check", note) for note in dict.fromkeys(team_checks(spec)) if note not in shown]
+    notes = [*team_checks(spec), *([_OLDER_LIBRARY] if _older_library(spec.library_version, library.version) else [])]
+    checks = [ExpansionWarning("admin_check", note) for note in dict.fromkeys(notes) if note not in shown]
     return replace(expansion, warnings=[*expansion.warnings, *checks])
 
 
