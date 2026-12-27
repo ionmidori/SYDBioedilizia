@@ -2230,7 +2230,7 @@ async def suggest_quote_items_wrapper(
         drops_works = bool(leaving) or any(r.analysed.drops_works for r in results)
 
         suggested = [s for r in results for s in r.analysed.validated.suggestions]
-        container = load_rules().container_sku
+        debris = load_rules().debris_skus
 
         def asks_more_of_home() -> bool:
             """More of a line of the whole home the team edited (any line, in a chat without rooms):
@@ -2239,7 +2239,7 @@ async def suggest_quote_items_wrapper(
             lines = [i for i in current_quote.items if i.room_id == section] if current_quote is not None else []
             beside = {i.sku for i in lines if not i.manual_override}
             team = {i.sku: i.qty for i in lines if i.manual_override and i.sku not in beside}
-            return any(s.sku != container and s.sku in team and s.qty > team[s.sku] for s in suggested)
+            return any(s.sku not in debris and s.sku in team and s.qty > team[s.sku] for s in suggested)
 
         def asks_more() -> bool:
             """The request has something for the team besides the lines of the draft."""
@@ -2252,11 +2252,11 @@ async def suggest_quote_items_wrapper(
 
         def given_again() -> bool:
             """The analysis gives a line the team had taken out: maybe the client asked for it.
-            The container counts only when the analysis suggests it: the packages' is computed by code."""
+            Debris counts only when the analysis suggests it: the packages' is computed by code."""
             analysed_ids = {r.unit.section_id for r in results}
-            asked = any(s.sku == container for s in suggested)
+            asked = any(s.sku in debris for s in suggested)
             return any(
-                w.kind == TAKEN_OUT_AGAIN_KIND and w.room_id in analysed_ids and (asked or w.skus != [container])
+                w.kind == TAKEN_OUT_AGAIN_KIND and w.room_id in analysed_ids and (asked or not set(w.skus) <= debris)
                 for w in built.ai_warnings
             )
 

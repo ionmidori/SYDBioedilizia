@@ -135,7 +135,10 @@ def quoted_works(
     home = [i for i in current.items if i.room_id == DEFAULT_ROOM_ID]
     general = frozenset(i.sku for i in home if not i.manual_override)
     team_home = frozenset(i.sku for i in home if i.manual_override)
-    project_wide = load_rules().project_wide_skus
+    project_wide, debris = load_rules().project_wide_skus, load_rules().debris_skus
+    # The debris codes are one work: a room that gave containers is quoted if the home has trips.
+    general = general | debris if general & debris else general
+    team_home = team_home | debris if team_home & debris else team_home
     packages: dict[str, StoredPackage] = {}
     exact: set[str] = set()
     shares: dict[str, dict[str, Decimal]] = {}
@@ -186,6 +189,8 @@ def quoted_works(
             (e.sku, e.qty) for e in spec.extra_items if e.sku in project_wide and e.sku in general - team_home
         )
         team_general = frozenset(e.sku for e in spec.extra_items if e.sku in project_wide & team_home)
+        for sku in general_extras.keys() | team_general:  # a code of the group the quote has not
+            descriptions.setdefault(sku, str(book.get(sku, {}).get("description", sku)))
         stored = spec
 
         def base(kept: Collection[str]) -> Expansion:
@@ -569,7 +574,7 @@ def reduced_works(
     skus = [
         sku for sku, qty in before.items()
         if (sku not in after if general else after.get(sku, Decimal(0)) < qty and _cents(after.get(sku, 0)) != _cents(qty))
-        and not (general and sku == load_rules().container_sku)
+        and not (general and sku in load_rules().debris_skus)
     ]
     still = {work_key(w.work) for w in manual_work if w.room_id == section_id} | {
         work_key(i.description) for i in items if i.room_id == section_id
