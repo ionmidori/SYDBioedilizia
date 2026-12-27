@@ -37,6 +37,8 @@ from src.schemas.quote import REDUCED_WORKS_KIND, ManualWorkItem, QuoteAiWarning
 from src.schemas.room import DEFAULT_ROOM_ID
 from src.services.insight_engine import ElementChoice, InsightAnalysis, PackageChoice, SpecMeasure
 from src.services.intervention_expansion import MIN_QTY, ExpandedLine, Expansion, ExpansionWarning, KeptItem
+from src.services.price_book_update import successors
+from src.services.pricing_service import PricingService
 from src.services.quote_carry_over import CurrentQuote
 from src.services.room_aggregation import load_rules
 from src.utils.data_sanitizer import sanitize_line
@@ -109,6 +111,11 @@ def _by_hand(assembly: Assembly | None) -> set[str]:
     return {work_key(m.work) for m in assembly.manual_items} if assembly is not None else set()
 
 
+def _with_successors(skus: Iterable[str]) -> set[str]:
+    """The codes and the ones that take their place (`successors`)."""
+    return {code for sku in skus for code in (sku, *successors(sku))}
+
+
 def quoted_works(
     current: CurrentQuote,
     room_id: str,
@@ -123,7 +130,8 @@ def quoted_works(
     items = [i for i in current.items if i.room_id == room_id]
     priced = [i for i in items if not i.manual_override and i.qty > 0]
     lines = _quantities((i.sku, i.qty) for i in priced)
-    team_skus = {i.sku for i in items if i.manual_override}
+    # A team line on a replaced code stands for its new codes too: they are not missing from the quote.
+    team_skus = _with_successors(i.sku for i in items if i.manual_override)
     home = [i for i in current.items if i.room_id == DEFAULT_ROOM_ID]
     general = frozenset(i.sku for i in home if not i.manual_override)
     team_home = frozenset(i.sku for i in home if i.manual_override)
@@ -134,8 +142,26 @@ def quoted_works(
     general_extras: dict[str, Decimal] = {}
     team_general: frozenset[str] = frozenset()
     base = _nothing
+    descriptions = {i.sku: i.description for i in [*home, *items]}
     if spec is not None:
         full = _lines(expand_spec(spec))
+        # A line quoted on a replaced code is the work the spec now gives under its new codes:
+        # kept under the old one, it would be counted a second time beside them.
+        book = {str(i["sku"]): i for i in PricingService.load_price_book()}
+        units = {i.sku: i.unit for i in priced}
+        carried: dict[str, Decimal] = {}
+        for old in [sku for sku in lines if sku not in full]:
+            if not (new := successors(old) & full.keys()):
+                continue
+            quantity = lines.pop(old)
+            for sku in new:
+                entry = book.get(sku, {})
+                descriptions.setdefault(sku, str(entry.get("description", descriptions[old])))
+                # The quoted quantity holds, unless the new code counts in another unit.
+                held = quantity if entry.get("unit") == units[old] else full[sku]
+                carried[sku] = max(carried.get(sku, held), held)
+        for sku, quantity in carried.items():
+            lines.setdefault(sku, quantity)
         # What the quote does not have as the spec computes it (the team's own lines aside).
         changed = {
             sku for sku, qty in full.items()
@@ -171,7 +197,7 @@ def quoted_works(
         lines=lines,
         team_lines=[i for i in items if i.manual_override],
         manual={work_key(w.work): w.work for w in current.manual_work if w.room_id == room_id},
-        descriptions={i.sku: i.description for i in [*home, *items]},
+        descriptions=descriptions,
         general_skus=general,
         prezzario={
             i.sku: PrezzarioLine.model_validate({
@@ -380,7 +406,7 @@ def add_quoted_works(
     whole_room = {taken: p for p in new_ids for taken in _TAKEN_IN.get(p, ())}
     taken_in = (quoted.packages.keys() & whole_room.keys()) - new_ids - gone
     # A package without one of its lines is no longer that package: its other lines stay as they are.
-    split = {p for p in quoted.exact if gone_skus & quoted.shares[p].keys()}
+    split = {p for p in quoted.exact if _with_successors(gone_skus) & quoted.shares[p].keys()}
     kept = quoted.exact - gone - new_ids - taken_in - split
     base = quoted.base(kept)
     base_lines, base_manual = _lines(base), {work_key(w.work) for w in base.manual_work}
@@ -429,7 +455,7 @@ def add_quoted_works(
 
     # A quoted package no spec tells of (an old quote, an applied proposal), asked again.
     measures = _measures(analysis, quoted, sources)
-    unexplained = _Unexplained(by_id, lines, team_skus - gone_skus, manual, project_wide)
+    unexplained = _Unexplained(by_id, lines, _with_successors(team_skus - gone_skus), manual, project_wide)
     before = dict(lines)
     for choice in new_packages:
         pid = choice.assembly_id
@@ -456,11 +482,11 @@ def add_quoted_works(
     gone_team = gone_skus | {
         sku for p in gone for sku in quoted.shares[p] if library_uses[sku] == 1 or sku not in lines | base_lines
     }
-    team_lines = tuple(i for i in quoted.team_lines if i.sku not in gone_team)
+    team_lines = tuple(i for i in quoted.team_lines if not _with_successors([i.sku]) & gone_team)
     asked = new_skus | set[str]().union(*(_skus(by_id.get(p.assembly_id)) for p in new_packages))
     notes += [
         team_line_note(line.sku)
-        for line in team_lines if line.sku in asked
+        for line in team_lines if _with_successors([line.sku]) & asked
     ]
 
     new_requests = {work_key(r) for r in analysis.unmapped_work_requests}
