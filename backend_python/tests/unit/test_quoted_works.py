@@ -114,9 +114,9 @@ async def test_new_works_are_added_to_the_quoted_ones(relay):
     works = _works(mocks["built"]())
     assert works[WINDOW] == 1 and works["DEM-004"] == 1
     assert works["MUR-005"] == 38 and works[PAINT] == 39.5 and works["MUR-004"] == 0.5
-    assert works["DEM-002"] == 13 and works[FLOOR] == 13.65
+    assert works["DEM-002"] == 13 and works[FLOOR] == 13 and works["PAV-006"] == 14.42
     assert {w.work for w in mocks["built"]().manual_work} == {
-        "Stuccatura angoli e cornici", "Davanzale e controtelaio", "Battiscopa"}
+        "Stuccatura angoli e cornici", "Davanzale e controtelaio"}
     if not relay:  # the card computes from the stored spec: it holds them all
         assert {p.assembly_id for p in mocks["store"].written["camera1"].packages} == {
             "ASM-PAVIMENTO", "ASM-PARETI-BIANCHE", "ASM-INFISSI"}
@@ -129,7 +129,7 @@ async def test_a_cleared_room_keeps_the_works_the_team_has():
         await _quote()
 
     works = _works(mocks["built"]())
-    assert works[WINDOW] == 1 and works["MUR-005"] == 38 and works[FLOOR] == 13.65
+    assert works[WINDOW] == 1 and works["MUR-005"] == 38 and works[FLOOR] == 13
 
 
 async def test_a_cleared_room_starts_again_in_the_client_draft():
@@ -218,7 +218,7 @@ async def test_a_quote_without_a_stored_spec_keeps_its_lines():
 
     built = mocks["built"]()
     works = _works(built)
-    assert works[WINDOW] == 1 and works[FLOOR] == 13.65
+    assert works[WINDOW] == 1 and works[FLOOR] == 13
     # A line the price book no longer has is quoted by hand, never lost.
     assert {"Davanzale e controtelaio", "Voce VOCE-RITIRATA (da valutare)"} <= {w.work for w in built.manual_work}
 
@@ -334,7 +334,7 @@ async def test_what_the_team_took_out_of_a_package_does_not_come_back(taken):
                            manual_work=QUOTED.manual_work, version=11)
     works = _works(await _proposal(NEW_FLOOR, current=current))
     assert not works.keys() & set(taken)
-    assert works["MUR-005"] == 38 and works[PAINT] == 39.5 and works[FLOOR] == 13.65
+    assert works["MUR-005"] == 38 and works[PAINT] == 39.5 and works[FLOOR] == 13
 
 
 async def test_a_quantity_hidden_by_a_kept_package_is_not_called_already_quoted():
@@ -471,7 +471,7 @@ async def test_the_kept_lines_survive_a_second_change_and_the_card():
     assert RoomInterventionSpec.from_stored(spec.model_dump()) == spec
     quoted = CurrentQuote(items=built.quote.items, rooms=built.quote.rooms, manual_work=built.manual_work, version=2)
     works = _works(await _proposal(NEW_FLOOR, current=quoted, spec=spec, relay=False))
-    assert works[PAINT] == 21.5 and works[WINDOW] == 1 and works[FLOOR] == 13.65
+    assert works[PAINT] == 21.5 and works[WINDOW] == 1 and works[FLOOR] == 13
 
 
 # ── Second review (25 Dec 2026) ───────────────────────────────────────────────
@@ -519,10 +519,10 @@ async def test_a_package_asked_again_is_not_doubled_when_the_team_took_out_a_lin
 
 
 async def test_a_smaller_floor_replaces_the_quoted_one():
-    current = _quoted(_line("DEM-002", 6), _line("PAV-004", 6), _line(FLOOR, 6.3), manual=("Battiscopa",))
+    current = _quoted(_line("DEM-002", 6), _line("PAV-004", 6), _line(FLOOR, 6))
     works = _works(await _proposal(_analysis("ASM-PAVIMENTO", measures={"mq": 5}), current=current, spec=None,
                                    words="Il pavimento è di 5 metri"))
-    assert (works["DEM-002"], works["PAV-004"], works[FLOOR]) == (5, 5, 5.25)
+    assert (works["DEM-002"], works["PAV-004"], works[FLOOR]) == (5, 5, 5)
 
 
 async def test_the_walls_asked_again_keep_the_touch_up_of_the_window():

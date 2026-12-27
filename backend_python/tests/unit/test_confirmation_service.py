@@ -858,11 +858,11 @@ async def test_confirm_leaves_out_the_lines_the_team_took_out(section_key: str, 
 
 async def test_confirm_counts_once_a_line_the_team_moved() -> None:
     items = (await _confirmed_home("cucina1", _measure("mq", 12))).items
-    moved = [_edited(i, room_id="cucina1") if (i.room_id, i.sku) == ("bagno1", "IMP-ID-001") else i for i in items]
+    moved = [_edited(i, room_id="cucina1") if (i.room_id, i.sku) == ("bagno1", "PAV-004") else i for i in items]
     quote = await _confirmed_home("cucina1", _measure("mq", 12), _edited_home(moved, items))
 
     assert quote.financials.subtotal == sum(i.total for i in items)
-    assert [i.room_id for i in quote.items if i.sku == "IMP-ID-001"] == ["cucina1", "cucina1"]
+    assert [i.room_id for i in quote.items if i.sku == "PAV-004"] == ["cucina1", "cucina1"]
 
 
 async def test_a_quote_of_team_lines_only_is_recalculated_too() -> None:

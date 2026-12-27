@@ -222,7 +222,9 @@ def test_bundled_library_v2_1_has_bathroom_elements() -> None:
         ("ASM-BAGNO-FULL", "rivestimento_pareti"): (["DEM-003"], ["MUR-004", "BAG-RIV-001"], [], None, []),
         ("ASM-BAGNO-LIGHT", "sanitari"): ([], [], ["Rimozione, posa e allacci dei sanitari"], sanitari_work, []),
         ("ASM-BAGNO-LIGHT", "rubinetteria"): ([], [], ["Posa della rubinetteria"], rubinetteria_work, []),
-        ("ASM-CUCINA-FULL", "pavimento"): (["DEM-002"], ["PAV-004", "PAV-001"], [], None, []),
+        ("ASM-CUCINA-FULL", "pavimento"): (
+            ["DEM-002"], ["PAV-004", "PAV-001", "PAV-002", "PAV-003", "PAV-005"], [], None, [],
+        ),
     }
     bathroom = next(a for a in library.assemblies if a.id == "ASM-BAGNO-FULL")
     assert [e.element for e in bathroom.elements] == [
@@ -249,5 +251,5 @@ def test_bundled_defaults_and_rule_quantity() -> None:
     defaults = {
         item.sku for a in library.assemblies for p in a.phases for item in p.skus if item.default_choice
     }
-    assert defaults == {"INF-FIN-001", "INF-POR-001"}
+    assert defaults == {"INF-FIN-001", "INF-POR-001", "DEM-002", "PAV-001"}
     assert library.dependency_rules[0].requires_qty_formula == "mq * 0.4 / 7"

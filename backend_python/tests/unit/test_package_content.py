@@ -17,6 +17,11 @@ _BATH, _LIGHT_BATH = "ASM-BAGNO-FULL", "ASM-BAGNO-LIGHT"
 _BATH_MEASURES = {"mq": "6", "ml_perimetro": "10", "h_rivestimento": "2.1"}
 _SANITARI_REMOUNT = "Rimontaggio dei sanitari esistenti"
 _NEW_TUB_WORK = "Posa di vasca, sanitari e rubinetteria"
+_FLOOR, _KITCHEN = "ASM-PAVIMENTO", "ASM-CUCINA-FULL"
+_FLOOR_MEASURES = {"mq": "14", "ml_perimetro": "15"}
+_KITCHEN_MEASURES = {"mq": "14", "ml_pensili": "5"}
+_UNSURE_ABOUT_DEMOLITION = "non si sa se il pavimento va demolito: prevista la demolizione"
+_MATERIALS = {"if_gres": "PAV-001", "if_parquet": "PAV-002", "if_resina": "PAV-005", "if_grandi_formati": "PAV-003"}
 
 
 @pytest.fixture(autouse=True)
@@ -130,3 +135,90 @@ def test_a_new_tub_sends_the_fitting_by_hand() -> None:
     assert _NEW_TUB_WORK in _works(expansion)
     assert any("vasca" in check for check in _checks(expansion))
     assert _NEW_TUB_WORK not in _works(_expanded(_BATH))
+
+
+def _floor(*conditions: str) -> Expansion:
+    return _expanded(_FLOOR, *conditions, room_type="altro", **_FLOOR_MEASURES)
+
+
+def _kitchen(*conditions: str) -> Expansion:
+    return _expanded(_KITCHEN, *conditions, room_type="cucina", **_KITCHEN_MEASURES)
+
+
+def _qty(expansion: Expansion) -> dict[str, Decimal]:
+    return {line.sku: line.qty for line in expansion.lines}
+
+
+def test_an_unknown_floor_is_demolished_and_flagged() -> None:
+    expansion = _floor()
+
+    assert _qty(expansion) == {
+        "DEM-002": Decimal(14), "PAV-004": Decimal(14), "PAV-001": Decimal(14), "PAV-006": Decimal(15),
+        "SMAL-001": Decimal("0.80"),
+    }
+    assert expansion.manual_work == []
+    assert _UNSURE_ABOUT_DEMOLITION in [w.message for w in expansion.warnings]
+    assert _UNSURE_ABOUT_DEMOLITION not in [w.message for w in _floor("if_demolizione").warnings]
+
+
+def test_laying_over_the_floor_has_no_demolition() -> None:
+    expansion = _floor("if_sopra_esistente")
+
+    assert _skus(expansion) == {"PAV-001", "PAV-006"}
+    assert _UNSURE_ABOUT_DEMOLITION not in [w.message for w in expansion.warnings]
+
+
+@pytest.mark.parametrize(("condition", "sku"), _MATERIALS.items())
+def test_each_floor_material_has_its_own_line(condition: str, sku: str) -> None:
+    assert set(_MATERIALS.values()) & _skus(_floor(condition)) == {sku}
+    assert set(_MATERIALS.values()) & _skus(_kitchen(condition)) == {sku}
+
+
+def test_parquet_has_no_separate_skirting() -> None:
+    assert "PAV-006" not in _skus(_floor("if_parquet"))
+    assert "PAV-006" in _skus(_floor("if_resina"))
+
+
+def test_the_kitchen_extras_need_a_request() -> None:
+    extras = {
+        "if_induzione": "CUC-EL-001", "if_cappa": "CUC-EL-002", "if_cucina_da_buttare": "DEM-008",
+        "if_cucina_da_rimontare": "DEM-010", "if_cottura_gas": "CUC-GAS-001",
+    }
+    plain = _qty(_kitchen())
+
+    assert not set(extras.values()) & set(plain)
+    assert (plain["CUC-ID-001"], plain["CUC-RIV-001"]) == (Decimal(1), Decimal(3))
+    assert not {"IMP-ID-001", "PAV-006"} & set(plain)
+    assert _kitchen().manual_work == []
+    for condition, sku in extras.items():
+        assert _qty(_kitchen(condition))[sku] == Decimal(1)
+
+
+def test_the_kitchen_floor_has_the_same_choices() -> None:
+    demolished, laid_over = _kitchen(), _kitchen("if_sopra_esistente")
+
+    assert {"DEM-002", "PAV-004", "PAV-001", "SMAL-001"} <= _skus(demolished)
+    assert _qty(demolished)["SMAL-001"] == Decimal("1.20")
+    assert _UNSURE_ABOUT_DEMOLITION in [w.message for w in demolished.warnings]
+    assert not {"DEM-002", "PAV-004", "SMAL-001"} & _skus(laid_over)
+    assert "PAV-001" in _skus(laid_over)
+
+
+@pytest.mark.parametrize("action", ["keep", "reuse"])
+@pytest.mark.parametrize("condition", _MATERIALS)
+def test_a_kept_kitchen_floor_has_no_new_floor(condition: str, action: ElementAction) -> None:
+    expansion = _expanded(
+        _KITCHEN, condition, elements={"pavimento": action}, room_type="cucina", **_KITCHEN_MEASURES
+    )
+
+    assert not set(_MATERIALS.values()) & _skus(expansion)
+
+
+def test_no_package_line_has_waste() -> None:
+    """The prices include the waste: the quantities are the real surfaces."""
+    library = load_library()
+    assert library is not None
+    formulas = [item.qty_formula for a in library.assemblies for phase in a.phases for item in phase.skus]
+    formulas += [rule.requires_qty_formula or "" for rule in library.dependency_rules]
+
+    assert [f for f in formulas if "1.05" in f or "2.2" in f] == []

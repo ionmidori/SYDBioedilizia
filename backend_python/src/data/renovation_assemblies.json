@@ -308,13 +308,33 @@
                             "sku": "DEM-002",
                             "unit": "mq",
                             "qty_formula": "mq",
-                            "note": "Rimozione pavimento"
+                            "note": "Rimozione pavimento + massetto esistente",
+                            "conditional": "if_demolizione",
+                            "default_choice": true,
+                            "default_warning": "non si sa se il pavimento va demolito: prevista la demolizione",
+                            "unless": [
+                                "if_sopra_esistente"
+                            ]
                         },
                         {
                             "sku": "DEM-003",
                             "unit": "mq",
                             "qty_formula": "ml_pensili * 0.6",
                             "note": "Rimozione rivestimento backsplash"
+                        },
+                        {
+                            "sku": "DEM-008",
+                            "unit": "cad",
+                            "qty_formula": "1",
+                            "note": "Rimozione della cucina da buttare",
+                            "conditional": "if_cucina_da_buttare"
+                        },
+                        {
+                            "sku": "DEM-010",
+                            "unit": "cad",
+                            "qty_formula": "1",
+                            "note": "Smontaggio e rimontaggio della cucina",
+                            "conditional": "if_cucina_da_rimontare"
                         }
                     ]
                 },
@@ -322,10 +342,10 @@
                     "phase": "Impianti",
                     "skus": [
                         {
-                            "sku": "IMP-ID-001",
+                            "sku": "CUC-ID-001",
                             "unit": "cad",
-                            "qty_formula": "2",
-                            "note": "Punti acqua: lavello, lavastoviglie"
+                            "qty_formula": "1",
+                            "note": "Punto acqua della cucina"
                         },
                         {
                             "sku": "IMP-EL-003",
@@ -339,6 +359,20 @@
                             "qty_formula": "1",
                             "note": "Allacciamento gas",
                             "conditional": "if_cottura_gas"
+                        },
+                        {
+                            "sku": "CUC-EL-001",
+                            "unit": "cad",
+                            "qty_formula": "1",
+                            "note": "Presa per il piano a induzione",
+                            "conditional": "if_induzione"
+                        },
+                        {
+                            "sku": "CUC-EL-002",
+                            "unit": "cad",
+                            "qty_formula": "1",
+                            "note": "Posa e collegamento della cappa",
+                            "conditional": "if_cappa"
                         }
                     ]
                 },
@@ -349,7 +383,10 @@
                             "sku": "PAV-004",
                             "unit": "mq",
                             "qty_formula": "mq",
-                            "note": "Massetto livellamento"
+                            "note": "Massetto livellamento",
+                            "unless": [
+                                "if_sopra_esistente"
+                            ]
                         },
                         {
                             "sku": "MUR-005",
@@ -365,8 +402,37 @@
                         {
                             "sku": "PAV-001",
                             "unit": "mq",
-                            "qty_formula": "mq * 1.05",
-                            "note": "Pavimento cucina"
+                            "qty_formula": "mq",
+                            "note": "Posa gres/ceramica",
+                            "conditional": "if_gres",
+                            "default_choice": true
+                        },
+                        {
+                            "sku": "PAV-002",
+                            "unit": "mq",
+                            "qty_formula": "mq",
+                            "note": "Posa parquet",
+                            "conditional": "if_parquet"
+                        },
+                        {
+                            "sku": "PAV-005",
+                            "unit": "mq",
+                            "qty_formula": "mq",
+                            "note": "Posa resina",
+                            "conditional": "if_resina"
+                        },
+                        {
+                            "sku": "PAV-003",
+                            "unit": "mq",
+                            "qty_formula": "mq",
+                            "note": "Posa grandi formati",
+                            "conditional": "if_grandi_formati"
+                        },
+                        {
+                            "sku": "CUC-RIV-001",
+                            "unit": "mq",
+                            "qty_formula": "ml_pensili * 0.6",
+                            "note": "Posa paraschizzi"
                         }
                     ]
                 },
@@ -377,17 +443,15 @@
                             "sku": "SMAL-001",
                             "unit": "cad",
                             "qty_formula": "mq * 0.6 / 7",
-                            "note": "Quota di container: circa 0,6 m³ di macerie per mq"
+                            "note": "Quota di container: circa 0,6 m³ di macerie per mq",
+                            "unless": [
+                                "if_sopra_esistente"
+                            ]
                         }
                     ]
                 }
             ],
-            "manual_items": [
-                {
-                    "work": "Posa rivestimento cucina (backsplash)",
-                    "note": "Nessuna voce di listino: da quotare a mano dal tecnico."
-                }
-            ],
+            "manual_items": [],
             "elements": [
                 {
                     "element": "pavimento",
@@ -397,7 +461,10 @@
                     ],
                     "supply_skus": [
                         "PAV-004",
-                        "PAV-001"
+                        "PAV-001",
+                        "PAV-002",
+                        "PAV-003",
+                        "PAV-005"
                     ],
                     "supply_manual": [],
                     "reuse_work": null,
@@ -546,7 +613,13 @@
                             "sku": "DEM-002",
                             "unit": "mq",
                             "qty_formula": "mq",
-                            "note": "Rimozione pavimento + massetto esistente"
+                            "note": "Rimozione pavimento + massetto esistente",
+                            "conditional": "if_demolizione",
+                            "default_choice": true,
+                            "default_warning": "non si sa se il pavimento va demolito: prevista la demolizione",
+                            "unless": [
+                                "if_sopra_esistente"
+                            ]
                         }
                     ]
                 },
@@ -557,7 +630,10 @@
                             "sku": "PAV-004",
                             "unit": "mq",
                             "qty_formula": "mq",
-                            "note": "Massetto di livellamento"
+                            "note": "Massetto di livellamento",
+                            "unless": [
+                                "if_sopra_esistente"
+                            ]
                         }
                     ]
                 },
@@ -567,8 +643,40 @@
                         {
                             "sku": "PAV-001",
                             "unit": "mq",
-                            "qty_formula": "mq * 1.05",
-                            "note": "Posa gres/ceramica (+5% scarti)"
+                            "qty_formula": "mq",
+                            "note": "Posa gres/ceramica",
+                            "conditional": "if_gres",
+                            "default_choice": true
+                        },
+                        {
+                            "sku": "PAV-002",
+                            "unit": "mq",
+                            "qty_formula": "mq",
+                            "note": "Posa parquet",
+                            "conditional": "if_parquet"
+                        },
+                        {
+                            "sku": "PAV-005",
+                            "unit": "mq",
+                            "qty_formula": "mq",
+                            "note": "Posa resina",
+                            "conditional": "if_resina"
+                        },
+                        {
+                            "sku": "PAV-003",
+                            "unit": "mq",
+                            "qty_formula": "mq",
+                            "note": "Posa grandi formati",
+                            "conditional": "if_grandi_formati"
+                        },
+                        {
+                            "sku": "PAV-006",
+                            "unit": "ml",
+                            "qty_formula": "ml_perimetro",
+                            "note": "Battiscopa",
+                            "unless": [
+                                "if_parquet"
+                            ]
                         }
                     ]
                 },
@@ -579,17 +687,15 @@
                             "sku": "SMAL-001",
                             "unit": "cad",
                             "qty_formula": "mq * 0.4 / 7",
-                            "note": "Quota di container: circa 0,4 m³ di macerie per mq"
+                            "note": "Quota di container: circa 0,4 m³ di macerie per mq",
+                            "unless": [
+                                "if_sopra_esistente"
+                            ]
                         }
                     ]
                 }
             ],
-            "manual_items": [
-                {
-                    "work": "Battiscopa",
-                    "note": "Nessuna voce di listino: da quotare a mano dal tecnico."
-                }
-            ]
+            "manual_items": []
         },
         {
             "id": "ASM-INFISSI",
