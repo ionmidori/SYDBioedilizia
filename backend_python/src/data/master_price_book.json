@@ -99,25 +99,6 @@
       "range_max": 55.0
     },
     {
-      "sku": "DEM-006",
-      "description": "Rimozione sanitari completi (WC + bidet + lavabo)",
-      "unit": "ps",
-      "unit_price": 120.0,
-      "category": "Demolizioni",
-      "subcategory": "Sanitari",
-      "vat_agevolata": true,
-      "min_qty": 1.0,
-      "max_qty": 10.0,
-      "tags": [
-        "demolizione",
-        "sanitari",
-        "bagno",
-        "wc"
-      ],
-      "range_min": 110.0,
-      "range_max": 140.0
-    },
-    {
       "sku": "DEM-007",
       "description": "Rimozione vasca da bagno / box doccia",
       "unit": "cad",
@@ -151,24 +132,6 @@
       ],
       "range_min": 180.0,
       "range_max": 240.0
-    },
-    {
-      "sku": "MUR-001",
-      "description": "Costruzione tramezzi in cartongesso (lastra singola, senza isolamento)",
-      "unit": "mq",
-      "unit_price": 45.0,
-      "category": "Opere Murarie",
-      "subcategory": "Partizioni",
-      "vat_agevolata": true,
-      "min_qty": 1.0,
-      "max_qty": 500.0,
-      "tags": [
-        "muratura",
-        "cartongesso",
-        "tramezzi"
-      ],
-      "range_min": 40.0,
-      "range_max": 60.0
     },
     {
       "sku": "MUR-002",
@@ -373,24 +336,6 @@
       "range_max": 280.0
     },
     {
-      "sku": "IMP-ID-002",
-      "description": "Fornitura e posa piatto doccia con scarico a pavimento e piletta",
-      "unit": "cad",
-      "unit_price": 320.0,
-      "category": "Impianto Idraulico",
-      "subcategory": "Doccia",
-      "vat_agevolata": true,
-      "min_qty": 1.0,
-      "max_qty": 5.0,
-      "tags": [
-        "idraulico",
-        "doccia",
-        "piatto"
-      ],
-      "range_min": 270.0,
-      "range_max": 420.0
-    },
-    {
       "sku": "IMP-ID-003",
       "description": "Colonna di scarico bagno — riposizionamento (max 1,5 m)",
       "unit": "cad",
@@ -447,26 +392,6 @@
       "range_max": 320.0
     },
     {
-      "sku": "BAG-SAN-001",
-      "description": "Fornitura e posa sanitari completi (WC, bidet, lavabo con colonna)",
-      "unit": "ps",
-      "unit_price": 550.0,
-      "category": "Bagno",
-      "subcategory": "Sanitari",
-      "vat_agevolata": true,
-      "min_qty": 1.0,
-      "max_qty": 10.0,
-      "tags": [
-        "bagno",
-        "sanitari",
-        "wc",
-        "bidet",
-        "lavabo"
-      ],
-      "range_min": 410.0,
-      "range_max": 820.0
-    },
-    {
       "sku": "BAG-SAN-002",
       "description": "Sostituzione solo WC sospeso con cassetta incasso",
       "unit": "cad",
@@ -483,25 +408,6 @@
       ],
       "range_min": 280.0,
       "range_max": 570.0
-    },
-    {
-      "sku": "BAG-BOX-001",
-      "description": "Fornitura e posa box doccia in vetro temperato (80x80 o su misura)",
-      "unit": "cad",
-      "unit_price": 650.0,
-      "category": "Bagno",
-      "subcategory": "Doccia",
-      "vat_agevolata": true,
-      "min_qty": 1.0,
-      "max_qty": 5.0,
-      "tags": [
-        "bagno",
-        "doccia",
-        "box",
-        "vetro"
-      ],
-      "range_min": 490.0,
-      "range_max": 980.0
     },
     {
       "sku": "BAG-RIV-001",
@@ -521,25 +427,6 @@
       ],
       "range_min": 50.0,
       "range_max": 50.0
-    },
-    {
-      "sku": "BAG-IMP-001",
-      "description": "Impermeabilizzazione piano doccia/vasca con guaina liquida e tessuto non tessuto",
-      "unit": "mq",
-      "unit_price": 55.0,
-      "category": "Bagno",
-      "subcategory": "Impermeabilizzazione",
-      "vat_agevolata": true,
-      "min_qty": 1.0,
-      "max_qty": 30.0,
-      "tags": [
-        "bagno",
-        "impermeabilizzazione",
-        "guaina",
-        "doccia"
-      ],
-      "range_min": 40.0,
-      "range_max": 80.0
     },
     {
       "sku": "BAG-MOB-001",
@@ -820,63 +707,6 @@
       "range_max": 35.0
     },
     {
-      "sku": "INF-FIN-001",
-      "description": "Fornitura e posa finestra PVC doppio vetro basso-emissivo (60x120 cm)",
-      "unit": "cad",
-      "unit_price": 420.0,
-      "category": "Infissi",
-      "subcategory": "Finestre",
-      "vat_agevolata": true,
-      "min_qty": 1.0,
-      "max_qty": 30.0,
-      "tags": [
-        "infisso",
-        "finestra",
-        "PVC",
-        "doppio vetro"
-      ],
-      "range_min": 320.0,
-      "range_max": 630.0
-    },
-    {
-      "sku": "INF-FIN-002",
-      "description": "Fornitura e posa finestra alluminio taglio termico triplo vetro (60x120 cm)",
-      "unit": "cad",
-      "unit_price": 680.0,
-      "category": "Infissi",
-      "subcategory": "Finestre",
-      "vat_agevolata": true,
-      "min_qty": 1.0,
-      "max_qty": 30.0,
-      "tags": [
-        "infisso",
-        "finestra",
-        "alluminio",
-        "triplo vetro"
-      ],
-      "range_min": 510.0,
-      "range_max": 1020.0
-    },
-    {
-      "sku": "INF-POR-001",
-      "description": "Fornitura e posa porta interna battente con telaio e maniglia (80x210)",
-      "unit": "cad",
-      "unit_price": 380.0,
-      "category": "Infissi",
-      "subcategory": "Porte interne",
-      "vat_agevolata": false,
-      "min_qty": 1.0,
-      "max_qty": 20.0,
-      "tags": [
-        "infisso",
-        "porta",
-        "battente",
-        "interna"
-      ],
-      "range_min": 280.0,
-      "range_max": 570.0
-    },
-    {
       "sku": "INF-POR-002",
       "description": "Fornitura e posa porta scorrevole a scomparsa con controtelaio (80x210)",
       "unit": "cad",
@@ -915,24 +745,6 @@
       "range_max": 2100.0
     },
     {
-      "sku": "TERM-RAD-001",
-      "description": "Sostituzione radiatore in alluminio (compreso smaltimento vecchio)",
-      "unit": "cad",
-      "unit_price": 220.0,
-      "category": "Riscaldamento",
-      "subcategory": "Radiatori",
-      "vat_agevolata": true,
-      "min_qty": 1.0,
-      "max_qty": 20.0,
-      "tags": [
-        "riscaldamento",
-        "radiatore",
-        "termosifone"
-      ],
-      "range_min": 160.0,
-      "range_max": 330.0
-    },
-    {
       "sku": "TERM-PAV-001",
       "description": "Impianto riscaldamento a pavimento radiante idronico (collettore, tubi, massetto)",
       "unit": "mq",
@@ -949,24 +761,6 @@
       ],
       "range_min": 80.0,
       "range_max": 80.0
-    },
-    {
-      "sku": "TERM-CAL-001",
-      "description": "Sostituzione caldaia a condensazione (posa, collaudo, fumi max 5 ml)",
-      "unit": "cad",
-      "unit_price": 1200.0,
-      "category": "Riscaldamento",
-      "subcategory": "Caldaie",
-      "vat_agevolata": true,
-      "min_qty": 1.0,
-      "max_qty": 3.0,
-      "tags": [
-        "riscaldamento",
-        "caldaia",
-        "condensazione"
-      ],
-      "range_min": 900.0,
-      "range_max": 1800.0
     },
     {
       "sku": "TERM-FANCOIL-001",

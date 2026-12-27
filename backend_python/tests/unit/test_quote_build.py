@@ -31,6 +31,8 @@ from src.services.quote_carry_over import (
 from src.services.quoted_works import team_line_note
 from src.utils.datetime_utils import utc_now
 
+pytestmark = pytest.mark.usefixtures("price_book_with_old_codes")
+
 # A guest's project id is an access token: never in the logs.
 PID = "guest-session-token-123"
 UID = "uid-1"

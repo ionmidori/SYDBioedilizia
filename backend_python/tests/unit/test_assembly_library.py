@@ -206,7 +206,7 @@ def test_conditions_and_element_names_are_sorted_and_unique() -> None:
 def test_bundled_library_v2_1_has_bathroom_elements() -> None:
     library = assembly_library.load_library()
     assert library is not None
-    assert library.version == "2.1.0"
+    assert library.version == "3.0.0"
     found = {
         (a.id, e.element): (e.remove_skus, e.supply_skus, e.supply_manual, e.reuse_work, e.keep_conflicts_with)
         for a in library.assemblies

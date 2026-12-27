@@ -61,6 +61,16 @@ def _stored(db: FakeDb) -> dict[str, dict[str, Any]]:
     return {i["sku"]: i for i in db.get_data(*PATH)["items"]}
 
 
+def test_the_bundled_price_book_is_the_script_s_result() -> None:
+    """The script, run on the price book of before card L4, gives the one that ships with the code."""
+    seed = price_book.seed_items()
+
+    plan = script.plan_update(old_book(), seed, script.load_update())
+
+    assert not plan.conflicts
+    assert plan.items == {item["sku"]: item for item in seed}
+
+
 async def test_the_script_changes_nothing_without_apply(db: FakeDb, capsys: pytest.CaptureFixture[str]) -> None:
     await _saved(db)
     before = dict(db.docs)

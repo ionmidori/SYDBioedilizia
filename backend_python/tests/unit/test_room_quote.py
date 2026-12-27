@@ -45,6 +45,8 @@ from src.tools.quote_tools import (
 )
 from src.utils.datetime_utils import utc_now
 
+pytestmark = pytest.mark.usefixtures("price_book_with_old_codes")
+
 PID = "proj1"
 
 

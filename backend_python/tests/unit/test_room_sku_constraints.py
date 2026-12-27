@@ -14,7 +14,7 @@ from src.repositories import spec_store
 from src.schemas.assembly_library import Assembly, AssemblyLibrary
 from src.schemas.intervention_spec import RoomInterventionSpec, StoredExtraItem, StoredMeasure
 from src.schemas.room import RoomSchema
-from src.services import assembly_library, price_book
+from src.services import assembly_library
 from src.services.insight_engine import (
     InsightAnalysis,
     InsightEngine,
@@ -27,6 +27,9 @@ from src.services.pricing_service import PricingService
 from src.services.quote_build import expand_stored_spec
 from src.services.room_sku_domain import allowed_skus, assembly_allowed, sku_allowed, sku_domain
 from src.vision.measure_room import RoomMeasurements
+from tests.unit.new_price_book import new_book
+
+pytestmark = pytest.mark.usefixtures("price_book_with_old_codes")
 
 
 @pytest.fixture(scope="module")
@@ -39,7 +42,7 @@ def library() -> AssemblyLibrary:
 
 @pytest.fixture(scope="module")
 def units() -> dict[str, str]:
-    return {str(i["sku"]): str(i["unit"]) for i in price_book.seed_items()}
+    return {str(i["sku"]): str(i["unit"]) for i in new_book()}
 
 
 # ── F-03: scrap never twice ─────────────────────────────────────────────────────────
@@ -63,7 +66,7 @@ def test_net_photo_floor_is_quoted_without_scrap(library: AssemblyLibrary, units
 
 @pytest.fixture(scope="module")
 def seed_skus() -> list[str]:
-    return [str(item["sku"]) for item in price_book.seed_items()]
+    return [str(item["sku"]) for item in new_book()]
 
 
 def _enums(schema: type[InsightAnalysis]) -> tuple[list[str], list[str]]:

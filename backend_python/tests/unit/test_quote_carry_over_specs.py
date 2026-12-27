@@ -54,6 +54,8 @@ from src.tools import quote_tools
 from src.utils.datetime_utils import utc_now
 from tests.unit.test_room_quote import _file, _project, _quote
 
+pytestmark = pytest.mark.usefixtures("price_book_with_old_codes")
+
 PID = "project-carry-over-specs-1"
 UID = "uid-carry-1"
 
@@ -95,7 +97,7 @@ def _spec(
         measures=measures or [],
         packages=packages or [],
         extra_items=extra_items or [],
-        library_version="2.1.0",
+        library_version="3.0.0",
         generated_at=utc_now(),
     )
 

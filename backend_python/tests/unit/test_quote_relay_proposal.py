@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from src.core.money import line_total
 from src.schemas.quote import QuoteItem
 from src.services.insight_engine import InsightAnalysis, InsightEngineError, SpecMeasure
@@ -16,6 +17,8 @@ from src.services.quote_step import SEND_BUTTON
 from src.tools import quote_tools
 from src.utils.datetime_utils import utc_now
 from tests.unit.test_room_quote import _FLAT_HISTORY, ANALYSES, _bathroom, _project, _quote, _s, _stored
+
+pytestmark = pytest.mark.usefixtures("price_book_with_old_codes")
 
 WITH_THE_TEAM = QuoteStatusView(
     status="in_review", delivery_status=None, quote_number="PRV-2026-0042", version=3, sent_before=False,

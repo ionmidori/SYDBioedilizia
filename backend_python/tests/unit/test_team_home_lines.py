@@ -22,6 +22,8 @@ from tests.unit.firestore_fakes import FakeTransaction
 from tests.unit.test_quoted_works import _analysis
 from tests.unit.test_room_quote import _quote, _s
 
+pytestmark = pytest.mark.usefixtures("price_book_with_old_codes")
+
 CONTAINER, BOILER, PANEL = "SMAL-001", "TERM-CAL-001", "IMP-EL-002"
 CHANGES: dict[str, dict[str, Any]] = {"qty": {"qty": 2}, "price": {"unit_price": 450.0},
                                       "both": {"qty": 2, "unit_price": 450.0}}

@@ -11,11 +11,12 @@ from src.services.client_quote_summary import (
     quote_sections,
     shows_not_included,
 )
-from src.services.price_book import seed_items
 from src.services.price_book_update import load_update
 from src.services.pricing_service import PricingService
+from tests.unit.new_price_book import new_book
 
-PRICE_BOOK = {item["sku"]: item for item in seed_items()}
+# Old codes too: quotes made before card L4 keep their lines.
+PRICE_BOOK = {item["sku"]: item for item in new_book()}
 
 
 def _line(sku: str, total: float = 100.0, room_id: str | None = None, **extra: object) -> dict:

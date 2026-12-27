@@ -26,6 +26,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   verificare" says so. A line already in the quote is never taken out.
 
 ### Changed
+- **The technician's prices and works in the quote**: bathroom, kitchen, floor, walls, heating,
+  insulation and doors use the confirmed prices, with no waste added. The client's supplies
+  (bathroom fixtures, shower tray, radiators, doors, tiles) are not included, and windows are
+  quoted by the team. The bundled price book drops the replaced codes and the library is 3.0.0:
+  quotes already sent do not change, open drafts take the new prices when computed again.
 - **The client's quote in plain words**: the PDF and the site describe each work with its total,
   give an amount per room, what is not included and a note that prices are indicative. Quantities,
   unit prices and price-book codes stay with the team. PDFs already sent do not change.

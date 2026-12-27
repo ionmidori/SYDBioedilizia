@@ -27,6 +27,8 @@ from src.utils.datetime_utils import utc_now
 from tests.unit.test_quote_relay_proposal import RELAYED, WITH_THE_TEAM
 from tests.unit.test_room_quote import ROOMS, _earlier_call, _file, _project, _quote, _room, _s, _stored
 
+pytestmark = pytest.mark.usefixtures("price_book_with_old_codes")
+
 CAMERA = _room("camera1", "Camera", "camera")
 BAGNO = ROOMS[1]
 WINDOW, PAINT, FLOOR = "INF-FIN-001", "PIT-001", "PAV-001"

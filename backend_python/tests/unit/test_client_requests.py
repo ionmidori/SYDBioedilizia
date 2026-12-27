@@ -282,6 +282,7 @@ def test_a_proposal_and_a_revision_keep_the_requests() -> None:
     assert QuoteProposal.model_validate(proposal_payload(proposal)).specs == specs
 
 
+@pytest.mark.usefixtures("price_book_with_old_codes")
 def test_every_constraint_code_is_in_the_price_book() -> None:
     library, units = load_library(), price_book_units()
     assert library is not None

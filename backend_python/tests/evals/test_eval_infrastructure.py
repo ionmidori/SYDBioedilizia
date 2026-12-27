@@ -849,6 +849,7 @@ class TestMultiRoomQuoteEval:
 
         assert {p.name for p in (EVALS_DIR / "multi_room").glob("*.test.json")} == set(BACKEND_CHECKS)
 
+    @pytest.mark.usefixtures("price_book_with_old_codes")
     async def test_the_quote_runs_on_the_fakes_and_its_sections_are_checked(self) -> None:
         """The real tool on the fakes, with a stub InsightEngine: one quote, saved
         in memory only, a section per room and the common lines in Generale."""
@@ -993,6 +994,7 @@ class TestLoginAndGeneraleEvals:
         with multi_room_backend("multi_room_general.test.json"):
             assert await quote_tools.ConversationRepository().get_context("s", limit=50) == GENERAL_HISTORY
 
+    @pytest.mark.usefixtures("price_book_with_old_codes")
     async def test_the_generale_check_wants_the_corridor_as_a_room(self) -> None:
         from unittest.mock import AsyncMock, patch
 
