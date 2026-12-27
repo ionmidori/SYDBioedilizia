@@ -6,6 +6,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { TransformWrapper, TransformComponent, ReactZoomPanPinchRef } from 'react-zoom-pan-pinch';
 import { X, ChevronLeft, ChevronRight, RotateCcw, Download, Share2, Info, Maximize2, Trash2 } from 'lucide-react';
 import { AiImageLabel } from '@/components/ui/ai-image-label';
+import { RenderScopeNote } from '@/components/ui/render-scope-note';
 import { M3Spring } from '@/lib/m3-motion';
 import { cn } from '@/lib/utils';
 
@@ -365,6 +366,7 @@ export function AdvancedLightbox({
 
             {/* Bottom Controls Bar */}
             <div className="absolute bottom-0 left-0 right-0 z-50 bg-gradient-to-t from-shade/80 to-transparent px-4 py-4 md:px-6 md:py-6">
+                {currentImage.type === 'render' && <RenderScopeNote className="mb-3 text-center text-on-scrim" />}
                 <div className="flex items-center justify-between gap-4">
                     {/* Zoom Controls */}
                     <div className="flex items-center gap-1.5 bg-on-scrim/5 backdrop-blur-md border border-on-scrim/10 rounded-full p-1">

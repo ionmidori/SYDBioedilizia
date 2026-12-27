@@ -2,6 +2,7 @@ import React from 'react';
 import { ImagePreview } from '@/components/chat/ImagePreview';
 import { GalleryCard } from '@/components/chat/GalleryCard';
 import { AiImageLabel } from '@/components/ui/ai-image-label';
+import { RenderScopeNote } from '@/components/ui/render-scope-note';
 
 interface ToolInvocation {
     toolCallId: string;
@@ -124,6 +125,7 @@ export const ToolStatus = React.memo<ToolStatusProps>(({ tool, onImageClick }) =
                         className="w-full"
                         badge={<AiImageLabel />}
                     />
+                    <RenderScopeNote className="mt-1.5 text-ink-muted" />
                 </div>
             );
         }

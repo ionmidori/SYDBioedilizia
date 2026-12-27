@@ -25,6 +25,7 @@ import { ContactActions } from '@/components/chat/ContactActions';
 import { ReplyLink } from '@/components/chat/ReplyLink';
 import { useCompanyIdentity } from '@/components/providers/CompanyIdentityProvider';
 import { AiImageLabel } from '@/components/ui/ai-image-label';
+import { RenderScopeNote } from '@/components/ui/render-scope-note';
 import { isProjectMediaUrl, isRenderUrl } from '@/lib/security/media-sources';
 import { contactRules, mentionsCompanyContact, remarkCompanyLinks } from '@/lib/chat/company-links';
 
@@ -162,12 +163,15 @@ export const MessageItem = React.memo<MessageItemProps>(({ message, sessionId, o
         // so its URL could carry chat data to a server someone else logs (prompt injection).
         // Only files of this project's buckets are shown; the CSP enforces the same.
         img: ({ src, alt }) => typeof src === 'string' && isProjectMediaUrl(src) ? (
-            <ImagePreview
-                src={String(src)}
-                alt={String(alt || 'Generated image')}
-                onClick={onImageClick}
-                badge={isRenderUrl(src) ? <AiImageLabel /> : undefined}
-            />
+            <>
+                <ImagePreview
+                    src={String(src)}
+                    alt={String(alt || 'Generated image')}
+                    onClick={onImageClick}
+                    badge={isRenderUrl(src) ? <AiImageLabel /> : undefined}
+                />
+                {isRenderUrl(src) && <RenderScopeNote className="mt-1.5 text-ink-muted" />}
+            </>
         ) : null
     }), [onImageClick]);
 

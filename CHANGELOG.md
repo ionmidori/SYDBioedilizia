@@ -37,6 +37,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Sending a quote again (admin)** waits until the previous email has left; a message
   says to try again later. An email more than 10 minutes late no longer blocks the
   quote: a new send or a revision cancels it.
+- **What a render shows and what the quote covers**: under an enlarged render and under a reply
+  that shows one, a note says that furniture and appliances are illustrative. The team is now
+  warned about "leave alone" requests also for the hob socket, the inner insulation and the
+  kitchen wall smoothing.
 
 ### Removed
 - **Quote notifications switch in the profile**: it saved a choice that no email took into account.

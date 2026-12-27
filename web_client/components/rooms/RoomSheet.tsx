@@ -5,6 +5,7 @@ import { ChevronDown } from 'lucide-react';
 import { SectionEditor } from '@/components/confirmations/SectionEditor';
 import { countLabel, formatMeasure, formatNumber } from '@/components/confirmations/text';
 import { AiImageLabel } from '@/components/ui/ai-image-label';
+import { RenderScopeNote } from '@/components/ui/render-scope-note';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -160,7 +161,7 @@ function RoomMedia({ label, assets }: { label: string; assets: readonly MediaAss
       {/* A Radix dialog, not the chat lightbox: stacked over the sheet's own layer, Esc closes only it. */}
       <Dialog open={shown !== null} onOpenChange={(open) => !open && setShown(null)}>
         <DialogContent
-          className="max-w-3xl p-3"
+          className="max-h-[100dvh] max-w-3xl overflow-y-auto p-3"
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             if (opener?.isConnected) opener.focus();
@@ -172,7 +173,12 @@ function RoomMedia({ label, assets }: { label: string; assets: readonly MediaAss
             // eslint-disable-next-line @next/next/no-img-element -- signed Storage URLs, not optimizable
             <img src={shown.url} alt={shownName} className="max-h-[80vh] w-full rounded-lg object-contain" />
           )}
-          {shown?.type === 'render' && <AiImageLabel className="absolute left-5 top-5" />}
+          {shown?.type === 'render' && (
+            <>
+              <AiImageLabel className="absolute left-5 top-5" />
+              <RenderScopeNote className="text-ink-muted" />
+            </>
+          )}
         </DialogContent>
       </Dialog>
     </section>

@@ -25,7 +25,7 @@ from src.schemas.intervention_spec import (
 )
 from src.schemas.quote import QuoteFinancials, QuoteItem, QuoteRevision, RevisionRoomSpec
 from src.services import quote_build
-from src.services.assembly_library import load_library
+from src.services.assembly_library import load_library, referenced_skus
 from src.services.client_requests import (
     ELEMENT_CODES,
     merge_requests,
@@ -287,9 +287,12 @@ def test_every_constraint_code_is_in_the_price_book() -> None:
     assert library is not None
     assert set(ELEMENT_CODES) == set(get_args(RequestElement))
     for element, codes in ELEMENT_CODES.items():
-        assert codes.anywhere | codes.single <= set(units), element
+        assert codes.anywhere | codes.single | codes.limits_only <= set(units), element
+        assert not codes.limits_only & (codes.anywhere | codes.single), element
         assert codes.packages <= {assembly.id for assembly in library.assemblies}, element
         assert not codes.anywhere & codes.single, element
+        for package, sku in codes.package_lines:
+            assert package in referenced_skus(library)[sku][1], (element, sku)
         # Only "altro" has no line the code can look for.
         assert bool(codes.anywhere or codes.single or codes.packages) == (element != "altro")
 
@@ -356,6 +359,40 @@ def test_a_moved_drain_against_the_limit_warns() -> None:
 def test_a_wall_limit_ignores_ceiling_windows_and_doors() -> None:
     walls = _request("do_not_touch", "pareti")
     assert _warned(_works("ASM-SOFFITTO", "ASM-INFISSI", "ASM-PORTE-INTERNE"), walls) == []
+
+
+def test_the_induction_socket_warns_on_the_electrical_system() -> None:
+    wiring = _request("do_not_touch", "impianto_elettrico")
+    [warning] = _warned(_works(items={"CUC-EL-001": 1}), wiring)
+    assert (warning.kind, warning.skus) == ("constraint_violated", ("CUC-EL-001",))
+
+
+def test_the_inner_insulation_warns_on_the_walls() -> None:
+    [warning] = _warned(_works(items={"ISO-TERM-002": 12}), _request("do_not_touch", "pareti"))
+    assert (warning.kind, warning.skus) == ("constraint_violated", ("ISO-TERM-002",))
+
+
+def test_the_kitchen_smoothing_warns_on_the_walls() -> None:
+    [warning] = _warned(_works("ASM-CUCINA-FULL"), _request("do_not_touch", "pareti"))
+    assert (warning.kind, warning.skus) == ("constraint_violated", ("MUR-005",))
+
+
+def test_the_ceiling_smoothing_never_warns_on_the_walls() -> None:
+    # The same line (MUR-005) is in the ceiling package.
+    assert _warned(_works("ASM-SOFFITTO"), _request("do_not_touch", "pareti")) == []
+
+
+@pytest.mark.parametrize(("element", "analysis"), [
+    ("pareti", _works("ASM-CUCINA-FULL")),
+    ("pareti", _works(items={"ISO-TERM-002": 12})),
+    ("impianto_elettrico", _works(items={"CUC-EL-001": 1})),
+])
+def test_a_line_that_only_warns_is_not_the_work_the_client_asked(
+    element: RequestElement, analysis: InsightAnalysis
+) -> None:
+    # A smoothing is no painting, a hob socket no new wiring: the request is still to be placed.
+    [warning] = _warned(analysis, _request("do", element))
+    assert warning.kind == "request_unplaced"
 
 
 def test_only_one_wall_warns_with_the_quantity() -> None:
