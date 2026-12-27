@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from src.repositories import spec_store
-from src.schemas.assembly_library import AssemblyLibrary
+from src.schemas.assembly_library import Assembly, AssemblyLibrary
 from src.schemas.intervention_spec import RoomInterventionSpec, StoredExtraItem, StoredMeasure
 from src.schemas.room import RoomSchema
 from src.services import assembly_library, price_book
@@ -280,3 +280,12 @@ def test_a_spec_built_in_code_is_not_converted() -> None:
         library_version="2.1.0", generated_at=datetime(2026, 12, 3, tzinfo=UTC),
     )
     assert spec.measures[0].value == 6.4 and spec.photo_net is True
+
+
+def test_a_package_for_the_bathroom_is_not_offered_in_a_bedroom() -> None:
+    """A package may name its rooms (L4): one with no BAG- line would fit anywhere."""
+    light = Assembly(
+        id="ASM-T", name="Bagno leggero", description="t", triggers=["t"], questions_required=[], phases=[],
+        room_types=["bagno", "altro"],
+    )
+    assert [assembly_allowed(light, room) for room in ("camera", "bagno", None)] == [False, True, True]

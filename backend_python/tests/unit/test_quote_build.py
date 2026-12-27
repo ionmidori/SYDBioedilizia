@@ -12,7 +12,14 @@ from src.schemas.quote import ManualWorkItem, QuoteAiWarning, QuoteItem, QuoteRo
 from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, RoomSchema
 from src.services.assembly_library import load_library
 from src.services.intervention_expansion import ExpandedLine, Expansion, ExpansionWarning, LineOrigin, ManualWork
-from src.services.quote_build import UnitBuild, build_draft, build_draft_keeping, expand_stored_spec, price_book_units
+from src.services.quote_build import (
+    UnitBuild,
+    build_draft,
+    build_draft_keeping,
+    expand_stored_spec,
+    price_book_units,
+    without_removed,
+)
 from src.services.quote_carry_over import (
     LEGACY_CHECK,
     LEGACY_SECTION_ID,
@@ -437,3 +444,25 @@ def test_without_rooms_and_without_units_no_line_is_kept() -> None:
     """A full chat clear starts again, as a cleared room does (D7)."""
     built = _flat(_team("BAG-RIV-001", 30, 80), units=[])
     assert built.quote.items == [] and built.ai_warnings == []
+
+
+# ── Lines quoted by hand (L4, A2) ─────────────────────────────────────────────
+
+
+def _by_hand_unit() -> Expansion:
+    return Expansion(
+        manual_work=[ManualWork("Porta scorrevole (da valutare)", "package", sku="INF-POR-002"),
+                     ManualWork("Altro lavoro", "package")],
+        warnings=[ExpansionWarning("admin_check", "da quotare a mano", ("INF-POR-002",))],
+    )
+
+
+@pytest.mark.parametrize("current", [
+    CurrentQuote(items=[_old("INF-POR-002", "bagno1", override=True)], rooms=[], manual_work=[]),
+    CurrentQuote(items=[], rooms=[], manual_work=[], taken_out={("bagno1", "INF-POR-002"): utc_now()}),
+], ids=["a_team_line_has_no_hand_quoted_twin", "a_removed_line_does_not_come_back_by_hand"])
+def test_a_work_by_hand_follows_what_the_team_did_to_its_code(current: CurrentQuote) -> None:
+    left = without_removed(_by_hand_unit(), _spec("declared"), current, "bagno1")
+
+    assert [w.work for w in left.manual_work] == ["Altro lavoro"]
+    assert left.warnings == []

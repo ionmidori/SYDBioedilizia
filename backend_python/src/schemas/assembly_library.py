@@ -91,16 +91,26 @@ class AssemblySku(BaseModel):
     qty_formula: str = Field(..., description="Arithmetic over FORMULA_VARIABLES, e.g. 'mq * 2.2'")
     note: str
     conditional: str | None = Field(default=None, description="Only when this condition holds, e.g. 'if_pvc'")
+    unless: list[str] = Field(default_factory=list, description="The line leaves when one of these conditions holds")
 
     default_choice: bool = Field(
         default=False,
         description="Among the conditional alternatives of a phase, the one used when the client has not chosen",
+    )
+    default_warning: str | None = Field(
+        default=None, description="The team's warning when the default is used, in place of the standard one"
     )
 
     @field_validator("qty_formula")
     @classmethod
     def _formula(cls, value: str) -> str:
         return validate_formula(value)
+
+    @model_validator(mode="after")
+    def _warned_default(self) -> AssemblySku:
+        if self.default_warning is not None and not self.default_choice:
+            raise ValueError(f"{self.sku}: default_warning richiede default_choice.")
+        return self
 
 
 class AssemblyPhase(BaseModel):
@@ -127,6 +137,9 @@ class ManualItem(BaseModel):
 
     work: str = Field(..., min_length=1)
     note: str
+    conditional: str | None = Field(default=None, description="Only when this condition holds")
+    unless: list[str] = Field(default_factory=list, description="Left out when one of these conditions holds")
+    admin_note: str | None = Field(default=None, description="The team's check when the work enters the quote")
 
 
 class AssemblyElement(BaseModel):
@@ -143,6 +156,7 @@ class AssemblyElement(BaseModel):
         default_factory=list, description="ManualItem.work entries that supply the new element"
     )
     reuse_work: str | None = Field(default=None, description="Manual work added when the existing element is reused")
+    reuse_skus: list[str] = Field(default_factory=list, description="Lines only for an element that is reused")
     keep_conflicts_with: list[str] = Field(
         default_factory=list,
         description="Lines (demolitions around it) that make keeping the element in place impossible: it is reused instead",
@@ -169,6 +183,17 @@ class Assembly(BaseModel):
     phases: list[AssemblyPhase]
     manual_items: list[ManualItem] = Field(default_factory=list)
     elements: list[AssemblyElement] = Field(default_factory=list)
+    room_types: list[str] | None = Field(default=None, description="The only room types the package fits")
+
+    def condition_names(self) -> set[str]:
+        """Every condition the package reads: the only ones the model may choose for it."""
+        names = {phase.conditional for phase in self.phases}
+        for phase in self.phases:
+            for item in phase.skus:
+                names |= {item.conditional, *item.unless}
+        for work in self.manual_items:
+            names |= {work.conditional, *work.unless}
+        return {name for name in names if name}
 
     @model_validator(mode="after")
     def _elements(self) -> Assembly:
@@ -179,7 +204,7 @@ class Assembly(BaseModel):
             if element.element in seen:
                 raise ValueError(f"{self.id}: elemento duplicato {element.element!r}.")
             seen.add(element.element)
-            for sku in (*element.remove_skus, *element.supply_skus, *element.keep_conflicts_with):
+            for sku in (*element.remove_skus, *element.supply_skus, *element.reuse_skus, *element.keep_conflicts_with):
                 if sku not in skus:
                     raise ValueError(f"{self.id}/{element.element}: {sku} non è una voce del pacchetto.")
             for work in element.supply_manual:
@@ -203,6 +228,7 @@ class DependencyRule(BaseModel):
     question_before_exclude: str | None = None
     requires_admin_flag: bool = False
     admin_note: str | None = None
+    by_hand: bool = Field(default=False, description="The triggering codes are quoted by hand, never priced")
 
     @field_validator("requires_qty_formula")
     @classmethod
@@ -225,15 +251,8 @@ class AssemblyLibrary(BaseModel):
     dependency_rules: list[DependencyRule]
 
     def conditions(self) -> list[str]:
-        """Every condition name used by a phase or a SKU, sorted, without duplicates."""
-        names = {
-            name
-            for assembly in self.assemblies
-            for phase in assembly.phases
-            for name in (phase.conditional, *(item.conditional for item in phase.skus))
-            if name
-        }
-        return sorted(names)
+        """Every condition name a package reads, sorted, without duplicates."""
+        return sorted({name for assembly in self.assemblies for name in assembly.condition_names()})
 
     def element_names(self) -> list[str]:
         """Every element name used by a package, sorted, without duplicates."""

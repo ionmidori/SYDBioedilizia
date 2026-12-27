@@ -27,7 +27,7 @@ import pytest
 import src.services.insight_engine as insight_engine_module
 from src.core import models
 from src.core.models import ModelRole
-from src.schemas.assembly_library import FORMULA_VARIABLES, MEASURE_LABELS
+from src.schemas.assembly_library import FORMULA_VARIABLES, MEASURE_LABELS, AssemblyLibrary
 from src.schemas.intervention_spec import RequestIntent
 from src.services import assembly_library, price_book
 from src.services.insight_engine import (
@@ -711,3 +711,24 @@ class TestCallTimeout:
         ):
             await engine.analyze_project_for_quote([{"role": "user", "content": "bagno 6 mq"}])
         assert calls["n"] == 2
+
+
+def test_the_model_reads_every_condition(engine: InsightEngine, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A condition the prompt does not show is one the model cannot choose (L4, A2)."""
+    line = {"sku": "PIT-001", "unit": "mq", "qty_formula": "mq", "note": "pittura", "unless": ["if_solo_riga"]}
+    library = AssemblyLibrary.model_validate({
+        "version": "t", "description": "t", "dependency_rules": [],
+        "assemblies": [{
+            "id": "ASM-T", "name": "Prova", "description": "t", "triggers": ["t"], "questions_required": [],
+            "phases": [{"phase": "Lavori", "skus": [line]}],
+            "manual_items": [
+                {"work": "Vasca", "note": "t", "conditional": "if_solo_lavoro"},
+                {"work": "Infissi", "note": "t", "unless": ["if_solo_escluso"]},
+            ],
+        }],
+    })
+    monkeypatch.setattr(insight_engine_module, "load_library", lambda: library)
+
+    assert library.conditions() == ["if_solo_escluso", "if_solo_lavoro", "if_solo_riga"]
+    prompt = engine._build_assembly_prompt()
+    assert [name for name in library.conditions() if f"`{name}`" not in prompt] == []

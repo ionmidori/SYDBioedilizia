@@ -128,6 +128,8 @@ class ManualWork:
     """Work with no price-book line: the technician quotes it by hand."""
     work: str
     origin: ManualOrigin
+    # The price-book code the work stands for (a code the library quotes by hand).
+    sku: str | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -137,9 +139,12 @@ class ExpansionWarning:
     skus: tuple[str, ...] = ()
 
 
-def _values_text(values: Sequence[Decimal]) -> str:
-    texts = [f"{value.normalize():f}" for value in values]
+def _and_list(texts: Sequence[str]) -> str:
     return ", ".join(texts[:-1]) + " e " + texts[-1] if len(texts) > 1 else "".join(texts)
+
+
+def _values_text(values: Sequence[Decimal]) -> str:
+    return _and_list([f"{value.normalize():f}" for value in values])
 
 
 def conflict_check(name: str, values: Sequence[Decimal]) -> str:
@@ -396,9 +401,9 @@ class _Draft:
     warnings: list[ExpansionWarning] = field(default_factory=list)
     missing_measures: list[str] = field(default_factory=list)
 
-    def add_manual(self, work: str, origin: ManualOrigin) -> None:
+    def add_manual(self, work: str, origin: ManualOrigin, sku: str | None = None) -> None:
         if all(m.work != work for m in self.manual_work):
-            self.manual_work.append(ManualWork(work, origin))
+            self.manual_work.append(ManualWork(work, origin, sku))
 
     def missing(self, variable: str) -> None:
         if variable not in self.missing_measures:
@@ -447,15 +452,6 @@ def _line_quantity(
     return qty
 
 
-def _package_conditions(assembly: Assembly) -> set[str]:
-    return {
-        name
-        for phase in assembly.phases
-        for name in (phase.conditional, *(item.conditional for item in phase.skus))
-        if name
-    }
-
-
 def _chosen_items(assembly: Assembly, chosen: set[str]) -> list[tuple[AssemblySku, bool]]:
     """The package lines the chosen conditions select, each with whether it is a
     default alternative (no condition of its phase was chosen)."""
@@ -466,6 +462,8 @@ def _chosen_items(assembly: Assembly, chosen: set[str]) -> list[tuple[AssemblySk
         alternatives = [item for item in phase.skus if item.conditional]
         any_chosen = any(item.conditional in chosen for item in alternatives)
         for item in phase.skus:
+            if chosen.intersection(item.unless):
+                continue
             if item.conditional is None or item.conditional in chosen:
                 items.append((item, False))
             elif not any_chosen and item.default_choice:
@@ -476,7 +474,7 @@ def _chosen_items(assembly: Assembly, chosen: set[str]) -> list[tuple[AssemblySk
 def _expand_package(
     assembly: Assembly, conditions: set[str], measures: Mapping[str, Decimal], draft: _Draft
 ) -> None:
-    unknown = sorted(conditions - _package_conditions(assembly))
+    unknown = sorted(conditions - assembly.condition_names())
     if unknown:
         draft.warnings.append(ExpansionWarning(
             "unknown_condition", f"{assembly.name}: condizioni ignorate {', '.join(unknown)}",
@@ -486,11 +484,9 @@ def _expand_package(
         if qty is None:
             continue
         if defaulted:
-            draft.warnings.append(ExpansionWarning(
-                "choice_defaulted",
-                f"{assembly.name}: scelta non indicata dal cliente, previsto {item.sku} ({item.note})",
-                (item.sku,),
-            ))
+            standard = f"{assembly.name}: scelta non indicata dal cliente, previsto {item.sku} ({item.note})"
+            message = item.default_warning or standard
+            draft.warnings.append(ExpansionWarning("choice_defaulted", message, (item.sku,)))
         draft.lines.append(ExpandedLine(
             sku=item.sku,
             qty=qty,
@@ -501,7 +497,9 @@ def _expand_package(
             measures=_formula_measures(item.qty_formula),
         ))
     for manual in assembly.manual_items:
-        draft.add_manual(manual.work, "package")
+        wanted = manual.conditional is None or manual.conditional in conditions
+        if wanted and not conditions.intersection(manual.unless):
+            draft.add_manual(manual.work, "package")
 
 
 def _merged_choices(packages: Sequence[PackageChoice]) -> dict[str, set[str]]:
@@ -523,10 +521,10 @@ class _ElementDecision:
 
     def dropped_skus(self) -> set[str]:
         if self.action == "keep":
-            return {*self.element.remove_skus, *self.element.supply_skus}
+            return {*self.element.remove_skus, *self.element.supply_skus, *self.element.reuse_skus}
         if self.action == "reuse":
             return set(self.element.supply_skus)
-        return set()
+        return set(self.element.reuse_skus)
 
     def dropped_manual(self) -> set[str]:
         return set(self.element.supply_manual) if self.action != "replace" else set()
@@ -602,8 +600,21 @@ def _decide_elements(
     return final
 
 
+def _fit_by_hand(decisions: Sequence[_ElementDecision], dropped: set[tuple[str, str]], draft: _Draft) -> None:
+    """A fitting line several elements share leaves when one of them is not replaced:
+    the others are still to fit, by hand."""
+    for line in draft.lines:
+        if (line.assembly_id, line.sku) not in dropped:
+            continue
+        sharing = [d for d in decisions if d.assembly_id == line.assembly_id and line.sku in d.element.supply_skus]
+        replaced = [d.element.label for d in sharing if d.action == "replace"]
+        if len(sharing) > 1 and replaced:
+            draft.add_manual(f"Posa di {_and_list(replaced)} (da valutare)", "package")
+
+
 def _apply_elements(decisions: Sequence[_ElementDecision], draft: _Draft) -> None:
     dropped = _dropped_lines(decisions)
+    _fit_by_hand(decisions, dropped, draft)
     dropped_manual = {work for d in decisions for work in d.dropped_manual()}
     draft.lines = [line for line in draft.lines if (line.assembly_id, line.sku) not in dropped]
     draft.manual_work = [m for m in draft.manual_work if not (m.origin == "package" and m.work in dropped_manual)]
@@ -789,6 +800,36 @@ def _fallback_note(name: str, value: Decimal) -> str:
     return f"Altezza delle piastrelle non indicata: assunta {height} m"
 
 
+def _quote_by_hand(library: AssemblyLibrary, draft: _Draft) -> None:
+    """The lines of the codes a rule quotes by hand (`by_hand`) become manual works with a
+    check, whoever gave them: before the rules, so they trigger nothing."""
+    rules = {sku: rule for rule in library.dependency_rules if rule.by_hand for sku in rule.triggers_sku}
+    notes = _library_notes(library)
+    priced: list[ExpandedLine] = []
+    for line in draft.lines:
+        rule = rules.get(line.sku)
+        if rule is None:
+            priced.append(line)
+            continue
+        name = line.note or notes.get(line.sku) or "Voce di listino"
+        origin: ManualOrigin = "client_request" if line.origin == "extra" else "package"
+        draft.add_manual(f"{name} ({line.sku}) (da valutare)", origin, line.sku)
+        note = rule.admin_note or f"{line.sku}: da quotare a mano, il prezzo di listino non si applica"
+        warning = ExpansionWarning("admin_check", note, (line.sku,))
+        if warning not in draft.warnings:  # a package line and a kept one of the same code
+            draft.warnings.append(warning)
+    draft.lines = priced
+
+
+def _flag_work_notes(assemblies: Sequence[Assembly], draft: _Draft) -> None:
+    """The check of each package work that is in the draft."""
+    works = {work.work for work in draft.manual_work}
+    for assembly in assemblies:
+        for item in assembly.manual_items:
+            if item.admin_note and item.work in works:
+                draft.warnings.append(ExpansionWarning("admin_check", item.admin_note))
+
+
 def _flag_fallbacks(fallbacks: Mapping[str, Decimal], draft: _Draft) -> None:
     """A check for the team for each estimated measure a line of the draft uses."""
     used = {name for line in draft.lines for name in line.measures}
@@ -847,12 +888,14 @@ def expand(
     actions = requested_actions(analysis)
     _flag_shared_choices(chosen, actions, draft)
     _apply_elements(_decide_elements(chosen, actions, draft), draft)
+    _flag_work_notes(chosen, draft)
     _add_extras(
         analysis.suggestions, covered, price_book_units, draft, room_type=room_type, notes=_library_notes(library)
     )
     kept = {s.sku for s in analysis.suggestions if isinstance(s, KeptItem)} - covered - {
         s.sku for s in analysis.suggestions if not isinstance(s, KeptItem)
     }
+    _quote_by_hand(library, draft)
     _apply_rules(library, measures, draft, kept)
     _check_price_book(library, price_book_units, draft)
     _flag_fallbacks(fallbacks, draft)

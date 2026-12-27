@@ -8,7 +8,7 @@ from decimal import Decimal
 
 import pytest
 from pydantic import ValidationError
-from src.schemas.assembly_library import FORMULA_VARIABLES, AssemblyLibrary, ElementAction
+from src.schemas.assembly_library import FORMULA_VARIABLES, AssemblyLibrary, AssemblySku, ElementAction
 from src.schemas.intervention_spec import (
     CLIENT_REQUESTS_MAX,
     ClientRequest,
@@ -23,6 +23,7 @@ from src.services.insight_engine import ElementChoice, InsightAnalysis, PackageC
 from src.services.intervention_expansion import (
     MEASURE_QUESTIONS,
     Expansion,
+    KeptItem,
     ManualWork,
     MissingMeasure,
     calculated_notes,
@@ -689,3 +690,131 @@ def test_without_the_floor_area_the_client_is_asked_only_for_it(units: dict[str,
     result = _run(_one_line_library(_TILES), units, _analysis(("ASM-T", [])))
     assert result.lines == []
     assert result.missing_measures == ["mq"]
+
+
+# ── Package rules (L4, A2) ────────────────────────────────────────────────────
+
+
+_POSA_SANITARI = "Posa di Sanitari (da valutare)"
+_VASCA = "Posa della vasca"
+_VASCA_NOTE = "Vasca nuova: verificare scarico e rivestimento"
+_GRES_NOTE = "Materiale del pavimento non indicato: previsto il gres"
+_FAKE_UNITS = dict.fromkeys(("DEM", "POSA", "PIATTO", "SMONTA", "GRES", "PARQUET", "HAND", "EXTRA"), "cad")
+
+
+def _item(sku: str, **extra: object) -> dict[str, object]:
+    return {"sku": sku, "unit": "cad", "qty_formula": "1", "note": f"voce {sku}", **extra}
+
+
+def _element(element: str, label: str, **lines: object) -> dict[str, object]:
+    return {"element": element, "label": label, **lines}
+
+
+def _package_library(*rules: dict[str, object]) -> AssemblyLibrary:
+    return AssemblyLibrary.model_validate({
+        "version": "t", "description": "t", "dependency_rules": list(rules),
+        "assemblies": [{
+            "id": "ASM-T", "name": "Prova", "description": "t", "triggers": ["t"], "questions_required": [],
+            "phases": [
+                {"phase": "Lavori", "skus": [
+                    _item("DEM", unless=["if_sopra"]),
+                    _item("POSA", unless=["if_vasca"]),
+                    _item("PIATTO"),
+                    _item("SMONTA"),
+                ]},
+                {"phase": "Materiale", "skus": [
+                    _item("GRES", conditional="if_gres", default_choice=True, default_warning=_GRES_NOTE,
+                          unless=["if_sopra"]),
+                    _item("PARQUET", conditional="if_parquet"),
+                ]},
+            ],
+            "manual_items": [{"work": _VASCA, "note": "t", "conditional": "if_vasca", "admin_note": _VASCA_NOTE}],
+            "elements": [
+                _element("sanitari", "Sanitari", supply_skus=["POSA"], reuse_skus=["SMONTA"],
+                         reuse_work="Rimontaggio"),
+                _element("box_doccia", "Box doccia", supply_skus=["POSA"], remove_skus=["PIATTO"]),
+            ],
+        }],
+    })
+
+
+def _expand_package_rules(
+    *conditions: str,
+    elements: dict[str, ElementAction] | None = None,
+    extras: list[tuple[str, float]] | None = None,
+    library: AssemblyLibrary | None = None,
+) -> Expansion:
+    analysis = _analysis(("ASM-T", list(conditions)), elements=elements, extras=extras)
+    return _run(library or _package_library(), _FAKE_UNITS, analysis)
+
+
+def test_a_condition_takes_a_line_out() -> None:
+    assert {"DEM", "GRES"} <= set(_qty(_expand_package_rules()))
+    over = _expand_package_rules("if_sopra")
+    assert not {"DEM", "GRES"} & set(_qty(over)), "not even as the default choice"
+    assert "unknown_condition" not in _kinds(over)
+
+
+def test_a_default_choice_says_its_own_warning() -> None:
+    defaulted = [w.message for w in _expand_package_rules().warnings if w.kind == "choice_defaulted"]
+    assert defaulted == [_GRES_NOTE]
+
+
+def test_a_conditional_work_enters_only_when_needed() -> None:
+    plain = _expand_package_rules()
+    assert (_manual(plain), _checks(plain)) == ([], [])
+    tub = _expand_package_rules("if_vasca")
+    assert _manual(tub) == [(_VASCA, "package")]
+    assert _checks(tub) == [_VASCA_NOTE]
+
+
+def test_a_kept_element_sends_the_shared_fitting_by_hand() -> None:
+    assert _manual(_expand_package_rules()) == []
+    kept = _expand_package_rules(elements={"box_doccia": "keep"})
+    assert not {"POSA", "PIATTO"} & set(_qty(kept))
+    assert _manual(kept) == [(_POSA_SANITARI, "package")]
+    # The line was not in the draft: nothing to fit by hand.
+    with_the_tub = _expand_package_rules("if_vasca", elements={"box_doccia": "keep"})
+    assert _POSA_SANITARI not in [m.work for m in with_the_tub.manual_work]
+    # Both kept: nothing new to fit.
+    assert _manual(_expand_package_rules(elements={"box_doccia": "keep", "sanitari": "keep"})) == []
+
+
+@pytest.mark.parametrize(("action", "reuse_line"), [("replace", False), ("reuse", True), ("keep", False)])
+def test_a_reuse_line_is_only_for_reused_elements(action: ElementAction, reuse_line: bool) -> None:
+    assert ("SMONTA" in _qty(_expand_package_rules(elements={"sanitari": action}))) is reuse_line
+
+
+def test_a_by_hand_code_is_never_priced() -> None:
+    library = _package_library(
+        {"rule": "solo a mano", "triggers_sku": ["HAND", "PIATTO"], "by_hand": True},
+        {"rule": "non deve scattare", "triggers_sku": ["HAND"], "requires_sku": ["EXTRA"], "requires_qty_formula": "1"},
+    )
+    analysis = _analysis(("ASM-T", []), extras=[("HAND", 2)])
+    analysis = analysis.model_copy(update={"suggestions": [
+        *analysis.suggestions, KeptItem(sku="HAND", qty=1, ai_reasoning="nel preventivo"),
+    ]})
+    result = _run(library, _FAKE_UNITS, analysis)
+
+    assert not {"HAND", "PIATTO", "EXTRA"} & set(_qty(result))
+    assert [(m.work, m.origin, m.sku) for m in result.manual_work] == [
+        ("voce PIATTO (PIATTO) (da valutare)", "package", "PIATTO"),
+        ("Voce di listino (HAND) (da valutare)", "client_request", "HAND"),
+    ]
+    assert [w.skus for w in result.warnings if w.kind == "admin_check"] == [("PIATTO",), ("HAND",)]
+
+
+@pytest.mark.parametrize("broken", [
+    {"default_warning": "x"},  # no default choice to warn about
+    {"conditional": "if_x", "default_warning": "x"},
+])
+def test_a_warning_without_a_default_choice_is_refused(broken: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        AssemblySku.model_validate(_item("DEM", **broken))
+
+
+def test_a_reuse_line_must_be_a_line_of_the_package() -> None:
+    data = _package_library().model_dump()
+    data["assemblies"][0]["elements"][0]["reuse_skus"] = ["ALTRA"]
+    with pytest.raises(ValidationError, match="ALTRA"):
+        AssemblyLibrary.model_validate(data)

@@ -259,11 +259,14 @@ def without_removed(
         for new in successors(sku, in_room=section_id is not None) & given - own:
             replaced.setdefault(new, []).append((sku, when))
     gone |= replaced.keys()
+    # A work quoted by hand stands for its code: the team's line on it, or its removal, settles it.
+    settled = {work.sku for work in expansion.manual_work if work.sku is not None and work.sku in own | gone}
     return replace(
         expansion,
         lines=[line for line in expansion.lines if line.sku not in gone],
+        manual_work=[work for work in expansion.manual_work if work.sku not in settled],
         warnings=[
-            *(w for w in expansion.warnings if not w.skus or not gone.issuperset(w.skus)),
+            *(w for w in expansion.warnings if not w.skus or not (gone | settled).issuperset(w.skus)),
             *(ExpansionWarning(TAKEN_OUT_AGAIN_KIND, _taken_out_note(sku), (sku,)) for sku in given_again),
             *(
                 ExpansionWarning(
