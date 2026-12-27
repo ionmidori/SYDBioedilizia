@@ -186,3 +186,81 @@ async def test_a_replaced_code_rewritten_by_hand_is_not_removed_silently(
 
     assert "BAG-SAN-001" in _stored(db)
     assert "BAG-SAN-001: cambiata a mano" in capsys.readouterr().out
+
+
+# ── Restoring a stored version (L4, A5) ───────────────────────────────────────
+
+
+async def _two_versions(db: FakeDb) -> None:
+    """Version 1 is the bundled price book, version 2 has a new paint price."""
+    await _saved(db)
+    items = [PriceBookItem(**i) for i in price_book.seed_items()]
+    items = [i.model_copy(update={"unit_price": 99.0}) if i.sku == "PIT-001" else i for i in items]
+    await price_book.save(db, items, 1, "admin-a", NOW)
+
+
+async def test_restore_writes_nothing_without_apply(db: FakeDb, capsys: pytest.CaptureFixture[str]) -> None:
+    await _two_versions(db)
+    before = dict(db.docs)
+
+    assert await script.restore(db, 1, apply=False) == 0
+
+    out = capsys.readouterr().out
+    assert db.docs == before
+    assert "PIT-001: prezzo 99.0 -> 12.0" in out and "non ha scritto niente" in out
+
+
+async def test_restore_brings_back_the_old_version_as_a_new_one(db: FakeDb, packages_updated: None) -> None:
+    await _two_versions(db)
+
+    assert await script.restore(db, 1, apply=True) == 0
+
+    assert db.get_data(*PATH)["version"] == 3
+    assert _stored(db)["PIT-001"]["unit_price"] == 12.0
+
+
+async def test_restore_is_refused_while_the_packages_need_the_new_codes(
+    db: FakeDb, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Version 1 lacks a code the packages use: restoring it would take that code out."""
+    await _saved(db)
+    with_new = [PriceBookItem(**i) for i in price_book.seed_items()]
+    with_new.append(PriceBookItem(
+        sku="BAG-POSA-001", description="Posa dei sanitari", unit="ps", unit_price=650.0, category="Bagno",
+    ))
+    await price_book.save(db, with_new, 1, "admin-a", NOW)
+    library = AssemblyLibrary.model_validate({
+        "version": "t", "description": "t", "dependency_rules": [],
+        "assemblies": [{
+            "id": "ASM-T", "name": "Prova", "description": "t", "triggers": ["t"], "questions_required": [],
+            "phases": [{"phase": "Lavori", "skus": [
+                {"sku": "BAG-POSA-001", "unit": "ps", "qty_formula": "1", "note": "n"},
+            ]}],
+        }],
+    })
+    monkeypatch.setattr(price_book, "load_library", lambda: library)
+    before = dict(db.docs)
+
+    assert await script.restore(db, 1, apply=True) == 1
+
+    assert db.docs == before
+    assert "BAG-POSA-001" in capsys.readouterr().out
+
+
+async def test_restore_of_a_version_that_is_not_there_says_so(
+    db: FakeDb, capsys: pytest.CaptureFixture[str]
+) -> None:
+    await _saved(db)
+    assert await script.restore(db, 7, apply=True) == 1
+    assert "La versione 7 non c'è" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("decision", ["--take", "--keep"])
+def test_restore_does_not_combine_with_a_decision(decision: str) -> None:
+    with pytest.raises(SystemExit):
+        script.parse_args(["--restore", "1", decision, "PAV-001"])
+
+
+def test_restore_reads_the_version_number() -> None:
+    assert script.parse_args(["--restore", "12"]).restore == 12
+    assert script.parse_args([]).restore is None

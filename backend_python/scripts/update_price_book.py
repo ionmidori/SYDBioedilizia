@@ -10,9 +10,14 @@ Publish only once the revision whose packages use the new codes is online (card 
 refused while the packages of THIS checkout use a replaced code, but the script cannot see which
 revision is online: check it first. The running backend picks the new price book up within a minute.
 
+--restore goes back to a stored version: it shows the differences and, with --apply, saves that
+version's lines as a new one (the history stays). Refused if the packages of this checkout use a
+code that version lacks: revert the packages first.
+
 Usage (dry run by default):
     cd backend_python && uv run python scripts/update_price_book.py
     cd backend_python && uv run python scripts/update_price_book.py --apply --keep SC-001 --take PAV-001
+    cd backend_python && uv run python scripts/update_price_book.py --restore 7 [--apply]
 """
 from __future__ import annotations
 
@@ -144,12 +149,63 @@ def _print(title: str, lines: Collection[str]) -> None:
             print(f"  {line}")
 
 
-async def run(db: Any, *, apply: bool, take: Collection[str] = (), keep: Collection[str] = ()) -> int:
-    """0 when the dry run or the publication went well, 1 when nothing could be published."""
-    update = load_update()
+async def _read_saved(db: Any) -> price_book.PriceBookState | None:
+    """The price book saved from /admin, printed; None (with a message) when there is none."""
     state = await price_book.read_state(db)
     if state.source != "firestore":
         print(f"Non trovo il listino salvato ({state.problem or 'nessun documento'}): controlla il progetto Firebase.")
+        return None
+    print(f"Listino salvato: versione {state.version}, {len(state.items)} voci, salvata il {state.updated_at}.")
+    return state
+
+
+async def _publish(db: Any, items: list[PriceBookItem], expected_version: int, reason: str) -> int:
+    try:
+        result = await price_book.save(db, items, expected_version, ACTOR, utc_now(), reason=reason)
+    except AppException as exc:  # changed meanwhile from /admin, or a code the packages use
+        print(f"\nNon pubblico: {exc}")
+        return 1
+    print(f"\nPubblicata la versione {result.version}: +{result.added} -{result.removed} ~{result.changed}.")
+    return 0
+
+
+def _restore_changes(current: list[Item], target: list[Item]) -> list[str]:
+    now = {item["sku"]: item for item in current}
+    old = {item["sku"]: item for item in target}
+    changes = [f"{sku}: torna, {old[sku]['unit_price']} / {old[sku]['unit']}" for sku in old if sku not in now]
+    changes += [f"{sku}: esce dal listino" for sku in now if sku not in old]
+    changes += [
+        f"{sku}: {_differences(now[sku], {name: item.get(name) for name in now[sku].keys() | item.keys()})}"
+        for sku, item in old.items() if sku in now and item != now[sku]
+    ]
+    return changes
+
+
+async def restore(db: Any, version: int, *, apply: bool) -> int:
+    """Back to the lines of a stored `version`, as a new one. 0 and 1 like `run`."""
+    state = await _read_saved(db)
+    if state is None:
+        return 1
+    items = await price_book.read_version(db, version)
+    if items is None:
+        print(f"La versione {version} non c'è nello storico.")
+        return 1
+    changes = _restore_changes(state.items, price_book.dump_items(items))
+    _print(f"Cambiamenti per tornare alla versione {version}", changes)
+    if not apply:
+        print("\nProva: lo script non ha scritto niente.")
+        return 0
+    if not changes:
+        print("\nNon c'è niente da cambiare.")
+        return 0
+    return await _publish(db, items, state.version, f"Ripristino della versione {version}")
+
+
+async def run(db: Any, *, apply: bool, take: Collection[str] = (), keep: Collection[str] = ()) -> int:
+    """0 when the dry run or the publication went well, 1 when nothing could be published."""
+    update = load_update()
+    state = await _read_saved(db)
+    if state is None:
         return 1
     known = {n.item.sku for n in update.new_items} | {c.sku for c in update.price_changes} | set(update.retired)
     if both := sorted({*take} & {*keep}):
@@ -160,7 +216,6 @@ async def run(db: Any, *, apply: bool, take: Collection[str] = (), keep: Collect
         return 1
     plan = plan_update(state.items, price_book.seed_items(), update, take=take, keep=keep)
 
-    print(f"Listino salvato: versione {state.version}, {len(state.items)} voci, salvata il {state.updated_at}.")
     _print("Cambiamenti", plan.changes)
     _print("Lasciate come le ha volute l'admin", plan.kept)
     _print("Cambiate a mano da /admin, fuori da questo aggiornamento", plan.untouched)
@@ -184,13 +239,7 @@ async def run(db: Any, *, apply: bool, take: Collection[str] = (), keep: Collect
         print(f"\nNon pubblico: i pacchetti usano ancora {', '.join(used)}. Prima va online la scheda L4.")
         return 1
     body = PutPriceBookBody(items=[PriceBookItem(**item) for item in plan.items.values()], reason=REASON)
-    try:
-        result = await price_book.save(db, body.items, state.version, ACTOR, utc_now(), reason=body.reason)
-    except AppException as exc:  # changed meanwhile from /admin, or a code the packages use
-        print(f"\nNon pubblico: {exc}")
-        return 1
-    print(f"\nPubblicata la versione {result.version}: +{result.added} -{result.removed} ~{result.changed}.")
-    return 0
+    return await _publish(db, body.items, state.version, REASON)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -199,14 +248,21 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--take", nargs="+", action="extend", default=[], metavar="SKU",
                         help="use the technician's value")
     parser.add_argument("--keep", nargs="+", action="extend", default=[], metavar="SKU", help="keep the value in /admin")
-    return parser.parse_args(argv)
+    parser.add_argument("--restore", type=int, metavar="VERSIONE", help="go back to a stored version")
+    args = parser.parse_args(argv)
+    if args.restore is not None and (args.take or args.keep):
+        parser.error("--restore non si usa con --take o --keep")
+    return args
 
 
 def main() -> None:
     args = parse_args()
     # The Windows console may not have every character of the descriptions.
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # pyright: ignore[reportAttributeAccessIssue]
-    sys.exit(asyncio.run(run(get_async_firestore_client(), apply=args.apply, take=set(args.take), keep=set(args.keep))))
+    db = get_async_firestore_client()
+    if args.restore is not None:
+        sys.exit(asyncio.run(restore(db, args.restore, apply=args.apply)))
+    sys.exit(asyncio.run(run(db, apply=args.apply, take=set(args.take), keep=set(args.keep))))
 
 
 if __name__ == "__main__":
