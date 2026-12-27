@@ -10,7 +10,8 @@ no "combined savings" are shown:
 - `shared_overhead_skus`: once per home, quantity 1;
 - `smaltimento_rule`: the debris of every room, taken away with the cheapest mix of
   containers (`container_sku`, `capacity_mc` m³) and trips (`trip_sku`, `trip_capacity_mc` m³;
-  none without the trip code);
+  none without the trip code). Each line keeps the m³ it takes away (`debris_mc`): read again,
+  a whole container counts for its debris, not for its size;
 - `keep_separate_skus`: never merged, each line stays as the room proposed it;
 - every other SKU: lines of the same room merged into one (quantities summed).
 
@@ -122,6 +123,18 @@ def _project_line(sku: str, lines: list[QuoteItem], rules: AggregationRules, lab
     )
 
 
+def _capacity_mc(sku: str, rules: AggregationRules) -> Decimal:
+    return rules.trip_capacity_mc if sku == rules.trip_sku else rules.container_capacity_mc
+
+
+def _volume_mc(line: QuoteItem, rules: AggregationRules) -> Decimal:
+    """The debris of a line: the m³ it says; without them (a new line, or one stored before
+    they were kept) its whole quantity."""
+    if line.debris_mc is not None:
+        return to_decimal(line.debris_mc)
+    return to_decimal(line.qty) * _capacity_mc(line.sku, rules)
+
+
 def _debris_lines(
     lines: Sequence[QuoteItem], rules: AggregationRules, units: Mapping[str, QuoteItem], *,
     room_id: str | None, rooms: str = "",
@@ -134,10 +147,7 @@ def _debris_lines(
     if container is None:
         return list(lines)
     trip = found.get(rules.trip_sku) if rules.trip_sku else None
-    volume = sum_quantities(
-        to_decimal(line.qty) * (rules.trip_capacity_mc if line.sku == rules.trip_sku else rules.container_capacity_mc)
-        for line in lines
-    )
+    volume = sum_quantities(_volume_mc(line, rules) for line in lines)
     mix = cheapest_mix(
         volume,
         container_price=to_decimal(container.unit_price),
@@ -156,7 +166,15 @@ def _debris_lines(
         texts.append(f"{mix.trips} {'viaggio' if mix.trips == 1 else 'viaggi'} da {rules.trip_capacity_mc:f} m³")
     where = f"Macerie di tutta la casa ({rooms})" if rooms else "Macerie"
     note = f"{where}: circa {volume:.1f} m³, {' e '.join(texts)}"
-    return [_priced(line, Decimal(qty), room_id=room_id, note=note) for line, qty in parts]
+    out: list[QuoteItem] = []
+    left = volume
+    for index, (line, qty) in enumerate(parts):
+        # Each line holds what it takes away, the last one the rest: together, the volume.
+        taken = left if index == len(parts) - 1 else min(left, qty * _capacity_mc(line.sku, rules))
+        left -= taken
+        priced = _priced(line, Decimal(qty), room_id=room_id, note=note)
+        out.append(priced.model_copy(update={"debris_mc": float(taken)}))
+    return out
 
 
 def merge_room_less_debris(

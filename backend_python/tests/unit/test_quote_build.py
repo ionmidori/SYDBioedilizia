@@ -293,6 +293,21 @@ def test_a_carried_project_wide_line_joins_the_new_one_instead_of_doubling_it() 
     )
 
 
+def test_a_carried_whole_container_counts_the_debris_it_really_takes_away() -> None:
+    """A chat without rooms pays one container for 4.83 m³; the 2.03 m³ of a room quoted later
+    fit in it, so the home does not pay a second one."""
+    before = build_draft(PID, UID, [_unit(None, None, _line("SMAL-001", "0.69", origin="extra"))], [], to_quote=False)
+    current = CurrentQuote(items=before.quote.items, rooms=[], manual_work=[])
+
+    built, _ = build_draft_keeping(
+        PID, UID, [_unit("cucina1", "Cucina", _line("SMAL-001", "0.29", origin="extra"))],
+        ROOMS, to_quote=True, current=current, archived_room_ids=set(), keep_archived=False,
+        rest_of_home_quoted=False,
+    )
+
+    assert [(i.room_id, i.qty, i.debris_mc) for i in built.quote.items] == [(DEFAULT_ROOM_ID, 1.0, 6.86)]
+
+
 def test_a_carried_generale_is_not_added_twice() -> None:
     """24 Dec 2026: the new room brings no site cost, so the quote's own "Generale" is carried:
     its joined lines made a section, and the carried one was listed beside it."""

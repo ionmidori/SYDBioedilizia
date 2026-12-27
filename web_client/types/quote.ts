@@ -53,6 +53,8 @@ export const quoteItemSchema = z.object({
   // A line the price book lacks, priced from the regional prezzario (e.g. "Prezzario Regionale
   // Lazio 2023 · art. A 3.01.15.f."): the team's badge; null in every client view.
   price_source: z.string().max(200).nullable().optional(),
+  // Debris a container or trip line takes away, in m³ (its qty is whole); null in every client view.
+  debris_mc: z.number().min(0).nullable().optional(),
 });
 export type QuoteItem = z.infer<typeof quoteItemSchema>;
 

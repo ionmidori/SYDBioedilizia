@@ -203,6 +203,7 @@ def _client_line(item: Mapping[str, Any], room_id: str | None) -> dict[str, Any]
         "unit_price": 0.0,
         "ai_reasoning": None,
         "price_source": None,
+        "debris_mc": None,
         "manual_override": False,
         "room_id": room_id,
     }

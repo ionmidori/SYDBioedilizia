@@ -135,6 +135,15 @@ def test_a_chat_without_rooms_merges_containers_and_trips() -> None:
     assert built.quote.financials.subtotal == Decimal(540)
 
 
+def test_each_debris_line_holds_the_part_of_the_volume_it_takes_away() -> None:
+    """Read again with the other rooms' debris: the volume stays the real one."""
+    first = aggregate_rooms([_priced(CONTAINER, 0.5), _priced(TRIP, 2)], rules=RULES)
+    assert [(i.sku, i.debris_mc) for i in first] == [(CONTAINER, 7.0), (TRIP, 0.5)]  # 7.5 m³
+
+    again = aggregate_rooms(first, rules=RULES)
+    assert [(i.sku, i.debris_mc) for i in again] == [(CONTAINER, 7.0), (TRIP, 0.5)]
+
+
 # ── The team's corrections ────────────────────────────────────────────────────
 
 
