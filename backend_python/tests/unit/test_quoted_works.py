@@ -11,15 +11,16 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from src.schemas.assembly_library import Assembly
+from src.schemas.assembly_library import Assembly, AssemblyLibrary
 from src.schemas.intervention_spec import ClientRequest, PrezzarioLine, RoomInterventionSpec
 from src.schemas.quote import ManualWorkItem, QuoteItem, QuoteRoom
 from src.schemas.room import RoomSchema
 from src.services.insight_engine import ElementChoice, InsightAnalysis, PackageChoice, SKUItemSuggestion, SpecMeasure
 from src.services.intervention_expansion import ExpandedLine, Expansion, ExpansionWarning
+from src.services.quote_build import expand_stored_spec, price_book_units
 from src.services.quote_carry_over import CurrentQuote
 from src.services.quote_drafts import DraftSaveOutcome, DraftSaveResult
-from src.services.quoted_works import _always, team_line_checks, team_line_note
+from src.services.quoted_works import _always, add_quoted_works, quoted_works, team_line_checks, team_line_note
 from src.tools import quote_tools
 from src.utils.datetime_utils import utc_now
 from tests.unit.test_quote_relay_proposal import RELAYED, WITH_THE_TEAM
@@ -917,3 +918,29 @@ def test_a_line_a_condition_or_a_reuse_decides_is_not_always_given() -> None:
                       "reuse_work": "Rimontaggio"}],
     })
     assert _always(package, project_wide=()) == {"FISSA"}
+
+
+def test_a_work_by_hand_leaves_with_its_package() -> None:
+    library = AssemblyLibrary.model_validate({
+        "version": "t", "description": "t",
+        "dependency_rules": [{"rule": "mano", "triggers_sku": ["INF-POR-002"], "by_hand": True}],
+        "assemblies": [{
+            "id": "ASM-PORTE", "name": "Porte", "description": "t", "triggers": ["t"], "questions_required": [],
+            "phases": [{"phase": "Lavori", "skus": [
+                {"sku": "INF-POR-002", "unit": "cad", "qty_formula": "n_porte", "note": "Porta scorrevole"},
+                {"sku": "DEM-005", "unit": "cad", "qty_formula": "n_porte", "note": "n"},
+            ]}],
+        }],
+    })
+    spec = _stored(
+        packages=[{"assembly_id": "ASM-PORTE"}], measures=[{"name": "n_porte", "value": 2, "source": "confirmed"}]
+    )
+    units = price_book_units()
+    current = _quoted(_line("DEM-005", 2), manual=("Porta scorrevole (INF-POR-002) (da valutare)",))
+    quoted = quoted_works(
+        current, "camera1", spec, lambda s: expand_stored_spec(s, library, units), units, use_prezzario=False
+    )
+
+    merged = add_quoted_works(_analysis(dropped=("ASM-PORTE",)), quoted, library, {}, lambda _: [])
+
+    assert merged is not None and merged.analysis.unmapped_work_requests == []

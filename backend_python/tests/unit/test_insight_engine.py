@@ -35,6 +35,7 @@ from src.services.insight_engine import (
     InsightEngine,
     InsightEngineError,
     SKUItemSuggestion,
+    _package_lines,
     get_insight_engine,
     response_schema_for,
 )
@@ -732,3 +733,22 @@ def test_the_model_reads_every_condition(engine: InsightEngine, monkeypatch: pyt
     assert library.conditions() == ["if_solo_escluso", "if_solo_lavoro", "if_solo_riga"]
     prompt = engine._build_assembly_prompt()
     assert [name for name in library.conditions() if f"`{name}`" not in prompt] == []
+
+
+def test_a_conditional_work_by_hand_is_not_announced_as_always_added() -> None:
+    assembly = AssemblyLibrary.model_validate({
+        "version": "t", "description": "t", "dependency_rules": [],
+        "assemblies": [{
+            "id": "ASM-T", "name": "Prova", "description": "t", "triggers": ["t"], "questions_required": [],
+            "phases": [],
+            "manual_items": [
+                {"work": "Allacci", "note": "t"},
+                {"work": "Posa di vasca", "note": "t", "conditional": "if_vasca_nuova"},
+            ],
+        }],
+    }).assemblies[0]
+
+    lines = _package_lines(assembly)
+
+    assert "- Il backend aggiunge da quotare a mano: Allacci" in lines
+    assert any("`if_vasca_nuova` (Posa di vasca)" in line for line in lines)

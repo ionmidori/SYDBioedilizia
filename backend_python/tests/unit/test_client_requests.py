@@ -729,3 +729,20 @@ def test_the_drain_comes_back_when_the_client_changes_idea() -> None:
     assert lines(limited) == []
     changed = merge_requests(limited.client_requests, [_request("do", "scarichi", "spostateli pure")])
     assert lines(limited.model_copy(update={"client_requests": changed})) == [MOVED_DRAIN]
+
+
+def test_a_code_quoted_by_hand_goes_against_a_limit_too() -> None:
+    library = AssemblyLibrary.model_validate({
+        "version": "t", "description": "t", "assemblies": [],
+        "dependency_rules": [{"rule": "mano", "triggers_sku": ["INF-POR-002"], "by_hand": True}],
+    })
+    units = {"INF-POR-002": "cad"}
+    analysis = InsightAnalysis(
+        summary="s", suggestions=[SKUItemSuggestion(sku="INF-POR-002", qty=1, ai_reasoning="r", phase="Lavori")],
+    )
+    limit = _request("do_not_touch", "porte", "non toccate le porte")
+
+    [warning] = request_warnings([limit], expand(analysis, library, units, {}), analysis, library, units)
+
+    assert warning.kind == "constraint_violated"
+    assert "(INF-POR-002) (da valutare)» da quotare a mano" in warning.message

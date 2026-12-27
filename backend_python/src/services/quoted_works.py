@@ -87,6 +87,7 @@ class QuotedWorks:
     packages: Mapping[str, StoredPackage]  # the stored packages the quote still has
     exact: frozenset[str]  # the ones whose lines are all in the quote, as computed
     shares: Mapping[str, Mapping[str, Decimal]]  # package → what it adds to each SKU
+    by_hand: Mapping[str, frozenset[str]]  # package → its works for the codes quoted by hand
     element_choices: Sequence[StoredElementChoice]
     measures: Sequence[StoredMeasure]
     general_extras: Mapping[str, Decimal]  # the room's own part of the lines in "Generale"
@@ -137,11 +138,14 @@ def quoted_works(
     team_home = frozenset(i.sku for i in home if i.manual_override)
     project_wide, debris = load_rules().project_wide_skus, load_rules().debris_skus
     # The debris codes are one work: a room that gave containers is quoted if the home has trips.
-    general = general | debris if general & debris else general
-    team_home = team_home | debris if team_home & debris else team_home
+    if (general & debris) - team_home:  # computed, beside whatever the team has: the rooms' share feeds it
+        general, team_home = general | debris, team_home - debris
+    elif team_home & debris:
+        team_home |= debris
     packages: dict[str, StoredPackage] = {}
     exact: set[str] = set()
     shares: dict[str, dict[str, Decimal]] = {}
+    by_hand: dict[str, frozenset[str]] = {}
     general_extras: dict[str, Decimal] = {}
     team_general: frozenset[str] = frozenset()
     base = _nothing
@@ -181,6 +185,8 @@ def quoted_works(
             }
             # Plaster and paint are in many packages: the lines only this one gives tell it is there.
             own = {s for s in alone if s not in rest and s not in project_wide} or alone - project_wide
+            works = expand_spec(spec.model_copy(update={"packages": [package], "extra_items": []})).manual_work
+            by_hand[pid] = frozenset(work_key(w.work) for w in works if w.sku)
             if own & (lines.keys() | team_skus):
                 packages[pid] = package
                 if not changed & (alone | shares[pid].keys()):
@@ -215,6 +221,7 @@ def quoted_works(
         packages=packages,
         exact=frozenset(exact),
         shares=shares,
+        by_hand=by_hand,
         element_choices=spec.element_choices if spec is not None else (),
         measures=spec.measures if spec is not None else (),
         general_extras=general_extras,
@@ -398,6 +405,9 @@ def add_quoted_works(
     project_wide = load_rules().project_wide_skus
     new_ids = {p.assembly_id for p in analysis.packages}
     new_skus = {s.sku for s in analysis.suggestions}
+    debris = load_rules().debris_skus
+    # Debris given again under either code restates the room's share.
+    restated = new_skus | debris if new_skus & debris else new_skus
 
     named = _named(analysis.dropped_works)
     gone = {p for p in quoted.packages if named & {work_key(p), work_key(by_id[p].name if p in by_id else p)}}
@@ -434,6 +444,8 @@ def add_quoted_works(
             # Paint or plaster may be another work's too: only this package's part leaves.
             lines[sku] = lines[sku] - share if library_uses[sku] > 1 else Decimal(0)
         for key in _by_hand(by_id.get(pid)) if out else _by_hand(by_id.get(pid)) & _by_hand(inside):
+            manual.pop(key, None)
+        for key in quoted.by_hand.get(pid, frozenset()) if out else ():
             manual.pop(key, None)
     choices = [c for c in quoted.element_choices if any(
         c.element == e.element for p in kept if p in by_id for e in by_id[p].elements
@@ -503,7 +515,7 @@ def add_quoted_works(
     ]
     items = [
         KeptItem(sku=sku, qty=float(qty), ai_reasoning=KEPT_REASON, phase="Lavori")
-        for sku, qty in [*left.items(), *((s, q) for s, q in general.items() if s not in new_skus | gone_skus)]
+        for sku, qty in [*left.items(), *((s, q) for s, q in general.items() if s not in restated | gone_skus)]
         if sku in quoted.book_skus
     ]
     requests = [w for key, w in manual.items() if key not in new_requests]

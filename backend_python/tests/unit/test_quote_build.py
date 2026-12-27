@@ -2,6 +2,7 @@
 quote tool (after the model's analysis) and the confirmation card (no model)."""
 import logging
 from dataclasses import replace
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest
@@ -459,10 +460,48 @@ def _by_hand_unit() -> Expansion:
 
 @pytest.mark.parametrize("current", [
     CurrentQuote(items=[_old("INF-POR-002", "bagno1", override=True)], rooms=[], manual_work=[]),
-    CurrentQuote(items=[], rooms=[], manual_work=[], taken_out={("bagno1", "INF-POR-002"): utc_now()}),
+    # Removed after the analysis: not the client asking for it again.
+    CurrentQuote(
+        items=[], rooms=[], manual_work=[], taken_out={("bagno1", "INF-POR-002"): utc_now() + timedelta(days=1)}
+    ),
 ], ids=["a_team_line_has_no_hand_quoted_twin", "a_removed_line_does_not_come_back_by_hand"])
 def test_a_work_by_hand_follows_what_the_team_did_to_its_code(current: CurrentQuote) -> None:
     left = without_removed(_by_hand_unit(), _spec("declared"), current, "bagno1")
 
     assert [w.work for w in left.manual_work] == ["Altro lavoro"]
     assert left.warnings == []
+
+
+def _window_by_hand() -> Expansion:
+    return Expansion(
+        manual_work=[ManualWork("Finestra (da valutare)", "package", sku="INF-FIN-003")],
+        warnings=[ExpansionWarning("admin_check", "da quotare a mano", ("INF-FIN-003",))],
+    )
+
+
+@pytest.mark.parametrize("current", [
+    CurrentQuote(items=[_old("INF-FIN-001", "bagno1", override=True)], rooms=[], manual_work=[]),
+    CurrentQuote(items=[], rooms=[], manual_work=[], taken_out={("bagno1", "INF-FIN-001"): utc_now()}),
+], ids=["corrected", "removed"])
+def test_a_work_by_hand_follows_the_team_on_the_code_it_replaces(current: CurrentQuote) -> None:
+    left = without_removed(_window_by_hand(), _spec("declared"), current, "bagno1")
+
+    assert left.manual_work == []
+    [warning] = left.warnings
+    assert warning.skus == ("INF-FIN-003",) and "INF-FIN-001" in warning.message
+
+
+def test_a_removed_code_quoted_by_hand_and_proposed_again_is_told() -> None:
+    taken_out = {("bagno1", "INF-POR-002"): utc_now() - timedelta(days=1)}
+    current = CurrentQuote(items=[], rooms=[], manual_work=[], taken_out=taken_out)
+
+    left = without_removed(_by_hand_unit(), _spec("declared"), current, "bagno1")
+
+    assert [(w.kind, w.skus) for w in left.warnings] == [("taken_out_again", ("INF-POR-002",))]
+
+
+def test_a_home_line_of_the_team_has_no_hand_quoted_twin_in_a_room() -> None:
+    current = CurrentQuote(items=[_old("TERM-CAL-001", DEFAULT_ROOM_ID, override=True)], rooms=[], manual_work=[])
+    boiler = Expansion(manual_work=[ManualWork("Caldaia (da valutare)", "price_book", sku="TERM-CAL-001")])
+
+    assert without_removed(boiler, _spec("declared"), current, "bagno1").manual_work == []

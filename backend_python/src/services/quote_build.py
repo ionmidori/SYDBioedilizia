@@ -199,6 +199,7 @@ def expand_checked(
     quoted_skus: Collection[str] | None = None,
     room_type: str | None = None,
     prezzario: Sequence[PrezzarioLine] = (),
+    unsettled: Collection[str] = (),
 ) -> Expansion:
     """`expand`, with the draft checked against the register of the client's `requests`: every
     path to a quote's lines goes through here. The outcome is never stored, it is computed each
@@ -208,7 +209,9 @@ def expand_checked(
         allowed, found = without_forbidden(analysis, requests, quoted_skus, book_units)
     except _CHECK_ERRORS as exc:
         allowed, found = analysis, [_check_failed(exc)]
-    expansion = expand(allowed, library, book_units, measures, room_type=room_type, prezzario=prezzario)
+    expansion = expand(
+        allowed, library, book_units, measures, room_type=room_type, prezzario=prezzario, unsettled=unsettled
+    )
     try:
         found += request_warnings(requests, expansion, allowed, library, book_units)
     except _CHECK_ERRORS as exc:
@@ -240,7 +243,7 @@ def expand_stored_spec(
     `quoted_skus`: see `expand_checked`."""
     expansion = expand_checked(
         analysis_from_spec(spec, ""), library, book_units, spec_measures(spec), spec.client_requests,
-        quoted_skus=quoted_skus, room_type=room_type, prezzario=stored_prezzario(spec),
+        quoted_skus=quoted_skus, room_type=room_type, prezzario=stored_prezzario(spec), unsettled=spec.conflicts,
     )
     shown = {w.message for w in expansion.warnings if w.kind == "admin_check"}
     notes = [*team_checks(spec), *([_OLDER_LIBRARY] if _older_library(spec.library_version, library.version) else [])]
@@ -263,7 +266,8 @@ def without_removed(
     if current is None:
         return expansion
     project_wide = load_rules().project_wide_skus if section_id is not None else frozenset[str]()
-    given = {line.sku for line in expansion.lines}
+    by_hand = {work.sku for work in expansion.manual_work if work.sku is not None}
+    given = {line.sku for line in expansion.lines} | by_hand
     own = {i.sku for i in current.items if i.room_id == section_id and i.manual_override}
     gone, given_again = set[str](), list[str]()
     replaced: dict[str, list[tuple[str, datetime]]] = {}  # new code -> the lines taken out it replaces
@@ -293,8 +297,14 @@ def without_removed(
                 replaced.setdefault(sku, []).extend(removed.items())
             gone |= debris
     gone |= replaced.keys()
-    # A work quoted by hand stands for its code: the team's line on it, or its removal, settles it.
-    settled = {work.sku for work in expansion.manual_work if work.sku is not None and work.sku in own | gone}
+    # A work quoted by hand stands for its code: the team's line on it, or its removal, settles
+    # it, and so does the team's line of "Generale" on a code of the whole home.
+    home_own = {i.sku for i in current.items if i.room_id == DEFAULT_ROOM_ID and i.manual_override}
+    after_team: dict[str, list[str]] = {}  # work by hand -> the lines the team corrected that it replaces
+    for sku in sorted(own):
+        for new in successors(sku, in_room=section_id is not None) & by_hand - own - gone:
+            after_team.setdefault(new, []).append(sku)
+    settled = by_hand & (own | gone | (home_own & project_wide) | after_team.keys())
     return replace(
         expansion,
         lines=[line for line in expansion.lines if line.sku not in gone],
@@ -311,6 +321,10 @@ def without_removed(
                 for new, old in sorted(replaced.items())
             ),
             *(ExpansionWarning("admin_check", _recalculated_note(sku), (sku,)) for sku in recalculated),
+            *(
+                ExpansionWarning("admin_check", _corrected_note(new, old), (new,))
+                for new, old in sorted(after_team.items())
+            ),
         ],
     )
 
@@ -325,6 +339,13 @@ def _taken_out_note(sku: str) -> str:
 def _replaced_note(new: str, old: Sequence[str]) -> str:
     return (
         f"{new}: sostituisce {', '.join(sorted(old))}, che SYD aveva tolto, quindi è lasciata fuori: "
+        "verificare se resta qualcosa da quotare a mano"
+    )
+
+
+def _corrected_note(new: str, old: Sequence[str]) -> str:
+    return (
+        f"{new}: sostituisce {', '.join(old)}, che SYD aveva modificato, quindi non è aggiunta: "
         "verificare se resta qualcosa da quotare a mano"
     )
 
@@ -351,7 +372,7 @@ def _without_superseded(
             new = debris - {override.sku}
             if (room, override.sku) in beside:
                 continue
-            if kept_beside := sorted(sku for sku in new if (room, sku) in beside):
+            if kept_beside := sorted(sku for sku in new if (room, sku) in beside and (room, sku) in computed):
                 warnings.append(QuoteAiWarning(
                     kind="admin_check",
                     message=(

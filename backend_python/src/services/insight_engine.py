@@ -378,9 +378,10 @@ def _package_lines(assembly: Assembly) -> list[str]:
         lines.append(
             "- Elementi (per `element_choices`): " + ", ".join(f"`{e.element}` ({e.label})" for e in assembly.elements)
         )
-    if assembly.manual_items:
+    always = [m.work for m in assembly.manual_items if not m.conditional]  # the others: in the conditions
+    if always:
         lines.append(
-            "- Il backend aggiunge da quotare a mano: " + "; ".join(m.work for m in assembly.manual_items)
+            "- Il backend aggiunge da quotare a mano: " + "; ".join(always)
         )
     return lines
 

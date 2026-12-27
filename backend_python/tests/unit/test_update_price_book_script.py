@@ -1,7 +1,7 @@
 """scripts/update_price_book.py (card L3): it shows every difference first, writes only with
 --apply, never overwrites what the admin set by hand without being told to, and does not publish
 before the packages use the new codes."""
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -264,3 +264,17 @@ def test_restore_does_not_combine_with_a_decision(decision: str) -> None:
 def test_restore_reads_the_version_number() -> None:
     assert script.parse_args(["--restore", "12"]).restore == 12
     assert script.parse_args([]).restore is None
+
+
+async def test_a_version_number_used_twice_reads_the_newest(db: FakeDb) -> None:
+    """A reset document starts the numbering again: the history then has two version 1."""
+    await _saved(db)
+    del db.docs[PATH]
+    items = [PriceBookItem(**i) for i in price_book.seed_items()]
+    items = [i.model_copy(update={"unit_price": 99.0}) if i.sku == "PIT-001" else i for i in items]
+    await price_book.save(db, items, 0, "admin-a", NOW + timedelta(days=1))
+
+    read = await price_book.read_version(db, 1)
+
+    assert read is not None
+    assert next(i.unit_price for i in read if i.sku == "PIT-001") == 99.0

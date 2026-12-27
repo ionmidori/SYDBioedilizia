@@ -129,10 +129,13 @@ async def read_state(db: Any) -> PriceBookState:
 
 async def read_version(db: Any, version: int) -> list[PriceBookItem] | None:
     """The price book as it was saved in `version` (from `history`), or None."""
-    query = history_ref(db).where(filter=FieldFilter("version", "==", version)).limit(1)
-    async for snap in query.stream():
-        return [PriceBookItem(**item) for item in (snap.to_dict() or {}).get("items", [])]
-    return None
+    query = history_ref(db).where(filter=FieldFilter("version", "==", version))
+    entries = [snap.to_dict() or {} async for snap in query.stream()]
+    if not entries:
+        return None
+    # A reset document starts the numbering again: the newest is the one the admin saw.
+    newest = max(entries, key=lambda entry: entry["created_at"])
+    return [PriceBookItem(**item) for item in newest.get("items", [])]
 
 
 def assembly_skus() -> frozenset[str]:

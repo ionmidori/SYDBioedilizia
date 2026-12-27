@@ -15,11 +15,13 @@ from src.schemas.room import DEFAULT_ROOM_ID
 from src.services import price_book, quote_build, quoted_works, room_aggregation
 from src.services.assembly_library import load_library
 from src.services.debris import DebrisMix, cheapest_mix
+from src.services.insight_engine import SKUItemSuggestion
 from src.services.intervention_expansion import ExpandedLine, Expansion, expand
 from src.services.pricing_service import PricingService
 from src.services.quote_build import (
     UnitBuild,
     build_draft,
+    build_draft_keeping,
     expand_stored_spec,
     price_book_units,
     without_removed,
@@ -32,6 +34,7 @@ from tests.unit.new_price_book import new_book
 from tests.unit.test_intervention_expansion import _analysis
 from tests.unit.test_quote_build import PID, ROOMS, UID, _unit
 from tests.unit.test_quote_relay_proposal import _asked, _flat_proposal, _relay, _team_line
+from tests.unit.test_quoted_works import _analysis as _works_analysis
 from tests.unit.test_room_quote import _FLAT_HISTORY, _quote
 
 CONTAINER, TRIP = "SMAL-001", "SMAL-003"
@@ -234,3 +237,52 @@ async def test_debris_the_model_suggests_is_not_more_work_asked_of_the_team() ->
 
     mocks["relay"].assert_not_awaited()
     assert reply == quote_tools._no_change_reply([], "PRV-2026-0042")
+
+
+# ── Beside the team's lines ───────────────────────────────────────────────────
+
+
+def _quoted_share(current: CurrentQuote) -> quoted_works.QuotedWorks:
+    """The bathroom's works when its spec has half a container of debris of its own."""
+    spec = _spec_at().model_copy(update={"extra_items": [StoredExtraItem(sku=CONTAINER, qty=0.5)]})
+    library = load_library()
+    assert library is not None
+    return quoted_works.quoted_works(
+        current, "bagno1", spec, lambda s: expand_stored_spec(s, library, price_book_units()),
+        price_book_units(), use_prezzario=False,
+    )
+
+
+@pytest.mark.parametrize(("computed", "team"), [(CONTAINER, TRIP), (TRIP, CONTAINER)])
+def test_a_team_debris_line_beside_the_computed_one_keeps_the_room_s_share(computed: str, team: str) -> None:
+    current = CurrentQuote(
+        items=[_priced(computed, 1, DEFAULT_ROOM_ID), _priced(team, 1, DEFAULT_ROOM_ID, override=True)],
+        rooms=[], manual_work=[],
+    )
+    assert _quoted_share(current).general_extras == {CONTAINER: Decimal("0.5")}
+
+
+def test_debris_the_model_states_again_replaces_the_room_s_share() -> None:
+    quoted = _quoted_share(CurrentQuote(items=[_priced(TRIP, 2, DEFAULT_ROOM_ID)], rooms=[], manual_work=[]))
+    again = SKUItemSuggestion(sku=TRIP, qty=2, ai_reasoning="macerie", phase="Lavori")
+    library = load_library()
+
+    merged = quoted_works.add_quoted_works(_works_analysis(suggestions=(again,)), quoted, library, {}, lambda _: [])
+
+    assert merged is not None
+    assert [(s.sku, s.qty) for s in merged.analysis.suggestions] == [(TRIP, 2)]
+
+
+def test_a_trip_no_longer_computed_is_not_said_to_double_the_team_s_container() -> None:
+    current = CurrentQuote(
+        items=[_priced(CONTAINER, 1, DEFAULT_ROOM_ID, override=True), _priced(TRIP, 1, DEFAULT_ROOM_ID)],
+        rooms=[], manual_work=[],
+    )
+
+    built, _ = build_draft_keeping(
+        PID, UID, [_unit("bagno1", "Bagno", _share("2"))], ROOMS, to_quote=True, current=current,
+        archived_room_ids=set(), keep_archived=False, rest_of_home_quoted=False,
+    )
+
+    assert _debris(built.quote.items) == [(CONTAINER, 1)]
+    assert not any("due volte" in w.message for w in built.ai_warnings)

@@ -873,3 +873,69 @@ def test_a_room_of_an_older_library_is_flagged_once(
         packages=[StoredPackage(assembly_id="ASM-T")],
     )
     assert _checks(expand_stored_spec(spec, library, units)) == flagged
+
+
+def _floors_library(*assemblies: tuple[str, str, str], rules: tuple[dict[str, object], ...] = ()) -> AssemblyLibrary:
+    """Packages of one line each: (package id, SKU, note), a quantity of `mq`."""
+    return AssemblyLibrary.model_validate({
+        "version": "t", "description": "t", "dependency_rules": list(rules),
+        "assemblies": [{
+            "id": pid, "name": pid, "description": "t", "triggers": ["t"], "questions_required": [],
+            "phases": [{"phase": "Lavori", "skus": [{"sku": sku, "unit": "mq", "qty_formula": "mq", "note": note}]}],
+        } for pid, sku, note in assemblies],
+    })
+
+
+@pytest.mark.parametrize(("kept", "by_hand"), [(False, []), (True, ["BAG-SAN-001"])], ids=["covered", "kept"])
+def test_a_stored_item_the_package_has_under_its_new_code_is_not_quoted_twice(
+    units: dict[str, str], kept: bool, by_hand: list[str]
+) -> None:
+    library = _floors_library(("ASM-T", "BAG-POSA-001", "n"))
+    book = {**{sku: unit for sku, unit in units.items() if sku != "BAG-SAN-001"}, "BAG-POSA-001": "mq"}
+    spec = _stored(
+        "t", measures=[StoredMeasure(name="mq", value=1, source="declared")],
+        packages=[StoredPackage(assembly_id="ASM-T")],
+        extra_items=[StoredExtraItem(sku="BAG-SAN-001", qty=1, kept=kept)],
+    )
+
+    result = expand_stored_spec(spec, library, book)
+
+    assert _qty(result) == {"BAG-POSA-001": Decimal("1.00")}
+    assert [m.sku for m in result.manual_work] == by_hand
+
+
+def test_a_line_out_of_the_price_book_tells_the_team_how_much(units: dict[str, str]) -> None:
+    book = {sku: unit for sku, unit in units.items() if sku != "MUR-001"}
+    spec = _stored("t", extra_items=[StoredExtraItem(sku="MUR-001", qty=4.5)])
+
+    result = expand_stored_spec(spec, _one_line_library("mq"), book)
+
+    assert _checks(result) == ["MUR-001: non più a listino, quantità 4,5: da quotare a mano"]
+
+
+def test_a_code_quoted_by_hand_is_one_work_with_its_whole_quantity(units: dict[str, str]) -> None:
+    library = _floors_library(
+        ("ASM-A", "PIT-001", "nota A"), ("ASM-B", "PIT-001", "nota B"),
+        rules=({"rule": "mano", "triggers_sku": ["PIT-001"], "by_hand": True},),
+    )
+
+    result = _run(library, units, _analysis(("ASM-A", []), ("ASM-B", [])), mq="6")
+
+    assert result.lines == []
+    assert [m.work for m in result.manual_work] == ["nota A (PIT-001) (da valutare)"]
+    assert _checks(result) == ["PIT-001: da quotare a mano, il prezzo di listino non si applica (quantità 12)"]
+
+
+def test_two_values_of_a_perimeter_are_asked_not_estimated(units: dict[str, str]) -> None:
+    library = _one_line_library("ml_perimetro")
+    two = [SpecMeasure(name="ml_perimetro", value=value, source="declared") for value in (12, 18)]
+
+    result = _run(library, units, _analysis(("ASM-T", []), measures=two), mq="16")
+
+    spec = _stored(
+        "t", measures=[StoredMeasure(name="mq", value=16, source="declared")],
+        packages=[StoredPackage(assembly_id="ASM-T")], conflicts={"ml_perimetro": [12.0, 18.0]},
+    )
+    for found in (result, expand_stored_spec(spec, library, units)):
+        assert (found.lines, found.missing_measures) == ([], ["ml_perimetro"])
+        assert not any("Perimetro" in note for note in _checks(found))

@@ -48,7 +48,7 @@ from src.schemas.quote import ManualWorkOriginType
 from src.schemas.room import RoomBrief
 from src.services.assembly_library import referenced_skus
 from src.services.insight_engine import InsightAnalysis, PackageChoice, SKUItemSuggestion, SpecMeasure
-from src.services.price_book_update import load_update
+from src.services.price_book_update import load_update, successors
 from src.services.room_geometry import DEFAULT_HEIGHT_M, derive_measures, fallback_measures, height_assumed
 from src.services.room_sku_domain import assembly_allowed, sku_allowed, sku_domain
 from src.vision.measure_room import RoomMeasurements
@@ -431,8 +431,8 @@ def _line_quantity(
     try:
         value = evaluate_formula(formula, measures)
     except MissingMeasure as exc:
-        # A perimeter is missing only without the floor area it is estimated from: ask for that.
-        draft.missing("mq" if exc.variable == "ml_perimetro" else exc.variable)
+        # A perimeter is missing without the floor area it is estimated from: ask for that.
+        draft.missing("mq" if exc.variable == "ml_perimetro" and "mq" not in measures else exc.variable)
         return None
     except ArithmeticError:
         # A library formula the validator admits but the measures break (e.g. a zero divisor).
@@ -655,11 +655,18 @@ class KeptItem(SKUItemSuggestion):
     model's response schema: only the code makes one."""
 
 
-def _gone_from_price_book(sku: str, notes: Mapping[str, str], draft: _Draft) -> None:
+def _qty_text(qty: Decimal) -> str:
+    """A quantity in a check for the team: "4", "4,5"."""
+    return f"{qty.normalize():f}".replace(".", ",")
+
+
+def _gone_from_price_book(sku: str, qty: Decimal, notes: Mapping[str, str], draft: _Draft) -> None:
     """A line the quote had on a code the price book no longer has: by hand, never lost."""
     retired = load_update().retired.get(sku)
     name = (retired.description if retired else None) or notes.get(sku) or "Voce di listino"
     draft.add_manual(f"{name} ({sku}) (da valutare)", "price_book", sku)
+    note = f"{sku}: non più a listino, quantità {_qty_text(qty)}: da quotare a mano"
+    draft.warnings.append(ExpansionWarning("admin_check", note, (sku,)))
 
 
 def _add_extras(
@@ -684,8 +691,10 @@ def _add_extras(
             logger.info("[Expansion] Extra line already in a package: dropped.", extra={"sku": suggestion.sku})
             continue
         if suggestion.sku not in price_book_units:
-            if kept or suggestion.ai_reasoning == STORED_EXTRA_REASONING:
-                _gone_from_price_book(suggestion.sku, notes or {}, draft)
+            # The package may give the same work under the code that takes its place.
+            in_package = not kept and successors(suggestion.sku) & covered
+            if (kept or suggestion.ai_reasoning == STORED_EXTRA_REASONING) and not in_package:
+                _gone_from_price_book(suggestion.sku, to_decimal(suggestion.qty), notes or {}, draft)
             else:
                 logger.info("[Expansion] Extra line not in the price book: dropped.", extra={"sku": suggestion.sku})
             continue
@@ -818,18 +827,19 @@ def _quote_by_hand(library: AssemblyLibrary, draft: _Draft) -> None:
     rules = {sku: rule for rule in library.dependency_rules if rule.by_hand for sku in rule.triggers_sku}
     notes = _library_notes(library)
     priced: list[ExpandedLine] = []
+    by_hand: dict[str, list[ExpandedLine]] = {}
     for line in draft.lines:
-        rule = rules.get(line.sku)
-        if rule is None:
+        if line.sku in rules:
+            by_hand.setdefault(line.sku, []).append(line)
+        else:
             priced.append(line)
-            continue
-        name = line.note or notes.get(line.sku) or "Voce di listino"
-        origin: ManualOrigin = "client_request" if line.origin == "extra" else "package"
-        draft.add_manual(f"{name} ({line.sku}) (da valutare)", origin, line.sku)
-        note = rule.admin_note or f"{line.sku}: da quotare a mano, il prezzo di listino non si applica"
-        warning = ExpansionWarning("admin_check", note, (line.sku,))
-        if warning not in draft.warnings:  # a package line and a kept one of the same code
-            draft.warnings.append(warning)
+    for sku, lines in by_hand.items():
+        name = lines[0].note or notes.get(sku) or "Voce di listino"
+        origin: ManualOrigin = "client_request" if lines[0].origin == "extra" else "package"
+        draft.add_manual(f"{name} ({sku}) (da valutare)", origin, sku)
+        note = rules[sku].admin_note or f"{sku}: da quotare a mano, il prezzo di listino non si applica"
+        total = _qty_text(sum_quantities(line.qty for line in lines))
+        draft.warnings.append(ExpansionWarning("admin_check", f"{note} (quantità {total})", (sku,)))
     draft.lines = priced
 
 
@@ -858,6 +868,7 @@ def expand(
     *,
     room_type: str | None = None,
     prezzario: Sequence[PrezzarioLine] = (),
+    unsettled: Collection[str] = (),
 ) -> Expansion:
     """The quote lines of a spec, computed from the library formulas.
 
@@ -867,11 +878,13 @@ def expand(
     quoted by hand, with a check for the team (None: no constraint).
     `prezzario`: the requests the regional prezzario priced (looked up once, by
     `prezzario_fallback`, and stored on the spec) become priced lines, not manual work.
-    A perimeter or tile height nobody gave is estimated (`fallback_measures`), never stored."""
+    A perimeter or tile height nobody gave is estimated (`fallback_measures`), never stored;
+    not when it was given with two values (in `analysis`, or `unsettled` in a stored spec)."""
     draft = _Draft()
-    fallbacks = fallback_measures(measures)
-    measures = {**measures, **fallbacks}
     conflicts = conflicting_measures(analysis)
+    open_values = conflicts.keys() | set(unsettled)
+    fallbacks = {name: value for name, value in fallback_measures(measures).items() if name not in open_values}
+    measures = {**measures, **fallbacks}
     for name, values in conflicts.items():
         draft.warnings.append(ExpansionWarning("admin_check", conflict_check(name, values)))
     by_id = {assembly.id: assembly for assembly in library.assemblies}
