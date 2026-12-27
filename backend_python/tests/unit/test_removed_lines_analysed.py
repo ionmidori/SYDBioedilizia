@@ -95,7 +95,7 @@ async def test_a_line_the_team_took_out_stays_out_and_the_team_is_told(relay: bo
     quote, [check] = _outcome(mocks, relay=relay)
 
     assert _places(quote, TILES) == [] and _places(quote, "CUC-TOP-002") == [("cucina1", 3)]
-    assert quote.financials.subtotal == Decimal("5094.00")
+    assert quote.financials.subtotal == Decimal("5081.10")
     assert (check.room_id, check.skus) == ("bagno1", [TILES])
     assert "riga tolta o spostata da SYD" in check.message and TILES in check.message
 
@@ -107,7 +107,7 @@ async def test_a_line_the_team_moved_is_counted_once(target: str) -> None:
     quote, checks = _outcome(mocks)
 
     assert _places(quote, DRAINS) == [(target, 4)]
-    assert quote.financials.subtotal == Decimal("5787.00") and len(checks) == 1
+    assert quote.financials.subtotal == Decimal("6110.10") and len(checks) == 1
 
 
 async def test_nothing_to_tell_when_the_model_does_not_give_it_again() -> None:
@@ -123,8 +123,8 @@ async def test_an_untouched_quote_is_the_same() -> None:
         await _quote()
     quote, checks = _outcome(mocks)
 
-    assert quote.financials.subtotal == Decimal("5787.00") and checks == []
-    assert [i for i in quote.items if i.room_id == "bagno1"] and _places(quote, TILES) == [("bagno1", 13.86)]
+    assert quote.financials.subtotal == Decimal("6110.10") and checks == []
+    assert [i for i in quote.items if i.room_id == "bagno1"] and _places(quote, TILES) == [("bagno1", 20.58)]
 
 
 @pytest.mark.parametrize("relay", [True, False], ids=["with_the_team", "client_draft"])
@@ -234,7 +234,7 @@ async def test_a_room_cleared_by_the_client_starts_again(relay: bool, cleared: t
         await _quote()
     quote, checks = _outcome(mocks, relay=relay)
 
-    assert _places(quote, TILES) == ([("bagno1", 13.86)] if back else [])
+    assert _places(quote, TILES) == ([("bagno1", 20.58)] if back else [])
     assert len(checks) == (0 if back else 1)
 
 

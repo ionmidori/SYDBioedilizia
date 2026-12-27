@@ -529,7 +529,7 @@ def test_a_line_the_team_took_out_does_not_come_back_in_an_untouched_room() -> N
 
     assert _places(built, "BAG-RIV-001") == []
     assert built.quote.items == [i for i in untouched.quote.items if i.sku != "BAG-RIV-001"]
-    assert untouched.quote.financials.subtotal - built.quote.financials.subtotal == Decimal("693.00")
+    assert untouched.quote.financials.subtotal - built.quote.financials.subtotal == Decimal("1029.00")
 
 
 def test_a_line_the_team_replaced_leaves_only_the_new_one() -> None:
@@ -538,7 +538,7 @@ def test_a_line_the_team_replaced_leaves_only_the_new_one() -> None:
         for i in _bath_draft()
     ]
     built = _with_the_kitchen(items)
-    assert (_places(built, "BAG-RIV-001"), _places(built, "TEAM-RIV")) == ([], [("bagno1", 13.86)])
+    assert (_places(built, "BAG-RIV-001"), _places(built, "TEAM-RIV")) == ([], [("bagno1", 20.58)])
 
 
 @pytest.mark.parametrize("target", ["soggiorno1", DEFAULT_ROOM_ID])
@@ -590,7 +590,7 @@ def test_a_line_given_again_by_a_newer_analysis_stays_out_with_a_check() -> None
 def test_a_line_the_team_put_back_is_quoted_without_a_check() -> None:
     given_again = BATH.model_copy(update={"generated_at": utc_now() + timedelta(minutes=5)})
     built = _with_the_kitchen(_bath_draft(), given_again)
-    assert _places(built, "BAG-RIV-001") == [("bagno1", 13.86)]
+    assert _places(built, "BAG-RIV-001") == [("bagno1", 20.58)]
     assert not [w for w in built.ai_warnings if w.kind == TAKEN_OUT_AGAIN_KIND]
 
 

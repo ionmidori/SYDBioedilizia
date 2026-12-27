@@ -728,9 +728,9 @@ async def test_package_choice_is_expanded_by_code():
 
     quote = mocks["saved"].await_args.args[2]
     bagno = {i.sku: i for i in quote.items if i.room_id == "bagno1"}
-    # mq * 2.2 * 1.05 and mq * 2.2, computed by code from the declared 6 mq.
-    assert bagno["BAG-RIV-001"].qty == 13.86 and bagno["MUR-004"].qty == 13.2
-    assert "mq=6" in (bagno["BAG-RIV-001"].ai_reasoning or "")
+    # Perimeter of a square room of the declared 6 mq, tiles up to 2.10 m: computed by code.
+    assert bagno["BAG-RIV-001"].qty == bagno["MUR-004"].qty == 20.58
+    assert "ml_perimetro=9.8" in (bagno["BAG-RIV-001"].ai_reasoning or "")
     # The package's disposal is a container share (6 * 0.4 / 7 = 0.34 + 0.35 of the walls),
     # merged into "Generale" with the kitchen's 0.5: 1.19 of a container → one and a trip (no trip
     # without the package).
@@ -797,7 +797,7 @@ async def test_a_missing_measure_is_taken_from_the_room_brief():
         await _quote()
 
     quote = mocks["saved"].await_args.args[2]
-    assert {i.sku: i.qty for i in quote.items if i.room_id == "bagno1"}["BAG-RIV-001"] == 13.86
+    assert {i.sku: i.qty for i in quote.items if i.room_id == "bagno1"}["BAG-RIV-001"] == 20.58
     assert _saved_specs(mocks["store"])["bagno1"].measures == [StoredMeasure(name="mq", value=6.0, source="brief")]
 
 
@@ -821,10 +821,10 @@ async def test_manual_work_and_warnings_reach_the_request():
 
     request = mocks["saved"].await_args.args[3]
     bagno = {"room_id": "bagno1", "room_label": "Bagno"}
-    assert ManualWorkItem(work="Rubinetteria (fornitura)", origin="package", **bagno) in request.manual_work
     assert ManualWorkItem(
-        work="Smontaggio con cura e rimontaggio dei sanitari esistenti", origin="reuse", **bagno
+        work="Posa di Box doccia e Rubinetteria (da valutare)", origin="package", **bagno
     ) in request.manual_work
+    assert ManualWorkItem(work="Rimontaggio dei sanitari esistenti", origin="reuse", **bagno) in request.manual_work
     assert ManualWorkItem(
         work="Vespaio aerato sotto il pavimento", origin="client_request", **bagno
     ) in request.manual_work
@@ -893,7 +893,8 @@ async def test_client_reply_lists_the_work_quoted_by_hand():
 
 async def test_a_price_book_gap_reaches_the_admin_not_the_client():
     book = [item for item in PricingService.load_price_book() if item["sku"] != "MUR-004"]
-    with _project(analyses={**ANALYSES, "Bagno": _bathroom()}) as mocks, \
+    new_tub = _bathroom(packages=[PackageChoice(assembly_id="ASM-BAGNO-FULL", conditions=["if_vasca_nuova"])])
+    with _project(analyses={**ANALYSES, "Bagno": new_tub}) as mocks, \
          patch.object(PricingService, "load_price_book", return_value=book):
         reply = await _quote()
 
@@ -901,7 +902,7 @@ async def test_a_price_book_gap_reaches_the_admin_not_the_client():
     gaps = [m for m in request.manual_work if m.origin == "price_book"]
     assert len(gaps) == 1 and "MUR-004" in gaps[0].work and gaps[0].room_id == "bagno1"
     assert any(w.kind == "price_book_mismatch" for w in request.ai_warnings)
-    assert "MUR-004" not in reply and "Rubinetteria (fornitura)" in reply
+    assert "MUR-004" not in reply and "Posa di vasca, sanitari e rubinetteria" in reply
 
 
 async def test_the_spec_is_saved_on_each_room_with_the_extras_kept():
@@ -1046,7 +1047,7 @@ async def test_confirmed_measure_used_in_expansion():
 
     quote = mocks["saved"].await_args.args[2]
     bagno = {i.sku: i.qty for i in quote.items if i.room_id == "bagno1"}
-    assert bagno["BAG-RIV-001"] == 18.48 and bagno["MUR-004"] == 17.6  # 8 * 2.2 * 1.05, 8 * 2.2
+    assert bagno["BAG-RIV-001"] == bagno["MUR-004"] == 23.75  # 4 × √8 m of walls, tiles up to 2.10 m
     assert _saved_specs(mocks["store"])["bagno1"].measures == [
         StoredMeasure(name="mq", value=8.0, source="confirmed", proposed=6.0)
     ]
@@ -1191,7 +1192,7 @@ async def test_lines_follow_a_confirmation_made_during_the_analysis():
         await _quote()
 
     quote = mocks["saved"].await_args.args[2]
-    assert {i.sku: i.qty for i in quote.items if i.room_id == "bagno1"}["MUR-004"] == 19.8  # 9 * 2.2
+    assert {i.sku: i.qty for i in quote.items if i.room_id == "bagno1"}["MUR-004"] == 25.2  # 4 × √9 m of walls, up to 2.10 m
     assert _draft_specs(mocks["saved"])["bagno1"] == _saved_specs(mocks["store"])["bagno1"]
     request = mocks["saved"].await_args.args[3]
     assert any(w.kind == "admin_check" and "confermato 9" in w.message for w in request.ai_warnings)
@@ -1206,7 +1207,7 @@ async def test_lines_follow_a_confirmation_made_after_the_spec_was_saved():
         await _quote()
 
     quote = mocks["saved"].await_args.args[2]
-    assert {i.sku: i.qty for i in quote.items if i.room_id == "bagno1"}["MUR-004"] == 19.8  # 9 * 2.2
+    assert {i.sku: i.qty for i in quote.items if i.room_id == "bagno1"}["MUR-004"] == 25.2  # 4 × √9 m of walls, up to 2.10 m
     assert _draft_specs(mocks["saved"])["bagno1"] == later
 
 

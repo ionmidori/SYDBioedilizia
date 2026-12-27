@@ -243,7 +243,9 @@ async def test_the_floor_of_a_quoted_whole_bathroom_is_not_counted_twice():
         await _quote()
 
     works = _works(mocks["built"](), "bagno1")
-    assert works["DEM-002"] == 5 and works["BAG-MOB-001"] == 1 and works["BAG-SAN-001"] == 1
+    assert works["DEM-002"] == 5 and works["BAG-MOB-001"] == 1
+    # The sanitary ware quoted on a retired code is now its fitting, under the new code.
+    assert works["BAG-POSA-001"] == 1 and "BAG-SAN-001" not in works
 
 
 async def test_a_quantity_the_kept_package_hides_reaches_the_team():
@@ -351,8 +353,10 @@ async def test_an_element_the_client_keeps_is_a_removal_that_was_read():
                             spec=spec, current=quoted, words="Togli il box doccia, tengo il mio")
 
     before, after = _works(first, "bagno1"), _works(built, "bagno1")
-    assert "BAG-BOX-001" in before and "BAG-BOX-001" not in after
-    assert before.keys() - after.keys() == {"BAG-BOX-001"}
+    # The fitting at a lump sum leaves; the other elements are still to fit, by hand.
+    assert "BAG-POSA-001" in before and "BAG-POSA-001" not in after
+    assert before.keys() - after.keys() == {"BAG-POSA-001"}
+    assert "Posa di Sanitari e Rubinetteria (da valutare)" in {w.work for w in built.manual_work}
 
 
 async def test_only_an_element_choice_changes_the_quoted_package():
@@ -364,7 +368,8 @@ async def test_only_an_element_choice_changes_the_quoted_package():
     built = await _proposal(_analysis(choices={"sanitari": "reuse"}), room=BAGNO, spec=spec, current=quoted,
                             words="I sanitari li tengo, riutilizzate quelli")
 
-    assert "BAG-SAN-001" in _works(first, "bagno1") and "BAG-SAN-001" not in _works(built, "bagno1")
+    assert "BAG-POSA-001" in _works(first, "bagno1") and "BAG-POSA-001" not in _works(built, "bagno1")
+    assert _works(built, "bagno1")["DEM-009"] == 1
 
 
 async def test_a_line_the_team_edited_leaves_with_its_package():

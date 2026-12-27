@@ -3,6 +3,7 @@
 before the packages use the new codes."""
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from scripts import update_price_book as script
@@ -15,6 +16,17 @@ from tests.unit.new_price_book import old_book
 NOW = datetime(2026, 12, 27, 10, 0, tzinfo=UTC)
 PATH = ("app_config", "price_book")
 NO_PACKAGES = AssemblyLibrary(version="t", description="t", assemblies=[], dependency_rules=[])
+
+
+def _packages_using(sku: str) -> AssemblyLibrary:
+    """One package with one line on `sku`, a code sold at a lump sum."""
+    return AssemblyLibrary.model_validate({
+        "version": "t", "description": "t", "dependency_rules": [],
+        "assemblies": [{
+            "id": "ASM-T", "name": "Prova", "description": "t", "triggers": ["t"], "questions_required": [],
+            "phases": [{"phase": "Lavori", "skus": [{"sku": sku, "unit": "ps", "qty_formula": "1", "note": "n"}]}],
+        }],
+    })
 
 
 @pytest.fixture
@@ -40,7 +52,9 @@ async def _saved(db: FakeDb, **edits: dict[str, Any]) -> None:
     items = old_book()
     for sku, fields in edits.items():
         next(i for i in items if i["sku"] == sku.replace("_", "-")).update(fields)
-    await price_book.save(db, [PriceBookItem(**i) for i in items], 0, "admin-a", NOW)
+    # Saved while the packages still used its codes: today's would refuse it.
+    with patch.object(price_book, "load_library", lambda: NO_PACKAGES):
+        await price_book.save(db, [PriceBookItem(**i) for i in items], 0, "admin-a", NOW)
 
 
 def _stored(db: FakeDb) -> dict[str, dict[str, Any]]:
@@ -109,8 +123,9 @@ async def test_publishing_writes_the_new_price_book_once(
 
 
 async def test_nothing_is_published_before_the_packages_use_the_new_codes(
-    db: FakeDb, capsys: pytest.CaptureFixture[str]
+    db: FakeDb, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    monkeypatch.setattr(script, "load_library", lambda: _packages_using("BAG-SAN-001"))
     await _saved(db)
     before = dict(db.docs)
 
@@ -230,16 +245,7 @@ async def test_restore_is_refused_while_the_packages_need_the_new_codes(
         sku="BAG-POSA-001", description="Posa dei sanitari", unit="ps", unit_price=650.0, category="Bagno",
     ))
     await price_book.save(db, with_new, 1, "admin-a", NOW)
-    library = AssemblyLibrary.model_validate({
-        "version": "t", "description": "t", "dependency_rules": [],
-        "assemblies": [{
-            "id": "ASM-T", "name": "Prova", "description": "t", "triggers": ["t"], "questions_required": [],
-            "phases": [{"phase": "Lavori", "skus": [
-                {"sku": "BAG-POSA-001", "unit": "ps", "qty_formula": "1", "note": "n"},
-            ]}],
-        }],
-    })
-    monkeypatch.setattr(price_book, "load_library", lambda: library)
+    monkeypatch.setattr(price_book, "load_library", lambda: _packages_using("BAG-POSA-001"))
     before = dict(db.docs)
 
     assert await script.restore(db, 1, apply=True) == 1

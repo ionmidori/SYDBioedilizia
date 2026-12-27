@@ -126,7 +126,7 @@ def test_a_chat_without_rooms_pays_whole_containers(monkeypatch: pytest.MonkeyPa
     built = build_draft(PID, UID, [UnitBuild(None, None, expansion, None)], [], to_quote=False)
 
     assert [(i.qty, i.room_id) for i in built.quote.items if i.sku == CONTAINER] == [(1.0, None)]
-    assert built.quote.financials.subtotal == Decimal("4947.00")
+    assert built.quote.financials.subtotal == Decimal("5270.10")
 
 
 def test_a_chat_without_rooms_merges_containers_and_trips() -> None:

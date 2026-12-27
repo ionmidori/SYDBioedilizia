@@ -143,7 +143,7 @@ async def test_confirm_recalculates_without_model(caplog: pytest.LogCaptureFixtu
     assert mocks["stored"]["bagno1"].measures == [StoredMeasure(name="mq", value=8, source="confirmed")]
     quote = _saved_quote(mocks["saved"])
     bagno = {i.sku: i.qty for i in quote.items if i.room_id == "bagno1"}
-    assert bagno["BAG-RIV-001"] == 18.48 and bagno["MUR-004"] == 17.6  # 8 * 2.2 * 1.05, 8 * 2.2
+    assert bagno["BAG-RIV-001"] == bagno["MUR-004"] == 23.75  # 4 × √8 m of walls, tiles up to 2.10 m
     assert mocks["saved"].await_args.kwargs["editable_only"] is True
     assert any(getattr(r, "quote_number", None) == "PRV-2026-0042" for r in caplog.records)
     assert all(PID not in str(r.__dict__) for r in caplog.records)
@@ -721,10 +721,10 @@ async def test_confirm_keeps_the_lines_the_team_edited() -> None:
     quote, _ = await _recalculated(BATH_AT_8_MQ, [*items, added])
 
     assert _lines_of(quote, "TEAM-1") == [(1, 300.0, True)]
-    assert _lines_of(quote, "BAG-RIV-001") == [(13.86, 45.0, True)]
+    assert _lines_of(quote, "BAG-RIV-001") == [(20.58, 45.0, True)]
     assert _lines_of(quote, "DEM-002") == [(8, 25.0, False)]  # the others follow the new measure
-    # 5601.00 computed, less 18.48 x 50 of listed tiles, plus the two lines of the technician.
-    assert quote.financials.subtotal == Decimal("5600.70")
+    # 5791.25 computed, less 23.75 x 50 of listed tiles, plus the two lines of the technician.
+    assert quote.financials.subtotal == Decimal("5829.85")
     assert sum(r.room_subtotal for r in quote.rooms) == quote.financials.subtotal
     assert quote.estimate.low < quote.financials.grand_total < quote.estimate.high
 
@@ -734,17 +734,17 @@ async def test_confirming_twice_keeps_one_team_line() -> None:
     first, _ = await _recalculated(BATH_AT_8_MQ, items)
     second, _ = await _recalculated(BATH_AT_8_MQ, first.items)
 
-    assert _lines_of(second, "BAG-RIV-001") == [(13.86, 45.0, True)]
+    assert _lines_of(second, "BAG-RIV-001") == [(20.58, 45.0, True)]
     assert second.items == first.items and second.financials == first.financials
 
 
 async def test_a_team_line_beside_a_computed_one_keeps_both() -> None:
     items = await _quoted_bath()
-    toilet = next(i for i in items if i.sku == "BAG-SAN-001")
-    quote, _ = await _recalculated(_measure("mq", 6), [*items, _edited(toilet, unit_price=77.0)])
+    fitting = next(i for i in items if i.sku == "BAG-POSA-001")
+    quote, _ = await _recalculated(_measure("mq", 6), [*items, _edited(fitting, unit_price=77.0)])
 
-    assert _lines_of(quote, "BAG-SAN-001") == [(1, 550.0, False), (1, 77.0, True)]
-    assert quote.financials.subtotal == Decimal("5024.00")
+    assert _lines_of(quote, "BAG-POSA-001") == [(1, 650.0, False), (1, 77.0, True)]
+    assert quote.financials.subtotal == Decimal("5347.10")
 
 
 async def test_after_a_clear_the_rooms_left_keep_the_team_lines() -> None:
@@ -753,7 +753,7 @@ async def test_after_a_clear_the_rooms_left_keep_the_team_lines() -> None:
     with _project({"bagno1": BAGNO}, _draft(), current=current) as mocks:  # "cucina1" cleared
         assert await confirmation_service.recalculate_after_clear(PID, UID) is True
 
-    assert _lines_of(_saved_quote(mocks["saved"]), "BAG-RIV-001") == [(13.86, 45.0, True)]
+    assert _lines_of(_saved_quote(mocks["saved"]), "BAG-RIV-001") == [(20.58, 45.0, True)]
 
 
 async def test_a_new_measure_flags_the_line_the_team_edited() -> None:
@@ -767,14 +767,16 @@ async def test_a_new_measure_flags_the_line_the_team_edited() -> None:
 
 
 async def test_a_kept_element_flags_the_line_the_team_edited() -> None:
-    """The client keeps the sanitary ware the technician had repriced: the line stays, to check."""
-    items = _with_edit(await _quoted_bath(), "BAG-SAN-001", unit_price=700.0)
+    """The client keeps the sanitary ware whose fitting the technician had repriced: the line stays,
+    to check."""
+    items = _with_edit(await _quoted_bath(), "BAG-POSA-001", unit_price=700.0)
     keep = ConfirmationUpdate.model_validate({"element_choices": [{"element": "sanitari", "action": "keep"}]})
     quote, checks = await _recalculated(keep, items)
 
-    assert _lines_of(quote, "BAG-SAN-001") == [(1, 700.0, True)]
-    assert quote.financials.subtotal == Decimal("5097.00")
-    assert checks == [team_line_note("BAG-SAN-001")]
+    assert _lines_of(quote, "BAG-POSA-001") == [(1, 700.0, True)]
+    assert _lines_of(quote, "DEM-009") == [(1, 100.0, False)]  # kept, but the walls come down
+    assert quote.financials.subtotal == Decimal("5420.10")
+    assert checks == [team_line_note("BAG-POSA-001")]
 
 
 async def test_a_cleared_room_loses_the_team_lines_too() -> None:
@@ -795,7 +797,7 @@ async def test_without_team_lines_the_draft_is_the_same() -> None:
 
     assert (quote.items, quote.rooms, quote.financials, quote.estimate) == (
         first.items, first.rooms, first.financials, first.estimate)
-    assert quote.financials.subtotal == Decimal("5601.00") and checks == []
+    assert quote.financials.subtotal == Decimal("5791.25") and checks == []
 
 
 @pytest.mark.parametrize("deleted", [False, True], ids=["changed", "deleted"])

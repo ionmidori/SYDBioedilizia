@@ -153,7 +153,7 @@ class TestAssemblyPrompt:
         prompt = engine._build_assembly_prompt()
         for assembly in library.assemblies:
             assert assembly.id in prompt
-        assert "Rubinetteria (fornitura)" in prompt
+        assert "Posa della rubinetteria" in prompt
 
     def test_assembly_prompt_has_measures_conditions_elements_and_no_formulas(self, engine: InsightEngine) -> None:
         """The backend computes the quantities: the model gets what to give, never a formula."""

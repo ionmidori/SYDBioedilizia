@@ -209,23 +209,26 @@ def test_bundled_library_v2_1_has_bathroom_elements() -> None:
         for e in a.elements
     }
     sanitari_work = "Smontaggio con cura e rimontaggio dei sanitari esistenti"
+    sanitari_refit = "Rimontaggio dei sanitari esistenti"
     rubinetteria_work = "Rimontaggio della rubinetteria esistente"
     assert found == {
-        ("ASM-BAGNO-FULL", "sanitari"): (["DEM-006"], ["BAG-SAN-001"], [], sanitari_work, ["DEM-002", "DEM-003"]),
+        ("ASM-BAGNO-FULL", "sanitari"): ([], ["BAG-POSA-001"], [], sanitari_refit, ["DEM-002", "DEM-003"]),
         ("ASM-BAGNO-FULL", "box_doccia"): (
-            [], ["BAG-BOX-001"], [], "Smontaggio e rimontaggio del box doccia esistente", ["DEM-002", "DEM-003"],
+            ["BAG-PIATTO-001"], ["BAG-POSA-001"], [], "Smontaggio e rimontaggio del box doccia esistente",
+            ["DEM-002", "DEM-003"],
         ),
-        ("ASM-BAGNO-FULL", "rubinetteria"): ([], [], ["Rubinetteria (fornitura)"], rubinetteria_work, ["DEM-003"]),
+        ("ASM-BAGNO-FULL", "rubinetteria"): ([], ["BAG-POSA-001"], [], rubinetteria_work, ["DEM-003"]),
         ("ASM-BAGNO-FULL", "pavimento"): (["DEM-002"], ["PAV-004", "PAV-001"], [], None, []),
         ("ASM-BAGNO-FULL", "rivestimento_pareti"): (["DEM-003"], ["MUR-004", "BAG-RIV-001"], [], None, []),
-        ("ASM-BAGNO-LIGHT", "sanitari"): (["DEM-006"], ["BAG-SAN-001"], [], sanitari_work, []),
-        ("ASM-BAGNO-LIGHT", "rubinetteria"): ([], [], ["Rubinetteria (fornitura)"], rubinetteria_work, []),
+        ("ASM-BAGNO-LIGHT", "sanitari"): ([], [], ["Rimozione, posa e allacci dei sanitari"], sanitari_work, []),
+        ("ASM-BAGNO-LIGHT", "rubinetteria"): ([], [], ["Posa della rubinetteria"], rubinetteria_work, []),
         ("ASM-CUCINA-FULL", "pavimento"): (["DEM-002"], ["PAV-004", "PAV-001"], [], None, []),
     }
     bathroom = next(a for a in library.assemblies if a.id == "ASM-BAGNO-FULL")
     assert [e.element for e in bathroom.elements] == [
         "sanitari", "box_doccia", "rubinetteria", "pavimento", "rivestimento_pareti",
     ]
+    assert {e.element: e.reuse_skus for e in bathroom.elements if e.reuse_skus} == {"sanitari": ["DEM-009"]}
 
 
 def test_element_needs_something_to_remove_or_supply() -> None:

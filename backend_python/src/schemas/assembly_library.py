@@ -149,7 +149,9 @@ class AssemblyElement(BaseModel):
     element: str = Field(..., min_length=1)
     label: str = Field(..., min_length=1)
     remove_skus: list[str] = Field(
-        default_factory=list, description="Removal lines: kept when the element is reused, dropped when it is kept in place"
+        default_factory=list,
+        description="Lines kept when the element is reused and dropped when it is kept in place: "
+        "its removal, or what putting it back needs",
     )
     supply_skus: list[str] = Field(default_factory=list, description="Lines that supply and fit the new element")
     supply_manual: list[str] = Field(

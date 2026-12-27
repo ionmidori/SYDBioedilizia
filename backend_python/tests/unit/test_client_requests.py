@@ -321,10 +321,12 @@ def _works(
     )
 
 
-def _warned(analysis: InsightAnalysis, *requests: ClientRequest) -> list[ExpansionWarning]:
+def _warned(
+    analysis: InsightAnalysis, *requests: ClientRequest, measures: dict[str, Decimal] = MEASURES
+) -> list[ExpansionWarning]:
     """What the check of the draft tells the technician, with the real library and price book."""
     library, units = _library(), price_book_units()
-    return request_warnings(requests, expand(analysis, library, units, MEASURES), analysis, library, units)
+    return request_warnings(requests, expand(analysis, library, units, measures), analysis, library, units)
 
 
 BATHROOM = "ASM-BAGNO-FULL"
@@ -333,11 +335,11 @@ WALLS = "ASM-PARETI-BIANCHE"
 
 def test_a_package_line_against_a_constraint_only_warns() -> None:
     floor = _request("keep", "pavimento", "il pavimento resta")
-    [warning] = _warned(_works(BATHROOM), floor)
+    [warning] = _warned(_works(BATHROOM), floor, measures={**MEASURES, "mq": Decimal("6.3")})
     assert warning.kind == "constraint_violated"
     assert "DEM-002" in warning.skus
-    assert warning.message.startswith("Il cliente chiede di tenere: pavimento («il pavimento resta»), ma la bozza ha DEM-002 (6 mq)")
-    assert "6,3 mq" in warning.message
+    assert warning.message.startswith("Il cliente chiede di tenere: pavimento («il pavimento resta»), ma la bozza ha DEM-002 (6,3 mq)")
+    assert "PAV-001 (6,3 mq)" in warning.message
     assert warning.message.endswith(": verificare.")
     [untouched] = _warned(_works(BATHROOM), _request("do_not_touch", "pavimento", "il pavimento no"))
     assert untouched.message.startswith("Il cliente chiede di non toccare: pavimento («il pavimento no»)")
@@ -560,16 +562,16 @@ def test_a_part_quoted_by_hand_is_not_called_missing() -> None:
 
 def test_a_package_work_quoted_by_hand_goes_against_a_limit_too() -> None:
     taps = _request("keep", "rubinetteria", "i rubinetti li teniamo")
-    [warning] = _warned(_works(BATHROOM), taps)
+    [warning] = _warned(_works("ASM-BAGNO-LIGHT"), taps)
     assert warning.kind == "constraint_violated"
-    assert "ma la bozza ha «Rubinetteria (fornitura)» da quotare a mano: verificare." in warning.message
-    assert _warned(_works(BATHROOM, choices={"rubinetteria": "keep"}), taps) == []
+    assert "ma la bozza ha «Posa della rubinetteria» da quotare a mano: verificare." in warning.message
+    assert _warned(_works("ASM-BAGNO-LIGHT", choices={"rubinetteria": "keep"}), taps) == []
 
 
 def test_what_is_not_to_be_touched_is_not_taken_off_and_put_back() -> None:
     fixtures = _request("do_not_touch", "sanitari", "i sanitari non si toccano")
     [warning] = _warned(_works(BATHROOM, choices={"sanitari": "reuse"}), fixtures)
-    assert warning.skus == ("DEM-006",)
+    assert warning.skus == ("DEM-009",)
     assert _warned(_works(BATHROOM, choices={"sanitari": "keep"}), fixtures) == []
 
 
