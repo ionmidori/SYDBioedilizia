@@ -9,6 +9,7 @@ book; never logs the project id (for guests it is an access token).
 """
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
@@ -38,6 +39,7 @@ from src.services.intervention_expansion import (
     ExpansionWarning,
     expand,
 )
+from src.services.price_book_update import successors
 from src.services.price_range import PricedLine, estimate, load_price_range_policy
 from src.services.pricing_service import PricingService
 from src.services.quote_carry_over import (
@@ -234,6 +236,8 @@ def without_removed(
 ) -> Expansion:
     """The lines of a room, computed from its `spec`, but the ones the team deleted or moved to
     another section (`CurrentQuote.taken_out`; a project-wide line is looked for in "Generale").
+    A line taken out on a replaced code stays out under the codes that take its place (`successors`),
+    with a check for the team: one new code may stand for more than the line it took out.
     `section_id` None: a chat without rooms, one section for every line.
     When the analysis that made the spec is newer than the edit, the team is told: only they
     can tell the client's new request from the model repeating itself."""
@@ -241,19 +245,34 @@ def without_removed(
         return expansion
     project_wide = load_rules().project_wide_skus if section_id is not None else frozenset[str]()
     given = {line.sku for line in expansion.lines}
+    own = {i.sku for i in current.items if i.room_id == section_id and i.manual_override}
     gone, given_again = set[str](), list[str]()
+    replaced: dict[str, list[tuple[str, datetime]]] = {}  # new code -> the lines taken out it replaces
     for (section, sku), when in current.taken_out.items():
         if section != (DEFAULT_ROOM_ID if sku in project_wide else section_id):
             continue
         gone.add(sku)
-        if spec.generated_at > when and sku in given:
-            given_again.append(sku)
+        if sku in given:
+            if spec.generated_at > when:
+                given_again.append(sku)
+            continue
+        for new in successors(sku, in_room=section_id is not None) & given - own:
+            replaced.setdefault(new, []).append((sku, when))
+    gone |= replaced.keys()
     return replace(
         expansion,
         lines=[line for line in expansion.lines if line.sku not in gone],
         warnings=[
             *(w for w in expansion.warnings if not w.skus or not gone.issuperset(w.skus)),
             *(ExpansionWarning(TAKEN_OUT_AGAIN_KIND, _taken_out_note(sku), (sku,)) for sku in given_again),
+            *(
+                ExpansionWarning(
+                    TAKEN_OUT_AGAIN_KIND if spec.generated_at > min(when for _, when in old) else "admin_check",
+                    _replaced_note(new, [sku for sku, _ in old]),
+                    (new,),
+                )
+                for new, old in sorted(replaced.items())
+            ),
         ],
     )
 
@@ -263,6 +282,46 @@ def _taken_out_note(sku: str) -> str:
         f"{sku}: riga tolta o spostata da SYD, riproposta dalla nuova analisi e lasciata fuori: "
         "verificare se il cliente la chiede di nuovo"
     )
+
+
+def _replaced_note(new: str, old: Sequence[str]) -> str:
+    return (
+        f"{new}: sostituisce {', '.join(sorted(old))}, che SYD aveva tolto, quindi è lasciata fuori: "
+        "verificare se resta qualcosa da quotare a mano"
+    )
+
+
+def _without_superseded(
+    items: list[QuoteItem], overrides: Sequence[QuoteItem], beside: Collection[tuple[str | None, str]],
+    labels: Mapping[str, str],
+) -> tuple[list[QuoteItem], list[QuoteAiWarning]]:
+    """A line the team corrected on a replaced code stands for its new codes (`successors`): the
+    computed ones go, so the work is not counted twice, and the team is told. Not when the draft
+    still computes the old code, nor when the team's line is one more beside a computed one."""
+    project_wide = load_rules().project_wide_skus
+    computed = {(i.room_id, i.sku) for i in items}
+    kept, warnings = items, list[QuoteAiWarning]()
+    for override in overrides:
+        room = override.room_id
+        new = successors(override.sku, in_room=room is not None)
+        if (room, override.sku) in computed or any((room, sku) in beside for sku in (override.sku, *new)):
+            continue
+        # The home has one of it ("Generale"): its new codes are superseded in every section.
+        anywhere = room == DEFAULT_ROOM_ID and override.sku in project_wide
+        superseded = [i for i in kept if i.sku in new and not i.manual_override and (anywhere or i.room_id == room)]
+        if not superseded:
+            continue
+        kept = [i for i in kept if i not in superseded]
+        skus = sorted({i.sku for i in superseded})
+        warnings.append(QuoteAiWarning(
+            kind="admin_check",
+            message=(
+                f"{override.sku}: riga modificata da SYD, lasciata com'è. La voce nuova che la sostituisce "
+                f"({', '.join(skus)}) non è aggiunta: verificare se resta qualcosa da quotare a mano"
+            ),
+            room_id=room, room_label=labels.get(room) if room else None, skus=[override.sku, *skus],
+        ))
+    return kept, warnings
 
 
 def _apply_manual_overrides(
@@ -359,6 +418,7 @@ def build_draft(
     with subtotals and totals recomputed on all the lines."""
     sku_list = [_priced_line(line, u.section_id) for u in units for line in u.expansion.lines]
     quote = PricingService.create_quote_from_skus(project_id, user_id, sku_list)
+    superseded: list[QuoteAiWarning] = []
     if to_quote:
         # A carried project-wide line (debris, site costs) joins the new ones: appended as it
         # is, it would be quoted twice. The team's edits stay as they are.
@@ -370,6 +430,7 @@ def build_draft(
         kept = [i for i in kept if i not in home]
         labels = {r.room_id: r.label for r in rooms} | {LEGACY_SECTION_ID: LEGACY_SECTION_LABEL}
         items = aggregate_rooms([*quote.items, *joined], labels)
+        items, superseded = _without_superseded(items, [*manual_overrides, *home], beside, labels)
         items = _apply_manual_overrides(items, [*manual_overrides, *home], beside)
         sections = room_sections(rooms, items)
         if not carried.empty:
@@ -386,7 +447,8 @@ def build_draft(
     else:
         carried = NOTHING_CARRIED
         if manual_overrides:
-            items = _apply_manual_overrides(quote.items, manual_overrides, beside)
+            items, superseded = _without_superseded(quote.items, manual_overrides, beside, {})
+            items = _apply_manual_overrides(items, manual_overrides, beside)
             quote = quote.model_copy(update={"items": items, "financials": PricingService.calculate_financials(items)})
     manual_work = [*_manual_work(units), *carried.manual_work]
     quote = quote.model_copy(update={"estimate": _estimate(units, quote.financials, len(manual_work))})
@@ -398,7 +460,7 @@ def build_draft(
     return BuiltDraft(
         quote=quote,
         manual_work=manual_work,
-        ai_warnings=[*_ai_warnings(units), *carried.warnings],
+        ai_warnings=[*_ai_warnings(units), *carried.warnings, *superseded],
         specs=[RevisionRoomSpec(room_id=u.section_id, spec=u.spec) for u in units if u.spec is not None],
     )
 

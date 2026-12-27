@@ -30,6 +30,7 @@ Gli script che leggono PDF (`extract_prezzario.py`, `pinecone_upload_pdf.py`) us
 | `inspect_pinecone.py` | Ispezione dell'indice (namespace, conteggi, query di prova) |
 | `eval_rag.py` | Valutazione RAG con Ragas e Gemini come giudice (richiede `ragas`, `langchain-google-vertexai`) |
 | `add_price_ranges.py` | Aggiunge `range_min`/`range_max` per il cliente agli SKU del seed `src/data/master_price_book.json` |
+| `update_price_book.py` | Pubblica sul listino salvato da `/admin` i codici nuovi e i prezzi del tecnico (`src/data/price_book_update.json`). Senza `--apply` mostra solo le differenze; una voce cambiata a mano si decide con `--take` o `--keep`; rifiuta finché i pacchetti del checkout usano i codici sostituiti. Lanciare `--apply` solo dopo aver controllato che la revisione online abbia i pacchetti nuovi: lo script non può vederlo |
 
 ## Manutenzione dati (scrivono su Firestore/Storage)
 

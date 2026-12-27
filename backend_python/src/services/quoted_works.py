@@ -37,6 +37,8 @@ from src.schemas.quote import REDUCED_WORKS_KIND, ManualWorkItem, QuoteAiWarning
 from src.schemas.room import DEFAULT_ROOM_ID
 from src.services.insight_engine import ElementChoice, InsightAnalysis, PackageChoice, SpecMeasure
 from src.services.intervention_expansion import MIN_QTY, ExpandedLine, Expansion, ExpansionWarning, KeptItem
+from src.services.price_book_update import successors
+from src.services.pricing_service import PricingService
 from src.services.quote_carry_over import CurrentQuote
 from src.services.room_aggregation import load_rules
 from src.utils.data_sanitizer import sanitize_line
@@ -134,8 +136,18 @@ def quoted_works(
     general_extras: dict[str, Decimal] = {}
     team_general: frozenset[str] = frozenset()
     base = _nothing
+    descriptions = {i.sku: i.description for i in [*home, *items]}
     if spec is not None:
         full = _lines(expand_spec(spec))
+        # A line quoted on a replaced code is the work the spec now gives under its new codes:
+        # kept under the old one, it would be counted a second time beside them.
+        names = {str(i["sku"]): str(i["description"]) for i in PricingService.load_price_book()}
+        for old in [sku for sku in lines if sku not in full]:
+            if new := successors(old) & full.keys():
+                del lines[old]
+                for sku in new:
+                    lines[sku] = full[sku]
+                    descriptions.setdefault(sku, names.get(sku, descriptions[old]))
         # What the quote does not have as the spec computes it (the team's own lines aside).
         changed = {
             sku for sku, qty in full.items()
@@ -171,7 +183,7 @@ def quoted_works(
         lines=lines,
         team_lines=[i for i in items if i.manual_override],
         manual={work_key(w.work): w.work for w in current.manual_work if w.room_id == room_id},
-        descriptions={i.sku: i.description for i in [*home, *items]},
+        descriptions=descriptions,
         general_skus=general,
         prezzario={
             i.sku: PrezzarioLine.model_validate({

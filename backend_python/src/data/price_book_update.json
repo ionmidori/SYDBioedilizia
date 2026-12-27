@@ -1,0 +1,53 @@
+{
+  "description": "Price book changes of the technician's answers (26 Dec 2026, plan 000.2). Published by scripts/update_price_book.py; `replaces` is also read by the quote (src/services/price_book_update.py). `was` is the price book before the change: a different live value was set by hand in /admin.",
+  "new_items": [
+    {"replaces": ["BAG-SAN-001", "BAG-BOX-001"], "item": {"sku": "BAG-POSA-001", "description": "Posa di sanitari, box doccia e rubinetteria (forniture escluse)", "unit": "ps", "unit_price": 650.0, "range_min": 600.0, "range_max": 700.0, "category": "Bagno", "subcategory": "Sanitari", "vat_agevolata": true, "min_qty": 1.0, "max_qty": 10.0, "tags": ["bagno", "sanitari", "box", "rubinetteria", "posa"]}},
+    {"replaces": ["IMP-ID-002"], "item": {"sku": "BAG-PIATTO-001", "description": "Posa piatto doccia e scarico (piatto escluso)", "unit": "cad", "unit_price": 250.0, "range_min": 200.0, "range_max": 300.0, "category": "Bagno", "subcategory": "Doccia", "vat_agevolata": true, "min_qty": 1.0, "max_qty": 5.0, "tags": ["bagno", "doccia", "piatto", "scarico"]}},
+    {"replaces": ["BAG-IMP-001"], "item": {"sku": "BAG-IMP-002", "description": "Impermeabilizzazione zona doccia, a corpo", "unit": "ps", "unit_price": 90.0, "range_min": 90.0, "range_max": 90.0, "category": "Bagno", "subcategory": "Impermeabilizzazione", "vat_agevolata": true, "min_qty": 1.0, "max_qty": 5.0, "tags": ["bagno", "impermeabilizzazione", "doccia"]}},
+    {"replaces": ["DEM-006"], "item": {"sku": "DEM-009", "description": "Smontaggio sanitari da conservare", "unit": "ps", "unit_price": 100.0, "range_min": 100.0, "range_max": 100.0, "category": "Demolizioni", "subcategory": "Sanitari", "vat_agevolata": true, "min_qty": 1.0, "max_qty": 10.0, "tags": ["demolizione", "sanitari", "smontaggio", "bagno"]}},
+    {"replaces": ["TERM-RAD-001"], "item": {"sku": "TERM-RAD-002", "description": "Sostituzione termosifone nello stesso punto (termosifone escluso)", "unit": "cad", "unit_price": 100.0, "range_min": 100.0, "range_max": 100.0, "category": "Riscaldamento", "subcategory": "Radiatori", "vat_agevolata": true, "min_qty": 1.0, "max_qty": 20.0, "tags": ["riscaldamento", "radiatore", "termosifone"]}},
+    {"replaces": ["TERM-CAL-001"], "item": {"sku": "TERM-CAL-002", "description": "Montaggio caldaia, con smontaggio e smaltimento della vecchia", "unit": "cad", "unit_price": 350.0, "range_min": 350.0, "range_max": 350.0, "category": "Riscaldamento", "subcategory": "Caldaie", "vat_agevolata": true, "min_qty": 1.0, "max_qty": 3.0, "tags": ["riscaldamento", "caldaia", "montaggio"]}},
+    {"replaces": ["TERM-CAL-001"], "item": {"sku": "TERM-CAL-003", "description": "Fornitura caldaia a condensazione", "unit": "cad", "unit_price": 1100.0, "range_min": 800.0, "range_max": 1400.0, "category": "Riscaldamento", "subcategory": "Caldaie", "vat_agevolata": true, "min_qty": 1.0, "max_qty": 3.0, "tags": ["riscaldamento", "caldaia", "condensazione", "fornitura"]}},
+    {"replaces": ["INF-FIN-001", "INF-FIN-002"], "item": {"sku": "INF-FIN-003", "description": "Infissi forniti e montati, con smaltimento dei vecchi", "unit": "mq", "unit_price": 400.0, "range_min": 400.0, "range_max": 400.0, "category": "Infissi", "subcategory": "Finestre", "vat_agevolata": true, "min_qty": 1.0, "max_qty": 100.0, "tags": ["infisso", "finestra", "fornitura", "posa"]}},
+    {"replaces": ["INF-POR-001"], "item": {"sku": "INF-POR-004", "description": "Montaggio porta interna (porta esclusa)", "unit": "cad", "unit_price": 80.0, "range_min": 80.0, "range_max": 80.0, "category": "Infissi", "subcategory": "Porte interne", "vat_agevolata": false, "min_qty": 1.0, "max_qty": 20.0, "tags": ["infisso", "porta", "interna", "montaggio"]}},
+    {"replaces": ["MUR-001"], "item": {"sku": "MUR-006", "description": "Parete in cartongesso finita", "unit": "mq", "unit_price": 100.0, "range_min": 100.0, "category": "Opere Murarie", "subcategory": "Partizioni", "vat_agevolata": true, "min_qty": 1.0, "max_qty": 500.0, "tags": ["muratura", "cartongesso", "parete", "tramezzi"]}},
+    {"item": {"sku": "MUR-007", "description": "Parete in pannelli tipo Alfa", "unit": "mq", "unit_price": 67.5, "range_min": 65.0, "range_max": 70.0, "category": "Opere Murarie", "subcategory": "Partizioni", "vat_agevolata": true, "min_qty": 1.0, "max_qty": 500.0, "tags": ["muratura", "pannelli", "alfa", "parete"]}},
+    {"item": {"sku": "MUR-008", "description": "Rasatura con ZL e stucco, da aggiungere alla pittura", "unit": "mq", "unit_price": 25.0, "range_min": 25.0, "range_max": 25.0, "category": "Opere Murarie", "subcategory": "Intonaci", "vat_agevolata": true, "min_qty": 5.0, "max_qty": 2000.0, "tags": ["rasatura", "stucco", "pareti", "finitura"]}},
+    {"replaces": ["IMP-ID-001"], "item": {"sku": "CUC-ID-001", "description": "Punto acqua della cucina (carico e scarico)", "unit": "cad", "unit_price": 300.0, "range_min": 300.0, "range_max": 300.0, "category": "Cucina", "subcategory": "Impianto idraulico", "vat_agevolata": true, "min_qty": 1.0, "max_qty": 3.0, "tags": ["cucina", "idraulico", "acqua", "lavello"]}},
+    {"item": {"sku": "CUC-RIV-001", "description": "Posa paraschizzi cucina (piastrelle escluse)", "unit": "mq", "unit_price": 42.5, "range_min": 35.0, "range_max": 50.0, "category": "Cucina", "subcategory": "Rivestimenti", "vat_agevolata": true, "min_qty": 1.0, "max_qty": 30.0, "tags": ["cucina", "paraschizzi", "rivestimento", "posa"]}},
+    {"item": {"sku": "DEM-010", "description": "Smontaggio e rimontaggio della cucina esistente", "unit": "cad", "unit_price": 375.0, "range_min": 350.0, "range_max": 400.0, "category": "Demolizioni", "subcategory": "Cucina", "vat_agevolata": true, "min_qty": 1.0, "max_qty": 3.0, "tags": ["cucina", "smontaggio", "rimontaggio"]}},
+    {"item": {"sku": "PAV-006", "description": "Battiscopa", "unit": "ml", "unit_price": 6.0, "range_min": 5.0, "range_max": 7.0, "category": "Pavimentazioni", "subcategory": "Battiscopa", "vat_agevolata": true, "min_qty": 1.0, "max_qty": 500.0, "tags": ["pavimento", "battiscopa"]}},
+    {"item": {"sku": "INF-CTR-001", "description": "Controtelaio per finestra", "unit": "cad", "unit_price": 37.5, "range_min": 35.0, "range_max": 40.0, "category": "Infissi", "subcategory": "Finestre", "vat_agevolata": true, "min_qty": 1.0, "max_qty": 30.0, "tags": ["infisso", "controtelaio"]}},
+    {"item": {"sku": "INF-SOG-001", "description": "Montaggio soglia (soglia esclusa)", "unit": "cad", "unit_price": 150.0, "range_min": 150.0, "range_max": 150.0, "category": "Infissi", "subcategory": "Soglie", "vat_agevolata": true, "min_qty": 1.0, "max_qty": 30.0, "tags": ["soglia", "montaggio"]}},
+    {"item": {"sku": "SMAL-003", "description": "Viaggio in discarica con le macerie, 2 mc", "unit": "cad", "unit_price": 160.0, "range_min": 160.0, "range_max": 160.0, "category": "Smaltimento", "subcategory": "Macerie", "vat_agevolata": false, "min_qty": 1.0, "max_qty": 20.0, "tags": ["smaltimento", "macerie", "discarica"]}}
+  ],
+  "price_changes": [
+    {"sku": "DEM-001", "was": {"unit_price": 25.0, "range_min": 20.0, "range_max": 30.0}, "now": {"unit_price": 27.5, "range_min": 25.0, "range_max": 30.0}},
+    {"sku": "DEM-002", "was": {"unit_price": 18.5, "range_min": 15.0, "range_max": 20.0}, "now": {"unit_price": 25.0, "range_min": 25.0, "range_max": 25.0}},
+    {"sku": "DEM-003", "was": {"unit_price": 22.0, "range_min": 20.0, "range_max": 25.0}, "now": {"unit_price": 25.0, "range_min": 25.0, "range_max": 25.0}},
+    {"sku": "PAV-004", "was": {"unit_price": 22.0, "range_min": 20.0, "range_max": 25.0}, "now": {"unit_price": 35.0, "range_min": 35.0, "range_max": 35.0}},
+    {"sku": "IMP-ID-001", "was": {"unit_price": 180.0, "range_min": 150.0, "range_max": 230.0}, "now": {"unit_price": 280.0, "range_min": 280.0, "range_max": 280.0}},
+    {"sku": "PAV-001", "was": {"unit_price": 30.0, "range_min": 25.0, "range_max": 35.0}, "now": {"unit_price": 50.0, "range_min": 50.0, "range_max": 50.0}},
+    {"sku": "BAG-RIV-001", "was": {"unit_price": 38.0, "range_min": 30.0, "range_max": 55.0}, "now": {"unit_price": 50.0, "range_min": 50.0, "range_max": 50.0}},
+    {"sku": "PAV-005", "was": {"unit_price": 65.0, "range_min": 60.0, "range_max": 80.0}, "now": {"unit_price": 90.0, "range_min": 90.0, "range_max": 90.0}},
+    {"sku": "PIT-001", "was": {"unit_price": 12.0, "range_min": 10.0, "range_max": 15.0, "description": "Tinteggiatura pareti e soffitti con pittura lavabile bianca (2 mani)"}, "now": {"unit_price": 15.0, "range_min": 15.0, "range_max": 15.0, "description": "Tinteggiatura pareti e soffitti con pittura lavabile bianca (2 mani), buchi, angoli e cornici compresi"}},
+    {"sku": "MUR-005", "was": {"unit_price": 14.0, "range_min": 10.0, "range_max": 20.0, "description": "Rasatura fine pareti con gesso o stucco (finitura pittura)"}, "now": {"unit_price": 12.5, "range_min": 10.0, "range_max": 15.0, "description": "Rasatura pareti con solo stucco, da aggiungere alla pittura"}},
+    {"sku": "CS-001", "was": {"unit_price": 42.0, "range_min": 35.0, "range_max": 55.0}, "now": {"unit_price": 70.0, "range_min": 70.0, "range_max": null}},
+    {"sku": "TERM-PAV-001", "was": {"unit_price": 75.0, "range_min": 55.0, "range_max": 110.0}, "now": {"unit_price": 80.0, "range_min": 80.0, "range_max": 80.0}},
+    {"sku": "IMP-EL-001", "was": {"range_min": 45.0, "range_max": 70.0}, "now": {"range_min": 45.0, "range_max": 80.0}},
+    {"sku": "ISO-TERM-001", "was": {"range_min": 80.0, "range_max": 120.0, "description": "Cappotto termico esterno (pannelli EPS 10cm + rasatura + rete + finitura)"}, "now": {"range_min": 70.0, "range_max": 120.0, "description": "Cappotto termico esterno (pannelli EPS 10cm + rasatura + rete + finitura), pittura ai silossani compresa, ponteggio escluso"}}
+  ],
+  "retired": {
+    "BAG-SAN-001": {"unit_price": 550.0, "range_min": 410.0, "range_max": 820.0},
+    "BAG-BOX-001": {"unit_price": 650.0, "range_min": 490.0, "range_max": 980.0},
+    "IMP-ID-002": {"unit_price": 320.0, "range_min": 270.0, "range_max": 420.0},
+    "BAG-IMP-001": {"unit_price": 55.0, "range_min": 40.0, "range_max": 80.0},
+    "DEM-006": {"unit_price": 120.0, "range_min": 110.0, "range_max": 140.0},
+    "TERM-RAD-001": {"unit_price": 220.0, "range_min": 160.0, "range_max": 330.0},
+    "TERM-CAL-001": {"unit_price": 1200.0, "range_min": 900.0, "range_max": 1800.0},
+    "INF-FIN-001": {"unit_price": 420.0, "range_min": 320.0, "range_max": 630.0},
+    "INF-FIN-002": {"unit_price": 680.0, "range_min": 510.0, "range_max": 1020.0},
+    "INF-POR-001": {"unit_price": 380.0, "range_min": 280.0, "range_max": 570.0},
+    "MUR-001": {"unit_price": 45.0, "range_min": 40.0, "range_max": 60.0}
+  }
+}
