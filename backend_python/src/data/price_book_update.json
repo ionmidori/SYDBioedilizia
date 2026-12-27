@@ -38,16 +38,16 @@
     {"sku": "ISO-TERM-001", "was": {"range_min": 80.0, "range_max": 120.0, "description": "Cappotto termico esterno (pannelli EPS 10cm + rasatura + rete + finitura)"}, "now": {"range_min": 70.0, "range_max": 120.0, "description": "Cappotto termico esterno (pannelli EPS 10cm + rasatura + rete + finitura), pittura ai silossani compresa, ponteggio escluso"}}
   ],
   "retired": {
-    "BAG-SAN-001": {"unit_price": 550.0, "range_min": 410.0, "range_max": 820.0},
-    "BAG-BOX-001": {"unit_price": 650.0, "range_min": 490.0, "range_max": 980.0},
-    "IMP-ID-002": {"unit_price": 320.0, "range_min": 270.0, "range_max": 420.0},
-    "BAG-IMP-001": {"unit_price": 55.0, "range_min": 40.0, "range_max": 80.0},
-    "DEM-006": {"unit_price": 120.0, "range_min": 110.0, "range_max": 140.0},
-    "TERM-RAD-001": {"unit_price": 220.0, "range_min": 160.0, "range_max": 330.0},
-    "TERM-CAL-001": {"unit_price": 1200.0, "range_min": 900.0, "range_max": 1800.0},
-    "INF-FIN-001": {"unit_price": 420.0, "range_min": 320.0, "range_max": 630.0},
-    "INF-FIN-002": {"unit_price": 680.0, "range_min": 510.0, "range_max": 1020.0},
-    "INF-POR-001": {"unit_price": 380.0, "range_min": 280.0, "range_max": 570.0},
-    "MUR-001": {"unit_price": 45.0, "range_min": 40.0, "range_max": 60.0}
+    "BAG-SAN-001": {"unit_price": 550.0, "range_min": 410.0, "range_max": 820.0, "unit": "ps", "description": "Fornitura e posa sanitari completi (WC, bidet, lavabo con colonna)"},
+    "BAG-BOX-001": {"unit_price": 650.0, "range_min": 490.0, "range_max": 980.0, "unit": "cad", "description": "Fornitura e posa box doccia in vetro temperato (80x80 o su misura)"},
+    "IMP-ID-002": {"unit_price": 320.0, "range_min": 270.0, "range_max": 420.0, "unit": "cad", "description": "Fornitura e posa piatto doccia con scarico a pavimento e piletta"},
+    "BAG-IMP-001": {"unit_price": 55.0, "range_min": 40.0, "range_max": 80.0, "unit": "mq", "description": "Impermeabilizzazione piano doccia/vasca con guaina liquida e tessuto non tessuto"},
+    "DEM-006": {"unit_price": 120.0, "range_min": 110.0, "range_max": 140.0, "unit": "ps", "description": "Rimozione sanitari completi (WC + bidet + lavabo)"},
+    "TERM-RAD-001": {"unit_price": 220.0, "range_min": 160.0, "range_max": 330.0, "unit": "cad", "description": "Sostituzione radiatore in alluminio (compreso smaltimento vecchio)"},
+    "TERM-CAL-001": {"unit_price": 1200.0, "range_min": 900.0, "range_max": 1800.0, "unit": "cad", "description": "Sostituzione caldaia a condensazione (posa, collaudo, fumi max 5 ml)"},
+    "INF-FIN-001": {"unit_price": 420.0, "range_min": 320.0, "range_max": 630.0, "unit": "cad", "description": "Fornitura e posa finestra PVC doppio vetro basso-emissivo (60x120 cm)"},
+    "INF-FIN-002": {"unit_price": 680.0, "range_min": 510.0, "range_max": 1020.0, "unit": "cad", "description": "Fornitura e posa finestra alluminio taglio termico triplo vetro (60x120 cm)"},
+    "INF-POR-001": {"unit_price": 380.0, "range_min": 280.0, "range_max": 570.0, "unit": "cad", "description": "Fornitura e posa porta interna battente con telaio e maniglia (80x210)"},
+    "MUR-001": {"unit_price": 45.0, "range_min": 40.0, "range_max": 60.0, "unit": "mq", "description": "Costruzione tramezzi in cartongesso (lastra singola, senza isolamento)"}
   }
 }

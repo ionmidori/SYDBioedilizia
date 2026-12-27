@@ -117,9 +117,8 @@ def plan_update(
         if live is None:
             continue
         was = fields.model_dump(exclude_unset=True)
-        if any(live.get(name) != value for name, value in was.items()) and not decided(
-            sku, f"cambiata a mano, ma andrebbe tolta: prezzo {_shown(live.get('unit_price'))}"
-        ):
+        edits = _differences(was, {name: live.get(name) for name in was})
+        if edits and not decided(sku, f"cambiata a mano ({edits}), ma andrebbe tolta"):
             continue
         plan.changes.append(f"{sku}: esce dal listino (sostituita)")
         del plan.items[sku]

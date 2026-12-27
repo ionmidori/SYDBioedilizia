@@ -9,14 +9,17 @@ from src.schemas.price_book import PriceBookItem, PutPriceBookBody
 from src.schemas.quote import QuoteItem
 from src.schemas.room import DEFAULT_ROOM_ID
 from src.services import price_book
+from src.services.assembly_library import load_library
+from src.services.insight_engine import SKUItemSuggestion
 from src.services.intervention_expansion import TAKEN_OUT_AGAIN_KIND, Expansion
 from src.services.price_book_update import load_update, successors
 from src.services.pricing_service import PricingService
 from src.services.quote_build import BuiltDraft, build_draft, build_draft_keeping, without_removed
 from src.services.quote_carry_over import CurrentQuote
-from src.services.quoted_works import quoted_works
+from src.services.quoted_works import QuotedWorks, add_quoted_works, quoted_works
 from src.utils.datetime_utils import utc_now
 from tests.unit.test_quote_carry_over_specs import PID, ROOMS, UID, _line, _spec, _unit
+from tests.unit.test_quoted_works import _analysis
 
 # The plan's table (000.2), not the data file's copy of it.
 CONFIRMED = {
@@ -272,3 +275,65 @@ def test_a_new_code_read_from_an_old_line_has_its_own_name() -> None:
     names = {new.item.sku: new.item.description for new in load_update().new_items}
     assert quoted.descriptions["TERM-CAL-002"] == names["TERM-CAL-002"]
     assert quoted.descriptions["TERM-CAL-003"] == names["TERM-CAL-003"]
+
+
+def _bathroom_quoted(lines: list[QuoteItem], *given: tuple[str, str]) -> QuotedWorks:
+    """The quoted bathroom, whose stored package now gives the lines `given` (code, quantity)."""
+    def expand_spec(stored: RoomInterventionSpec) -> Expansion:
+        fitted = [replace(_line(sku, qty), assembly_id="ASM-BAGNO-FULL") for sku, qty in given]
+        return Expansion(lines=fitted if stored.packages else [])
+
+    current = CurrentQuote(items=lines, rooms=[], manual_work=[])
+    spec = _spec(packages=[StoredPackage(assembly_id="ASM-BAGNO-FULL")])
+    book = {str(i["sku"]) for i in _new_book()}
+    return quoted_works(current, "bagno1", spec, expand_spec, book, use_prezzario=False)
+
+
+@pytest.mark.parametrize(
+    ("dropped", "stays"), [((), True), (("ASM-BAGNO-FULL",), False)], ids=["package kept", "package dropped"],
+)
+def test_a_line_the_team_edited_on_an_old_code_is_the_same_work_as_its_new_one(
+    dropped: tuple[str, ...], stays: bool
+) -> None:
+    quoted = _bathroom_quoted([_team("BAG-SAN-001"), _quoted("PAV-001", 30)], ("BAG-POSA-001", "1"), ("PAV-001", "1"))
+    # The package stays one: the team's line stands for the fitting it would compute.
+    assert "ASM-BAGNO-FULL" in quoted.exact
+
+    analysis = _analysis(dropped=dropped, suggestions=())
+    merged = add_quoted_works(analysis, quoted, load_library(), {}, lambda part: [])
+
+    team = [i.sku for i in merged.team_lines] if merged is not None else [i.sku for i in quoted.team_lines]
+    assert team == (["BAG-SAN-001"] if stays else [])
+
+
+def test_a_line_the_team_edited_is_checked_when_its_new_code_is_asked() -> None:
+    quoted = _bathroom_quoted([_team("BAG-SAN-001")], ("BAG-POSA-001", "1"))
+    suggestion = SKUItemSuggestion(sku="BAG-POSA-001", qty=1, ai_reasoning="richiesta", phase="Lavori")
+    merged = add_quoted_works(_analysis(suggestions=(suggestion,)), quoted, load_library(), {}, lambda part: [])
+
+    assert merged is not None
+    assert [note for note in merged.notes if note.startswith("BAG-SAN-001")]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "kept"),
+    [
+        ([("BAG-SAN-001", 2.0), ("BAG-BOX-001", 1.0)], "BAG-POSA-001", 2),
+        ([("INF-FIN-001", 3.0)], "INF-FIN-003", 5),  # pieces become square metres: the spec's
+    ],
+    ids=["same unit", "another unit"],
+)
+def test_an_old_line_keeps_its_quoted_quantity_on_the_new_code(
+    old: list[tuple[str, float]], new: str, kept: int
+) -> None:
+    book = {str(i["sku"]): i for i in _new_book()}
+    lines = [
+        _quoted(sku, 100).model_copy(update={"qty": qty, "unit": book[sku]["unit"]}) for sku, qty in old
+    ]
+    if new == "BAG-POSA-001":
+        lines = [line.model_copy(update={"unit": "ps"}) for line in lines]
+        quoted = _bathroom_quoted(lines, (new, "1"))
+    else:
+        quoted = _bathroom_quoted(lines, (new, "5"))
+
+    assert dict(quoted.lines) == {new: kept}

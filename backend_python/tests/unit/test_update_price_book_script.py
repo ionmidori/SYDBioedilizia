@@ -174,3 +174,15 @@ async def test_a_code_cannot_be_both_kept_and_taken(
 def test_a_repeated_option_adds_its_codes() -> None:
     args = script.parse_args(["--keep", "PAV-001", "--keep", "SC-002", "DEM-002", "--take", "MUR-005"])
     assert (args.keep, args.take, args.apply) == (["PAV-001", "SC-002", "DEM-002"], ["MUR-005"], False)
+
+
+@pytest.mark.parametrize("edit", [{"description": "Un altro lavoro"}, {"unit": "cad"}], ids=["words", "unit"])
+async def test_a_replaced_code_rewritten_by_hand_is_not_removed_silently(
+    db: FakeDb, packages_updated: None, capsys: pytest.CaptureFixture[str], edit: dict[str, str]
+) -> None:
+    await _saved(db, BAG_SAN_001=edit)
+
+    assert await script.run(db, apply=True) == 1
+
+    assert "BAG-SAN-001" in _stored(db)
+    assert "BAG-SAN-001: cambiata a mano" in capsys.readouterr().out

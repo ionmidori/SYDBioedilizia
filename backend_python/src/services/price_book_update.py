@@ -26,6 +26,7 @@ class PriceFields(BaseModel):
     range_min: float | None = None
     range_max: float | None = None
     description: str | None = None
+    unit: str | None = None
 
 
 class NewItem(BaseModel):
