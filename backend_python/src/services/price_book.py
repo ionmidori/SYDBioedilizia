@@ -10,8 +10,9 @@ Price book storage — Firestore is the source of truth, the bundled JSON is the
 * A save needs the version the editor read (`If-Match`): a concurrent edit
   ends in 409, never in a silent overwrite.
 * Every version is kept in `history` (who, when, why, how many lines changed)
-  so a bad edit can be traced, and restored (scripts/update_price_book.py). History entries have auto ids: a replaced or
-  reset document can never overwrite an earlier entry.
+  so a bad edit can be traced, and restored (scripts/update_price_book.py).
+  History entries have auto ids: a replaced or reset document can never
+  overwrite an earlier entry.
 * A save cannot remove, rename or change the unit of a SKU the assembly
   library uses (src/services/assembly_library.py).
 """
