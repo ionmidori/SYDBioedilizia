@@ -144,6 +144,17 @@ def test_each_debris_line_holds_the_part_of_the_volume_it_takes_away() -> None:
     assert [(i.sku, i.debris_mc) for i in again] == [(CONTAINER, 7.0), (TRIP, 0.5)]
 
 
+def test_the_rounding_of_the_shares_is_not_read_again_as_debris() -> None:
+    """0.51 + 0.50 of a container are 7.07 m³ and one container: the 0.07 the rounding added
+    must not become a trip when the line is read again."""
+    first = aggregate_rooms([_priced(CONTAINER, 0.51), _priced(CONTAINER, 0.50, "cucina1")], rules=RULES,
+                            debris_units=_units(TRIP))
+    assert [(i.sku, i.qty, i.debris_mc) for i in first] == [(CONTAINER, 1.0, 7.0)]
+
+    again = aggregate_rooms(first, rules=RULES, debris_units=_units(TRIP))
+    assert [(i.sku, i.qty) for i in again] == [(CONTAINER, 1.0)]
+
+
 # ── The team's corrections ────────────────────────────────────────────────────
 
 

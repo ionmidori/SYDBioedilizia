@@ -168,9 +168,9 @@ def _debris_lines(
     note = f"{where}: circa {volume:.1f} m³, {' e '.join(texts)}"
     out: list[QuoteItem] = []
     left = volume
-    for index, (line, qty) in enumerate(parts):
-        # Each line holds what it takes away, the last one the rest: together, the volume.
-        taken = left if index == len(parts) - 1 else min(left, qty * _capacity_mc(line.sku, rules))
+    for line, qty in parts:
+        # What the line takes away, never more than it holds: the rounding left over is not debris.
+        taken = min(left, qty * _capacity_mc(line.sku, rules))
         left -= taken
         priced = _priced(line, Decimal(qty), room_id=room_id, note=note)
         out.append(priced.model_copy(update={"debris_mc": float(taken)}))

@@ -401,6 +401,8 @@ class _Draft:
     manual_work: list[ManualWork] = field(default_factory=list)
     warnings: list[ExpansionWarning] = field(default_factory=list)
     missing_measures: list[str] = field(default_factory=list)
+    # Measures given with two values: no other measure can stand for them.
+    open_values: frozenset[str] = frozenset()
 
     def add_manual(self, work: str, origin: ManualOrigin, sku: str | None = None) -> None:
         if all(m.work != work for m in self.manual_work):
@@ -432,7 +434,8 @@ def _line_quantity(
         value = evaluate_formula(formula, measures)
     except MissingMeasure as exc:
         # A perimeter is missing without the floor area it is estimated from: ask for that.
-        draft.missing("mq" if exc.variable == "ml_perimetro" and "mq" not in measures else exc.variable)
+        estimated = exc.variable == "ml_perimetro" and exc.variable not in draft.open_values
+        draft.missing("mq" if estimated and "mq" not in measures else exc.variable)
         return None
     except ArithmeticError:
         # A library formula the validator admits but the measures break (e.g. a zero divisor).
@@ -880,9 +883,9 @@ def expand(
     `prezzario_fallback`, and stored on the spec) become priced lines, not manual work.
     A perimeter or tile height nobody gave is estimated (`fallback_measures`), never stored;
     not when it was given with two values (in `analysis`, or `unsettled` in a stored spec)."""
-    draft = _Draft()
     conflicts = conflicting_measures(analysis)
-    open_values = conflicts.keys() | set(unsettled)
+    open_values = frozenset(conflicts) | frozenset(unsettled)
+    draft = _Draft(open_values=open_values)
     fallbacks = {name: value for name, value in fallback_measures(measures).items() if name not in open_values}
     measures = {**measures, **fallbacks}
     for name, values in conflicts.items():

@@ -939,3 +939,12 @@ def test_two_values_of_a_perimeter_are_asked_not_estimated(units: dict[str, str]
     for found in (result, expand_stored_spec(spec, library, units)):
         assert (found.lines, found.missing_measures) == ([], ["ml_perimetro"])
         assert not any("Perimetro" in note for note in _checks(found))
+
+
+def test_two_perimeters_without_the_floor_area_ask_which_perimeter(units: dict[str, str]) -> None:
+    """Asking for the floor area would not unblock the line: nothing is estimated from it here."""
+    two = [SpecMeasure(name="ml_perimetro", value=value, source="declared") for value in (12, 18)]
+
+    result = _run(_one_line_library("ml_perimetro"), units, _analysis(("ASM-T", []), measures=two))
+
+    assert (result.lines, result.missing_measures) == ([], ["ml_perimetro"])
