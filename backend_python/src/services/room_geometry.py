@@ -27,18 +27,23 @@ def height_assumed(height_m: Decimal | None) -> bool:
     return height_m is None or not (Decimal(0) < height_m <= MAX_HEIGHT_M)
 
 
+def wall_area(perimeter_ml: Decimal, height_m: Decimal | None = None) -> Decimal:
+    """The gross walls of a room with this perimeter."""
+    height = DEFAULT_HEIGHT_M if height_m is None or height_assumed(height_m) else height_m
+    return round_half_up(perimeter_ml * height, _PLACES)
+
+
 def derive_measures(
     length_m: Decimal | None, width_m: Decimal | None, height_m: Decimal | None
 ) -> dict[str, Decimal]:
     """`mq`, `ml_perimetro` and `mq_pareti` of a rectangular room, or {} without both dimensions."""
     if length_m is None or width_m is None or not _valid_dimension(length_m) or not _valid_dimension(width_m):
         return {}
-    height = DEFAULT_HEIGHT_M if height_m is None or height_assumed(height_m) else height_m
     perimeter = (length_m + width_m) * 2
     return {
         "mq": round_half_up(length_m * width_m, _PLACES),
         "ml_perimetro": round_half_up(perimeter, _PLACES),
-        "mq_pareti": round_half_up(perimeter * height, _PLACES),
+        "mq_pareti": wall_area(perimeter, height_m),
     }
 
 

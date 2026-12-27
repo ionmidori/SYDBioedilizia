@@ -172,6 +172,21 @@ class TestAssemblyPrompt:
         windows = prompt.split("(`ASM-INFISSI`)", 1)[1].split("###", 1)[0]
         assert "`if_pvc`" in windows and "`if_alluminio`" in windows, "conditions of works by hand"
 
+    def test_the_prompt_asks_no_waste(self, engine: InsightEngine) -> None:
+        """The prices include the waste, and the walls are gross (L4, §000.3)."""
+        prompt = engine._build_system_prompt("", "")
+        assert "+5%" not in prompt
+        assert "aperture" not in prompt
+
+    def test_the_prompt_explains_the_new_choices_and_the_debris(self, engine: InsightEngine) -> None:
+        prompt = engine._build_system_prompt("", "")
+        for condition in (
+            "if_sopra_esistente", "if_vasca_nuova", "if_rimozione_vasca", "if_induzione", "if_cucina_da_rimontare",
+            "if_solo_pittura", "if_rasatura_zl", "if_cambio_caldaia", "if_interno",
+        ):
+            assert f"`{condition}`" in prompt
+        assert "`SMAL-003`" in prompt
+
     def test_every_package_and_element_named_in_the_system_prompt_exists(self, engine: InsightEngine) -> None:
         """Rules and few-shot name packages and elements: a stale name would teach a value the schema rejects."""
         library = assembly_library.load_library()

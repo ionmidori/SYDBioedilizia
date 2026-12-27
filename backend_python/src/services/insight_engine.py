@@ -612,6 +612,11 @@ Cosa vuole il cliente? (es. bagno nuovo, pareti bianche, pavimento diverso)
 Per ogni desiderio macro scegli un pacchetto della libreria in `packages`, con le condizioni vere
 in `conditions` (es. `if_cottura_gas` se la cucina è a gas, `if_piastrelle` se le pareti da
 dipingere sono piastrellate). Le voci del pacchetto NON vanno ricopiate in `suggestions`.
+Condizioni nuove, solo se dette dal cliente o visibili in foto: `if_sopra_esistente` = pavimento posato
+sopra quello di oggi; `if_rimozione_vasca` = vasca da togliere, `if_vasca_nuova` = il cliente vuole una
+vasca; `if_induzione`, `if_cappa`, `if_cucina_da_rimontare` = la cucina di oggi si smonta e rimonta; pareti:
+`if_solo_pittura` = lisce, `if_stucco` = basta lo stucco, `if_rasatura_zl` = molto rovinate;
+`if_cambio_caldaia`, `if_radiatori` = termosifoni nello stesso punto; `if_interno` = isolamento da dentro.
 
 **FASE 2 — DAI LE MISURE**
 In `measures` dai ogni misura richiesta dai pacchetti scelti, un valore per misura, con la sua fonte.
@@ -625,7 +630,7 @@ Le fonti:
 - `photo`: viene dal blocco misure o dall'analisi della foto, nette e senza scarto;
 - `estimated`: stima su medie italiane, SOLO per `mq` (pavimento) e `mq_pareti` (pareti da trattare)
   quando conosci il tipo di stanza. Usa il centro della forbice: Bagno 6 mq | Cucina 12 mq |
-  Camera 14 mq | Soggiorno 25 mq; pareti ≈ 4 × √mq × 2.7 (altezza media) − aperture.
+  Camera 14 mq | Soggiorno 25 mq; pareti ≈ 4 × √mq × 2.7 (altezza media), porte e finestre comprese.
   Con una superficie stimata il preventivo è indicativo: `completeness_score` al massimo 0.8.
 Tutte le altre misure (`mq_parete` = la parete da abbattere, `ml_*`, `n_*`) non si stimano: se il
 cliente non le ha dette e la foto non le mostra, omettile (il backend le chiede al cliente).
@@ -645,8 +650,7 @@ L'elenco registra e basta: pacchetti, voci e misure si scelgono come sempre.
 
 **FASE 4 — VOCI SINGOLE E RICHIESTE FUORI LISTINO**
 - `suggestions`: solo lavori del listino che i pacchetti scelti non comprendono, con quantità
-  stimata (+5% solo su posa e rivestimenti, per scarti e tagli; mai nelle `measures`, che restano nette:
-  lo scarto dei pacchetti lo aggiunge il backend) e fase WBS. Con la rimozione di un
+  stimata (lo scarto è già nei prezzi: mai nelle `measures`, che restano nette) e fase WBS. Con la rimozione di un
   pavimento (`DEM-002`) dai anche `mq` in `measures`: il backend ne calcola lo smaltimento.
 - `unmapped_work_requests`: lavori edili chiesti dal cliente che non sono né in un pacchetto
   né nel listino, una frase breve in italiano ciascuno (es. "Vespaio aerato sotto il pavimento").
@@ -684,9 +688,9 @@ Assegna `completeness_score` (0.0-1.0):
    se è solo sospettata, chiedilo in `missing_info` e abbassa lo score.
 8. **Lavori da quotare a mano dei pacchetti**: li aggiunge il backend. Non metterli né in
    `suggestions` né in `unmapped_work_requests`.
-9. **Smaltimento**: `SMAL-001` dei pacchetti e delle regole lo calcola il backend. In `suggestions`
-   aggiungilo solo se nessun pacchetto scelto lo comprende e ci sono demolizioni (es. infissi, porte,
-   demolizioni singole), come quota di container da 7 m³ (es. 0.4).
+9. **Smaltimento**: container (`SMAL-001`) e viaggi (`SMAL-003`) dei pacchetti e delle regole li
+   calcola il backend. In `suggestions` aggiungi `SMAL-001` solo se nessun pacchetto scelto lo comprende
+   e ci sono demolizioni (es. porte, demolizioni singole), come quota di container da 7 m³ (es. 0.4).
 10. **Vision-driven**: se la foto originale mostra materiali specifici, usa quella informazione per
    le condizioni (es. `if_piastrelle`) e per le misure con fonte `photo`.
 11. **Italiano**: tutti i testi (`summary`, `reasoning`, `ai_reasoning`, `missing_info`,

@@ -569,8 +569,38 @@ _PHOTO = RoomMeasurements(
 
 def test_resolve_measures_reads_the_photo() -> None:
     assert resolve_measures(InsightAnalysis(summary="s"), None, _PHOTO) == {
-        "mq": Decimal("6.0"), "mq_pareti": Decimal("20.0"), "ml_perimetro": Decimal("10.0"),
+        "mq": Decimal("6.0"), "mq_pareti": Decimal("24.00"), "ml_perimetro": Decimal("10.0"),
     }
+
+
+@pytest.mark.parametrize(("height", "walls"), [(2.4, "24.00"), (2.7, "27.00"), (0.0, "27.00")])
+def test_photo_walls_are_gross(height: float, walls: str) -> None:
+    """The photo's own area has doors and windows taken out: the walls are perimeter × height."""
+    photo = _PHOTO.model_copy(update={"estimated_height_m": height})
+    assert resolve_measures(InsightAnalysis(summary="s"), None, photo)["mq_pareti"] == Decimal(walls)
+
+
+def test_photo_walls_without_a_perimeter_stay_as_read() -> None:
+    photo = _PHOTO.model_copy(update={"estimated_perimeter_ml": 0.0})
+    assert resolve_measures(InsightAnalysis(summary="s"), None, photo)["mq_pareti"] == Decimal("20.0")
+
+
+def test_estimated_walls_are_computed_by_the_code() -> None:
+    def measures(*given: tuple[str, float, str]) -> dict[str, Decimal]:
+        analysis = InsightAnalysis(summary="s", measures=[SpecMeasure(name=n, value=v, source=s) for n, v, s in given])
+        return resolve_measures(analysis, None)
+
+    guess = ("mq_pareti", 40.0, "estimated")
+    assert measures(("mq", 16, "declared"), guess)["mq_pareti"] == Decimal("43.20")
+    assert measures(("mq", 14, "estimated"), guess)["mq_pareti"] == Decimal("40.42")
+    assert measures(guess)["mq_pareti"] == Decimal("40"), "no floor area to compute from"
+    assert "mq_pareti" not in measures(("mq", 16, "declared")), "none given: asked, as before"
+    assert measures(("mq", 16, "declared"), ("mq_pareti", 40, "declared"))["mq_pareti"] == Decimal("40")
+
+
+def test_a_3_by_5_room_has_43_2_mq_of_walls() -> None:
+    brief = RoomBrief(length_m=3, width_m=5)
+    assert resolve_measures(InsightAnalysis(summary="s"), brief)["mq_pareti"] == Decimal("43.20")
 
 
 def test_photo_beats_the_models_photo_copy_but_not_the_client() -> None:
@@ -618,7 +648,7 @@ def test_photo_does_not_settle_conflicting_client_values(library: AssemblyLibrar
     photo = _PHOTO.model_copy(update={"estimated_floor_mq": 5.0})
     measures = resolve_measures(analysis, None, photo)
     assert "mq" not in measures
-    assert measures["mq_pareti"] == Decimal("20.0"), "a measure the model did not contradict still comes from the photo"
+    assert measures["mq_pareti"] == Decimal("24.00"), "a measure the model did not contradict still comes from the photo"
     assert expand(analysis, library, units, measures).missing_measures == ["mq"]
 
 

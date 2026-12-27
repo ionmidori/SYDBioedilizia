@@ -49,7 +49,14 @@ from src.schemas.room import RoomBrief
 from src.services.assembly_library import referenced_skus
 from src.services.insight_engine import InsightAnalysis, PackageChoice, SKUItemSuggestion, SpecMeasure
 from src.services.price_book_update import load_update, successors
-from src.services.room_geometry import DEFAULT_HEIGHT_M, derive_measures, fallback_measures, height_assumed
+from src.services.room_geometry import (
+    DEFAULT_HEIGHT_M,
+    derive_measures,
+    fallback_measures,
+    height_assumed,
+    square_perimeter,
+    wall_area,
+)
 from src.services.room_sku_domain import assembly_allowed, sku_allowed, sku_domain
 from src.vision.measure_room import RoomMeasurements
 
@@ -268,7 +275,8 @@ def _positive(value: float | None) -> Decimal | None:
 
 
 def _from_photo(photo: RoomMeasurements | None) -> dict[str, Decimal]:
-    """What the room's photo measured (net, P0.3): floor, walls and perimeter, when read."""
+    """What the room's photo measured (P0.3): floor, walls and perimeter, when read. The walls
+    are gross, from the perimeter: the photo's own area has doors and windows taken out."""
     if photo is None:
         return {}
     read = (
@@ -276,7 +284,10 @@ def _from_photo(photo: RoomMeasurements | None) -> dict[str, Decimal]:
         ("mq_pareti", photo.estimated_walls_mq),
         ("ml_perimetro", photo.estimated_perimeter_ml),
     )
-    return {name: value for name, measured in read if (value := _positive(measured)) is not None}
+    found = {name: value for name, measured in read if (value := _positive(measured)) is not None}
+    if "ml_perimetro" in found:
+        found["mq_pareti"] = wall_area(found["ml_perimetro"], _photo_height(photo))
+    return found
 
 
 def _photo_height(photo: RoomMeasurements | None) -> Decimal | None:
@@ -313,6 +324,9 @@ def _resolved(
         offer(name, to_decimal(measure.value), measure.source)
     for name, (value, source) in _from_brief(brief, _photo_height(photo)).items():
         offer(name, value, source)
+    # The model's guess of the walls gives way to the code's, when the floor area is known.
+    if "mq" in chosen and "mq_pareti" in chosen and chosen["mq_pareti"][1] == "estimated":
+        chosen["mq_pareti"] = (wall_area(square_perimeter(chosen["mq"][0])), "estimated")
     return chosen
 
 

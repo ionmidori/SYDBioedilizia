@@ -156,7 +156,7 @@ async def test_the_photo_measures_reach_the_spec_as_data() -> None:
         await _quote()
     measures = {m.name: (m.value, m.source) for m in mocks["store"].written["bagno1"].measures}
     assert measures["mq"] == (6.0, "photo")
-    assert measures["mq_pareti"] == (20.0, "photo")
+    assert measures["mq_pareti"] == (27.0, "photo")
 
 
 async def test_the_quote_model_is_not_given_the_dimensions_to_calculate_with() -> None:
