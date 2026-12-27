@@ -20,7 +20,8 @@ export const roomSheetRoomSchema = z.strictObject({
 });
 export type RoomSheetRoom = z.infer<typeof roomSheetRoomSchema>;
 
-/** A line of the quote for the room, without any price or reasoning. */
+/** A line of the quote for the room, in words: no price, quantity or reasoning. `qty` is 0
+ * and `unit` "" (quantities are the team's): the backend keeps them for older pages. */
 export const roomWorkSchema = z.strictObject({
   description: z.string(),
   qty: z.number().min(0),

@@ -26,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   verificare" says so. A line already in the quote is never taken out.
 
 ### Changed
+- **The client's quote in plain words**: the PDF and the site describe each work with its total,
+  give an amount per room, what is not included and a note that prices are indicative. Quantities,
+  unit prices and price-book codes stay with the team. PDFs already sent do not change.
 - **Slow replies in the chat**: when SYD writes nothing for a few seconds, also halfway
   through a reply, it says "Ci sto ancora lavorando…" while it goes on with the answer.
   While it looks something up or prepares a quote, the chat says what it is doing.

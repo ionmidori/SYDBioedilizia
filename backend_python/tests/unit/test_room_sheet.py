@@ -15,6 +15,8 @@ from src.schemas.confirmation import ConfirmationState, MeasureState, SectionSta
 from src.schemas.internal import UserSession
 from src.schemas.room import RoomBrief, RoomSchema
 from src.schemas.room_sheet import RoomSheet
+from src.services.client_quote_summary import PHRASES
+from src.services.price_book import seed_items
 from src.services.room_sheet_service import room_sheet
 from tests.unit.firestore_fakes import FakeDb
 
@@ -73,7 +75,8 @@ async def test_sheet_of_a_room(fake_db):
     assert sheet.section == _SECTION
     assert sheet.precision == 70
     assert sheet.editable is True
-    assert [(w.description, w.qty, w.unit) for w in sheet.works] == [("Demolizione pavimento", 6, "mq")]
+    # No quantity or unit (T5): the fields stay, blank, for the pages already open.
+    assert [(w.description, w.qty, w.unit) for w in sheet.works] == [("Demolizione pavimento", 0, "")]
 
 
 async def test_sheet_never_carries_prices_spec_or_photo_estimate(fake_db):
@@ -83,6 +86,16 @@ async def test_sheet_never_carries_prices_spec_or_photo_estimate(fake_db):
 
     for hidden in ("unit_price", "total", "ai_reasoning", "sku", "intervention_spec", "photo_estimate", "120"):
         assert hidden not in dumped
+
+
+async def test_a_price_book_line_is_told_in_words(fake_db):
+    tiles = next(item for item in seed_items() if item["sku"] == "PAV-001")
+    line = {**_ITEMS[0], "sku": "PAV-001", "description": tiles["description"]}
+    fake_db.put("projects", PID, "private_data", "quote", {"status": "draft", "items": [line]})
+    with _view([_room("bagno1", "Bagno")]), patch(f"{_SERVICE}.get_async_firestore_client", return_value=fake_db):
+        sheet = await room_sheet(PID, "bagno1")
+
+    assert [w.description for w in sheet.works] == [PHRASES["PAV-001"]]
 
 
 async def test_archived_room(fake_db):

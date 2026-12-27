@@ -126,7 +126,7 @@ describe('QuoteListClient — unified active house quote + deduplicated addition
             quote_number: 'PRV-2026-0007',
             items: [{ sku: 'X', description: 'Posa gres', unit: 'mq', qty: 10, unit_price: 50, total: 500, room_id: 'bagno' }],
             rooms: [],
-            financials: { grand_total: 2440 },
+            financials: { subtotal: 2000, vat_rate: 0.22, vat_amount: 440, grand_total: 2440 },
         });
         listUserQuotes.mockResolvedValue([
             {

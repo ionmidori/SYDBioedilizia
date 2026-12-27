@@ -29,6 +29,7 @@ import { getQuoteStatusMeta } from '@/lib/house-readiness';
 import { logger } from '@/lib/logger';
 import { quotesApi } from '@/lib/quotes-api';
 import type {
+    ClientQuote,
     Quote,
     QuoteHistoryItem,
     QuoteItem,
@@ -43,6 +44,8 @@ interface Section {
     id: string;
     label: string;
     items: QuoteItem[];
+    /** The room's amount; 0 while the quote has no prices. */
+    amount: number;
 }
 
 interface Lines {
@@ -52,15 +55,18 @@ interface Lines {
 
 /** The lines by room, in the quote's order; lines of no listed room last. */
 function sectionsOf({ items, rooms }: Lines): Section[] {
-    if (rooms.length === 0) return [{ id: 'all', label: 'Lavorazioni', items }];
+    if (rooms.length === 0) return [{ id: 'all', label: 'Lavorazioni', items, amount: 0 }];
     const listed = new Set(rooms.map((room) => room.room_id));
     const sections = rooms.map((room) => ({
         id: room.room_id,
         label: room.room_label,
         items: items.filter((item) => item.room_id === room.room_id),
+        amount: room.room_subtotal,
     }));
     const others = items.filter((item) => !item.room_id || !listed.has(item.room_id));
-    if (others.length > 0) sections.push({ id: 'others', label: 'Altre lavorazioni', items: others });
+    if (others.length > 0) {
+        sections.push({ id: 'others', label: 'Altre lavorazioni', items: others, amount: 0 });
+    }
     return sections.filter((section) => section.items.length > 0);
 }
 
@@ -81,27 +87,81 @@ function listItemOf(quote: Quote, listed: QuoteListItem | undefined): QuoteListI
     );
 }
 
-function DraftSections({ lines }: { lines: Lines }) {
+/** The works by room, in words. With `priced`, each with its total, and each room with its
+ * amount: the client never reads quantities or unit prices. */
+function WorkSections({ lines, priced = false }: { lines: Lines; priced?: boolean }) {
     return (
         <div className="space-y-4">
             {sectionsOf(lines).map((section) => (
                 <section key={section.id} aria-label={section.label} className="space-y-2">
-                    <h3 className="text-xs font-semibold text-primary-ink">{section.label}</h3>
+                    <div className="flex items-baseline justify-between gap-3">
+                        <h3 className="text-xs font-semibold text-primary-ink">{section.label}</h3>
+                        {priced && section.amount > 0 && (
+                            <span className="shrink-0 text-xs font-semibold text-ink tabular-nums">
+                                {formatEuro(section.amount)}
+                            </span>
+                        )}
+                    </div>
                     <ul className="divide-y divide-line">
                         {section.items.map((item, index) => (
                             <li
-                                key={`${item.sku}-${index}`}
+                                key={index}
                                 className="flex items-baseline justify-between gap-3 py-2 text-sm text-ink first:pt-0 last:pb-0"
                             >
                                 <span className="min-w-0">{item.description}</span>
-                                <span className="shrink-0 tabular-nums text-xs text-ink-muted">
-                                    {item.qty} {item.unit}
-                                </span>
+                                {priced && (
+                                    <span className="shrink-0 tabular-nums text-ink-muted">
+                                        {formatEuro(item.total)}
+                                    </span>
+                                )}
                             </li>
                         ))}
                     </ul>
                 </section>
             ))}
+        </div>
+    );
+}
+
+/** The supplies the client buys for the works quoted. */
+function NotIncluded({ supplies }: { supplies: string[] }) {
+    if (supplies.length === 0) return null;
+    return (
+        <section aria-label="Non compreso" className="space-y-1.5">
+            <h3 className="text-xs font-semibold text-ink">Non compreso</h3>
+            <ul className="list-disc space-y-1 pl-4 text-sm text-ink-muted">
+                {supplies.map((supply) => (
+                    <li key={supply}>{supply}</li>
+                ))}
+            </ul>
+        </section>
+    );
+}
+
+/** The approved quote line by line: the same content as its PDF. */
+function QuoteBreakdown({ quote }: { quote: ClientQuote }) {
+    const { subtotal, vat_rate, vat_amount, grand_total } = quote.financials;
+    const rows = [
+        { label: 'Imponibile', value: subtotal },
+        { label: `IVA (${Math.round(vat_rate * 100)}%)`, value: vat_amount },
+    ];
+    return (
+        <div className="space-y-4 rounded-xl border border-line bg-canvas p-4">
+            <WorkSections lines={quote} priced />
+            <NotIncluded supplies={quote.not_included ?? []} />
+            <dl data-testid="quote-totals" className="space-y-1 border-t border-line pt-3 tabular-nums">
+                {rows.map((row) => (
+                    <div key={row.label} className="flex justify-between gap-3 text-sm text-ink-muted">
+                        <dt>{row.label}</dt>
+                        <dd>{formatEuro(row.value)}</dd>
+                    </div>
+                ))}
+                <div className="flex justify-between gap-3 text-base font-semibold text-ink">
+                    <dt>Totale IVA inclusa</dt>
+                    <dd>{formatEuro(grand_total)}</dd>
+                </div>
+            </dl>
+            <p className="text-xs text-ink-muted">Prezzi indicativi, salvo verifica in sopralluogo.</p>
         </div>
     );
 }
@@ -157,7 +217,8 @@ function RevisionBox({
                     SYD Bioedilizia non ha accolto queste modifiche: scrivi in chat per prepararne altre.
                 </p>
             )}
-            {revision.items.length > 0 && <DraftSections lines={revision} />}
+            {revision.items.length > 0 && <WorkSections lines={revision} />}
+            <NotIncluded supplies={revision.not_included ?? []} />
             <p className="text-xs text-ink-muted">
                 Il preventivo che hai ricevuto resta valido finché SYD Bioedilizia non ti invia quello
                 aggiornato.
@@ -254,7 +315,8 @@ function OlderRevisionsDropdown({
 /**
  * The active quote of the house, by state: none yet -> ask in chat; draft -> room lines
  * without prices + "Invia richiesta"; with team -> review status; approved/sent/rejected ->
- * QuoteCard with total & PDF + Radix dropdown for older revisions.
+ * QuoteCard with total & PDF (approved and sent: every work with its total below) + Radix
+ * dropdown for older revisions.
  */
 export function HouseQuotePanel({ chatId }: { chatId: string }) {
     const { data: quote, isLoading, error } = useHouseQuote(chatId);
@@ -337,7 +399,8 @@ export function HouseQuotePanel({ chatId }: { chatId: string }) {
 
             {isDraft && quote.items.length > 0 && (
                 <>
-                    <DraftSections lines={quote} />
+                    <WorkSections lines={quote} />
+                    <NotIncluded supplies={quote.not_included ?? []} />
                     {typeof precision === 'number' && (
                         <p
                             data-testid="quote-precision"
@@ -371,6 +434,10 @@ export function HouseQuotePanel({ chatId }: { chatId: string }) {
                     )}
                 />
             )}
+
+            {(quote.status === 'approved' || quote.status === 'sent') &&
+                quote.items.length > 0 &&
+                quote.financials && <QuoteBreakdown quote={quote} />}
 
             <OlderRevisionsDropdown chatId={chatId} older={older} />
 

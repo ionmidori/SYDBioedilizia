@@ -1,10 +1,10 @@
 """The room sheet (card-recap flow, PR C): one room as the client sees it.
 
 Built from the confirmation view (rooms and specs, the same logic as the card) and
-the client's view of the quote (the sent copy while the team revises it). Only
-description, quantity and unit of each line leave: no price, no reasoning, no
-price-book code. Ownership is the route's job; never logs the project id (for
-guests it is an access token).
+the client's view of the quote (the sent copy while the team revises it). Only the
+work of each line leaves, in words: no price, quantity, reasoning or price-book
+code. Ownership is the route's job; never logs the project id (for guests it is an
+access token).
 """
 import asyncio
 from typing import Any
@@ -12,6 +12,7 @@ from typing import Any
 from src.core.exceptions import RoomNotFoundError
 from src.db.firebase_client import get_async_firestore_client
 from src.schemas.room_sheet import RoomSheet, RoomSheetRoom, RoomWork
+from src.services.client_quote_summary import describe
 from src.services.client_quote_view import client_view_source
 from src.services.confirmation_service import confirmation_view
 from src.services.quote_drafts import quote_doc_ref
@@ -45,7 +46,7 @@ async def room_sheet(project_id: str, room_id: str) -> RoomSheet:
         ),
         section=next((s for s in state.sections if s.section_key == room_id), None),
         works=[
-            RoomWork(description=item["description"], qty=item["qty"], unit=item["unit"])
+            RoomWork(description=describe(item))
             for item in items
             if item.get("room_id") == room_id
         ],

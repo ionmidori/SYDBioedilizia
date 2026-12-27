@@ -8,11 +8,14 @@ box and the acknowledgement label say so (texts in
 `src/core/company.py::quote_terms()`, from the company info).
 
 Rules this module guarantees (tests: tests/unit/test_pdf_service_v2.py):
+- the client's version of the quote (services/client_quote_summary.py): each work
+  in words with its total, an amount per room, "Non compreso"; no quantity, unit,
+  unit price or price-book code;
 - the client is identified by NAME from the quote's `client_snapshot`
   (or `client_name`), never by Firebase uid or project id;
 - every user-controlled string is XML-escaped before reaching a Paragraph
   (an "&" or "<b>" in a description must not break or style the layout);
-- amounts and quantities use Italian formatting ("1.234,56");
+- amounts use Italian formatting ("1.234,56");
 - the issue date is the approval date (`review.approved_at`) when present, so
   re-rendering the same revision yields the same document;
 - colours are semantic roles of the site's light theme (`BRAND.color`,
@@ -22,6 +25,7 @@ Rules this module guarantees (tests: tests/unit/test_pdf_service_v2.py):
 Pattern: generating-pdf-documents skill (CPU-bound work → asyncio.to_thread).
 """
 import datetime
+from collections.abc import Mapping, Sequence
 from io import BytesIO
 from typing import Any
 from xml.sax.saxutils import escape
@@ -45,9 +49,8 @@ from reportlab.platypus import (
 
 from src.core.brand import BRAND
 from src.core.company import company, quote_terms
-from src.core.money import sum_amounts
-from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL
-from src.utils.format_it import format_date, format_eur, format_number, format_qty
+from src.services.client_quote_summary import CLIENT_PDF_FOLDER, describe, not_included, quote_sections
+from src.utils.format_it import format_date, format_eur, format_number
 
 
 def _role(role: str, surface: str = "default") -> Color:
@@ -81,25 +84,6 @@ _WATERMARK = "BOZZA"
 
 # ─── Formatting helpers ────────────────────────────────────────────────────────
 
-def room_sections(quote_data: dict[str, Any]) -> list[tuple[dict[str, Any], list[dict[str, Any]]]]:
-    """The sections of a multi-room quote that have lines, each with its lines
-    (a line of an unknown room counts in "Generale", like its subtotal)."""
-    rooms = [r for r in quote_data.get("rooms") or [] if r.get("room_id")]
-    if not rooms:
-        return []
-    known = {r["room_id"] for r in rooms}
-    lines: dict[str, list[dict[str, Any]]] = {}
-    for item in quote_data.get("items") or []:
-        room_id = item.get("room_id") if item.get("room_id") in known else DEFAULT_ROOM_ID
-        lines.setdefault(room_id, []).append(item)
-    if DEFAULT_ROOM_ID in lines and DEFAULT_ROOM_ID not in known:
-        rooms.append({
-            "room_id": DEFAULT_ROOM_ID, "room_label": DEFAULT_ROOM_LABEL, "room_type": "altro",
-            "room_subtotal": sum_amounts(item.get("total") or 0 for item in lines[DEFAULT_ROOM_ID]),
-        })
-    return [(room, lines[room["room_id"]]) for room in rooms if lines.get(room["room_id"])]
-
-
 def _txt(value: Any) -> str:
     """User-controlled text → safe Paragraph markup."""
     return escape(str(value if value is not None else "")).replace("\n", "<br/>")
@@ -131,11 +115,11 @@ def resolve_client(quote_data: dict) -> dict[str, str]:
 
 
 def quote_pdf_blob_path(project_id: str, quote_number: str | None, version: int | None) -> str:
-    """`projects/{pid}/quotes/PRV-2026-0042_r3.pdf` — no personal data in the name."""
+    """`projects/{pid}/quotes/client/PRV-2026-0042_r3.pdf` — no personal data in the name."""
     if quote_number:
-        return f"projects/{project_id}/quotes/{quote_number}_r{int(version or 1)}.pdf"
+        return f"projects/{project_id}/{CLIENT_PDF_FOLDER}/{quote_number}_r{int(version or 1)}.pdf"
     ts = int(datetime.datetime.now(datetime.UTC).timestamp())
-    return f"projects/{project_id}/quotes/quote_{ts}.pdf"
+    return f"projects/{project_id}/{CLIENT_PDF_FOLDER}/quote_{ts}.pdf"
 
 
 def status_box(text: str) -> Table:
@@ -339,26 +323,9 @@ class PdfService:
                 story.append(Spacer(1, 1.5 * mm))
                 story.append(Paragraph(f"<b>Note tecniche:</b> {_txt(request['technical_notes'])}", normal))
 
-        # ── Multi-room: per-room breakdown (if present) ──────────────────────
-        sections = room_sections(quote_data)
-        if sections:
-            room_heading = ParagraphStyle("RH", parent=styles["Heading3"], fontSize=11, textColor=_INK,
-                                          spaceBefore=3 * mm, spaceAfter=1.5 * mm)
-            story.append(Paragraph("Dettaglio per ambiente", h2))
-            for room, lines in sections:
-                room_type = room.get("room_type")
-                kind = f" ({_txt(room_type)})" if room_type and room_type != "altro" else ""
-                story.append(Paragraph(f"{_txt(room.get('room_label', 'Stanza'))}{kind}", room_heading))
-                details = []
-                if room.get("floor_mq"):
-                    details.append(f"Pavimento: ~{format_number(room['floor_mq'], 1)} mq")
-                if room.get("walls_mq"):
-                    details.append(f"Pareti: ~{format_number(room['walls_mq'], 1)} mq")
-                details.append(f"Voci: {len(lines)}")
-                details.append(f"Subtotale: {format_eur(room.get('room_subtotal') or 0)}")
-                story.append(Paragraph(" · ".join(details), small))
-
-        # ── Items table ──────────────────────────────────────────────────────
+        # ── Works: what is done and what it costs, room by room ──────────────
+        items = quote_data.get("items") or []
+        sections = quote_sections(items, quote_data.get("rooms") or [])
         story.append(Paragraph("Lavorazioni", h2))
         header_style = ParagraphStyle("TH", parent=normal, fontSize=8.5, textColor=_ON_BAND, fontName="Helvetica-Bold")
         header_right_style = ParagraphStyle("THR", parent=header_style, alignment=2)
@@ -366,40 +333,36 @@ class PdfService:
         cell_right = ParagraphStyle("TDR", parent=cell, alignment=2)
         table_data: list[list] = [[
             Paragraph("Descrizione", header_style),
-            Paragraph("U.M.", header_style),
-            Paragraph("Quantità", header_right_style),
-            Paragraph("Prezzo unit.", header_right_style),
             Paragraph("Totale", header_right_style),
         ]]
         section_style = ParagraphStyle("TSEC", parent=cell, fontName="Helvetica-Bold", textColor=_INK)
         section_rows: list[int] = []
         subtotal_rows: list[int] = []
 
-        def add_rows(lines: list[dict[str, Any]]) -> None:
+        def add_rows(lines: Sequence[Mapping[str, Any]]) -> None:
             for item in lines:
                 table_data.append([
-                    Paragraph(_txt(item.get("description", "")), cell),
-                    Paragraph(_txt(item.get("unit", "")), cell),
-                    Paragraph(format_qty(item.get("qty", "")), cell_right),
-                    Paragraph(format_eur(item.get("unit_price") or 0), cell_right),
+                    Paragraph(_txt(describe(item)), cell),
                     Paragraph(format_eur(item.get("total") or 0), cell_right),
                 ])
 
         if sections:
-            # One block per room: its name, its lines, its subtotal.
+            # One block per room: its name and floor area, its works, its amount.
             for room, lines in sections:
                 room_label = _txt(room.get("room_label", "Stanza"))
+                floor = (f" · pavimento circa {format_number(room['floor_mq'], 1)} mq"
+                         if room.get("floor_mq") else "")
                 section_rows.append(len(table_data))
-                table_data.append([Paragraph(room_label, section_style), "", "", "", ""])
+                table_data.append([Paragraph(f"{room_label}{floor}", section_style), ""])
                 add_rows(lines)
                 subtotal_rows.append(len(table_data))
                 table_data.append([
-                    Paragraph(f"Subtotale {room_label}", section_style), "", "", "",
-                    Paragraph(f"<b>{format_eur(room.get('room_subtotal') or 0)}</b>", cell_right),
+                    Paragraph(f"Subtotale {room_label}", section_style),
+                    Paragraph(f"<b>{format_eur(room['room_subtotal'])}</b>", cell_right),
                 ])
         else:
-            add_rows(quote_data.get("items", []))
-        col_widths = [_USABLE_W * w for w in (0.43, 0.08, 0.13, 0.18, 0.18)]
+            add_rows(items)
+        col_widths = [_USABLE_W * w for w in (0.78, 0.22)]
         items_table = Table(table_data, colWidths=col_widths, repeatRows=1)
         items_table.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), _BAND),
@@ -412,20 +375,24 @@ class PdfService:
             *(cmd for row in section_rows for cmd in (
                 ("SPAN", (0, row), (-1, row)), ("BACKGROUND", (0, row), (-1, row), _SURFACE_MUTED),
             )),
-            *(cmd for row in subtotal_rows for cmd in (
-                ("SPAN", (0, row), (3, row)), ("BACKGROUND", (0, row), (-1, row), _SURFACE),
-            )),
+            *(("BACKGROUND", (0, row), (-1, row), _SURFACE) for row in subtotal_rows),
         ]))
         story.append(items_table)
+
+        excluded = not_included(items)
+        if excluded:
+            story.append(Paragraph("Non compreso", h2))
+            story.extend(Paragraph(f"• {_txt(label_)}", normal) for label_ in excluded)
         story.append(Spacer(1, 3 * mm))
 
         # ── Financials ───────────────────────────────────────────────────────
         financials = quote_data.get("financials", {})
         vat_rate = float(financials.get("vat_rate", 0.22))
-        fin_data = [
+        fin_data: list[list] = [
             ["", "Imponibile:", format_eur(financials.get("subtotal") or 0)],
             ["", f"IVA ({vat_rate * 100:.0f}%):", format_eur(financials.get("vat_amount") or 0)],
-            ["", "TOTALE (IVA inclusa):", format_eur(financials.get("grand_total") or 0)],
+            [Paragraph("Prezzi indicativi, salvo verifica in sopralluogo.", small), "TOTALE (IVA inclusa):",
+             format_eur(financials.get("grand_total") or 0)],
         ]
         fin_table = Table(fin_data, colWidths=[_USABLE_W * 0.46, _USABLE_W * 0.32, _USABLE_W * 0.22])
         fin_table.setStyle(TableStyle([
@@ -438,6 +405,7 @@ class PdfService:
             ("TEXTCOLOR", (1, 2), (2, 2), _INK),
             ("BACKGROUND", (1, 2), (-1, 2), _SURFACE_MUTED),
             ("LINEABOVE", (1, 2), (-1, 2), 1, _ACCENT),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
             ("TOPPADDING", (0, 0), (-1, -1), 3),
             ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
             ("TOPPADDING", (0, 2), (-1, 2), 6),

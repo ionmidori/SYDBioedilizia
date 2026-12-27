@@ -128,7 +128,7 @@ def test_the_revision_the_client_asked_for_is_shown_without_prices(db):
     progress = _client().get(f"/api/quote/{PID}/history").json()["in_progress"]
     assert progress["state"] == "draft"
     assert [(i["sku"], i["room_id"], i["unit_price"], i["total"]) for i in progress["items"]] == [
-        ("PIT-001", "r_bagno", 0.0, 0.0),
+        ("", "r_bagno", 0.0, 0.0),
     ]
     assert [(r["room_id"], r["room_label"], r["room_subtotal"]) for r in progress["rooms"]] == [
         ("r_bagno", "Bagno", 0.0),

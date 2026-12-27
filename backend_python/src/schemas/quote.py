@@ -299,6 +299,16 @@ class QuoteSchema(BaseModel):
     model_config = ConfigDict(extra="forbid", from_attributes=True)
 
 
+class ClientQuote(QuoteSchema):
+    """GET /api/quote/{id}. For the owner the lines are told in words
+    (services/client_quote_summary.py): code and unit blank, quantity and unit price 0.
+
+    A response only, never stored: an older instance reads stored quotes with
+    extra="forbid". Golden Sync: web_client/types/quote.ts → ClientQuote."""
+    # Supplies the client buys for the works quoted; empty for the admin.
+    not_included: list[str] = Field(default_factory=list)
+
+
 # ── Client history of the house quote (GET /api/quote/{id}/history) ──────────
 
 RevisionInProgressState = Literal["draft", "with_team", "rejected"]
@@ -314,6 +324,7 @@ class RevisionInProgress(BaseModel):
     state: RevisionInProgressState
     items: list[QuoteItem] = Field(default_factory=list)
     rooms: list[QuoteRoom] = Field(default_factory=list)
+    not_included: list[str] = Field(default_factory=list)
 
 
 class QuoteHistoryItem(BaseModel):

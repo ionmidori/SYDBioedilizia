@@ -26,12 +26,14 @@ class RoomSheetRoom(BaseModel):
 
 
 class RoomWork(BaseModel):
-    """A line of the quote for the room, without any price or reasoning."""
+    """A line of the quote for the room, in words: no price, quantity or reasoning."""
     model_config = ConfigDict(extra="forbid")
 
     description: str
-    qty: float = Field(ge=0)
-    unit: str
+    # Always blank (quantities are the team's): kept for the pages already open,
+    # whose strict schema asks for them.
+    qty: float = Field(default=0, ge=0)
+    unit: str = ""
 
 
 class RoomSheet(BaseModel):

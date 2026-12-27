@@ -302,6 +302,14 @@ export const quoteSchema = z.object({
 });
 export type Quote = z.infer<typeof quoteSchema>;
 
+// Golden Sync: ClientQuote (GET /quote/{id}). For the owner `items` carry words and totals
+// only (sku and unit "", qty and unit_price 0); the admin reads every line.
+export const clientQuoteSchema = quoteSchema.extend({
+  // Supplies the client buys for the works quoted; empty for the admin.
+  not_included: z.array(z.string()).default([]),
+});
+export type ClientQuote = z.infer<typeof clientQuoteSchema>;
+
 // ── QuoteListItem (client area "Preventivi" section) ─────────────────────────
 // Golden Sync: backend_python/src/api/routes/quote_routes.py → QuoteListItemResponse
 
@@ -340,6 +348,7 @@ export const revisionInProgressSchema = z.object({
   state: revisionInProgressStateSchema,
   items: z.array(quoteItemSchema).default([]),
   rooms: z.array(quoteRoomSchema).default([]),
+  not_included: z.array(z.string()).default([]),
 });
 export type RevisionInProgress = z.infer<typeof revisionInProgressSchema>;
 

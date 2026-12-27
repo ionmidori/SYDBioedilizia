@@ -262,7 +262,7 @@ async def test_media_url_rejects_foreign_paths_and_unknown_ids(monkeypatch):
 
 
 def test_pdf_never_named_or_titled_with_personal_data():
-    assert svc.pdf_blob_path(PID, "PRV-2026-0001", 3) == f"projects/{PID}/quotes/PRV-2026-0001_r3.pdf"
+    assert svc.pdf_blob_path(PID, "PRV-2026-0001", 3) == f"projects/{PID}/quotes/client/PRV-2026-0001_r3.pdf"
     data = svc.pdf_input({"user_id": "uid-1", "client_snapshot": {"display_name": "Mario Rossi"}}, PID)
     assert data["client_name"] == "Mario Rossi"
     assert svc.pdf_input({"user_id": "uid-1"}, PID)["client_name"] == "Cliente"  # never the uid

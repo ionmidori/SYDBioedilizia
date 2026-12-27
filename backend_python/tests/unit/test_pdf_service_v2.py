@@ -8,6 +8,7 @@ import pytest
 from pypdf import PdfReader
 from src.core.company import company, quote_terms
 from src.services import company_info
+from src.services.client_quote_summary import PHRASES
 from src.services.company_info_service import CompanyInfoService
 from src.services.pdf_service import (
     PdfService,
@@ -16,6 +17,7 @@ from src.services.pdf_service import (
     resolve_validity,
     status_box,
 )
+from src.services.price_book import seed_items
 from src.utils.format_it import format_eur, format_number, format_qty
 
 PROJECT_ID = "9de20502-0eb6-4075-99f1-14ad188150af"
@@ -24,8 +26,9 @@ APPROVED = datetime(2026, 10, 11, 9, 30, tzinfo=UTC)
 
 
 def _item(desc="Tinteggiatura pareti", qty=40.7, price=12.0):
+    """A line in the team's own words."""
     return {"sku": "PIT-001", "description": desc, "unit": "mq", "qty": qty, "unit_price": price,
-            "total": round(qty * price, 2)}
+            "total": round(qty * price, 2), "manual_override": True}
 
 
 def _quote(**overrides):
@@ -46,6 +49,13 @@ def _quote(**overrides):
     }
     data.update(overrides)
     return data
+
+
+def _book_line(sku, qty, price, **extra):
+    """A line as a draft writes it: the price book's own description."""
+    book = next(item for item in seed_items() if item["sku"] == sku)
+    return {"sku": sku, "description": book["description"], "unit": book["unit"], "qty": qty, "unit_price": price,
+            "total": round(qty * price, 2), **extra}
 
 
 def _text(pdf: bytes) -> str:
@@ -98,7 +108,7 @@ def test_amounts_use_italian_formatting():
         items=[_item("Demolizione", qty=1234.5, price=1234.5)],
         financials={"subtotal": 1524230.25, "vat_rate": 0.22, "vat_amount": 335330.66, "grand_total": 1859560.91},
     )))
-    assert "1.234,5" in text and "€ 1.234,50" in text
+    assert "€ 1.523.990,25" in text  # the line total
     assert "€ 1.859.560,91" in text and "IVA (22%)" in text
 
 
@@ -144,14 +154,15 @@ def test_pdf_metadata_has_no_personal_data():
 
 @pytest.mark.parametrize(
     "number,version,expected",
-    [("PRV-2026-0042", 3, "projects/p1/quotes/PRV-2026-0042_r3.pdf"), ("PRV-2026-0042", None, "projects/p1/quotes/PRV-2026-0042_r1.pdf")],
+    [("PRV-2026-0042", 3, "projects/p1/quotes/client/PRV-2026-0042_r3.pdf"),
+     ("PRV-2026-0042", None, "projects/p1/quotes/client/PRV-2026-0042_r1.pdf")],
 )
 def test_blob_path_uses_the_number(number, version, expected):
     assert quote_pdf_blob_path("p1", number, version) == expected
 
 
 def test_legacy_blob_path_without_a_number_keeps_the_timestamp_name():
-    assert re.fullmatch(r"projects/p1/quotes/quote_\d+\.pdf", quote_pdf_blob_path("p1", None, None))
+    assert re.fullmatch(r"projects/p1/quotes/client/quote_\d+\.pdf", quote_pdf_blob_path("p1", None, None))
 
 
 def test_client_resolution_never_falls_back_to_the_uid():
@@ -193,11 +204,11 @@ def test_multi_room_quote_prints_each_room_with_its_lines_and_subtotal():
         {**_item("Smaltimento macerie", 1, 380.0), "room_id": "generale"},
     ]
     text = _flat(PdfService().generate_pdf_bytes(_quote(rooms=rooms, items=items)))
-    assert "Dettaglio per ambiente" in text
-    assert "Bagno (bagno)" in text and "Pavimento: ~6,5 mq" in text
+    assert "Dettaglio per ambiente" not in text
+    assert "Bagno · pavimento circa 6,5 mq" in text
     assert "Subtotale Bagno € 550,00" in text
     assert "Subtotale Cucina € 488,40" in text
-    assert "Subtotale Generale € 380,00" in text
+    assert "Subtotale Lavori comuni a tutta la casa € 380,00" in text
     # A room without lines is not printed; no "combined savings" for the client.
     assert "Camera" not in text
     assert "risparmio" not in text.lower()
@@ -214,7 +225,31 @@ def test_a_line_of_an_unknown_room_is_printed_under_generale():
     items = [{**_item("Sanitari completi", 1, 550.0), "room_id": "bagno1"}, {**_item("Voce senza stanza", 1, 80.0)}]
     text = _flat(PdfService().generate_pdf_bytes(_quote(rooms=rooms, items=items)))
     assert "Voce senza stanza" in text
-    assert "Subtotale Generale € 80,00" in text
+    assert "Subtotale Lavori comuni a tutta la casa € 80,00" in text
+
+
+# ── T5: the client's version ─────────────────────────────────────────────────
+
+def test_the_pdf_has_no_quantity_unit_unit_price_or_code():
+    line = _book_line("PIT-001", 40.7, 12.34)
+    text = _flat(PdfService().generate_pdf_bytes(_quote(items=[line])))
+    for secret in ("PIT-001", "40,7", "12,34", "U.M.", "Prezzo unit", " mq € "):
+        assert secret not in text, secret
+    assert "Quantità" not in text.split("Imponibile")[0]  # the legal box below names quantities
+    assert PHRASES["PIT-001"] in text and "€ 502,24" in text
+
+
+def test_the_pdf_lists_what_is_not_included_and_says_the_prices_are_indicative():
+    text = _flat(PdfService().generate_pdf_bytes(_quote(items=[_book_line("PAV-001", 6, 40.0)])))
+    assert "Non compreso" in text and "Piastrelle e stucco per le fughe" in text
+    assert "Prezzi indicativi, salvo verifica in sopralluogo" in text
+    assert text.index(PHRASES["PAV-001"]) < text.index("Non compreso") < text.index("Imponibile")
+
+
+def test_the_pdf_has_no_exclusions_list_when_nothing_is_left_out():
+    text = _flat(PdfService().generate_pdf_bytes(_quote()))
+    assert "Non compreso" not in text
+    assert "Prezzi indicativi, salvo verifica in sopralluogo" in text
 
 
 # ── Layout v3: brand logo, watermark, one page for a typical quote ───────────

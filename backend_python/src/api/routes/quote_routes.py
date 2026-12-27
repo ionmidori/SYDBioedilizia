@@ -38,7 +38,8 @@ from src.core.rate_limit import limiter
 from src.db.firebase_client import get_async_firestore_client
 from src.db.projects.freeze import ensure_not_frozen, is_frozen
 from src.schemas.internal import UserSession
-from src.schemas.quote import QuoteHistoryItem, QuoteHistoryResponse, QuoteSchema, RevisionInProgress
+from src.schemas.quote import ClientQuote, QuoteHistoryItem, QuoteHistoryResponse, RevisionInProgress
+from src.services.client_quote_summary import client_view, shows_not_included
 from src.services.client_quote_view import (
     client_view_source,
     revision_state,
@@ -134,16 +135,20 @@ _CLIENT_HIDDEN_REQUEST_FIELDS = ("manual_work", "ai_warnings")
 
 
 def _strip_internal_fields(data: dict) -> dict:
-    """🛡️ Client view of a quote: drop review metadata and the AI draft's notes for
-    the technician; admin notes only once approved (they are printed on the PDF,
-    but drafts may hold internal notes). Of the price range, the precision only:
-    its amounts are the team's (Phase 140 step 3)."""
+    """🛡️ Client view of a quote: works in words with their total (no code, quantity
+    or unit price), no review metadata nor the AI draft's notes for the technician;
+    admin notes only once approved (they are printed on the PDF, but drafts may hold
+    internal notes). Of the price range, the precision only: its amounts are the
+    team's (Phase 140 step 3)."""
+    view = client_view(data.get("items") or [], data.get("rooms") or [])
+    # Read before the Storage path is dropped below.
+    data["not_included"] = view.not_included if shows_not_included(data) else []
+    data["items"], data["rooms"] = view.items, view.rooms
     for field in _CLIENT_HIDDEN_FIELDS:
         data.pop(field, None)
     estimate = data.pop("estimate", None)
     if isinstance(estimate, dict):
         data["estimate"] = {"precision": estimate.get("precision")}
-    data["items"] = _client_items(data.get("items") or [])
     if isinstance(request := data.get("request"), dict):
         data["request"] = {k: v for k, v in request.items() if k not in _CLIENT_HIDDEN_REQUEST_FIELDS}
     if data.get("status") not in ("approved", "sent"):
@@ -283,7 +288,7 @@ async def list_user_quotes(
 
 @router.get(
     "/{project_id}",
-    response_model=QuoteSchema | None,
+    response_model=ClientQuote | None,
     summary="Get quote by project ID (null when the project has none)",
 )
 @limiter.limit("60/minute")
@@ -291,7 +296,7 @@ async def get_quote(
     request: Request,  # pyright: ignore[reportUnusedParameter]  # required by slowapi
     project_id: str = _PROJECT_ID,
     user_session: UserSession = Depends(verify_token),
-) -> QuoteSchema | None:
+) -> ClientQuote | None:
     """Retrieve the quote document for a project. Caller must own the project or be admin.
 
     A house without a quote (yet, or deleted) is a normal state, not an error:
@@ -309,7 +314,7 @@ async def get_quote(
         if data.get("status") not in ("approved", "sent"):
             data = _mask_draft_prices(data)
         data = _strip_internal_fields(data)
-    return QuoteSchema(**data)
+    return ClientQuote(**data)
 
 
 @router.get(
@@ -324,7 +329,7 @@ async def get_quote_history(
     user_session: UserSession = Depends(verify_token),
 ) -> QuoteHistoryResponse:
     """The house quote over time: the next revision while it is prepared (by
-    room, prices masked like a draft) and the revisions emailed to the client.
+    room, in words, prices masked like a draft) and the revisions emailed to the client.
     Caller must own the project or be admin."""
     await _verify_project_ownership(project_id, user_session)
 
@@ -339,7 +344,10 @@ async def get_quote_history(
     if state == "draft":
         # What the client asked for, before it reaches the team.
         masked = _mask_draft_prices(dict(data))
-        in_progress = RevisionInProgress(state=state, items=masked["items"], rooms=masked["rooms"])
+        view = client_view(masked["items"], masked["rooms"])
+        in_progress = RevisionInProgress.model_validate(
+            {"state": state, "items": view.items, "rooms": view.rooms, "not_included": view.not_included}
+        )
     elif state is not None:
         # The team may be editing the lines: only where the revision stands.
         in_progress = RevisionInProgress(state=state)
