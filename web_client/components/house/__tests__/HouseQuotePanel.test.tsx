@@ -290,3 +290,64 @@ describe('HouseQuotePanel — a quote the client received, and its next revision
         expect(screen.queryByRole('button', { name: /Versioni precedenti/i })).not.toBeInTheDocument();
     });
 });
+
+describe('HouseQuotePanel — the version of the quote the client reads', () => {
+    // What the backend serves the owner: words and totals, the rest of each line blank.
+    const line = (description: string, room_id: string, total: number) => ({
+        sku: '', description, unit: '', qty: 0, unit_price: 0, total, room_id,
+    });
+    const APPROVED = {
+        ...DRAFT,
+        status: 'approved',
+        items: [
+            line('Rimozione delle piastrelle', 'bagno', 495),
+            line('Posa del pavimento', 'bagno', 180),
+            line('Smaltimento delle macerie', 'generale', 380),
+        ],
+        rooms: [
+            { room_id: 'bagno', room_label: 'Bagno', room_type: 'bagno', room_subtotal: 675 },
+            { room_id: 'generale', room_label: 'Lavori comuni a tutta la casa', room_type: 'altro', room_subtotal: 380 },
+        ],
+        financials: { subtotal: 1055, vat_rate: 0.22, vat_amount: 232.1, grand_total: 1287.1 },
+        not_included: ['Piastrelle e stucco per le fughe'],
+    };
+
+    it('lists every work of an approved quote with its total, the amount of each room, VAT and the note', async () => {
+        getQuote.mockResolvedValue(APPROVED);
+        renderPanel();
+
+        const bagno = await screen.findByRole('region', { name: 'Bagno' });
+        expect(bagno).toHaveTextContent('675,00 €');
+        expect(within(bagno).getAllByRole('listitem').map((li) => li.textContent?.replace(/\s/g, ' '))).toEqual([
+            'Rimozione delle piastrelle495,00 €', 'Posa del pavimento180,00 €',
+        ]);
+        expect(screen.getByRole('region', { name: 'Lavori comuni a tutta la casa' })).toHaveTextContent('380,00 €');
+        expect(screen.getByRole('region', { name: 'Non compreso' })).toHaveTextContent('Piastrelle e stucco per le fughe');
+        const totals = screen.getByTestId('quote-totals');
+        expect(totals).toHaveTextContent('Imponibile1055,00 €');
+        expect(totals).toHaveTextContent('IVA (22%)232,10 €');
+        expect(totals).toHaveTextContent('Totale IVA inclusa1287,10 €');
+        expect(screen.getByText('Prezzi indicativi, salvo verifica in sopralluogo.')).toBeInTheDocument();
+    });
+
+    it('lists no quantity on a draft, and says what is not included', async () => {
+        getQuote.mockResolvedValue({ ...DRAFT, not_included: ['Scaldabagno'] });
+        renderPanel();
+
+        const bagno = await screen.findByRole('region', { name: 'Bagno' });
+        expect(within(bagno).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+            'Rimozione piastrelle', 'Posa gres',
+        ]);
+        expect(screen.getByRole('region', { name: 'Non compreso' })).toHaveTextContent('Scaldabagno');
+        expect(screen.queryByTestId('quote-totals')).not.toBeInTheDocument();
+    });
+
+    it('gives no breakdown of a quote the team did not accept', async () => {
+        getQuote.mockResolvedValue({ ...APPROVED, status: 'rejected' });
+        renderPanel();
+
+        await screen.findByTestId('quote-card');
+        expect(screen.queryByRole('region', { name: 'Bagno' })).not.toBeInTheDocument();
+        expect(screen.queryByTestId('quote-totals')).not.toBeInTheDocument();
+    });
+});

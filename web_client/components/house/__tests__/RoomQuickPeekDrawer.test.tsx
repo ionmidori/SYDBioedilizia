@@ -140,6 +140,7 @@ describe('RoomQuickPeekDrawer', () => {
         expect(dialog).toHaveTextContent('Demolizione rivestimenti');
         expect(dialog).toHaveTextContent('Preferisci piatto doccia filo pavimento?');
         expect(dialog.textContent).not.toContain('€');
+        expect(dialog).not.toHaveTextContent('6 mq'); // no quantity of a work
 
         const thumbs = screen.getAllByTestId('room-quick-peek-media');
         // m2 is the only render: its AI label, and none on the photos.
@@ -166,5 +167,6 @@ describe('RoomQuickPeekDrawer', () => {
         expect(dialog).toHaveTextContent('6 m²');
         expect(dialog).toHaveTextContent('Demolizione rivestimenti');
         expect(dialog.textContent).not.toContain('€');
+        expect(dialog).not.toHaveTextContent('6 mq');
     });
 });

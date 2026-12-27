@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { SectionEditor } from '@/components/confirmations/SectionEditor';
-import { countLabel, displayUnit, formatMeasure, formatNumber } from '@/components/confirmations/text';
+import { countLabel, formatMeasure, formatNumber } from '@/components/confirmations/text';
 import { AiImageLabel } from '@/components/ui/ai-image-label';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
@@ -242,11 +242,8 @@ function SheetContent({ projectId, sheet, assets }: { projectId: string; sheet: 
         ) : (
           <ul className="divide-y divide-line">
             {works.map((work, index) => (
-              <li key={index} className="flex items-baseline justify-between gap-3 py-2 text-sm">
-                <span className="text-ink">{work.description}</span>
-                <span className="shrink-0 tabular-nums text-ink-muted">
-                  {formatMeasure(work.qty, displayUnit(work.unit))}
-                </span>
+              <li key={index} className="py-2 text-sm text-ink">
+                {work.description}
               </li>
             ))}
           </ul>

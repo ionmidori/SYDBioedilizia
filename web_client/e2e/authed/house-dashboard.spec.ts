@@ -190,7 +190,8 @@ test.describe('the house', () => {
     await expect(sheet.getByText('Rimozione piastrelle')).toBeHidden();
     await sheet.getByRole('heading', { name: 'Lavori' }).click();
     await expect(sheet.getByText('Rimozione piastrelle')).toBeVisible();
-    await expect(sheet.getByTestId('room-sheet-works').getByText('6 m²', { exact: true })).toBeVisible();
+    // Words only: the quantity of a work is the team's.
+    await expect(sheet.getByTestId('room-sheet-works').getByText('6 m²', { exact: true })).toHaveCount(0);
     await expect(sheet).not.toContainText('€');
     await chat.getByRole('textbox', { name: 'Messaggio chat' }).fill('ciao');
     await expect(chat.getByRole('textbox', { name: 'Messaggio chat' })).toHaveValue('ciao');

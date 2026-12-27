@@ -18,11 +18,6 @@ export function splitUnit(label: string): { name: string; unit: string | null } 
 /** The name of a measure as the client reads it: capitalized, without the unit. */
 export const measureName = (label: string) => capitalize(splitUnit(label).name);
 
-const UNIT_WORDS: Record<string, string> = { mq: 'm²', ml: 'm', cad: 'pz' };
-
-/** Price-book units as a homeowner reads them ("mq" → "m²"); the others as they are. */
-export const displayUnit = (unit: string) => UNIT_WORDS[unit] ?? unit;
-
 /** A value with its unit ("6 m²"), or bare when it has none. */
 export const formatMeasure = (value: number, unit: string | null) =>
   unit ? `${formatNumber(value)} ${unit}` : formatNumber(value);

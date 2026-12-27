@@ -114,15 +114,6 @@ describe('RoomSheet', () => {
       expect(within(screen.getByTestId('room-sheet-works')).getByText('2 lavori')).toBeInTheDocument();
       expect(within(screen.getByTestId('room-sheet-brief')).getByText('3 voci')).toBeInTheDocument();
     });
-
-    it('writes the works units as a homeowner reads them', async () => {
-      getRoomSheet.mockResolvedValue(SHEET);
-      renderSheet();
-
-      const works = await screen.findByTestId('room-sheet-works');
-      expect(within(works).getByText('6 m²')).toBeInTheDocument();
-      expect(within(works).getByText('1 pz')).toBeInTheDocument();
-    });
   });
 
   it('shows a skeleton while loading, not a spinner', () => {
@@ -253,14 +244,15 @@ describe('RoomSheet', () => {
     expect(await screen.findByText('Archiviata')).toBeInTheDocument();
   });
 
-  it('lists the works with quantity and unit, never a price, with their count', async () => {
+  it('lists the works in words, never a quantity or a price, with their count', async () => {
     getRoomSheet.mockResolvedValue(SHEET);
     renderSheet();
 
     const works = await screen.findByTestId('room-sheet-works');
     expect(within(works).getByText('2 lavori')).toBeInTheDocument();
     expect(within(works).getByText('Demolizione pavimento')).toBeInTheDocument();
-    expect(within(works).getByText('6 m²')).toBeInTheDocument();
+    expect(within(works).queryByText('6 m²')).not.toBeInTheDocument();
+    expect(within(works).queryByText('1 pz')).not.toBeInTheDocument();
     expect(works).not.toHaveTextContent('€');
   });
 

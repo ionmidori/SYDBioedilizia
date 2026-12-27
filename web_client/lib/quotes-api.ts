@@ -1,6 +1,6 @@
 import { describeApiError, fetchValidated, fetchWithAuth } from '@/lib/api-client';
 import {
-  Quote,
+  ClientQuote,
   QuoteHistory,
   QuoteListItem,
   QuotePdfUrl,
@@ -8,7 +8,7 @@ import {
   quoteHistorySchema,
   quoteListResponseSchema,
   quotePdfUrlSchema,
-  quoteSchema,
+  clientQuoteSchema,
   quoteSubmitResponseSchema,
 } from '@/types/quote';
 
@@ -20,12 +20,12 @@ export const quotesApi = {
    * it: prices are hidden until the admin approves it. `null` while there is no
    * quote yet (200 null; the 404 of a backend deployed before Phase 139 PR-3 too).
    */
-  getQuote: async (projectId: string): Promise<Quote | null> => {
+  getQuote: async (projectId: string): Promise<ClientQuote | null> => {
     const response = await fetchWithAuth(`${API_ROOT}/quote/${encodeURIComponent(projectId)}`);
     if (response.status === 404) return null;
     const body: unknown = await response.json().catch(() => undefined);
     if (!response.ok) throw new Error(describeApiError(body));
-    return quoteSchema.nullable().parse(body);
+    return clientQuoteSchema.nullable().parse(body);
   },
 
   /**

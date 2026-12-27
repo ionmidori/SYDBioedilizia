@@ -73,7 +73,8 @@ def test_the_owner_sees_the_version_they_were_sent(db, status):
     _seed_revised(db, status=status)
     body = _client().get(f"/api/quote/{PID}").json()
     assert body["status"] == "sent"
-    assert body["items"][0]["qty"] == 10.0 and body["items"][0]["unit_price"] == 12.0
+    assert body["items"][0]["total"] == 120.0  # the sent line, not the 195.0 in revision
+    assert body["items"][0]["qty"] == 0.0 and body["items"][0]["unit_price"] == 0.0
     assert body["financials"]["grand_total"] == 146.4
     assert body["admin_notes"] == "nota inviata"
     assert body["version"] == 2

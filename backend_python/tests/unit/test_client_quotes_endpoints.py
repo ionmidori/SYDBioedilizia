@@ -16,6 +16,8 @@ from main import app as main_app
 from src.api.routes.quote_routes import router
 from src.auth.jwt_handler import verify_token
 from src.schemas.internal import UserSession
+from src.services.client_quote_summary import PHRASES
+from src.services.price_book import seed_items
 
 OWNER_UID = "client-uid-123"
 
@@ -208,14 +210,14 @@ class TestGetQuoteConfidentiality:
         resp = self._get("pending_review")
         assert resp.status_code == 200
         body = resp.json()
-        assert body["items"][0]["sku"] == "A1"
+        assert body["items"][0]["description"] == "Demolizione"
         assert body["items"][0]["unit_price"] == 0.0
         assert body["items"][0]["total"] == 0.0
         assert body["financials"]["grand_total"] == 0.0
 
-    def test_owner_sees_prices_once_approved(self):
+    def test_owner_sees_the_line_totals_once_approved(self):
         body = self._get("approved").json()
-        assert body["items"][0]["unit_price"] == 25.0
+        assert body["items"][0]["total"] == 250.0
         assert body["financials"]["grand_total"] == 305.0
         assert body["rooms"][0]["room_subtotal"] == 250.0
 
@@ -352,10 +354,10 @@ class TestGetQuoteClientView:
     def test_owner_never_sees_the_reasoning_of_the_lines(self):
         # The reasoning names library formulas and coefficients (e.g. "mq * 2.2 * 1.05 con mq=6").
         item = {"sku": "BAG-RIV-001", "description": "Rivestimento", "unit": "mq", "qty": 13.86,
-                "unit_price": 40.0, "total": 554.4, "ai_reasoning": "Bagno: rivestimento (mq * 2.2 * 1.05 con mq=6)"}
+                "unit_price": 40.0, "total": 554.4, "manual_override": True, "ai_reasoning": "Bagno: rivestimento (mq * 2.2 * 1.05 con mq=6)"}
         for status_ in ("draft", "approved"):
             body = self._get(self._approved() | {"status": status_, "items": [item]}).json()
-            assert body["items"][0]["sku"] == "BAG-RIV-001", status_
+            assert body["items"][0]["description"] == "Rivestimento", status_
             assert body["items"][0]["ai_reasoning"] is None, status_
         admin = self._get(self._approved() | {"items": [item]}, role="admin").json()
         assert admin["items"][0]["ai_reasoning"].startswith("Bagno: rivestimento")
@@ -376,3 +378,77 @@ class TestGetQuoteClientView:
         body = self._get(self._approved(), role="admin").json()
         assert body["reviewed_by"] == "admin-username"
         assert body["pdf_blob_path"] == "projects/p1/quotes/q.pdf"
+
+
+_TILES = next(item for item in seed_items() if item["sku"] == "PAV-001")
+
+
+def _priced_quote(status_: str, **extra: object) -> dict:
+    return {
+        "project_id": "p1",
+        "user_id": OWNER_UID,
+        "status": status_,
+        "items": [{
+            "sku": "PAV-001", "description": _TILES["description"], "unit": "mq",
+            "qty": 7.35, "unit_price": 31.4, "total": 230.79, "room_id": "bagno1",
+        }],
+        "rooms": [{"room_id": "bagno1", "room_label": "Bagno", "room_type": "bagno", "room_subtotal": 230.79}],
+        "financials": {"subtotal": 230.79, "vat_rate": 0.22, "vat_amount": 50.77, "grand_total": 281.56},
+        **extra,
+    }
+
+
+def _read(data: dict, path: str = "/api/quote/p1", role: str | None = None):
+    doc = MagicMock()
+    doc.exists = True
+    doc.id = "quote"
+    doc.to_dict.return_value = data
+    quote_ref = MagicMock()
+    quote_ref.get = AsyncMock(return_value=doc)
+    with (
+        patch("src.api.routes.quote_routes._verify_project_ownership", new=AsyncMock()),
+        patch("src.api.routes.quote_routes._quote_doc_ref", return_value=quote_ref),
+        patch("src.api.routes.quote_routes.get_async_firestore_client", return_value=MagicMock()),
+        patch("src.api.routes.quote_routes.sent_revisions", new=AsyncMock(return_value=[])),
+    ):
+        response = _make_client(role=role).get(path)
+    assert response.status_code == 200
+    return response
+
+
+@pytest.mark.parametrize("view", ["draft", "sent", "history"])
+def test_the_client_never_receives_unit_prices_or_codes(view):
+    """T5: words and totals; quantities, units, unit prices and codes are SYD's."""
+    if view == "history":
+        response = _read(_priced_quote("draft", client_revision=True, sent_at="2026-10-05T09:00:00Z"),
+                         "/api/quote/p1/history")
+        body = response.json()["in_progress"]
+    else:
+        response = _read(_priced_quote("draft" if view == "draft" else "sent",
+                                       pdf_blob_path="projects/p1/quotes/client/q_r1.pdf"))
+        body = response.json()
+
+    for secret in ("PAV-001", "31.4", "7.35"):
+        assert secret not in response.text, secret
+    [line] = body["items"]
+    assert (line["sku"], line["unit"], line["qty"], line["unit_price"]) == ("", "", 0.0, 0.0)
+    assert line["description"] == PHRASES["PAV-001"]
+    assert line["total"] == (230.79 if view == "sent" else 0.0)
+    assert body["not_included"] == ["Piastrelle e stucco per le fughe"]
+
+
+def test_the_admin_still_reads_every_line():
+    body = _read(_priced_quote("sent"), role="admin").json()
+    [line] = body["items"]
+    assert (line["sku"], line["unit"], line["qty"], line["unit_price"], line["total"]) == (
+        "PAV-001", "mq", 7.35, 31.4, 230.79,
+    )
+    assert line["description"] == _TILES["description"]
+
+
+def test_the_exclusions_are_not_shown_next_to_a_pdf_that_lacks_them():
+    old = _read(_priced_quote("sent", pdf_blob_path="projects/p1/quotes/PRV-2026-0001_r2.pdf")).json()
+    new = _read(_priced_quote("sent", pdf_blob_path="projects/p1/quotes/client/PRV-2026-0001_r2.pdf")).json()
+    assert old["not_included"] == []
+    assert new["not_included"] == ["Piastrelle e stucco per le fughe"]
+    assert old["items"][0]["total"] == 230.79  # the lines take the new form either way

@@ -1,4 +1,4 @@
-import { countLabel, displayUnit, formatMeasure, measureName, splitUnit } from '../text';
+import { countLabel, formatMeasure, measureName, splitUnit } from '../text';
 
 describe('measure text', () => {
   it('splits the unit off a backend label', () => {
@@ -13,13 +13,6 @@ describe('measure text', () => {
 
   it('names a measure without its unit, capitalized', () => {
     expect(measureName('pavimento della stanza (m²)')).toBe('Pavimento della stanza');
-  });
-
-  it('writes price-book units as a homeowner reads them', () => {
-    expect(displayUnit('mq')).toBe('m²');
-    expect(displayUnit('ml')).toBe('m');
-    expect(displayUnit('cad')).toBe('pz');
-    expect(displayUnit('kg')).toBe('kg');
   });
 
   it('formats a value with its unit, or bare', () => {

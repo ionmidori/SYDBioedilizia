@@ -53,13 +53,8 @@ export function RoomQuickPeekDrawer({ chatId }: { chatId: string }) {
 
     const works =
         sheet?.works ??
-        (quote?.items
-            .filter((item) => item.room_id === activeRoomId)
-            .map((item) => ({
-                description: item.description,
-                qty: item.qty,
-                unit: item.unit,
-            })) ?? []);
+        quote?.items.filter((item) => item.room_id === activeRoomId) ??
+        [];
 
     const openQuestions = sheet?.room.brief.open_questions ?? cachedRoom?.open_questions ?? [];
     const roomAssets = assets
@@ -127,14 +122,8 @@ export function RoomQuickPeekDrawer({ chatId }: { chatId: string }) {
                     ) : (
                         <ul className="divide-y divide-line rounded-xl border border-line bg-surface px-3.5">
                             {works.map((work, idx) => (
-                                <li
-                                    key={`${work.description}-${idx}`}
-                                    className="flex items-baseline justify-between gap-3 py-2.5 text-sm text-ink"
-                                >
-                                    <span className="min-w-0">{work.description}</span>
-                                    <span className="shrink-0 text-xs text-ink-muted tabular-nums">
-                                        {work.qty} {work.unit}
-                                    </span>
+                                <li key={`${work.description}-${idx}`} className="py-2.5 text-sm text-ink">
+                                    {work.description}
                                 </li>
                             ))}
                         </ul>

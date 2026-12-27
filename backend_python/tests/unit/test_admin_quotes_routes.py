@@ -164,7 +164,7 @@ def test_approve_renders_the_pdf_and_never_emails(db, monkeypatch):
     assert resp.status_code == 200
     body = resp.json()
     assert body["status"] == "approved" and body["pdf_ready"] is True and body["pdf_preview_url"]
-    assert uploads == [f"projects/{PID}/quotes/PRV-2026-0001_r2.pdf"]
+    assert uploads == [f"projects/{PID}/quotes/client/PRV-2026-0001_r2.pdf"]
     doc = db.get_data(*QUOTE)
     assert doc["pdf_blob_path"] == uploads[0] and doc["pdf_revision"] == 2
     assert not hasattr(routes, "NotificationService")  # approval and sending are separate steps
@@ -376,7 +376,7 @@ def test_revise_edit_approve_then_send_again(db, mail, monkeypatch):
 
     approved = client.post(f"/api/admin/quotes/{PID}/approve", headers={"If-Match": '"v4"'})
     assert approved.status_code == 200 and approved.json()["status"] == "approved"
-    assert uploads == [f"projects/{PID}/quotes/PRV-2026-0001_r4.pdf"]  # the first PDF (r2) is not overwritten
+    assert uploads == [f"projects/{PID}/quotes/client/PRV-2026-0001_r4.pdf"]  # the first PDF (r2) is not overwritten
 
     sent = client.post(f"/api/admin/quotes/{PID}/send", json={"to": "m@x.it"}, headers={"Idempotency-Key": "revise-0002"})
     assert sent.status_code == 202 and sent.json()["status"] == "sent"
