@@ -10,6 +10,7 @@ from src.schemas.assembly_library import AssemblyLibrary
 from src.schemas.price_book import PriceBookItem
 from src.services import price_book
 from tests.unit.firestore_fakes import FakeDb, FakeTransaction
+from tests.unit.new_price_book import old_book
 
 NOW = datetime(2026, 12, 27, 10, 0, tzinfo=UTC)
 PATH = ("app_config", "price_book")
@@ -35,8 +36,8 @@ def packages_updated(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 async def _saved(db: FakeDb, **edits: dict[str, Any]) -> None:
-    """The price book saved from /admin: the bundled one with the admin's `edits` by SKU."""
-    items = price_book.seed_items()
+    """The price book saved from /admin: the one before card L4 with the admin's `edits` by SKU."""
+    items = old_book()
     for sku, fields in edits.items():
         next(i for i in items if i["sku"] == sku.replace("_", "-")).update(fields)
     await price_book.save(db, [PriceBookItem(**i) for i in items], 0, "admin-a", NOW)
@@ -132,7 +133,7 @@ async def test_without_a_saved_price_book_nothing_is_created(
 async def test_a_code_written_by_hand_and_other_hand_edits_are_reported(
     db: FakeDb, packages_updated: None, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    items = price_book.seed_items()
+    items = old_book()
     next(i for i in items if i["sku"] == "SC-002")["unit_price"] = 130.0
     items.append({"sku": "BAG-POSA-001", "description": "Posa a mano", "unit": "ps", "unit_price": 500.0,
                   "category": "Bagno"})
@@ -192,9 +193,9 @@ async def test_a_replaced_code_rewritten_by_hand_is_not_removed_silently(
 
 
 async def _two_versions(db: FakeDb) -> None:
-    """Version 1 is the bundled price book, version 2 has a new paint price."""
+    """Version 1 is the price book before card L4, version 2 has a new paint price."""
     await _saved(db)
-    items = [PriceBookItem(**i) for i in price_book.seed_items()]
+    items = [PriceBookItem(**i) for i in old_book()]
     items = [i.model_copy(update={"unit_price": 99.0}) if i.sku == "PIT-001" else i for i in items]
     await price_book.save(db, items, 1, "admin-a", NOW)
 
@@ -224,7 +225,7 @@ async def test_restore_is_refused_while_the_packages_need_the_new_codes(
 ) -> None:
     """Version 1 lacks a code the packages use: restoring it would take that code out."""
     await _saved(db)
-    with_new = [PriceBookItem(**i) for i in price_book.seed_items()]
+    with_new = [PriceBookItem(**i) for i in old_book()]
     with_new.append(PriceBookItem(
         sku="BAG-POSA-001", description="Posa dei sanitari", unit="ps", unit_price=650.0, category="Bagno",
     ))

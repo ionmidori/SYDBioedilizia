@@ -72,6 +72,16 @@ def test_the_bundled_rules_are_well_formed():
     assert "volume_discounts" not in raw
 
 
+def test_the_bundled_rules_place_the_new_codes():
+    """One boiler per home (the old code too), debris by trips, the new bathroom lines per room."""
+    rules = load_rules()
+    assert {"TERM-CAL-001", "TERM-CAL-002", "TERM-CAL-003"} <= rules.singleton_skus
+    assert (rules.trip_sku, rules.trip_capacity_mc) == ("SMAL-003", Decimal(2))
+    assert {
+        "BAG-POSA-001", "BAG-PIATTO-001", "BAG-IMP-002", "DEM-009", "DEM-010", "CUC-ID-001", "CUC-RIV-001",
+    } <= rules.keep_separate_skus
+
+
 def test_unreadable_rules_merge_nothing(monkeypatch, tmp_path):
     monkeypatch.setattr("src.services.room_aggregation.RULES_PATH", tmp_path / "missing.json")
     load_rules.cache_clear()

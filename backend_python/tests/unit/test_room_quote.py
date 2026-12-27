@@ -732,8 +732,11 @@ async def test_package_choice_is_expanded_by_code():
     assert bagno["BAG-RIV-001"].qty == 13.86 and bagno["MUR-004"].qty == 13.2
     assert "mq=6" in (bagno["BAG-RIV-001"].ai_reasoning or "")
     # The package's disposal is a container share (6 * 0.4 / 7 = 0.34 + 0.35 of the walls),
-    # merged into "Generale" with the kitchen's 0.5: 1.19 → 2 containers (1 without the package).
-    assert {i.room_id: i.qty for i in quote.items if i.sku == "SMAL-001"} == {DEFAULT_ROOM_ID: 2.0}
+    # merged into "Generale" with the kitchen's 0.5: 1.19 of a container → one and a trip (no trip
+    # without the package).
+    assert {(i.sku, i.room_id, i.qty) for i in quote.items if i.sku.startswith("SMAL")} == {
+        ("SMAL-001", DEFAULT_ROOM_ID, 1.0), ("SMAL-003", DEFAULT_ROOM_ID, 1.0),
+    }
 
 
 async def test_missing_measures_reply_points_to_card():

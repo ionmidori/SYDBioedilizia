@@ -12,6 +12,7 @@ from src.services.client_quote_summary import (
     shows_not_included,
 )
 from src.services.price_book import seed_items
+from src.services.price_book_update import load_update
 from src.services.pricing_service import PricingService
 
 PRICE_BOOK = {item["sku"]: item for item in seed_items()}
@@ -63,6 +64,21 @@ def test_an_edited_line_with_the_words_of_the_live_price_book_keeps_its_phrase(m
     assert not_included([edited_quantity]) == ["Piastrelle e stucco per le fughe"]
 
 
+def _old_words() -> list[tuple[str, str]]:
+    """The words the price book had before card L4, for the codes it rewords or retires."""
+    update = load_update()
+    return [
+        *((c.sku, c.was.description) for c in update.price_changes if c.was.description),
+        *((sku, was.description) for sku, was in update.retired.items() if was.description),
+    ]
+
+
+@pytest.mark.parametrize(("sku", "words"), _old_words())
+def test_old_quotes_keep_their_phrases(sku, words):
+    """A line the team edited before card L4 has the words of the price book of then."""
+    assert describe(_line(sku, description=words, manual_override=True)) == PHRASES[sku]
+
+
 # ── "Non compreso" ───────────────────────────────────────────────────────────
 
 
@@ -74,6 +90,19 @@ def test_not_included_lists_the_supplies_of_the_works_present_once():
 @pytest.mark.parametrize("sku", ["BAG-SAN-001", "BAG-BOX-001", "PIT-001", "PAV-002"])
 def test_not_included_never_lists_what_the_price_book_supplies(sku):
     assert not_included([_line(sku)]) == []
+
+
+@pytest.mark.parametrize(("sku", "label"), [
+    ("BAG-POSA-001", "Sanitari, box doccia e rubinetteria"),
+    ("BAG-PIATTO-001", "Piatto doccia"),
+    ("CUC-RIV-001", "Piastrelle e stucco per le fughe"),
+    ("TERM-RAD-002", "Termosifoni"),
+    ("INF-POR-004", "Porte interne"),
+    ("INF-SOG-001", "Soglie"),
+])
+def test_fixtures_are_not_included(sku, label):
+    """The new codes price the fitting alone: the client buys what is fitted."""
+    assert not_included([_line(sku)]) == [label]
 
 
 def test_a_rewritten_line_excludes_nothing():

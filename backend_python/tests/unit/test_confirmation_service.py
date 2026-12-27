@@ -722,9 +722,9 @@ async def test_confirm_keeps_the_lines_the_team_edited() -> None:
 
     assert _lines_of(quote, "TEAM-1") == [(1, 300.0, True)]
     assert _lines_of(quote, "BAG-RIV-001") == [(13.86, 45.0, True)]
-    assert _lines_of(quote, "DEM-002") == [(8, 18.5, False)]  # the others follow the new measure
-    # 4602.44 computed, less 18.48 x 38 of listed tiles, plus the two lines of the technician.
-    assert quote.financials.subtotal == Decimal("4823.90")
+    assert _lines_of(quote, "DEM-002") == [(8, 25.0, False)]  # the others follow the new measure
+    # 5601.00 computed, less 18.48 x 50 of listed tiles, plus the two lines of the technician.
+    assert quote.financials.subtotal == Decimal("5600.70")
     assert sum(r.room_subtotal for r in quote.rooms) == quote.financials.subtotal
     assert quote.estimate.low < quote.financials.grand_total < quote.estimate.high
 
@@ -744,7 +744,7 @@ async def test_a_team_line_beside_a_computed_one_keeps_both() -> None:
     quote, _ = await _recalculated(_measure("mq", 6), [*items, _edited(toilet, unit_price=77.0)])
 
     assert _lines_of(quote, "BAG-SAN-001") == [(1, 550.0, False), (1, 77.0, True)]
-    assert quote.financials.subtotal == Decimal("4175.08")
+    assert quote.financials.subtotal == Decimal("5024.00")
 
 
 async def test_after_a_clear_the_rooms_left_keep_the_team_lines() -> None:
@@ -773,7 +773,7 @@ async def test_a_kept_element_flags_the_line_the_team_edited() -> None:
     quote, checks = await _recalculated(keep, items)
 
     assert _lines_of(quote, "BAG-SAN-001") == [(1, 700.0, True)]
-    assert quote.financials.subtotal == Decimal("4248.08")
+    assert quote.financials.subtotal == Decimal("5097.00")
     assert checks == [team_line_note("BAG-SAN-001")]
 
 
@@ -795,7 +795,7 @@ async def test_without_team_lines_the_draft_is_the_same() -> None:
 
     assert (quote.items, quote.rooms, quote.financials, quote.estimate) == (
         first.items, first.rooms, first.financials, first.estimate)
-    assert quote.financials.subtotal == Decimal("4602.44") and checks == []
+    assert quote.financials.subtotal == Decimal("5601.00") and checks == []
 
 
 @pytest.mark.parametrize("deleted", [False, True], ids=["changed", "deleted"])

@@ -145,7 +145,7 @@ async def test_the_added_points_keep_their_amount() -> None:
     db = _home()
     await _apply(db, WITH_POINTS)
 
-    assert (await _with_the_kitchen(db)).quote.financials.subtotal == Decimal("5078.08")
+    assert (await _with_the_kitchen(db)).quote.financials.subtotal == Decimal("5927.00")
 
 
 async def test_an_applied_proposal_stays_when_the_client_confirms_the_card() -> None:
@@ -157,7 +157,7 @@ async def test_an_applied_proposal_stays_when_the_client_confirms_the_card() -> 
     same = await _confirmed_home("bagno1", _measure("mq", 6), current, specs)
     larger = await _confirmed_home("bagno1", _measure("mq", 8), current, specs)
 
-    assert same.financials.subtotal == Decimal("4238.08")
+    assert same.financials.subtotal == Decimal("5087.00")
     # The client's new measure wins: the lines follow it, the points stay.
     assert _bathroom(larger.items)["DEM-002"] == 8 and _bathroom(larger.items)[POINTS] == 2
 
@@ -237,7 +237,7 @@ async def test_a_revision_restored_after_a_proposal_stays_too(spec: RoomInterven
     built = await _with_the_kitchen(db)
 
     assert _bathroom(built.quote.items) == _bathroom(_draft(FIRST).quote.items)
-    assert built.quote.financials.subtotal == Decimal("4938.08")
+    assert built.quote.financials.subtotal == Decimal("5787.00")
 
 
 async def test_the_proposal_restored_after_going_back_stays() -> None:

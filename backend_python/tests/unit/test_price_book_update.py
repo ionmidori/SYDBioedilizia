@@ -57,7 +57,7 @@ def test_every_replaced_code_has_a_new_one() -> None:
     new = {n.item.sku for n in update.new_items}
 
     assert {old: set(successors(old)) for old in seed if successors(old)} == REPLACED
-    assert not new & seed
+    assert new <= seed
     # IMP-ID-001 stays: the bathroom still uses it, only the kitchen has its own.
     assert set(update.retired) == set(REPLACED) - {"IMP-ID-001"}
 
@@ -79,6 +79,16 @@ def test_what_the_update_says_it_replaces_is_the_bundled_price_book() -> None:
     for sku, was in update.retired.items():
         for field, value in was.model_dump(exclude_unset=True).items():
             assert sku not in seed or seed[sku].get(field) == value, (sku, field)
+
+
+def test_the_bundled_price_book_has_the_new_codes_and_prices() -> None:
+    seed = {i["sku"]: i for i in price_book.seed_items()}
+    update = load_update()
+    for new in update.new_items:
+        assert seed.get(new.item.sku) == new.item.model_dump(exclude_none=True), new.item.sku
+    for change in update.price_changes:
+        for field, now in change.now.model_dump(exclude_unset=True).items():
+            assert seed[change.sku].get(field) == now, (change.sku, field)
 
 
 def test_the_new_price_book_can_be_saved() -> None:

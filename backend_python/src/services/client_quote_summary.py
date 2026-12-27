@@ -18,6 +18,7 @@ from typing import Any
 from src.core.money import sum_amounts, to_json_number
 from src.schemas.room import DEFAULT_ROOM_ID
 from src.services.price_book import seed_items
+from src.services.price_book_update import load_update
 from src.services.pricing_service import PricingService
 
 COMMON_WORKS_LABEL = "Lavori comuni a tutta la casa"
@@ -37,11 +38,16 @@ PHRASES: dict[str, str] = {
     "DEM-006": "Rimozione dei sanitari",
     "DEM-007": "Rimozione della vasca o del box doccia",
     "DEM-008": "Smontaggio e smaltimento della cucina esistente",
+    "DEM-009": "Smontaggio dei sanitari da conservare",
+    "DEM-010": "Smontaggio e rimontaggio della cucina esistente",
     "MUR-001": "Nuovi tramezzi in cartongesso",
     "MUR-002": "Nuovi tramezzi in cartongesso con isolamento acustico",
     "MUR-003": "Apertura in parete portante con rinforzo metallico",
     "MUR-004": "Intonaco delle pareti",
     "MUR-005": "Rasatura delle pareti, pronte per la pittura",
+    "MUR-006": "Nuove pareti in cartongesso finite",
+    "MUR-007": "Nuove pareti in pannelli tipo Alfa",
+    "MUR-008": "Rasatura delle pareti con ZL e stucco",
     "IMP-EL-001": "Punti luce completi",
     "IMP-EL-002": "Nuovo quadro elettrico generale",
     "IMP-EL-003": "Prese di forza per lavatrice, lavastoviglie e forno",
@@ -59,28 +65,41 @@ PHRASES: dict[str, str] = {
     "BAG-RIV-001": "Posa delle piastrelle alle pareti del bagno",
     "BAG-IMP-001": "Impermeabilizzazione della zona doccia o vasca",
     "BAG-MOB-001": "Fornitura e posa del mobile da bagno con specchio e luce",
+    "BAG-POSA-001": "Posa di sanitari, box doccia e rubinetteria",
+    "BAG-PIATTO-001": "Posa del piatto doccia con scarico",
+    "BAG-IMP-002": "Impermeabilizzazione della zona doccia",
     "CUC-TOP-001": "Posa del piano di lavoro in laminato",
     "CUC-TOP-002": "Posa del piano di lavoro in pietra o quarzo",
     "CUC-EL-001": "Presa di forza per il piano cottura a induzione",
     "CUC-EL-002": "Posa e collegamento della cappa",
     "CUC-GAS-001": "Allacciamento del gas al piano cottura",
+    "CUC-ID-001": "Punto acqua della cucina, con carico e scarico",
+    "CUC-RIV-001": "Posa del paraschizzi della cucina",
     "PAV-001": "Posa del pavimento in ceramica o gres",
     "PAV-002": "Posa del parquet con battiscopa",
     "PAV-003": "Posa del pavimento in grandi lastre",
     "PAV-004": "Nuovo massetto sotto il pavimento",
     "PAV-005": "Pavimento in resina o microcemento",
+    "PAV-006": "Posa del battiscopa",
     "PIT-001": "Tinteggiatura di pareti e soffitti con pittura lavabile bianca",
     "PIT-002": "Pittura traspirante antimuffa",
     "PIT-003": "Pittura a calce naturale",
     "PIT-004": "Verniciatura degli infissi interni in legno",
     "INF-FIN-001": "Fornitura e posa di finestre in PVC con doppio vetro",
     "INF-FIN-002": "Fornitura e posa di finestre in alluminio con triplo vetro",
+    "INF-FIN-003": "Infissi forniti e montati, con smaltimento dei vecchi",
+    "INF-CTR-001": "Controtelaio delle finestre",
+    "INF-SOG-001": "Montaggio delle soglie",
     "INF-POR-001": "Fornitura e posa di porte interne a battente",
     "INF-POR-002": "Fornitura e posa di porte scorrevoli a scomparsa",
     "INF-POR-003": "Porta blindata di ingresso, con le opere murarie",
+    "INF-POR-004": "Montaggio delle porte interne",
     "TERM-RAD-001": "Sostituzione dei radiatori",
+    "TERM-RAD-002": "Sostituzione dei termosifoni nella stessa posizione",
     "TERM-PAV-001": "Riscaldamento a pavimento",
     "TERM-CAL-001": "Sostituzione della caldaia a condensazione",
+    "TERM-CAL-002": "Montaggio della caldaia, con rimozione della vecchia",
+    "TERM-CAL-003": "Fornitura della caldaia a condensazione",
     "TERM-FANCOIL-001": "Posa e collegamento di fan coil",
     "CLIM-001": "Climatizzatore con unità interna ed esterna, posa compresa",
     "CLIM-002": "Installazione del climatizzatore con più unità interne",
@@ -93,26 +112,42 @@ PHRASES: dict[str, str] = {
     "IDR-IMP-002": "Trattamento contro l'umidità di risalita",
     "SMAL-001": "Smaltimento delle macerie con container e trasporto in discarica",
     "SMAL-002": "Smaltimento di elettrodomestici e rifiuti speciali",
+    "SMAL-003": "Trasporto delle macerie in discarica",
     "SC-001": "Ponteggio o trabattello per i lavori in altezza",
     "SC-002": "Protezione di pareti e pavimenti durante i lavori",
 }
 
 # What the client buys: the price book sells only the laying of these (T1). In the
-# order the list is written in. Bathroom fixtures and shower box are still sold
-# with their supply (BAG-SAN-001, BAG-BOX-001), so they are never listed.
+# order the list is written in. The old codes of bathroom fixtures and shower box
+# were sold with their supply (BAG-SAN-001, BAG-BOX-001), so they are never listed.
 _SUPPLY_EXCLUDED: tuple[tuple[str, frozenset[str]], ...] = (
-    ("Piastrelle e stucco per le fughe", frozenset({"PAV-001", "PAV-003", "BAG-RIV-001"})),
+    ("Piastrelle e stucco per le fughe", frozenset({"PAV-001", "PAV-003", "BAG-RIV-001", "CUC-RIV-001"})),
+    ("Sanitari, box doccia e rubinetteria", frozenset({"BAG-POSA-001"})),
+    ("Piatto doccia", frozenset({"BAG-PIATTO-001"})),
     ("Piano di lavoro della cucina", frozenset({"CUC-TOP-001", "CUC-TOP-002"})),
     ("Cappa aspirante", frozenset({"CUC-EL-002"})),
     ("Scaldabagno", frozenset({"IMP-ID-005"})),
     ("Apparecchi del climatizzatore a più unità", frozenset({"CLIM-002"})),
+    ("Termosifoni", frozenset({"TERM-RAD-002"})),
+    ("Porte interne", frozenset({"INF-POR-004"})),
+    ("Soglie", frozenset({"INF-SOG-001"})),
 )
 
 
 @cache
-def _seed_words() -> dict[str, str]:
-    """Code -> description of the bundled price book."""
-    return {entry["sku"]: entry["description"].strip() for entry in seed_items()}
+def _seed_words() -> dict[str, frozenset[str]]:
+    """Code -> its descriptions: the bundled one and the ones of before card L4."""
+    update = load_update()
+    worded = [
+        *((entry["sku"], entry["description"]) for entry in seed_items()),
+        *((change.sku, change.was.description) for change in update.price_changes),
+        *((sku, was.description) for sku, was in update.retired.items()),
+    ]
+    words: dict[str, set[str]] = {}
+    for sku, description in worded:
+        if description:
+            words.setdefault(sku, set()).add(description.strip())
+    return {sku: frozenset(found) for sku, found in words.items()}
 
 
 def _book_code(item: Mapping[str, Any]) -> str | None:
@@ -129,7 +164,7 @@ def _book_code(item: Mapping[str, Any]) -> str | None:
     words = str(item.get("description") or "").strip()
     live = (str(entry.get("description") or "").strip()
             for entry in PricingService.load_price_book() if entry.get("sku") == sku)
-    return sku if words and (words == _seed_words().get(sku) or words in live) else None
+    return sku if words and (words in _seed_words().get(sku, ()) or words in live) else None
 
 
 def describe(item: Mapping[str, Any]) -> str:

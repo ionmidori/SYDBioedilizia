@@ -472,6 +472,20 @@ def test_a_room_without_works_is_not_checked() -> None:
     assert _warned(_works(), _request("do", "pavimento"), _request("keep", words="lo specchio resta")) == []
 
 
+@pytest.mark.parametrize(("element", "sku"), [
+    ("sanitari", "DEM-009"), ("sanitari", "BAG-POSA-001"),
+    ("box_doccia", "BAG-PIATTO-001"), ("box_doccia", "BAG-POSA-001"), ("rubinetteria", "BAG-POSA-001"),
+    ("scarichi", "BAG-PIATTO-001"), ("scarichi", "CUC-ID-001"), ("punti_acqua", "CUC-ID-001"),
+    ("pavimento", "PAV-006"), ("rivestimento_pareti", "CUC-RIV-001"), ("pareti", "MUR-008"),
+    ("tramezzi", "MUR-006"), ("tramezzi", "MUR-007"), ("infissi", "INF-FIN-003"), ("infissi", "INF-CTR-001"),
+    ("porte", "INF-POR-004"), ("porte", "INF-SOG-001"),
+    ("riscaldamento", "TERM-RAD-002"), ("riscaldamento", "TERM-CAL-002"), ("riscaldamento", "TERM-CAL-003"),
+])
+def test_a_limit_on_the_fixtures_sees_the_new_codes(element: RequestElement, sku: str) -> None:
+    [warning] = _warned(_works(items={sku: 1}), _request("keep", element))
+    assert (warning.kind, warning.skus) == ("constraint_violated", (sku,))
+
+
 def test_every_request_has_an_outcome() -> None:
     """Nothing the client asked is lost in silence, but a limit the draft respects."""
     everything = _works(items={sku: 1 for codes in ELEMENT_CODES.values() for sku in codes.anywhere | codes.single})

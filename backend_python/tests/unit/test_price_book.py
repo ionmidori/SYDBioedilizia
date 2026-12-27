@@ -301,7 +301,7 @@ def live(db):
 
 
 async def test_an_edited_price_reaches_the_ai_lookup(live):
-    assert PricingService.get_item_by_sku("DEM-001")["unit_price"] == 25.0  # the seed, before refreshing
+    assert PricingService.get_item_by_sku("DEM-001")["unit_price"] == 27.5  # the seed, before refreshing
     await PricingService.ensure_fresh()  # the first load is awaited
     assert PricingService.get_item_by_sku("TST-001")["unit_price"] == 42.0
     assert PricingService.get_item_by_sku("DEM-001") is None  # no longer in the price book

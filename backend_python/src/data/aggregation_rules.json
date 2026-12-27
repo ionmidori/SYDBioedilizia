@@ -7,6 +7,8 @@
         "skus": [
             "IMP-EL-002",
             "TERM-CAL-001",
+            "TERM-CAL-002",
+            "TERM-CAL-003",
             "CLIM-002",
             "IMP-EL-005",
             "INF-POR-003",
@@ -21,7 +23,9 @@
             "BAG-RIV-001", "BAG-IMP-001", "BAG-MOB-001",
             "DEM-006", "DEM-007", "DEM-008",
             "IMP-ID-002", "IMP-ID-003",
-            "CUC-TOP-001", "CUC-TOP-002", "CUC-EL-001", "CUC-EL-002", "CUC-GAS-001"
+            "CUC-TOP-001", "CUC-TOP-002", "CUC-EL-001", "CUC-EL-002", "CUC-GAS-001",
+            "BAG-POSA-001", "BAG-PIATTO-001", "BAG-IMP-002", "DEM-009", "DEM-010",
+            "CUC-ID-001", "CUC-RIV-001"
         ]
     },
 
@@ -31,8 +35,10 @@
     },
 
     "smaltimento_rule": {
-        "description": "Debris from all rooms is consolidated into containers. SMAL-001 = 1 container = 7mc capacity.",
+        "description": "Debris from all rooms is taken away with the cheapest mix of containers (SMAL-001, 7 mc) and trips (SMAL-003, 2 mc).",
         "container_sku": "SMAL-001",
-        "capacity_mc": 7.0
+        "capacity_mc": 7.0,
+        "trip_sku": "SMAL-003",
+        "trip_capacity_mc": 2.0
     }
 }
