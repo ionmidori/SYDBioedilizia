@@ -181,12 +181,17 @@ def _by_hand_against(
     limit: ClientRequest, expansion: Expansion, analysis: InsightAnalysis, library: AssemblyLibrary
 ) -> list[str]:
     """The works on what the client limits that no price-book line prices: the supplies of a
-    package and, on what is not to be touched, taking it off to put it back."""
+    package, the codes quoted by hand and, on what is not to be touched, taking it off to put
+    it back."""
     elements = [e for a in library.assemblies for e in a.elements if e.element == limit.element]
     against = {("package", work) for e in elements for work in e.supply_manual}
     if limit.intent == "do_not_touch" and requested_actions(analysis).get(limit.element) == "reuse":
         against |= {("reuse", e.reuse_work) for e in elements if e.reuse_work}
-    return [m.work for m in expansion.manual_work if (m.origin, m.work) in against]
+    codes = ELEMENT_CODES[limit.element]
+    return [
+        m.work for m in expansion.manual_work
+        if (m.origin, m.work) in against or m.sku in codes.anywhere | codes.single
+    ]
 
 
 def _with_quantity(sku: str, qty: Decimal, units: Mapping[str, str]) -> str:

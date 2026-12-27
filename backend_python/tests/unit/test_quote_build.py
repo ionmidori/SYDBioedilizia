@@ -2,6 +2,7 @@
 quote tool (after the model's analysis) and the confirmation card (no model)."""
 import logging
 from dataclasses import replace
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest
@@ -12,7 +13,14 @@ from src.schemas.quote import ManualWorkItem, QuoteAiWarning, QuoteItem, QuoteRo
 from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, RoomSchema
 from src.services.assembly_library import load_library
 from src.services.intervention_expansion import ExpandedLine, Expansion, ExpansionWarning, LineOrigin, ManualWork
-from src.services.quote_build import UnitBuild, build_draft, build_draft_keeping, expand_stored_spec, price_book_units
+from src.services.quote_build import (
+    UnitBuild,
+    build_draft,
+    build_draft_keeping,
+    expand_stored_spec,
+    price_book_units,
+    without_removed,
+)
 from src.services.quote_carry_over import (
     LEGACY_CHECK,
     LEGACY_SECTION_ID,
@@ -285,6 +293,21 @@ def test_a_carried_project_wide_line_joins_the_new_one_instead_of_doubling_it() 
     )
 
 
+def test_a_carried_whole_container_counts_the_debris_it_really_takes_away() -> None:
+    """A chat without rooms pays one container for 4.83 m³; the 2.03 m³ of a room quoted later
+    fit in it, so the home does not pay a second one."""
+    before = build_draft(PID, UID, [_unit(None, None, _line("SMAL-001", "0.69", origin="extra"))], [], to_quote=False)
+    current = CurrentQuote(items=before.quote.items, rooms=[], manual_work=[])
+
+    built, _ = build_draft_keeping(
+        PID, UID, [_unit("cucina1", "Cucina", _line("SMAL-001", "0.29", origin="extra"))],
+        ROOMS, to_quote=True, current=current, archived_room_ids=set(), keep_archived=False,
+        rest_of_home_quoted=False,
+    )
+
+    assert [(i.room_id, i.qty, i.debris_mc) for i in built.quote.items] == [(DEFAULT_ROOM_ID, 1.0, 6.86)]
+
+
 def test_a_carried_generale_is_not_added_twice() -> None:
     """24 Dec 2026: the new room brings no site cost, so the quote's own "Generale" is carried:
     its joined lines made a section, and the carried one was listed beside it."""
@@ -437,3 +460,63 @@ def test_without_rooms_and_without_units_no_line_is_kept() -> None:
     """A full chat clear starts again, as a cleared room does (D7)."""
     built = _flat(_team("BAG-RIV-001", 30, 80), units=[])
     assert built.quote.items == [] and built.ai_warnings == []
+
+
+# ── Lines quoted by hand (L4, A2) ─────────────────────────────────────────────
+
+
+def _by_hand_unit() -> Expansion:
+    return Expansion(
+        manual_work=[ManualWork("Porta scorrevole (da valutare)", "package", sku="INF-POR-002"),
+                     ManualWork("Altro lavoro", "package")],
+        warnings=[ExpansionWarning("admin_check", "da quotare a mano", ("INF-POR-002",))],
+    )
+
+
+@pytest.mark.parametrize("current", [
+    CurrentQuote(items=[_old("INF-POR-002", "bagno1", override=True)], rooms=[], manual_work=[]),
+    # Removed after the analysis: not the client asking for it again.
+    CurrentQuote(
+        items=[], rooms=[], manual_work=[], taken_out={("bagno1", "INF-POR-002"): utc_now() + timedelta(days=1)}
+    ),
+], ids=["a_team_line_has_no_hand_quoted_twin", "a_removed_line_does_not_come_back_by_hand"])
+def test_a_work_by_hand_follows_what_the_team_did_to_its_code(current: CurrentQuote) -> None:
+    left = without_removed(_by_hand_unit(), _spec("declared"), current, "bagno1")
+
+    assert [w.work for w in left.manual_work] == ["Altro lavoro"]
+    assert left.warnings == []
+
+
+def _window_by_hand() -> Expansion:
+    return Expansion(
+        manual_work=[ManualWork("Finestra (da valutare)", "package", sku="INF-FIN-003")],
+        warnings=[ExpansionWarning("admin_check", "da quotare a mano", ("INF-FIN-003",))],
+    )
+
+
+@pytest.mark.parametrize("current", [
+    CurrentQuote(items=[_old("INF-FIN-001", "bagno1", override=True)], rooms=[], manual_work=[]),
+    CurrentQuote(items=[], rooms=[], manual_work=[], taken_out={("bagno1", "INF-FIN-001"): utc_now()}),
+], ids=["corrected", "removed"])
+def test_a_work_by_hand_follows_the_team_on_the_code_it_replaces(current: CurrentQuote) -> None:
+    left = without_removed(_window_by_hand(), _spec("declared"), current, "bagno1")
+
+    assert left.manual_work == []
+    [warning] = left.warnings
+    assert warning.skus == ("INF-FIN-003",) and "INF-FIN-001" in warning.message
+
+
+def test_a_removed_code_quoted_by_hand_and_proposed_again_is_told() -> None:
+    taken_out = {("bagno1", "INF-POR-002"): utc_now() - timedelta(days=1)}
+    current = CurrentQuote(items=[], rooms=[], manual_work=[], taken_out=taken_out)
+
+    left = without_removed(_by_hand_unit(), _spec("declared"), current, "bagno1")
+
+    assert [(w.kind, w.skus) for w in left.warnings] == [("taken_out_again", ("INF-POR-002",))]
+
+
+def test_a_home_line_of_the_team_has_no_hand_quoted_twin_in_a_room() -> None:
+    current = CurrentQuote(items=[_old("TERM-CAL-001", DEFAULT_ROOM_ID, override=True)], rooms=[], manual_work=[])
+    boiler = Expansion(manual_work=[ManualWork("Caldaia (da valutare)", "price_book", sku="TERM-CAL-001")])
+
+    assert without_removed(boiler, _spec("declared"), current, "bagno1").manual_work == []

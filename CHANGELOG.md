@@ -41,6 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that shows one, a note says that furniture and appliances are illustrative. The team is now
   warned about "leave alone" requests also for the hob socket, the inner insulation and the
   kitchen wall smoothing.
+- **Debris containers in the quote**: a chat without rooms now pays whole containers instead of a
+  fraction of one, and a container already in the quote counts only for the debris it takes away
+  when a later draft adds more.
 
 ### Removed
 - **Quote notifications switch in the profile**: it saved a choice that no email took into account.

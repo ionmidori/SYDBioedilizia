@@ -41,6 +41,9 @@ class QuoteItem(BaseModel):
     # A line the price book lacks, priced from the regional prezzario (e.g. "Prezzario Regionale
     # Lazio 2023 · art. A 3.01.15.f."): the team's badge; never sent to the client.
     price_source: str | None = Field(None, max_length=200, description="Source of a price not from the SYD price book")
+    # A container or trip line has a whole `qty`: without its m³, reading it again would count the
+    # empty part as debris. Only the team reads it.
+    debris_mc: float | None = Field(default=None, ge=0, allow_inf_nan=False, description="Debris the line takes away, in m³")
 
 
 class QuoteRoom(BaseModel):

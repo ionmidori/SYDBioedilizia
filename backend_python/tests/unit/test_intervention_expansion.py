@@ -8,14 +8,23 @@ from decimal import Decimal
 
 import pytest
 from pydantic import ValidationError
-from src.schemas.assembly_library import FORMULA_VARIABLES, AssemblyLibrary, ElementAction
-from src.schemas.intervention_spec import CLIENT_REQUESTS_MAX, ClientRequest, PrezzarioLine
+from src.schemas.assembly_library import FORMULA_VARIABLES, AssemblyLibrary, AssemblySku, ElementAction
+from src.schemas.intervention_spec import (
+    CLIENT_REQUESTS_MAX,
+    ClientRequest,
+    PrezzarioLine,
+    RoomInterventionSpec,
+    StoredExtraItem,
+    StoredMeasure,
+    StoredPackage,
+)
 from src.schemas.room import RoomBrief
 from src.services import assembly_library, price_book
 from src.services.insight_engine import ElementChoice, InsightAnalysis, PackageChoice, SKUItemSuggestion, SpecMeasure
 from src.services.intervention_expansion import (
     MEASURE_QUESTIONS,
     Expansion,
+    KeptItem,
     ManualWork,
     MissingMeasure,
     calculated_notes,
@@ -24,6 +33,7 @@ from src.services.intervention_expansion import (
     resolve_measures,
     spec_from_analysis,
 )
+from src.services.quote_build import expand_stored_spec
 from src.vision.measure_room import RoomMeasurements
 
 
@@ -625,3 +635,316 @@ def test_the_spec_keeps_what_the_client_asked() -> None:
     spec = spec_from_analysis(analysis, {}, library_version="1", now=datetime(2026, 12, 26, tzinfo=UTC))
     # Over the bound the works are cut, never the limit the model wrote last.
     assert spec.client_requests == [drains, *works[:-1]]
+
+
+# ── Fallback measures (L4, A1) ────────────────────────────────────────────────
+
+
+_TILES = "ml_perimetro * h_rivestimento"
+_SQUARE_ROOM = "Perimetro della stanza non indicato: calcolato dai mq come stanza quadrata (9,8 m)"
+_TILE_HEIGHT = "Altezza delle piastrelle non indicata: assunta 2,10 m"
+
+
+def _checks(expansion: Expansion) -> list[str]:
+    return [w.message for w in expansion.warnings if w.kind == "admin_check"]
+
+
+def test_only_the_floor_area_gives_a_square_room_and_a_warning(units: dict[str, str]) -> None:
+    result = _run(_one_line_library(_TILES), units, _analysis(("ASM-T", [])), mq="6")
+    assert _qty(result) == {"PIT-001": Decimal("20.58")}
+    assert sorted(_checks(result)) == sorted([_SQUARE_ROOM, _TILE_HEIGHT])
+    assert result.missing_measures == []
+
+
+def test_an_unknown_tile_height_is_2_10_and_warns(units: dict[str, str]) -> None:
+    library, analysis = _one_line_library(_TILES), _analysis(("ASM-T", []))
+    unknown = _run(library, units, analysis, ml_perimetro="10")
+    assert _qty(unknown) == {"PIT-001": Decimal("21")}
+    assert _checks(unknown) == [_TILE_HEIGHT]
+    given = _run(library, units, analysis, ml_perimetro="10", h_rivestimento="1.2")
+    assert _qty(given) == {"PIT-001": Decimal("12")}
+    assert _checks(given) == []
+
+
+def test_a_spec_stored_before_l4_still_computes(units: dict[str, str]) -> None:
+    spec = RoomInterventionSpec(
+        measures=[StoredMeasure(name="mq", value=6, source="declared")],
+        packages=[StoredPackage(assembly_id="ASM-T")],
+        library_version="2.1.0",
+        generated_at=datetime(2026, 12, 1, tzinfo=UTC),
+    )
+    result = expand_stored_spec(spec, _one_line_library(_TILES), units)
+    assert _qty(result) == {"PIT-001": Decimal("20.58")}
+    assert {_SQUARE_ROOM, _TILE_HEIGHT} <= set(_checks(result))
+
+
+@pytest.mark.parametrize(("formula", "book"), [
+    ("mq", None),  # no line uses a fallback
+    (_TILES, {}),  # the only line that uses them leaves the draft
+])
+def test_an_unused_fallback_says_nothing(units: dict[str, str], formula: str, book: dict[str, str] | None) -> None:
+    result = _run(_one_line_library(formula), units if book is None else book, _analysis(("ASM-T", [])), mq="6")
+    assert _checks(result) == []
+
+
+def test_without_the_floor_area_the_client_is_asked_only_for_it(units: dict[str, str]) -> None:
+    result = _run(_one_line_library(_TILES), units, _analysis(("ASM-T", [])))
+    assert result.lines == []
+    assert result.missing_measures == ["mq"]
+
+
+# ── Package rules (L4, A2) ────────────────────────────────────────────────────
+
+
+_POSA_SANITARI = "Posa di Sanitari (da valutare)"
+_VASCA = "Posa della vasca"
+_VASCA_NOTE = "Vasca nuova: verificare scarico e rivestimento"
+_GRES_NOTE = "Materiale del pavimento non indicato: previsto il gres"
+_FAKE_UNITS = dict.fromkeys(("DEM", "POSA", "PIATTO", "SMONTA", "GRES", "PARQUET", "HAND", "EXTRA"), "cad")
+
+
+def _item(sku: str, **extra: object) -> dict[str, object]:
+    return {"sku": sku, "unit": "cad", "qty_formula": "1", "note": f"voce {sku}", **extra}
+
+
+def _element(element: str, label: str, **lines: object) -> dict[str, object]:
+    return {"element": element, "label": label, **lines}
+
+
+def _package_library(*rules: dict[str, object]) -> AssemblyLibrary:
+    return AssemblyLibrary.model_validate({
+        "version": "t", "description": "t", "dependency_rules": list(rules),
+        "assemblies": [{
+            "id": "ASM-T", "name": "Prova", "description": "t", "triggers": ["t"], "questions_required": [],
+            "phases": [
+                {"phase": "Lavori", "skus": [
+                    _item("DEM", unless=["if_sopra"]),
+                    _item("POSA", unless=["if_vasca"]),
+                    _item("PIATTO"),
+                    _item("SMONTA"),
+                ]},
+                {"phase": "Materiale", "skus": [
+                    _item("GRES", conditional="if_gres", default_choice=True, default_warning=_GRES_NOTE,
+                          unless=["if_sopra"]),
+                    _item("PARQUET", conditional="if_parquet"),
+                ]},
+            ],
+            "manual_items": [{"work": _VASCA, "note": "t", "conditional": "if_vasca", "admin_note": _VASCA_NOTE}],
+            "elements": [
+                _element("sanitari", "Sanitari", supply_skus=["POSA"], reuse_skus=["SMONTA"],
+                         reuse_work="Rimontaggio"),
+                _element("box_doccia", "Box doccia", supply_skus=["POSA"], remove_skus=["PIATTO"]),
+            ],
+        }],
+    })
+
+
+def _expand_package_rules(
+    *conditions: str,
+    elements: dict[str, ElementAction] | None = None,
+    extras: list[tuple[str, float]] | None = None,
+    library: AssemblyLibrary | None = None,
+) -> Expansion:
+    analysis = _analysis(("ASM-T", list(conditions)), elements=elements, extras=extras)
+    return _run(library or _package_library(), _FAKE_UNITS, analysis)
+
+
+def test_a_condition_takes_a_line_out() -> None:
+    assert {"DEM", "GRES"} <= set(_qty(_expand_package_rules()))
+    over = _expand_package_rules("if_sopra")
+    assert not {"DEM", "GRES"} & set(_qty(over)), "not even as the default choice"
+    assert "unknown_condition" not in _kinds(over)
+
+
+def test_a_default_choice_says_its_own_warning() -> None:
+    defaulted = [w.message for w in _expand_package_rules().warnings if w.kind == "choice_defaulted"]
+    assert defaulted == [_GRES_NOTE]
+
+
+def test_a_conditional_work_enters_only_when_needed() -> None:
+    plain = _expand_package_rules()
+    assert (_manual(plain), _checks(plain)) == ([], [])
+    tub = _expand_package_rules("if_vasca")
+    assert _manual(tub) == [(_VASCA, "package")]
+    assert _checks(tub) == [_VASCA_NOTE]
+
+
+def test_a_kept_element_sends_the_shared_fitting_by_hand() -> None:
+    assert _manual(_expand_package_rules()) == []
+    kept = _expand_package_rules(elements={"box_doccia": "keep"})
+    assert not {"POSA", "PIATTO"} & set(_qty(kept))
+    assert _manual(kept) == [(_POSA_SANITARI, "package")]
+    # The line was not in the draft: nothing to fit by hand.
+    with_the_tub = _expand_package_rules("if_vasca", elements={"box_doccia": "keep"})
+    assert _POSA_SANITARI not in [m.work for m in with_the_tub.manual_work]
+    # Both kept: nothing new to fit.
+    assert _manual(_expand_package_rules(elements={"box_doccia": "keep", "sanitari": "keep"})) == []
+
+
+@pytest.mark.parametrize(("action", "reuse_line"), [("replace", False), ("reuse", True), ("keep", False)])
+def test_a_reuse_line_is_only_for_reused_elements(action: ElementAction, reuse_line: bool) -> None:
+    assert ("SMONTA" in _qty(_expand_package_rules(elements={"sanitari": action}))) is reuse_line
+
+
+def test_a_by_hand_code_is_never_priced() -> None:
+    library = _package_library(
+        {"rule": "solo a mano", "triggers_sku": ["HAND", "PIATTO"], "by_hand": True},
+        {"rule": "non deve scattare", "triggers_sku": ["HAND"], "requires_sku": ["EXTRA"], "requires_qty_formula": "1"},
+    )
+    analysis = _analysis(("ASM-T", []), extras=[("HAND", 2)])
+    analysis = analysis.model_copy(update={"suggestions": [
+        *analysis.suggestions, KeptItem(sku="HAND", qty=1, ai_reasoning="nel preventivo"),
+    ]})
+    result = _run(library, _FAKE_UNITS, analysis)
+
+    assert not {"HAND", "PIATTO", "EXTRA"} & set(_qty(result))
+    assert [(m.work, m.origin, m.sku) for m in result.manual_work] == [
+        ("voce PIATTO (PIATTO) (da valutare)", "package", "PIATTO"),
+        ("Voce di listino (HAND) (da valutare)", "client_request", "HAND"),
+    ]
+    assert [w.skus for w in result.warnings if w.kind == "admin_check"] == [("PIATTO",), ("HAND",)]
+
+
+@pytest.mark.parametrize("broken", [
+    {"default_warning": "x"},  # no default choice to warn about
+    {"conditional": "if_x", "default_warning": "x"},
+])
+def test_a_warning_without_a_default_choice_is_refused(broken: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        AssemblySku.model_validate(_item("DEM", **broken))
+
+
+def test_a_reuse_line_must_be_a_line_of_the_package() -> None:
+    data = _package_library().model_dump()
+    data["assemblies"][0]["elements"][0]["reuse_skus"] = ["ALTRA"]
+    with pytest.raises(ValidationError, match="ALTRA"):
+        AssemblyLibrary.model_validate(data)
+
+
+# ── Stored drafts (L4, A4) ────────────────────────────────────────────────────
+
+
+_UPDATED = "Prezzi e pacchetti aggiornati: ricontrollare caldaia, infissi, cappa e vecchia cucina"
+_PARTITION = "Costruzione tramezzi in cartongesso (lastra singola, senza isolamento)"
+
+
+def _stored(library_version: str, **spec: object) -> RoomInterventionSpec:
+    return RoomInterventionSpec(
+        library_version=library_version, generated_at=datetime(2026, 12, 1, tzinfo=UTC), **spec
+    )
+
+
+@pytest.mark.parametrize("kept", [False, True], ids=["a single line", "a kept line"])
+def test_a_stored_item_out_of_the_price_book_goes_by_hand(units: dict[str, str], kept: bool) -> None:
+    library = _one_line_library("mq")
+    book = {sku: unit for sku, unit in units.items() if sku != "MUR-001"}
+    spec = _stored("t", extra_items=[StoredExtraItem(sku="MUR-001", qty=4, kept=kept)])
+
+    result = expand_stored_spec(spec, library, book)
+
+    assert result.lines == []
+    assert [(m.work, m.origin, m.sku) for m in result.manual_work] == [
+        (f"{_PARTITION} (MUR-001) (da valutare)", "price_book", "MUR-001")
+    ]
+    # A code the model made up in a new analysis is still dropped.
+    assert _run(library, book, _analysis(extras=[("MUR-001", 4)])).manual_work == []
+
+
+def test_a_stored_item_that_was_never_replaced_is_named_by_its_package(units: dict[str, str]) -> None:
+    spec = _stored("t", extra_items=[StoredExtraItem(sku="PIT-001", qty=4), StoredExtraItem(sku="ZZZ", qty=1)])
+    result = expand_stored_spec(spec, _one_line_library("mq"), {})
+
+    assert [m.work for m in result.manual_work] == ["n (PIT-001) (da valutare)", "Voce di listino (ZZZ) (da valutare)"]
+
+
+@pytest.mark.parametrize(("stored", "current", "flagged"), [
+    ("2.1.0", "3.0.0", [_UPDATED]),
+    ("3.0.0", "3.1.0", []),
+    ("2.1.0", "2.2.0", []),
+    ("", "3.0.0", []),
+    ("2.1.0", "", []),
+])
+def test_a_room_of_an_older_library_is_flagged_once(
+    units: dict[str, str], stored: str, current: str, flagged: list[str]
+) -> None:
+    library = _one_line_library("mq").model_copy(update={"version": current})
+    spec = _stored(
+        stored, measures=[StoredMeasure(name="mq", value=6, source="declared")],
+        packages=[StoredPackage(assembly_id="ASM-T")],
+    )
+    assert _checks(expand_stored_spec(spec, library, units)) == flagged
+
+
+def _floors_library(*assemblies: tuple[str, str, str], rules: tuple[dict[str, object], ...] = ()) -> AssemblyLibrary:
+    """Packages of one line each: (package id, SKU, note), a quantity of `mq`."""
+    return AssemblyLibrary.model_validate({
+        "version": "t", "description": "t", "dependency_rules": list(rules),
+        "assemblies": [{
+            "id": pid, "name": pid, "description": "t", "triggers": ["t"], "questions_required": [],
+            "phases": [{"phase": "Lavori", "skus": [{"sku": sku, "unit": "mq", "qty_formula": "mq", "note": note}]}],
+        } for pid, sku, note in assemblies],
+    })
+
+
+@pytest.mark.parametrize(("kept", "by_hand"), [(False, []), (True, ["BAG-SAN-001"])], ids=["covered", "kept"])
+def test_a_stored_item_the_package_has_under_its_new_code_is_not_quoted_twice(
+    units: dict[str, str], kept: bool, by_hand: list[str]
+) -> None:
+    library = _floors_library(("ASM-T", "BAG-POSA-001", "n"))
+    book = {**{sku: unit for sku, unit in units.items() if sku != "BAG-SAN-001"}, "BAG-POSA-001": "mq"}
+    spec = _stored(
+        "t", measures=[StoredMeasure(name="mq", value=1, source="declared")],
+        packages=[StoredPackage(assembly_id="ASM-T")],
+        extra_items=[StoredExtraItem(sku="BAG-SAN-001", qty=1, kept=kept)],
+    )
+
+    result = expand_stored_spec(spec, library, book)
+
+    assert _qty(result) == {"BAG-POSA-001": Decimal("1.00")}
+    assert [m.sku for m in result.manual_work] == by_hand
+
+
+def test_a_line_out_of_the_price_book_tells_the_team_how_much(units: dict[str, str]) -> None:
+    book = {sku: unit for sku, unit in units.items() if sku != "MUR-001"}
+    spec = _stored("t", extra_items=[StoredExtraItem(sku="MUR-001", qty=4.5)])
+
+    result = expand_stored_spec(spec, _one_line_library("mq"), book)
+
+    assert _checks(result) == ["MUR-001: non più a listino, quantità 4,5: da quotare a mano"]
+
+
+def test_a_code_quoted_by_hand_is_one_work_with_its_whole_quantity(units: dict[str, str]) -> None:
+    library = _floors_library(
+        ("ASM-A", "PIT-001", "nota A"), ("ASM-B", "PIT-001", "nota B"),
+        rules=({"rule": "mano", "triggers_sku": ["PIT-001"], "by_hand": True},),
+    )
+
+    result = _run(library, units, _analysis(("ASM-A", []), ("ASM-B", [])), mq="6")
+
+    assert result.lines == []
+    assert [m.work for m in result.manual_work] == ["nota A (PIT-001) (da valutare)"]
+    assert _checks(result) == ["PIT-001: da quotare a mano, il prezzo di listino non si applica (quantità 12)"]
+
+
+def test_two_values_of_a_perimeter_are_asked_not_estimated(units: dict[str, str]) -> None:
+    library = _one_line_library("ml_perimetro")
+    two = [SpecMeasure(name="ml_perimetro", value=value, source="declared") for value in (12, 18)]
+
+    result = _run(library, units, _analysis(("ASM-T", []), measures=two), mq="16")
+
+    spec = _stored(
+        "t", measures=[StoredMeasure(name="mq", value=16, source="declared")],
+        packages=[StoredPackage(assembly_id="ASM-T")], conflicts={"ml_perimetro": [12.0, 18.0]},
+    )
+    for found in (result, expand_stored_spec(spec, library, units)):
+        assert (found.lines, found.missing_measures) == ([], ["ml_perimetro"])
+        assert not any("Perimetro" in note for note in _checks(found))
+
+
+def test_two_perimeters_without_the_floor_area_ask_which_perimeter(units: dict[str, str]) -> None:
+    """Asking for the floor area would not unblock the line: nothing is estimated from it here."""
+    two = [SpecMeasure(name="ml_perimetro", value=value, source="declared") for value in (12, 18)]
+
+    result = _run(_one_line_library("ml_perimetro"), units, _analysis(("ASM-T", []), measures=two))
+
+    assert (result.lines, result.missing_measures) == ([], ["ml_perimetro"])

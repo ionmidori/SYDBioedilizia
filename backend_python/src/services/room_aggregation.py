@@ -8,8 +8,10 @@ no "combined savings" are shown:
 
 - `project_singleton_skus`: once per home, the largest quantity among the rooms;
 - `shared_overhead_skus`: once per home, quantity 1;
-- `smaltimento_rule`: the debris of every room in as many containers
-  (`container_sku`, `capacity_mc` m³ each) as the whole home fills;
+- `smaltimento_rule`: the debris of every room, taken away with the cheapest mix of
+  containers (`container_sku`, `capacity_mc` m³) and trips (`trip_sku`, `trip_capacity_mc` m³;
+  none without the trip code). Each line keeps the m³ it takes away (`debris_mc`): read again,
+  a whole container counts for its debris, not for its size;
 - `keep_separate_skus`: never merged, each line stays as the room proposed it;
 - every other SKU: lines of the same room merged into one (quantities summed).
 
@@ -28,13 +30,16 @@ from pathlib import Path
 from typing import Any
 
 from src.core.logger import get_logger
-from src.core.money import line_total, sum_amounts, sum_quantities, to_decimal, whole_units
+from src.core.money import line_total, sum_amounts, sum_quantities, to_decimal
 from src.schemas.quote import QuoteItem, QuoteRoom
 from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, RoomSchema
+from src.services.debris import cheapest_mix
 
 logger = get_logger(__name__)
 
 RULES_PATH = Path(__file__).parent.parent / "data" / "aggregation_rules.json"
+# A room's share of a container is stored with two decimals: rounding adds at most half a cent of one.
+_SHARE_ROUNDING = Decimal("0.005")
 
 
 @dataclass(frozen=True)
@@ -44,6 +49,8 @@ class AggregationRules:
     overhead_skus: frozenset[str] = frozenset()
     container_sku: str = "SMAL-001"
     container_capacity_mc: Decimal = Decimal(7)
+    trip_sku: str = ""
+    trip_capacity_mc: Decimal = Decimal(2)
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> AggregationRules:
@@ -54,16 +61,23 @@ class AggregationRules:
             overhead_skus=frozenset((raw.get("shared_overhead_skus") or {}).get("skus") or []),
             container_sku=smaltimento.get("container_sku", "SMAL-001"),
             container_capacity_mc=to_decimal(smaltimento.get("capacity_mc", 7)),
+            trip_sku=smaltimento.get("trip_sku", ""),
+            trip_capacity_mc=to_decimal(smaltimento.get("trip_capacity_mc", 2)),
         )
+
+    @property
+    def debris_skus(self) -> frozenset[str]:
+        """The codes that take debris away: one group, the home's."""
+        return frozenset(sku for sku in (self.container_sku, self.trip_sku) if sku)
 
     @property
     def project_wide_skus(self) -> frozenset[str]:
         """Lines that belong to the home, not to a room ("Generale" section)."""
-        return self.singleton_skus | self.overhead_skus | {self.container_sku}
+        return self.singleton_skus | self.overhead_skus | {self.container_sku} | self.debris_skus
 
     def named_skus(self) -> set[str]:
         """Every exact SKU the rules name (checked against the price book by a test)."""
-        return set(self.singleton_skus | self.keep_separate_skus | self.overhead_skus | {self.container_sku})
+        return set(self.project_wide_skus | self.keep_separate_skus)
 
 
 @lru_cache(maxsize=1)
@@ -80,7 +94,9 @@ def _note(item: QuoteItem, text: str) -> str:
     return f"{item.ai_reasoning} — {text}" if item.ai_reasoning else text
 
 
-def _priced(item: QuoteItem, qty: Decimal, *, room_id: str, unit_price: float | None = None, note: str) -> QuoteItem:
+def _priced(
+    item: QuoteItem, qty: Decimal, *, room_id: str | None, unit_price: float | None = None, note: str
+) -> QuoteItem:
     price = item.unit_price if unit_price is None else unit_price
     return item.model_copy(update={
         "qty": float(qty),
@@ -98,15 +114,6 @@ def _rooms_text(lines: Sequence[QuoteItem], labels: Mapping[str, str]) -> str:
 
 def _project_line(sku: str, lines: list[QuoteItem], rules: AggregationRules, labels: Mapping[str, str]) -> QuoteItem:
     rooms = _rooms_text(lines, labels)
-    if sku == rules.container_sku:
-        # A room's quantity is the share of a container its debris fills (0.4 = 40%).
-        filled = sum_quantities(i.qty for i in lines)
-        containers = max(1, whole_units(filled))
-        note = (
-            f"Macerie di tutta la casa ({rooms}): circa {filled * rules.container_capacity_mc:.1f} m³, "
-            f"{containers} container da {rules.container_capacity_mc:f} m³"
-        )
-        return _priced(lines[0], Decimal(containers), room_id=DEFAULT_ROOM_ID, note=note)
     if sku in rules.overhead_skus:
         return _priced(lines[0], Decimal(1), room_id=DEFAULT_ROOM_ID, note=_note(lines[0], f"Costo unico per tutta la casa ({rooms})"))
     largest = max(lines, key=lambda i: to_decimal(i.qty))
@@ -114,6 +121,73 @@ def _project_line(sku: str, lines: list[QuoteItem], rules: AggregationRules, lab
         largest, to_decimal(largest.qty), room_id=DEFAULT_ROOM_ID,
         note=_note(largest, f"Uno solo per tutta la casa ({rooms})"),
     )
+
+
+def _capacity_mc(sku: str, rules: AggregationRules) -> Decimal:
+    return rules.trip_capacity_mc if sku == rules.trip_sku else rules.container_capacity_mc
+
+
+def _volume_mc(line: QuoteItem, rules: AggregationRules) -> Decimal:
+    """The debris of a line: the m³ it says; without them (a new line, or one stored before
+    they were kept) its whole quantity."""
+    if line.debris_mc is not None:
+        return to_decimal(line.debris_mc)
+    return to_decimal(line.qty) * _capacity_mc(line.sku, rules)
+
+
+def _debris_lines(
+    lines: Sequence[QuoteItem], rules: AggregationRules, units: Mapping[str, QuoteItem], *,
+    room_id: str | None, rooms: str = "",
+) -> list[QuoteItem]:
+    """The container and trip lines for the debris of `lines`. A container line's quantity is
+    the share of a container its debris fills (0.4 = 40%), a trip line's the trips. `units`: a
+    line of one unit per code of the live price book, for a code none of `lines` has."""
+    found = {**units, **{line.sku: line for line in reversed(lines)}}
+    container = found.get(rules.container_sku)
+    if container is None:
+        return list(lines)
+    trip = found.get(rules.trip_sku) if rules.trip_sku else None
+    volume = sum_quantities(_volume_mc(line, rules) for line in lines)
+    mix = cheapest_mix(
+        volume,
+        container_price=to_decimal(container.unit_price),
+        container_mc=rules.container_capacity_mc,
+        trip_price=None if trip is None else to_decimal(trip.unit_price),
+        trip_mc=rules.trip_capacity_mc,
+        slack_mc=rules.container_capacity_mc * _SHARE_ROUNDING * len(lines),
+    )
+    parts: list[tuple[QuoteItem, int]] = []
+    texts: list[str] = []
+    if mix.containers:
+        parts.append((container, mix.containers))
+        texts.append(f"{mix.containers} container da {rules.container_capacity_mc:f} m³")
+    if trip is not None and mix.trips:
+        parts.append((trip, mix.trips))
+        texts.append(f"{mix.trips} {'viaggio' if mix.trips == 1 else 'viaggi'} da {rules.trip_capacity_mc:f} m³")
+    where = f"Macerie di tutta la casa ({rooms})" if rooms else "Macerie"
+    note = f"{where}: circa {volume:.1f} m³, {' e '.join(texts)}"
+    out: list[QuoteItem] = []
+    left = volume
+    for line, qty in parts:
+        # What the line takes away, never more than it holds: the rounding left over is not debris.
+        taken = min(left, qty * _capacity_mc(line.sku, rules))
+        left -= taken
+        priced = _priced(line, Decimal(qty), room_id=room_id, note=note)
+        out.append(priced.model_copy(update={"debris_mc": float(taken)}))
+    return out
+
+
+def merge_room_less_debris(
+    items: Sequence[QuoteItem], units: Mapping[str, QuoteItem], rules: AggregationRules | None = None
+) -> list[QuoteItem]:
+    """The lines of a chat without rooms with its debris in whole containers and trips."""
+    rules = rules or load_rules()
+    debris = [item for item in items if item.sku in rules.debris_skus]
+    if not debris:
+        return list(items)
+    rest = [item for item in items if item.sku not in rules.debris_skus]
+    at = next(index for index, item in enumerate(items) if item.sku in rules.debris_skus)
+    return [*rest[:at], *_debris_lines(debris, rules, units, room_id=None), *rest[at:]]
 
 
 def _merge_room_lines(items: Sequence[QuoteItem], rules: AggregationRules) -> list[QuoteItem]:
@@ -138,19 +212,29 @@ def aggregate_rooms(
     items: Sequence[QuoteItem],
     room_labels: Mapping[str, str] | None = None,
     rules: AggregationRules | None = None,
+    debris_units: Mapping[str, QuoteItem] | None = None,
 ) -> list[QuoteItem]:
-    """The home's quote lines from the lines of every room (each with its `room_id`)."""
+    """The home's quote lines from the lines of every room (each with its `room_id`).
+    `debris_units`: see `_debris_lines`."""
     rules = rules or load_rules()
     labels = room_labels or {}
     project: dict[str, list[QuoteItem]] = {}
     room_lines: list[QuoteItem] = []
     for item in items:
         if item.sku in rules.project_wide_skus:
-            project.setdefault(item.sku, []).append(item)
+            # The debris codes are one group, under the container's.
+            key = rules.container_sku if item.sku in rules.debris_skus else item.sku
+            project.setdefault(key, []).append(item)
         else:
             room_lines.append(item)
     out = _merge_room_lines(room_lines, rules)
-    out += [_project_line(sku, lines, rules, labels) for sku, lines in project.items()]
+    for sku, lines in project.items():
+        if sku in rules.debris_skus:
+            out += _debris_lines(
+                lines, rules, debris_units or {}, room_id=DEFAULT_ROOM_ID, rooms=_rooms_text(lines, labels)
+            )
+        else:
+            out.append(_project_line(sku, lines, rules, labels))
     logger.info("[RoomAggregation] Rooms merged.", extra={"lines_in": len(items), "lines_out": len(out)})
     return out
 

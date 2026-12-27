@@ -10,8 +10,9 @@ Price book storage — Firestore is the source of truth, the bundled JSON is the
 * A save needs the version the editor read (`If-Match`): a concurrent edit
   ends in 409, never in a silent overwrite.
 * Every version is kept in `history` (who, when, why, how many lines changed)
-  so a bad edit can be traced. History entries have auto ids: a replaced or
-  reset document can never overwrite an earlier entry.
+  so a bad edit can be traced, and restored (scripts/update_price_book.py).
+  History entries have auto ids: a replaced or reset document can never
+  overwrite an earlier entry.
 * A save cannot remove, rename or change the unit of a SKU the assembly
   library uses (src/services/assembly_library.py).
 """
@@ -26,6 +27,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from google.cloud.firestore_v1 import async_transactional
+from google.cloud.firestore_v1.base_query import FieldFilter
 from pydantic import ValidationError
 
 from src.core.exceptions import PriceBookConflictError, PriceBookSkuInUseError
@@ -123,6 +125,17 @@ def _state_from(data: dict[str, Any] | None) -> PriceBookState:
 async def read_state(db: Any) -> PriceBookState:
     snap = await _price_book_ref(db).get()
     return _state_from(snap.to_dict() if snap.exists else None)
+
+
+async def read_version(db: Any, version: int) -> list[PriceBookItem] | None:
+    """The price book as it was saved in `version` (from `history`), or None."""
+    query = history_ref(db).where(filter=FieldFilter("version", "==", version))
+    entries = [snap.to_dict() or {} async for snap in query.stream()]
+    if not entries:
+        return None
+    # A reset document starts the numbering again: the newest is the one the admin saw.
+    newest = max(entries, key=lambda entry: entry["created_at"])
+    return [PriceBookItem(**item) for item in newest.get("items", [])]
 
 
 def assembly_skus() -> frozenset[str]:

@@ -4,6 +4,7 @@ Pure and in `Decimal`, never raises: a dimension that is missing or outside
 `(0, MAX_DIMENSION_M]` derives nothing, and the question stays open. Walls are
 gross: doors and windows are not subtracted (the team gets a check for it).
 """
+from collections.abc import Mapping
 from decimal import Decimal
 
 from src.core.money import round_half_up
@@ -12,6 +13,8 @@ from src.core.money import round_half_up
 DEFAULT_HEIGHT_M = Decimal("2.70")
 MAX_DIMENSION_M = Decimal("100")
 MAX_HEIGHT_M = Decimal("20")
+# Height of the wall tiles when the client gave none.
+DEFAULT_TILE_HEIGHT_M = Decimal("2.10")
 _PLACES = 2
 
 
@@ -37,3 +40,19 @@ def derive_measures(
         "ml_perimetro": round_half_up(perimeter, _PLACES),
         "mq_pareti": round_half_up(perimeter * height, _PLACES),
     }
+
+
+def square_perimeter(mq: Decimal) -> Decimal:
+    """The perimeter of a square room with this floor area: the estimate when only `mq` is known."""
+    return round_half_up(4 * mq.sqrt(), _PLACES)
+
+
+def fallback_measures(measures: Mapping[str, Decimal]) -> dict[str, Decimal]:
+    """The measures a formula can do without the client for, only the ones `measures` lacks."""
+    found: dict[str, Decimal] = {}
+    if "h_rivestimento" not in measures:
+        found["h_rivestimento"] = DEFAULT_TILE_HEIGHT_M
+    mq = measures.get("mq")
+    if "ml_perimetro" not in measures and mq is not None and mq > 0:
+        found["ml_perimetro"] = square_perimeter(mq)
+    return found

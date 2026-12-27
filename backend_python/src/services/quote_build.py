@@ -51,7 +51,13 @@ from src.services.quote_carry_over import (
     sections_to_carry,
 )
 from src.services.quoted_works import team_line_checks
-from src.services.room_aggregation import aggregate_rooms, load_rules, room_sections, with_subtotals
+from src.services.room_aggregation import (
+    aggregate_rooms,
+    load_rules,
+    merge_room_less_debris,
+    room_sections,
+    with_subtotals,
+)
 from src.services.spec_confirmation import analysis_from_spec, spec_measures, team_checks
 
 logger = get_logger(__name__)
@@ -193,6 +199,7 @@ def expand_checked(
     quoted_skus: Collection[str] | None = None,
     room_type: str | None = None,
     prezzario: Sequence[PrezzarioLine] = (),
+    unsettled: Collection[str] = (),
 ) -> Expansion:
     """`expand`, with the draft checked against the register of the client's `requests`: every
     path to a quote's lines goes through here. The outcome is never stored, it is computed each
@@ -202,12 +209,23 @@ def expand_checked(
         allowed, found = without_forbidden(analysis, requests, quoted_skus, book_units)
     except _CHECK_ERRORS as exc:
         allowed, found = analysis, [_check_failed(exc)]
-    expansion = expand(allowed, library, book_units, measures, room_type=room_type, prezzario=prezzario)
+    expansion = expand(
+        allowed, library, book_units, measures, room_type=room_type, prezzario=prezzario, unsettled=unsettled
+    )
     try:
         found += request_warnings(requests, expansion, allowed, library, book_units)
     except _CHECK_ERRORS as exc:
         found.append(_check_failed(exc))
     return replace(expansion, warnings=[*expansion.warnings, *dict.fromkeys(found)])
+
+
+_OLDER_LIBRARY = "Prezzi e pacchetti aggiornati: ricontrollare caldaia, infissi, cappa e vecchia cucina"
+
+
+def _older_library(stored: str, current: str) -> bool:
+    """Whether a spec was computed with an earlier major version of the packages."""
+    old, new = stored.split(".")[0], current.split(".")[0]
+    return old.isdigit() and new.isdigit() and int(old) < int(new)
 
 
 def expand_stored_spec(
@@ -219,15 +237,17 @@ def expand_stored_spec(
     quoted_skus: Collection[str] | None = None,
 ) -> Expansion:
     """Deterministic expansion of a stored spec (0 ms, no LLM), checked against its register of
-    requests (`expand_checked`), with its team checks once each.
+    requests (`expand_checked`), with its team checks once each, and one more when the packages
+    changed since (`_older_library`).
     `room_type`: items of another room, stored before P0.3, are quoted by hand;
     `quoted_skus`: see `expand_checked`."""
     expansion = expand_checked(
         analysis_from_spec(spec, ""), library, book_units, spec_measures(spec), spec.client_requests,
-        quoted_skus=quoted_skus, room_type=room_type, prezzario=stored_prezzario(spec),
+        quoted_skus=quoted_skus, room_type=room_type, prezzario=stored_prezzario(spec), unsettled=spec.conflicts,
     )
     shown = {w.message for w in expansion.warnings if w.kind == "admin_check"}
-    checks = [ExpansionWarning("admin_check", note) for note in dict.fromkeys(team_checks(spec)) if note not in shown]
+    notes = [*team_checks(spec), *([_OLDER_LIBRARY] if _older_library(spec.library_version, library.version) else [])]
+    checks = [ExpansionWarning("admin_check", note) for note in dict.fromkeys(notes) if note not in shown]
     return replace(expansion, warnings=[*expansion.warnings, *checks])
 
 
@@ -238,13 +258,16 @@ def without_removed(
     another section (`CurrentQuote.taken_out`; a project-wide line is looked for in "Generale").
     A line taken out on a replaced code stays out under the codes that take its place (`successors`),
     with a check for the team: one new code may stand for more than the line it took out.
+    Debris is one group: with none of its codes left in the quote, a removed one takes the room's
+    debris out; while one is left, the debris is recalculated, with a check.
     `section_id` None: a chat without rooms, one section for every line.
     When the analysis that made the spec is newer than the edit, the team is told: only they
     can tell the client's new request from the model repeating itself."""
     if current is None:
         return expansion
     project_wide = load_rules().project_wide_skus if section_id is not None else frozenset[str]()
-    given = {line.sku for line in expansion.lines}
+    by_hand = {work.sku for work in expansion.manual_work if work.sku is not None}
+    given = {line.sku for line in expansion.lines} | by_hand
     own = {i.sku for i in current.items if i.room_id == section_id and i.manual_override}
     gone, given_again = set[str](), list[str]()
     replaced: dict[str, list[tuple[str, datetime]]] = {}  # new code -> the lines taken out it replaces
@@ -258,12 +281,36 @@ def without_removed(
             continue
         for new in successors(sku, in_room=section_id is not None) & given - own:
             replaced.setdefault(new, []).append((sku, when))
+    debris = load_rules().debris_skus
+    home = DEFAULT_ROOM_ID if section_id is not None else None
+    removed = {sku: when for (section, sku), when in current.taken_out.items() if section == home and sku in debris}
+    recalculated: list[str] = []
+    if removed:
+        left = {item.sku for item in current.items if item.room_id == home and item.sku in debris}
+        if left:
+            gone -= debris
+            given_again = [sku for sku in given_again if sku not in debris]
+            if given & debris:
+                recalculated = sorted(removed.keys() - left)
+        else:
+            for sku in given & debris - removed.keys():
+                replaced.setdefault(sku, []).extend(removed.items())
+            gone |= debris
     gone |= replaced.keys()
+    # A work quoted by hand stands for its code: the team's line on it, or its removal, settles
+    # it, and so does the team's line of "Generale" on a code of the whole home.
+    home_own = {i.sku for i in current.items if i.room_id == DEFAULT_ROOM_ID and i.manual_override}
+    after_team: dict[str, list[str]] = {}  # work by hand -> the lines the team corrected that it replaces
+    for sku in sorted(own):
+        for new in successors(sku, in_room=section_id is not None) & by_hand - own - gone:
+            after_team.setdefault(new, []).append(sku)
+    settled = by_hand & (own | gone | (home_own & project_wide) | after_team.keys())
     return replace(
         expansion,
         lines=[line for line in expansion.lines if line.sku not in gone],
+        manual_work=[work for work in expansion.manual_work if work.sku not in settled],
         warnings=[
-            *(w for w in expansion.warnings if not w.skus or not gone.issuperset(w.skus)),
+            *(w for w in expansion.warnings if not w.skus or not (gone | settled).issuperset(w.skus)),
             *(ExpansionWarning(TAKEN_OUT_AGAIN_KIND, _taken_out_note(sku), (sku,)) for sku in given_again),
             *(
                 ExpansionWarning(
@@ -272,6 +319,11 @@ def without_removed(
                     (new,),
                 )
                 for new, old in sorted(replaced.items())
+            ),
+            *(ExpansionWarning("admin_check", _recalculated_note(sku), (sku,)) for sku in recalculated),
+            *(
+                ExpansionWarning("admin_check", _corrected_note(new, old), (new,))
+                for new, old in sorted(after_team.items())
             ),
         ],
     )
@@ -291,21 +343,50 @@ def _replaced_note(new: str, old: Sequence[str]) -> str:
     )
 
 
+def _corrected_note(new: str, old: Sequence[str]) -> str:
+    return (
+        f"{new}: sostituisce {', '.join(old)}, che SYD aveva modificato, quindi non è aggiunta: "
+        "verificare se resta qualcosa da quotare a mano"
+    )
+
+
+def _recalculated_note(sku: str) -> str:
+    return f"{sku}: tolta da SYD, ma il preventivo ha ancora altre macerie, ricalcolate: verificare"
+
+
 def _without_superseded(
     items: list[QuoteItem], overrides: Sequence[QuoteItem], beside: Collection[tuple[str | None, str]],
     labels: Mapping[str, str],
 ) -> tuple[list[QuoteItem], list[QuoteAiWarning]]:
     """A line the team corrected on a replaced code stands for its new codes (`successors`): the
     computed ones go, so the work is not counted twice, and the team is told. Not when the draft
-    still computes the old code, nor when the team's line is one more beside a computed one."""
-    project_wide = load_rules().project_wide_skus
+    still computes the old code, nor when the team's line is one more beside a computed one.
+    A corrected debris line stands for the whole group: the other code goes too, unless the quote
+    has it beside (then it stays, with a check)."""
+    project_wide, debris = load_rules().project_wide_skus, load_rules().debris_skus
     computed = {(i.room_id, i.sku) for i in items}
     kept, warnings = items, list[QuoteAiWarning]()
     for override in overrides:
         room = override.room_id
-        new = successors(override.sku, in_room=room is not None)
-        if (room, override.sku) in computed or any((room, sku) in beside for sku in (override.sku, *new)):
-            continue
+        if override.sku in debris:
+            new = debris - {override.sku}
+            if (room, override.sku) in beside:
+                continue
+            if kept_beside := sorted(sku for sku in new if (room, sku) in beside and (room, sku) in computed):
+                warnings.append(QuoteAiWarning(
+                    kind="admin_check",
+                    message=(
+                        f"{override.sku}: riga modificata da SYD accanto a {', '.join(kept_beside)} calcolata: "
+                        "verificare che le macerie non siano contate due volte"
+                    ),
+                    room_id=room, room_label=labels.get(room) if room else None,
+                    skus=[override.sku, *kept_beside],
+                ))
+                continue
+        else:
+            new = successors(override.sku, in_room=room is not None)
+            if (room, override.sku) in computed or any((room, sku) in beside for sku in (override.sku, *new)):
+                continue
         # The home has one of it ("Generale"): its new codes are superseded in every section.
         anywhere = room == DEFAULT_ROOM_ID and override.sku in project_wide
         superseded = [i for i in kept if i.sku in new and not i.manual_override and (anywhere or i.room_id == room)]
@@ -399,6 +480,12 @@ def _reexpand_carried_units(
     return reexpanded
 
 
+def _debris_units(project_id: str, user_id: str) -> dict[str, QuoteItem]:
+    """A line of one unit of each debris code of the live price book (`aggregate_rooms`)."""
+    skus = [{"sku": sku, "qty": 1} for sku in sorted(load_rules().debris_skus)]
+    return {item.sku: item for item in PricingService.create_quote_from_skus(project_id, user_id, skus).items}
+
+
 def build_draft(
     project_id: str,
     user_id: str,
@@ -419,6 +506,7 @@ def build_draft(
     sku_list = [_priced_line(line, u.section_id) for u in units for line in u.expansion.lines]
     quote = PricingService.create_quote_from_skus(project_id, user_id, sku_list)
     superseded: list[QuoteAiWarning] = []
+    debris_units = _debris_units(project_id, user_id)
     if to_quote:
         # A carried project-wide line (debris, site costs) joins the new ones: appended as it
         # is, it would be quoted twice. The team's edits stay as they are.
@@ -429,7 +517,7 @@ def build_draft(
         home = [i for i in kept if i.room_id == DEFAULT_ROOM_ID and i.manual_override]
         kept = [i for i in kept if i not in home]
         labels = {r.room_id: r.label for r in rooms} | {LEGACY_SECTION_ID: LEGACY_SECTION_LABEL}
-        items = aggregate_rooms([*quote.items, *joined], labels)
+        items = aggregate_rooms([*quote.items, *joined], labels, debris_units=debris_units)
         items, superseded = _without_superseded(items, [*manual_overrides, *home], beside, labels)
         items = _apply_manual_overrides(items, [*manual_overrides, *home], beside)
         sections = room_sections(rooms, items)
@@ -446,10 +534,11 @@ def build_draft(
         })
     else:
         carried = NOTHING_CARRIED
+        items = merge_room_less_debris(quote.items, debris_units)
         if manual_overrides:
-            items, superseded = _without_superseded(quote.items, manual_overrides, beside, {})
+            items, superseded = _without_superseded(items, manual_overrides, beside, {})
             items = _apply_manual_overrides(items, manual_overrides, beside)
-            quote = quote.model_copy(update={"items": items, "financials": PricingService.calculate_financials(items)})
+        quote = quote.model_copy(update={"items": items, "financials": PricingService.calculate_financials(items)})
     manual_work = [*_manual_work(units), *carried.manual_work]
     quote = quote.model_copy(update={"estimate": _estimate(units, quote.financials, len(manual_work))})
     if quote.financials.grand_total < _SUSPICIOUS_GRAND_TOTAL and len(quote.items) > 1:

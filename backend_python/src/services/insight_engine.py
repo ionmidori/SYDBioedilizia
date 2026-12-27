@@ -341,6 +341,22 @@ def _package_conditions(assembly: Assembly) -> list[str]:
             )
         else:
             parts.extend(f"`{item.conditional}` ({phase.phase})" for item in conditional)
+    described = {phase.conditional for phase in assembly.phases} | {
+        item.conditional for phase in assembly.phases for item in phase.skus
+    }
+    others: dict[str, list[str]] = {}  # conditions only a removal or a work by hand reads
+    for phase in assembly.phases:
+        for item in phase.skus:
+            for name in item.unless:
+                others.setdefault(name, []).append(f"senza {item.note}")
+    for work in assembly.manual_items:
+        if work.conditional:
+            others.setdefault(work.conditional, []).append(work.work)
+        for name in work.unless:
+            others.setdefault(name, []).append(f"senza {work.work}")
+    parts.extend(
+        f"`{name}` ({', '.join(dict.fromkeys(texts))})" for name, texts in others.items() if name not in described
+    )
     return list(dict.fromkeys(parts))
 
 
@@ -362,9 +378,10 @@ def _package_lines(assembly: Assembly) -> list[str]:
         lines.append(
             "- Elementi (per `element_choices`): " + ", ".join(f"`{e.element}` ({e.label})" for e in assembly.elements)
         )
-    if assembly.manual_items:
+    always = [m.work for m in assembly.manual_items if not m.conditional]  # the others: in the conditions
+    if always:
         lines.append(
-            "- Il backend aggiunge da quotare a mano: " + "; ".join(m.work for m in assembly.manual_items)
+            "- Il backend aggiunge da quotare a mano: " + "; ".join(always)
         )
     return lines
 

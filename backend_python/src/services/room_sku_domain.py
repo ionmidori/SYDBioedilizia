@@ -43,7 +43,10 @@ def allowed_skus(skus: Iterable[str], room_type: str | None) -> tuple[str, ...]:
 
 
 def assembly_allowed(assembly: Assembly, room_type: str | None) -> bool:
-    """Whether the package fits a room of this type: every one of its items does."""
+    """Whether the package fits a room of this type: one of its `room_types`, if it names
+    them, and every one of its items does."""
+    if room_type is not None and assembly.room_types is not None and room_type not in assembly.room_types:
+        return False
     return all(sku_allowed(item.sku, room_type) for phase in assembly.phases for item in phase.skus)
 
 

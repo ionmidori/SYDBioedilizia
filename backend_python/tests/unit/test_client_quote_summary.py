@@ -131,6 +131,11 @@ def test_the_client_lines_carry_no_code_unit_quantity_or_unit_price():
     assert view.not_included == ["Piastrelle e stucco per le fughe"]
 
 
+def test_the_client_does_not_read_the_volume_of_the_debris():
+    [line] = client_view([_line("SMAL-001", 380.0, debris_mc=4.83)], []).items
+    assert line["debris_mc"] is None
+
+
 def test_the_pdf_sections_are_the_rooms_with_lines():
     rooms = [_room("bagno1", "Bagno"), _room("camera1", "Camera", "camera")]
     sections = quote_sections([_line("PIT-001", 10.0, "bagno1")], rooms)

@@ -48,7 +48,8 @@ from src.schemas.quote import ManualWorkOriginType
 from src.schemas.room import RoomBrief
 from src.services.assembly_library import referenced_skus
 from src.services.insight_engine import InsightAnalysis, PackageChoice, SKUItemSuggestion, SpecMeasure
-from src.services.room_geometry import DEFAULT_HEIGHT_M, derive_measures, height_assumed
+from src.services.price_book_update import load_update, successors
+from src.services.room_geometry import DEFAULT_HEIGHT_M, derive_measures, fallback_measures, height_assumed
 from src.services.room_sku_domain import assembly_allowed, sku_allowed, sku_domain
 from src.vision.measure_room import RoomMeasurements
 
@@ -72,6 +73,7 @@ MEASURE_QUESTIONS: Mapping[str, str] = {
     "n_finestre": "Quante finestre vanno sostituite?",
     "n_porte": "Quante porte interne vanno sostituite?",
     "n_radiatori": "Quanti radiatori servono?",
+    "h_rivestimento": "A che altezza arrivano le piastrelle a parete, in metri?",
 }
 
 # "prezzario": a work the price book lacks, priced from the regional prezzario (prezzario_fallback).
@@ -127,6 +129,8 @@ class ManualWork:
     """Work with no price-book line: the technician quotes it by hand."""
     work: str
     origin: ManualOrigin
+    # The price-book code the work stands for (a code the library quotes by hand).
+    sku: str | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -136,9 +140,12 @@ class ExpansionWarning:
     skus: tuple[str, ...] = ()
 
 
-def _values_text(values: Sequence[Decimal]) -> str:
-    texts = [f"{value.normalize():f}" for value in values]
+def _and_list(texts: Sequence[str]) -> str:
     return ", ".join(texts[:-1]) + " e " + texts[-1] if len(texts) > 1 else "".join(texts)
+
+
+def _values_text(values: Sequence[Decimal]) -> str:
+    return _and_list([f"{value.normalize():f}" for value in values])
 
 
 def conflict_check(name: str, values: Sequence[Decimal]) -> str:
@@ -394,10 +401,12 @@ class _Draft:
     manual_work: list[ManualWork] = field(default_factory=list)
     warnings: list[ExpansionWarning] = field(default_factory=list)
     missing_measures: list[str] = field(default_factory=list)
+    # Measures given with two values: no other measure can stand for them.
+    open_values: frozenset[str] = frozenset()
 
-    def add_manual(self, work: str, origin: ManualOrigin) -> None:
+    def add_manual(self, work: str, origin: ManualOrigin, sku: str | None = None) -> None:
         if all(m.work != work for m in self.manual_work):
-            self.manual_work.append(ManualWork(work, origin))
+            self.manual_work.append(ManualWork(work, origin, sku))
 
     def missing(self, variable: str) -> None:
         if variable not in self.missing_measures:
@@ -424,7 +433,9 @@ def _line_quantity(
     try:
         value = evaluate_formula(formula, measures)
     except MissingMeasure as exc:
-        draft.missing(exc.variable)
+        # A perimeter is missing without the floor area it is estimated from: ask for that.
+        estimated = exc.variable == "ml_perimetro" and exc.variable not in draft.open_values
+        draft.missing("mq" if estimated and "mq" not in measures else exc.variable)
         return None
     except ArithmeticError:
         # A library formula the validator admits but the measures break (e.g. a zero divisor).
@@ -445,15 +456,6 @@ def _line_quantity(
     return qty
 
 
-def _package_conditions(assembly: Assembly) -> set[str]:
-    return {
-        name
-        for phase in assembly.phases
-        for name in (phase.conditional, *(item.conditional for item in phase.skus))
-        if name
-    }
-
-
 def _chosen_items(assembly: Assembly, chosen: set[str]) -> list[tuple[AssemblySku, bool]]:
     """The package lines the chosen conditions select, each with whether it is a
     default alternative (no condition of its phase was chosen)."""
@@ -464,6 +466,8 @@ def _chosen_items(assembly: Assembly, chosen: set[str]) -> list[tuple[AssemblySk
         alternatives = [item for item in phase.skus if item.conditional]
         any_chosen = any(item.conditional in chosen for item in alternatives)
         for item in phase.skus:
+            if chosen.intersection(item.unless):
+                continue
             if item.conditional is None or item.conditional in chosen:
                 items.append((item, False))
             elif not any_chosen and item.default_choice:
@@ -474,7 +478,7 @@ def _chosen_items(assembly: Assembly, chosen: set[str]) -> list[tuple[AssemblySk
 def _expand_package(
     assembly: Assembly, conditions: set[str], measures: Mapping[str, Decimal], draft: _Draft
 ) -> None:
-    unknown = sorted(conditions - _package_conditions(assembly))
+    unknown = sorted(conditions - assembly.condition_names())
     if unknown:
         draft.warnings.append(ExpansionWarning(
             "unknown_condition", f"{assembly.name}: condizioni ignorate {', '.join(unknown)}",
@@ -484,11 +488,9 @@ def _expand_package(
         if qty is None:
             continue
         if defaulted:
-            draft.warnings.append(ExpansionWarning(
-                "choice_defaulted",
-                f"{assembly.name}: scelta non indicata dal cliente, previsto {item.sku} ({item.note})",
-                (item.sku,),
-            ))
+            standard = f"{assembly.name}: scelta non indicata dal cliente, previsto {item.sku} ({item.note})"
+            message = item.default_warning or standard
+            draft.warnings.append(ExpansionWarning("choice_defaulted", message, (item.sku,)))
         draft.lines.append(ExpandedLine(
             sku=item.sku,
             qty=qty,
@@ -499,7 +501,9 @@ def _expand_package(
             measures=_formula_measures(item.qty_formula),
         ))
     for manual in assembly.manual_items:
-        draft.add_manual(manual.work, "package")
+        wanted = manual.conditional is None or manual.conditional in conditions
+        if wanted and not conditions.intersection(manual.unless):
+            draft.add_manual(manual.work, "package")
 
 
 def _merged_choices(packages: Sequence[PackageChoice]) -> dict[str, set[str]]:
@@ -521,10 +525,10 @@ class _ElementDecision:
 
     def dropped_skus(self) -> set[str]:
         if self.action == "keep":
-            return {*self.element.remove_skus, *self.element.supply_skus}
+            return {*self.element.remove_skus, *self.element.supply_skus, *self.element.reuse_skus}
         if self.action == "reuse":
             return set(self.element.supply_skus)
-        return set()
+        return set(self.element.reuse_skus)
 
     def dropped_manual(self) -> set[str]:
         return set(self.element.supply_manual) if self.action != "replace" else set()
@@ -600,8 +604,21 @@ def _decide_elements(
     return final
 
 
+def _fit_by_hand(decisions: Sequence[_ElementDecision], dropped: set[tuple[str, str]], draft: _Draft) -> None:
+    """A fitting line several elements share leaves when one of them is not replaced:
+    the others are still to fit, by hand."""
+    for line in draft.lines:
+        if (line.assembly_id, line.sku) not in dropped:
+            continue
+        sharing = [d for d in decisions if d.assembly_id == line.assembly_id and line.sku in d.element.supply_skus]
+        replaced = [d.element.label for d in sharing if d.action == "replace"]
+        if len(sharing) > 1 and replaced:
+            draft.add_manual(f"Posa di {_and_list(replaced)} (da valutare)", "package")
+
+
 def _apply_elements(decisions: Sequence[_ElementDecision], draft: _Draft) -> None:
     dropped = _dropped_lines(decisions)
+    _fit_by_hand(decisions, dropped, draft)
     dropped_manual = {work for d in decisions for work in d.dropped_manual()}
     draft.lines = [line for line in draft.lines if (line.assembly_id, line.sku) not in dropped]
     draft.manual_work = [m for m in draft.manual_work if not (m.origin == "package" and m.work in dropped_manual)]
@@ -641,6 +658,20 @@ class KeptItem(SKUItemSuggestion):
     model's response schema: only the code makes one."""
 
 
+def _qty_text(qty: Decimal) -> str:
+    """A quantity in a check for the team: "4", "4,5"."""
+    return f"{qty.normalize():f}".replace(".", ",")
+
+
+def _gone_from_price_book(sku: str, qty: Decimal, notes: Mapping[str, str], draft: _Draft) -> None:
+    """A line the quote had on a code the price book no longer has: by hand, never lost."""
+    retired = load_update().retired.get(sku)
+    name = (retired.description if retired else None) or notes.get(sku) or "Voce di listino"
+    draft.add_manual(f"{name} ({sku}) (da valutare)", "price_book", sku)
+    note = f"{sku}: non più a listino, quantità {_qty_text(qty)}: da quotare a mano"
+    draft.warnings.append(ExpansionWarning("admin_check", note, (sku,)))
+
+
 def _add_extras(
     suggestions: Sequence[SKUItemSuggestion],
     covered: set[str],
@@ -653,7 +684,8 @@ def _add_extras(
     """The model's single lines outside the packages. A SKU the chosen packages
     cover (`covered`: their lines before the element choices) is dropped: the
     package line wins, and a line an element choice removed stays removed.
-    An unknown SKU is left out (quote_tools reports it). A SKU of another room
+    An unknown SKU is left out (quote_tools reports it), unless the quote already had it
+    (a stored or kept line): then it is quoted by hand. A SKU of another room
     (`room_type`, `room_sku_domain`) becomes work quoted by hand. A `KeptItem` is another
     work than the packages': it is added to theirs, whatever the room."""
     for suggestion in suggestions:
@@ -662,7 +694,12 @@ def _add_extras(
             logger.info("[Expansion] Extra line already in a package: dropped.", extra={"sku": suggestion.sku})
             continue
         if suggestion.sku not in price_book_units:
-            logger.info("[Expansion] Extra line not in the price book: dropped.", extra={"sku": suggestion.sku})
+            # The package may give the same work under the code that takes its place.
+            in_package = not kept and successors(suggestion.sku) & covered
+            if (kept or suggestion.ai_reasoning == STORED_EXTRA_REASONING) and not in_package:
+                _gone_from_price_book(suggestion.sku, to_decimal(suggestion.qty), notes or {}, draft)
+            else:
+                logger.info("[Expansion] Extra line not in the price book: dropped.", extra={"sku": suggestion.sku})
             continue
         if not kept and room_type is not None and not sku_allowed(suggestion.sku, room_type):
             _out_of_room(suggestion, room_type, notes or {}, draft)
@@ -779,6 +816,53 @@ def _check_price_book(library: AssemblyLibrary, price_book_units: Mapping[str, s
     draft.lines = kept
 
 
+def _fallback_note(name: str, value: Decimal) -> str:
+    if name == "ml_perimetro":
+        metres = f"{value.normalize():f}".replace(".", ",")
+        return f"Perimetro della stanza non indicato: calcolato dai mq come stanza quadrata ({metres} m)"
+    height = f"{value:.2f}".replace(".", ",")
+    return f"Altezza delle piastrelle non indicata: assunta {height} m"
+
+
+def _quote_by_hand(library: AssemblyLibrary, draft: _Draft) -> None:
+    """The lines of the codes a rule quotes by hand (`by_hand`) become manual works with a
+    check, whoever gave them: before the rules, so they trigger nothing."""
+    rules = {sku: rule for rule in library.dependency_rules if rule.by_hand for sku in rule.triggers_sku}
+    notes = _library_notes(library)
+    priced: list[ExpandedLine] = []
+    by_hand: dict[str, list[ExpandedLine]] = {}
+    for line in draft.lines:
+        if line.sku in rules:
+            by_hand.setdefault(line.sku, []).append(line)
+        else:
+            priced.append(line)
+    for sku, lines in by_hand.items():
+        name = lines[0].note or notes.get(sku) or "Voce di listino"
+        origin: ManualOrigin = "client_request" if lines[0].origin == "extra" else "package"
+        draft.add_manual(f"{name} ({sku}) (da valutare)", origin, sku)
+        note = rules[sku].admin_note or f"{sku}: da quotare a mano, il prezzo di listino non si applica"
+        total = _qty_text(sum_quantities(line.qty for line in lines))
+        draft.warnings.append(ExpansionWarning("admin_check", f"{note} (quantità {total})", (sku,)))
+    draft.lines = priced
+
+
+def _flag_work_notes(assemblies: Sequence[Assembly], draft: _Draft) -> None:
+    """The check of each package work that is in the draft."""
+    works = {work.work for work in draft.manual_work}
+    for assembly in assemblies:
+        for item in assembly.manual_items:
+            if item.admin_note and item.work in works:
+                draft.warnings.append(ExpansionWarning("admin_check", item.admin_note))
+
+
+def _flag_fallbacks(fallbacks: Mapping[str, Decimal], draft: _Draft) -> None:
+    """A check for the team for each estimated measure a line of the draft uses."""
+    used = {name for line in draft.lines for name in line.measures}
+    for name, value in fallbacks.items():
+        if name in used:
+            draft.warnings.append(ExpansionWarning("admin_check", _fallback_note(name, value)))
+
+
 def expand(
     analysis: InsightAnalysis,
     library: AssemblyLibrary,
@@ -787,6 +871,7 @@ def expand(
     *,
     room_type: str | None = None,
     prezzario: Sequence[PrezzarioLine] = (),
+    unsettled: Collection[str] = (),
 ) -> Expansion:
     """The quote lines of a spec, computed from the library formulas.
 
@@ -795,9 +880,14 @@ def expand(
     package or a single line made for another room (`room_sku_domain`) is
     quoted by hand, with a check for the team (None: no constraint).
     `prezzario`: the requests the regional prezzario priced (looked up once, by
-    `prezzario_fallback`, and stored on the spec) become priced lines, not manual work."""
-    draft = _Draft()
+    `prezzario_fallback`, and stored on the spec) become priced lines, not manual work.
+    A perimeter or tile height nobody gave is estimated (`fallback_measures`), never stored;
+    not when it was given with two values (in `analysis`, or `unsettled` in a stored spec)."""
     conflicts = conflicting_measures(analysis)
+    open_values = frozenset(conflicts) | frozenset(unsettled)
+    draft = _Draft(open_values=open_values)
+    fallbacks = {name: value for name, value in fallback_measures(measures).items() if name not in open_values}
+    measures = {**measures, **fallbacks}
     for name, values in conflicts.items():
         draft.warnings.append(ExpansionWarning("admin_check", conflict_check(name, values)))
     by_id = {assembly.id: assembly for assembly in library.assemblies}
@@ -826,14 +916,17 @@ def expand(
     actions = requested_actions(analysis)
     _flag_shared_choices(chosen, actions, draft)
     _apply_elements(_decide_elements(chosen, actions, draft), draft)
+    _flag_work_notes(chosen, draft)
     _add_extras(
         analysis.suggestions, covered, price_book_units, draft, room_type=room_type, notes=_library_notes(library)
     )
     kept = {s.sku for s in analysis.suggestions if isinstance(s, KeptItem)} - covered - {
         s.sku for s in analysis.suggestions if not isinstance(s, KeptItem)
     }
+    _quote_by_hand(library, draft)
     _apply_rules(library, measures, draft, kept)
     _check_price_book(library, price_book_units, draft)
+    _flag_fallbacks(fallbacks, draft)
     _add_requests(analysis.unmapped_work_requests, prezzario, draft)
     return replace(draft.freeze(), conflicts=conflicts)
 

@@ -18,6 +18,7 @@ from src.services.quote_build import BuiltDraft, build_draft, build_draft_keepin
 from src.services.quote_carry_over import CurrentQuote
 from src.services.quoted_works import QuotedWorks, add_quoted_works, quoted_works
 from src.utils.datetime_utils import utc_now
+from tests.unit.new_price_book import new_book as _new_book
 from tests.unit.test_quote_carry_over_specs import PID, ROOMS, UID, _line, _spec, _unit
 from tests.unit.test_quoted_works import _analysis
 
@@ -37,12 +38,6 @@ REPLACED = {
     "INF-FIN-002": {"INF-FIN-003"}, "INF-POR-001": {"INF-POR-004"}, "MUR-001": {"MUR-006"},
     "IMP-ID-001": {"CUC-ID-001"},
 }
-
-
-def _new_book() -> list[dict]:
-    """The bundled price book with the new codes (the old ones stay until the script retires them)."""
-    return [*price_book.seed_items(),
-            *(n.item.model_dump(exclude_none=True) for n in load_update().new_items)]
 
 
 @pytest.fixture(autouse=True)
