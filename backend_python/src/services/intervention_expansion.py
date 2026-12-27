@@ -48,7 +48,7 @@ from src.schemas.quote import ManualWorkOriginType
 from src.schemas.room import RoomBrief
 from src.services.assembly_library import referenced_skus
 from src.services.insight_engine import InsightAnalysis, PackageChoice, SKUItemSuggestion, SpecMeasure
-from src.services.room_geometry import DEFAULT_HEIGHT_M, derive_measures, height_assumed
+from src.services.room_geometry import DEFAULT_HEIGHT_M, derive_measures, fallback_measures, height_assumed
 from src.services.room_sku_domain import assembly_allowed, sku_allowed, sku_domain
 from src.vision.measure_room import RoomMeasurements
 
@@ -72,6 +72,7 @@ MEASURE_QUESTIONS: Mapping[str, str] = {
     "n_finestre": "Quante finestre vanno sostituite?",
     "n_porte": "Quante porte interne vanno sostituite?",
     "n_radiatori": "Quanti radiatori servono?",
+    "h_rivestimento": "A che altezza arrivano le piastrelle a parete, in metri?",
 }
 
 # "prezzario": a work the price book lacks, priced from the regional prezzario (prezzario_fallback).
@@ -424,7 +425,8 @@ def _line_quantity(
     try:
         value = evaluate_formula(formula, measures)
     except MissingMeasure as exc:
-        draft.missing(exc.variable)
+        # A perimeter is missing only without the floor area it is estimated from: ask for that.
+        draft.missing("mq" if exc.variable == "ml_perimetro" else exc.variable)
         return None
     except ArithmeticError:
         # A library formula the validator admits but the measures break (e.g. a zero divisor).
@@ -779,6 +781,22 @@ def _check_price_book(library: AssemblyLibrary, price_book_units: Mapping[str, s
     draft.lines = kept
 
 
+def _fallback_note(name: str, value: Decimal) -> str:
+    if name == "ml_perimetro":
+        metres = f"{value.normalize():f}".replace(".", ",")
+        return f"Perimetro della stanza non indicato: calcolato dai mq come stanza quadrata ({metres} m)"
+    height = f"{value:.2f}".replace(".", ",")
+    return f"Altezza delle piastrelle non indicata: assunta {height} m"
+
+
+def _flag_fallbacks(fallbacks: Mapping[str, Decimal], draft: _Draft) -> None:
+    """A check for the team for each estimated measure a line of the draft uses."""
+    used = {name for line in draft.lines for name in line.measures}
+    for name, value in fallbacks.items():
+        if name in used:
+            draft.warnings.append(ExpansionWarning("admin_check", _fallback_note(name, value)))
+
+
 def expand(
     analysis: InsightAnalysis,
     library: AssemblyLibrary,
@@ -795,8 +813,11 @@ def expand(
     package or a single line made for another room (`room_sku_domain`) is
     quoted by hand, with a check for the team (None: no constraint).
     `prezzario`: the requests the regional prezzario priced (looked up once, by
-    `prezzario_fallback`, and stored on the spec) become priced lines, not manual work."""
+    `prezzario_fallback`, and stored on the spec) become priced lines, not manual work.
+    A perimeter or tile height nobody gave is estimated (`fallback_measures`), never stored."""
     draft = _Draft()
+    fallbacks = fallback_measures(measures)
+    measures = {**measures, **fallbacks}
     conflicts = conflicting_measures(analysis)
     for name, values in conflicts.items():
         draft.warnings.append(ExpansionWarning("admin_check", conflict_check(name, values)))
@@ -834,6 +855,7 @@ def expand(
     }
     _apply_rules(library, measures, draft, kept)
     _check_price_book(library, price_book_units, draft)
+    _flag_fallbacks(fallbacks, draft)
     _add_requests(analysis.unmapped_work_requests, prezzario, draft)
     return replace(draft.freeze(), conflicts=conflicts)
 

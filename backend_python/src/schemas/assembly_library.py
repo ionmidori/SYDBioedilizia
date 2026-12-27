@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 # The measures a formula may use (those the library already uses).
 FORMULA_VARIABLES: frozenset[str] = frozenset({
     "mq", "mq_pareti", "mq_parete", "ml_parete", "ml_perimetro", "ml_pensili",
-    "n_finestre", "n_porte", "n_radiatori",
+    "n_finestre", "n_porte", "n_radiatori", "h_rivestimento",
 })
 
 # What each measure is, for the model (InsightEngine prompt).
@@ -35,6 +35,7 @@ MEASURE_LABELS: Mapping[str, str] = {
     "n_finestre": "numero di finestre da sostituire",
     "n_porte": "numero di porte interne da sostituire",
     "n_radiatori": "numero di radiatori",
+    "h_rivestimento": "altezza delle piastrelle a parete (m)",
 }
 
 _OPERATORS = (ast.Add, ast.Sub, ast.Mult, ast.Div)

@@ -9,7 +9,14 @@ from decimal import Decimal
 import pytest
 from pydantic import ValidationError
 from src.schemas.assembly_library import FORMULA_VARIABLES, AssemblyLibrary, ElementAction
-from src.schemas.intervention_spec import CLIENT_REQUESTS_MAX, ClientRequest, PrezzarioLine
+from src.schemas.intervention_spec import (
+    CLIENT_REQUESTS_MAX,
+    ClientRequest,
+    PrezzarioLine,
+    RoomInterventionSpec,
+    StoredMeasure,
+    StoredPackage,
+)
 from src.schemas.room import RoomBrief
 from src.services import assembly_library, price_book
 from src.services.insight_engine import ElementChoice, InsightAnalysis, PackageChoice, SKUItemSuggestion, SpecMeasure
@@ -24,6 +31,7 @@ from src.services.intervention_expansion import (
     resolve_measures,
     spec_from_analysis,
 )
+from src.services.quote_build import expand_stored_spec
 from src.vision.measure_room import RoomMeasurements
 
 
@@ -625,3 +633,59 @@ def test_the_spec_keeps_what_the_client_asked() -> None:
     spec = spec_from_analysis(analysis, {}, library_version="1", now=datetime(2026, 12, 26, tzinfo=UTC))
     # Over the bound the works are cut, never the limit the model wrote last.
     assert spec.client_requests == [drains, *works[:-1]]
+
+
+# ── Fallback measures (L4, A1) ────────────────────────────────────────────────
+
+
+_TILES = "ml_perimetro * h_rivestimento"
+_SQUARE_ROOM = "Perimetro della stanza non indicato: calcolato dai mq come stanza quadrata (9,8 m)"
+_TILE_HEIGHT = "Altezza delle piastrelle non indicata: assunta 2,10 m"
+
+
+def _checks(expansion: Expansion) -> list[str]:
+    return [w.message for w in expansion.warnings if w.kind == "admin_check"]
+
+
+def test_only_the_floor_area_gives_a_square_room_and_a_warning(units: dict[str, str]) -> None:
+    result = _run(_one_line_library(_TILES), units, _analysis(("ASM-T", [])), mq="6")
+    assert _qty(result) == {"PIT-001": Decimal("20.58")}
+    assert sorted(_checks(result)) == sorted([_SQUARE_ROOM, _TILE_HEIGHT])
+    assert result.missing_measures == []
+
+
+def test_an_unknown_tile_height_is_2_10_and_warns(units: dict[str, str]) -> None:
+    library, analysis = _one_line_library(_TILES), _analysis(("ASM-T", []))
+    unknown = _run(library, units, analysis, ml_perimetro="10")
+    assert _qty(unknown) == {"PIT-001": Decimal("21")}
+    assert _checks(unknown) == [_TILE_HEIGHT]
+    given = _run(library, units, analysis, ml_perimetro="10", h_rivestimento="1.2")
+    assert _qty(given) == {"PIT-001": Decimal("12")}
+    assert _checks(given) == []
+
+
+def test_a_spec_stored_before_l4_still_computes(units: dict[str, str]) -> None:
+    spec = RoomInterventionSpec(
+        measures=[StoredMeasure(name="mq", value=6, source="declared")],
+        packages=[StoredPackage(assembly_id="ASM-T")],
+        library_version="2.1.0",
+        generated_at=datetime(2026, 12, 1, tzinfo=UTC),
+    )
+    result = expand_stored_spec(spec, _one_line_library(_TILES), units)
+    assert _qty(result) == {"PIT-001": Decimal("20.58")}
+    assert {_SQUARE_ROOM, _TILE_HEIGHT} <= set(_checks(result))
+
+
+@pytest.mark.parametrize(("formula", "book"), [
+    ("mq", None),  # no line uses a fallback
+    (_TILES, {}),  # the only line that uses them leaves the draft
+])
+def test_an_unused_fallback_says_nothing(units: dict[str, str], formula: str, book: dict[str, str] | None) -> None:
+    result = _run(_one_line_library(formula), units if book is None else book, _analysis(("ASM-T", [])), mq="6")
+    assert _checks(result) == []
+
+
+def test_without_the_floor_area_the_client_is_asked_only_for_it(units: dict[str, str]) -> None:
+    result = _run(_one_line_library(_TILES), units, _analysis(("ASM-T", [])))
+    assert result.lines == []
+    assert result.missing_measures == ["mq"]
