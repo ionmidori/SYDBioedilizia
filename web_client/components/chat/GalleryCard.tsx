@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { X, ZoomIn, Download, Edit2, Check, XCircle } from 'lucide-react';
 import Image from 'next/image';
 import { AiImageLabel } from '@/components/ui/ai-image-label';
+import { RenderScopeNote } from '@/components/ui/render-scope-note';
 import { isRenderUrl } from '@/lib/security/media-sources';
 import { useMetadataEditor } from '@/hooks/useMetadataEditor';
 import { cn } from '@/lib/utils';
@@ -262,30 +263,35 @@ export function GalleryCard({ items, projectId }: GalleryCardProps) {
                             className="max-w-6xl max-h-[90vh] relative"
                             onClick={(e: React.MouseEvent) => e.stopPropagation()}
                         >
-                            <motion.div
-                                layoutId={`image-${selectedImage.url}`}
-                                className="relative w-full aspect-[4/3] md:aspect-auto md:h-[80vh]"
-                            >
-                                <Image
-                                    src={selectedImage.url}
-                                    alt={selectedImage.name}
-                                    fill
-                                    sizes="90vw"
-                                    priority
-                                    className="object-contain rounded-lg"
-                                />
-                            </motion.div>
+                            {/* The info bar lies on the image, not on the note below it. */}
+                            <div className="relative">
+                                <motion.div
+                                    layoutId={`image-${selectedImage.url}`}
+                                    className="relative w-full aspect-[4/3] md:aspect-auto md:h-[80vh]"
+                                >
+                                    <Image
+                                        src={selectedImage.url}
+                                        alt={selectedImage.name}
+                                        fill
+                                        sizes="90vw"
+                                        priority
+                                        className="object-contain rounded-lg"
+                                    />
+                                </motion.div>
 
-                            {/* Info Bar */}
-                            <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-shade/80 to-transparent p-4 rounded-b-lg">
-                                <div className="text-on-scrim font-medium">{selectedImage.name}</div>
-                                {isRenderUrl(selectedImage.url) && <AiImageLabel className="mt-1" />}
-                                {!!selectedImage.metadata?.room && (
-                                    <div className="text-on-scrim text-sm mt-1">
-                                        {selectedImage.metadata.room as string}
-                                    </div>
-                                )}
+                                {/* Info Bar */}
+                                <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-shade/80 to-transparent p-4 rounded-b-lg">
+                                    <div className="text-on-scrim font-medium">{selectedImage.name}</div>
+                                    {isRenderUrl(selectedImage.url) && <AiImageLabel className="mt-1" />}
+                                    {!!selectedImage.metadata?.room && (
+                                        <div className="text-on-scrim text-sm mt-1">
+                                            {selectedImage.metadata.room as string}
+                                        </div>
+                                    )}
+                                </div>
                             </div>
+
+                            {isRenderUrl(selectedImage.url) && <RenderScopeNote className="mt-2 text-center text-on-scrim" />}
 
                             {/* Download Button */}
                             <a

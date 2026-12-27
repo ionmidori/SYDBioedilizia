@@ -493,6 +493,8 @@ describe('MessageItem — images written in the text (SYD-SEC-09)', () => {
         const { container: generated } = render(<Img src={PROJECT_FILE.replace('projects/p1', 'renders/s1')} alt="render" />);
         expect(photo).not.toHaveTextContent('Immagine generata con IA');
         expect(generated).toHaveTextContent('Immagine generata con IA');
+        expect(photo).not.toHaveTextContent('Arredi ed elettrodomestici');
+        expect(generated).toHaveTextContent('il preventivo copre esclusivamente le opere edili e impiantistiche.');
     });
 
     it('labels no photo sent by the client', () => {

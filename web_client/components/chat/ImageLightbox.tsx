@@ -1,6 +1,7 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { AiImageLabel } from '@/components/ui/ai-image-label';
+import { RenderScopeNote } from '@/components/ui/render-scope-note';
 import { Button } from '@/components/ui/button';
 import { isRenderUrl } from '@/lib/security/media-sources';
 import { X, Send, Share2 } from 'lucide-react';  // Added Share2
@@ -47,70 +48,75 @@ export function ImageLightbox({ imageUrl, onClose }: ImageLightboxProps) {
                     className="fixed inset-0 z-[120] bg-shade/95 backdrop-blur-md flex items-center justify-center p-4"
                 >
                     <div
-                        className="relative w-full h-full"
+                        className="relative flex h-full w-full flex-col"
                         onClick={e => e.stopPropagation()}
                     >
-                        {/* 🔍 Pinch to Zoom Wrapper */}
-                        
-                        <TransformWrapper
-                            initialScale={1}
-                            minScale={1}
-                            maxScale={4}
-                            centerOnInit
-                            limitToBounds={true}
-                        >
-                            <TransformComponent
-                                wrapperStyle={{ width: "100%", height: "100%", position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center" }}
-                                contentStyle={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center" }}
+                        <div className="relative min-h-0 flex-1">
+                            {/* 🔍 Pinch to Zoom Wrapper */}
+
+                            <TransformWrapper
+                                initialScale={1}
+                                minScale={1}
+                                maxScale={4}
+                                centerOnInit
+                                limitToBounds={true}
                             >
-                                <motion.img
-                                    initial={{ scale: 0.9, opacity: 0 }}
-                                    animate={{ scale: 1, opacity: 1 }}
-                                    src={imageUrl}
-                                    alt="Full preview"
-                                    className="max-w-[95vw] max-h-[75vh] object-contain rounded-2xl shadow-2xl border border-on-scrim/10"
-                                    style={parallaxSupported ? getTransform(15) : {}}  // 🎮 Apply parallax
-                                />
-                            </TransformComponent>
-                        </TransformWrapper>
+                                <TransformComponent
+                                    wrapperStyle={{ width: "100%", height: "100%", position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center" }}
+                                    contentStyle={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center" }}
+                                >
+                                    <motion.img
+                                        initial={{ scale: 0.9, opacity: 0 }}
+                                        animate={{ scale: 1, opacity: 1 }}
+                                        src={imageUrl}
+                                        alt="Full preview"
+                                        className="max-w-[95vw] max-h-[min(75vh,100%)] object-contain rounded-2xl shadow-2xl border border-on-scrim/10"
+                                        style={parallaxSupported ? getTransform(15) : {}}  // 🎮 Apply parallax
+                                    />
+                                </TransformComponent>
+                            </TransformWrapper>
+                        </div>
 
                         {isRenderUrl(imageUrl) && (
                             <AiImageLabel className="absolute left-1/2 top-4 z-[130] -translate-x-1/2" />
                         )}
 
-                        <div className="absolute bottom-8 left-1/2 -translate-x-1/2 flex gap-4 z-[130]">
-                            <Button
-                                onClick={onClose}
-                                variant="secondary"
-                                aria-label="Chiudi anteprima"
-                                className="border-on-scrim/20 text-on-scrim hover:bg-on-scrim/10"
-                            >
-                                <X className="w-4 h-4 mr-2" />
-                                Chiudi
-                            </Button>
-
-                            {/* 📤 Native Share Button (if supported) */}
-                            {canShare && (
+                        <div className="relative z-[130] flex shrink-0 flex-col items-center gap-3 pb-4">
+                            {isRenderUrl(imageUrl) && <RenderScopeNote className="max-w-md text-center text-on-scrim" />}
+                            <div className="flex gap-4">
                                 <Button
-                                    onClick={handleShare}
+                                    onClick={onClose}
                                     variant="secondary"
-                                    aria-label="Condividi rendering"
+                                    aria-label="Chiudi anteprima"
                                     className="border-on-scrim/20 text-on-scrim hover:bg-on-scrim/10"
                                 >
-                                    <Share2 className="w-4 h-4 mr-2" />
-                                    Condividi
+                                    <X className="w-4 h-4 mr-2" />
+                                    Chiudi
                                 </Button>
-                            )}
 
-                            <a
-                                href={imageUrl}
-                                download="renovation-ai-vision.png"
-                                aria-label="Scarica immagine"
-                                className="inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-canvas transition-colors bg-info text-on-scrim hover:bg-info h-10 px-4 py-2"
-                            >
-                                <Send className="w-4 h-4 mr-2 rotate-180" />
-                                Scarica HD
-                            </a>
+                                {/* 📤 Native Share Button (if supported) */}
+                                {canShare && (
+                                    <Button
+                                        onClick={handleShare}
+                                        variant="secondary"
+                                        aria-label="Condividi rendering"
+                                        className="border-on-scrim/20 text-on-scrim hover:bg-on-scrim/10"
+                                    >
+                                        <Share2 className="w-4 h-4 mr-2" />
+                                        Condividi
+                                    </Button>
+                                )}
+
+                                <a
+                                    href={imageUrl}
+                                    download="renovation-ai-vision.png"
+                                    aria-label="Scarica immagine"
+                                    className="inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-canvas transition-colors bg-info text-on-scrim hover:bg-info h-10 px-4 py-2"
+                                >
+                                    <Send className="w-4 h-4 mr-2 rotate-180" />
+                                    Scarica HD
+                                </a>
+                            </div>
                         </div>
                     </div>
                 </motion.div>
