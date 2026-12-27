@@ -422,7 +422,7 @@ def test_an_element_chosen_on_the_card_does_not_warn_twice(action: ElementAction
     assert len(_warned(_works(BATHROOM, choices={"sanitari": "replace"}), fixtures)) == 1
     # The choice is about the package's lines: a single one beside them is another work.
     [warning] = _warned(_works(BATHROOM, items={"BAG-SAN-002": 1}, choices={"sanitari": action}), fixtures)
-    assert warning.skus == ("BAG-SAN-002",)
+    assert "(BAG-SAN-002)" in warning.message and "da quotare a mano" in warning.message
 
 
 @pytest.mark.parametrize("covered_by", [
@@ -479,13 +479,19 @@ def test_a_room_without_works_is_not_checked() -> None:
     ("box_doccia", "BAG-PIATTO-001"), ("box_doccia", "BAG-POSA-001"), ("rubinetteria", "BAG-POSA-001"),
     ("scarichi", "BAG-PIATTO-001"), ("scarichi", "CUC-ID-001"), ("punti_acqua", "CUC-ID-001"),
     ("pavimento", "PAV-006"), ("rivestimento_pareti", "CUC-RIV-001"), ("pareti", "MUR-008"),
-    ("tramezzi", "MUR-006"), ("tramezzi", "MUR-007"), ("infissi", "INF-FIN-003"), ("infissi", "INF-CTR-001"),
+    ("tramezzi", "MUR-006"), ("tramezzi", "MUR-007"), ("infissi", "INF-CTR-001"),
     ("porte", "INF-POR-004"), ("porte", "INF-SOG-001"),
     ("riscaldamento", "TERM-RAD-002"), ("riscaldamento", "TERM-CAL-002"), ("riscaldamento", "TERM-CAL-003"),
 ])
 def test_a_limit_on_the_fixtures_sees_the_new_codes(element: RequestElement, sku: str) -> None:
     [warning] = _warned(_works(items={sku: 1}), _request("keep", element))
     assert (warning.kind, warning.skus) == ("constraint_violated", (sku,))
+
+
+def test_a_limit_sees_a_code_quoted_by_hand() -> None:
+    [warning] = _warned(_works(items={"INF-FIN-003": 1}), _request("keep", "infissi"))
+    assert warning.kind == "constraint_violated"
+    assert "(INF-FIN-003)" in warning.message and "da quotare a mano" in warning.message
 
 
 def test_every_request_has_an_outcome() -> None:

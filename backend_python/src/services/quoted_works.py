@@ -287,11 +287,13 @@ def _skus(assembly: Assembly | None) -> set[str]:
 
 
 def _always(assembly: Assembly, project_wide: Collection[str]) -> set[str]:
-    """The lines a package gives whatever its conditions and elements, in the room's own section."""
+    """The lines a package gives when the client has chosen and kept nothing, in the room's own section:
+    its sure ones and the default alternative of a choice."""
     reused = {sku for element in assembly.elements for sku in element.reuse_skus}
     return {
         item.sku for phase in assembly.phases if phase.conditional is None for item in phase.skus
-        if item.conditional is None and not item.unless and item.sku not in project_wide and item.sku not in reused
+        if (item.default_choice or (item.conditional is None and not item.unless))
+        and item.sku not in project_wide and item.sku not in reused
     }
 
 

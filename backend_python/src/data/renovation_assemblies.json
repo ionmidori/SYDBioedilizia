@@ -504,20 +504,41 @@
                     ]
                 },
                 {
-                    "phase": "Opere Murarie",
+                    "phase": "Intonaco",
                     "skus": [
                         {
                             "sku": "MUR-004",
                             "unit": "mq",
                             "qty_formula": "mq_pareti",
-                            "note": "Intonaco pareti (se necessario)",
+                            "note": "Intonaco dove è caduto",
                             "conditional": "if_intonaco_ammalorato"
-                        },
+                        }
+                    ]
+                },
+                {
+                    "phase": "Opere Murarie",
+                    "skus": [
                         {
                             "sku": "MUR-005",
                             "unit": "mq",
                             "qty_formula": "mq_pareti",
-                            "note": "Rasatura pareti (lisciatura per verniciatura)"
+                            "note": "Rasatura con solo stucco",
+                            "conditional": "if_stucco",
+                            "default_choice": true,
+                            "default_warning": "il cliente non è sicuro dello stato delle pareti: prevista la rasatura con solo stucco",
+                            "unless": [
+                                "if_solo_pittura"
+                            ]
+                        },
+                        {
+                            "sku": "MUR-008",
+                            "unit": "mq",
+                            "qty_formula": "mq_pareti",
+                            "note": "Rasatura con ZL e stucco",
+                            "conditional": "if_rasatura_zl",
+                            "unless": [
+                                "if_solo_pittura"
+                            ]
                         }
                     ]
                 },
@@ -533,12 +554,7 @@
                     ]
                 }
             ],
-            "manual_items": [
-                {
-                    "work": "Stuccatura angoli e cornici",
-                    "note": "Nessuna voce di listino: da quotare a mano dal tecnico."
-                }
-            ]
+            "manual_items": []
         },
         {
             "id": "ASM-SOFFITTO",
@@ -716,17 +732,6 @@
             ],
             "phases": [
                 {
-                    "phase": "Demolizioni",
-                    "skus": [
-                        {
-                            "sku": "DEM-004",
-                            "unit": "cad",
-                            "qty_formula": "n_finestre",
-                            "note": "Rimozione infissi esistenti con controtelaio"
-                        }
-                    ]
-                },
-                {
                     "phase": "Opere Murarie",
                     "skus": [
                         {
@@ -741,19 +746,10 @@
                     "phase": "Finiture",
                     "skus": [
                         {
-                            "sku": "INF-FIN-001",
+                            "sku": "INF-CTR-001",
                             "unit": "cad",
                             "qty_formula": "n_finestre",
-                            "note": "Fornitura e posa infissi in PVC",
-                            "conditional": "if_pvc",
-                            "default_choice": true
-                        },
-                        {
-                            "sku": "INF-FIN-002",
-                            "unit": "cad",
-                            "qty_formula": "n_finestre",
-                            "note": "Fornitura e posa infissi in alluminio",
-                            "conditional": "if_alluminio"
+                            "note": "Controtelaio"
                         },
                         {
                             "sku": "PIT-001",
@@ -766,7 +762,28 @@
             ],
             "manual_items": [
                 {
-                    "work": "Davanzale e controtelaio",
+                    "work": "Infissi in PVC forniti e montati, con smaltimento dei vecchi (mq da misurare)",
+                    "note": "Si quotano a mq: da quotare a mano dal tecnico.",
+                    "conditional": "if_pvc",
+                    "admin_note": "Infissi: prezzo unico di 400 €/mq, uguale per PVC e alluminio: misurare i mq"
+                },
+                {
+                    "work": "Infissi in alluminio forniti e montati, con smaltimento dei vecchi (mq da misurare)",
+                    "note": "Si quotano a mq: da quotare a mano dal tecnico.",
+                    "conditional": "if_alluminio",
+                    "admin_note": "Infissi: prezzo unico di 400 €/mq, uguale per PVC e alluminio: misurare i mq"
+                },
+                {
+                    "work": "Infissi forniti e montati, con smaltimento dei vecchi (mq da misurare)",
+                    "note": "Si quotano a mq: da quotare a mano dal tecnico.",
+                    "unless": [
+                        "if_pvc",
+                        "if_alluminio"
+                    ],
+                    "admin_note": "Infissi: prezzo unico di 400 €/mq, uguale per PVC e alluminio: misurare i mq"
+                },
+                {
+                    "work": "Davanzale",
                     "note": "Nessuna voce di listino: da quotare a mano dal tecnico."
                 }
             ]
@@ -801,10 +818,10 @@
                     "phase": "Finiture",
                     "skus": [
                         {
-                            "sku": "INF-POR-001",
+                            "sku": "INF-POR-004",
                             "unit": "cad",
                             "qty_formula": "n_porte",
-                            "note": "Fornitura e posa porte battenti",
+                            "note": "Montaggio porte battenti",
                             "conditional": "if_battente",
                             "default_choice": true
                         },
@@ -862,7 +879,8 @@
                 },
                 {
                     "work": "Impianto elettrico completo a mq (cavi, frutti, quadro)",
-                    "note": "Nessuna voce di listino: da quotare a mano dal tecnico."
+                    "note": "Nessuna voce di listino: da quotare a mano dal tecnico.",
+                    "admin_note": "Punti luce stimati a 0,15 per mq: verificare il numero"
                 }
             ]
         },
@@ -888,10 +906,18 @@
                     "phase": "Impianti",
                     "skus": [
                         {
-                            "sku": "TERM-CAL-001",
+                            "sku": "TERM-CAL-002",
                             "unit": "cad",
                             "qty_formula": "1",
-                            "note": "Caldaia a condensazione"
+                            "note": "Montaggio della caldaia e smaltimento della vecchia",
+                            "conditional": "if_cambio_caldaia"
+                        },
+                        {
+                            "sku": "TERM-CAL-003",
+                            "unit": "cad",
+                            "qty_formula": "1",
+                            "note": "Fornitura della caldaia a condensazione",
+                            "conditional": "if_cambio_caldaia"
                         },
                         {
                             "sku": "TERM-PAV-001",
@@ -901,10 +927,10 @@
                             "conditional": "if_pavimento_radiante"
                         },
                         {
-                            "sku": "TERM-RAD-001",
+                            "sku": "TERM-RAD-002",
                             "unit": "cad",
                             "qty_formula": "n_radiatori",
-                            "note": "Radiatori (alternativa)",
+                            "note": "Sostituzione dei termosifoni",
                             "conditional": "if_radiatori"
                         }
                     ]
@@ -1036,17 +1062,22 @@
                             "sku": "ISO-TERM-001",
                             "unit": "mq",
                             "qty_formula": "mq_pareti",
-                            "note": "Cappotto termico (rasatura, rete e finitura incluse)"
+                            "note": "Cappotto termico esterno",
+                            "conditional": "if_esterno",
+                            "default_choice": true,
+                            "default_warning": "il cliente non ha detto se l'isolamento è interno o esterno: previsto il cappotto esterno"
+                        },
+                        {
+                            "sku": "ISO-TERM-002",
+                            "unit": "mq",
+                            "qty_formula": "mq_pareti",
+                            "note": "Isolamento interno",
+                            "conditional": "if_interno"
                         }
                     ]
                 }
             ],
-            "manual_items": [
-                {
-                    "work": "Pittura esterna ai silossani",
-                    "note": "Nessuna voce di listino: da quotare a mano dal tecnico."
-                }
-            ]
+            "manual_items": []
         }
     ],
     "dependency_rules": [
@@ -1083,6 +1114,98 @@
             ],
             "requires_admin_flag": true,
             "admin_note": "ATTENZIONE: Segnalare all'admin per verifica strutturale obbligatoria prima dell'approvazione."
+        },
+        {
+            "rule": "Prezzo da confermare: BAG-MOB-001",
+            "triggers_sku": [
+                "BAG-MOB-001"
+            ],
+            "requires_admin_flag": true,
+            "admin_note": "Mobile bagno: il prezzo comprende la fornitura, non confermata dal tecnico"
+        },
+        {
+            "rule": "Prezzo da confermare: CLIM-001",
+            "triggers_sku": [
+                "CLIM-001"
+            ],
+            "requires_admin_flag": true,
+            "admin_note": "Climatizzatore: il prezzo comprende la fornitura, mai discussa con il tecnico"
+        },
+        {
+            "rule": "Prezzo da confermare: CUC-EL-001",
+            "triggers_sku": [
+                "CUC-EL-001"
+            ],
+            "requires_admin_flag": true,
+            "admin_note": "Presa per l'induzione: prezzo provvisorio, da confermare"
+        },
+        {
+            "rule": "Prezzo da confermare: DEM-005",
+            "triggers_sku": [
+                "DEM-005"
+            ],
+            "requires_admin_flag": true,
+            "admin_note": "Rimozione porta: contata a parte, da confermare che non sia già nel montaggio"
+        },
+        {
+            "rule": "Prezzo da confermare: DEM-007",
+            "triggers_sku": [
+                "DEM-007"
+            ],
+            "requires_admin_flag": true,
+            "admin_note": "Rimozione vasca: prezzo non discusso, verificare lo smaltimento"
+        },
+        {
+            "rule": "Prezzo da confermare: ISO-TERM-002",
+            "triggers_sku": [
+                "ISO-TERM-002"
+            ],
+            "requires_admin_flag": true,
+            "admin_note": "Isolamento interno: prezzo provvisorio, vale per le sole pareti"
+        },
+        {
+            "rule": "Prezzo da confermare: PAV-002",
+            "triggers_sku": [
+                "PAV-002"
+            ],
+            "requires_admin_flag": true,
+            "admin_note": "Parquet: il prezzo è la sola posa, da confermare se comprende il materiale"
+        },
+        {
+            "rule": "Prezzo da confermare: SC-001",
+            "triggers_sku": [
+                "SC-001"
+            ],
+            "requires_admin_flag": true,
+            "admin_note": "Ponteggio: prezzo mai discusso con il tecnico"
+        },
+        {
+            "rule": "Prezzo da confermare: SC-002",
+            "triggers_sku": [
+                "SC-002"
+            ],
+            "requires_admin_flag": true,
+            "admin_note": "Protezioni: prezzo mai discusso con il tecnico"
+        },
+        {
+            "rule": "Prezzo da confermare: TERM-PAV-001",
+            "triggers_sku": [
+                "TERM-PAV-001"
+            ],
+            "requires_admin_flag": true,
+            "admin_note": "Riscaldamento a pavimento: verificare che il prezzo comprenda il massetto"
+        },
+        {
+            "rule": "Fornitura non confermata dal tecnico: si quota a mano",
+            "triggers_sku": [
+                "BAG-SAN-002",
+                "INF-POR-002",
+                "INF-FIN-003",
+                "PAV-003",
+                "MUR-002",
+                "CS-002"
+            ],
+            "by_hand": true
         }
     ]
 }

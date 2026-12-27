@@ -4,13 +4,16 @@ from decimal import Decimal
 
 import pytest
 from src.schemas.assembly_library import ElementAction
+from src.schemas.intervention_spec import StoredMeasure, StoredPackage
 from src.services import price_book
 from src.services.assembly_library import load_library
 from src.services.intervention_expansion import Expansion, expand
 from src.services.pricing_service import PricingService
-from src.services.quote_build import UnitBuild, build_draft, price_book_units
+from src.services.quote_build import UnitBuild, build_draft, build_draft_keeping, price_book_units
+from src.services.quote_carry_over import CurrentQuote
 from tests.unit.test_intervention_expansion import _analysis
-from tests.unit.test_quote_build import PID, ROOMS, UID
+from tests.unit.test_quote_build import PID, ROOMS, UID, _line, _unit
+from tests.unit.test_quote_carry_over_specs import _spec
 
 _BATH, _LIGHT_BATH = "ASM-BAGNO-FULL", "ASM-BAGNO-LIGHT"
 # The technician's example: a 2 x 3 m bathroom tiled up to 2.10 m.
@@ -34,11 +37,11 @@ def _bundled_price_book() -> Iterator[None]:
 
 def _expanded(
     assembly: str, *conditions: str, elements: dict[str, ElementAction] | None = None,
-    room_type: str = "bagno", **measures: str,
+    extras: list[tuple[str, float]] | None = None, room_type: str = "bagno", **measures: str,
 ) -> Expansion:
     library = load_library()
     assert library is not None
-    analysis = _analysis((assembly, list(conditions)), elements=elements)
+    analysis = _analysis((assembly, list(conditions)), elements=elements, extras=extras)
     given = {name: Decimal(value) for name, value in (measures or _BATH_MEASURES).items()}
     return expand(analysis, library, price_book_units(), given, room_type=room_type)
 
@@ -168,10 +171,15 @@ def test_laying_over_the_floor_has_no_demolition() -> None:
     assert _UNSURE_ABOUT_DEMOLITION not in [w.message for w in expansion.warnings]
 
 
+def _new_floor(expansion: Expansion) -> set[str]:
+    """The materials of the new floor, priced or quoted by hand (the large tiles)."""
+    return set(_MATERIALS.values()) & (_skus(expansion) | {work.sku for work in expansion.manual_work if work.sku})
+
+
 @pytest.mark.parametrize(("condition", "sku"), _MATERIALS.items())
 def test_each_floor_material_has_its_own_line(condition: str, sku: str) -> None:
-    assert set(_MATERIALS.values()) & _skus(_floor(condition)) == {sku}
-    assert set(_MATERIALS.values()) & _skus(_kitchen(condition)) == {sku}
+    assert _new_floor(_floor(condition)) == {sku}
+    assert _new_floor(_kitchen(condition)) == {sku}
 
 
 def test_parquet_has_no_separate_skirting() -> None:
@@ -211,7 +219,7 @@ def test_a_kept_kitchen_floor_has_no_new_floor(condition: str, action: ElementAc
         _KITCHEN, condition, elements={"pavimento": action}, room_type="cucina", **_KITCHEN_MEASURES
     )
 
-    assert not set(_MATERIALS.values()) & _skus(expansion)
+    assert _new_floor(expansion) == set()
 
 
 def test_no_package_line_has_waste() -> None:
@@ -222,3 +230,146 @@ def test_no_package_line_has_waste() -> None:
     formulas += [rule.requires_qty_formula or "" for rule in library.dependency_rules]
 
     assert [f for f in formulas if "1.05" in f or "2.2" in f] == []
+
+
+_WALLS, _HEATING, _INSULATION = "ASM-PARETI-BIANCHE", "ASM-RISCALDAMENTO", "ASM-ISOLAMENTO-TERMICO"
+_DOORS, _WINDOWS, _ELECTRICS = "ASM-PORTE-INTERNE", "ASM-INFISSI", "ASM-IMPIANTO-ELETTRICO"
+_UNSURE_ABOUT_WALLS = "il cliente non è sicuro dello stato delle pareti: prevista la rasatura con solo stucco"
+_UNSURE_ABOUT_INSULATION = "il cliente non ha detto se l'isolamento è interno o esterno: previsto il cappotto esterno"
+_WINDOW_WORK = "Infissi{} forniti e montati, con smaltimento dei vecchi (mq da misurare)"
+
+
+def _messages(expansion: Expansion) -> list[str]:
+    return [w.message for w in expansion.warnings]
+
+
+def _walls(*conditions: str) -> Expansion:
+    return _expanded(_WALLS, *conditions, room_type="camera", mq_pareti="40")
+
+
+def test_unknown_walls_get_the_filler_and_a_warning() -> None:
+    expansion = _walls()
+
+    assert _qty(expansion) == {"MUR-005": Decimal(40), "PIT-001": Decimal(40)}
+    assert expansion.manual_work == []
+    assert _UNSURE_ABOUT_WALLS in _messages(expansion)
+
+
+@pytest.mark.parametrize(("conditions", "skus"), [
+    (("if_stucco",), {"MUR-005", "PIT-001"}),
+    (("if_rasatura_zl",), {"MUR-008", "PIT-001"}),
+    (("if_solo_pittura",), {"PIT-001"}),
+    (("if_intonaco_ammalorato", "if_stucco"), {"MUR-004", "MUR-005", "PIT-001"}),
+])
+def test_the_walls_are_prepared_as_the_client_says(conditions: tuple[str, ...], skus: set[str]) -> None:
+    expansion = _walls(*conditions)
+
+    assert _skus(expansion) == skus
+    assert _UNSURE_ABOUT_WALLS not in _messages(expansion)
+
+
+def test_fallen_plaster_alone_keeps_the_filler_and_the_warning() -> None:
+    expansion = _walls("if_intonaco_ammalorato")
+
+    assert _skus(expansion) == {"MUR-004", "MUR-005", "PIT-001"}
+    assert _UNSURE_ABOUT_WALLS in _messages(expansion)
+
+
+def _heating(*conditions: str) -> Expansion:
+    return _expanded(_HEATING, *conditions, room_type="altro", mq="40", n_radiatori="5")
+
+
+def test_new_radiators_do_not_bring_a_boiler() -> None:
+    assert _qty(_heating("if_radiatori")) == {"TERM-RAD-002": Decimal(5)}
+    assert _qty(_heating("if_cambio_caldaia")) == {"TERM-CAL-002": Decimal(1), "TERM-CAL-003": Decimal(1)}
+    assert _heating().lines == []
+
+
+def test_unspecified_insulation_is_external_and_warns() -> None:
+    unsaid = _expanded(_INSULATION, room_type="altro", mq_pareti="30")
+    inside = _expanded(_INSULATION, "if_interno", room_type="altro", mq_pareti="30")
+    outside = _expanded(_INSULATION, "if_esterno", room_type="altro", mq_pareti="30")
+
+    assert _qty(unsaid) == _qty(outside) == {"ISO-TERM-001": Decimal(30)}
+    assert _qty(inside) == {"ISO-TERM-002": Decimal(30)}
+    assert _UNSURE_ABOUT_INSULATION in _messages(unsaid)
+    assert _UNSURE_ABOUT_INSULATION not in _messages(outside) + _messages(inside)
+    assert unsaid.manual_work == inside.manual_work == []
+
+
+def _doors(*conditions: str) -> Expansion:
+    return _expanded(_DOORS, *conditions, room_type="altro", n_porte="2")
+
+
+def test_the_doors_are_fitted_without_the_door() -> None:
+    assert _qty(_doors())["INF-POR-004"] == Decimal(2)
+    assert "INF-POR-001" not in _skus(_doors())
+    assert "DEM-005" in _skus(_doors())
+
+
+@pytest.mark.parametrize("sku", ["BAG-SAN-002", "INF-POR-002", "INF-FIN-003", "PAV-003", "MUR-002", "CS-002"])
+def test_a_supply_nobody_confirmed_goes_by_hand(sku: str) -> None:
+    expansion = _expanded(_WALLS, "if_solo_pittura", extras=[(sku, 2)], room_type="altro", mq_pareti="40")
+
+    assert sku not in _skus(expansion)
+    assert [work.sku for work in expansion.manual_work] == [sku]
+    assert any(sku in check for check in _checks(expansion))
+
+
+def test_wall_hung_toilet_and_sliding_doors_go_by_hand() -> None:
+    sliding = _expanded(_DOORS, "if_scorrevole", extras=[("BAG-SAN-002", 1)], n_porte="2")
+
+    assert not {"INF-POR-002", "BAG-SAN-002"} & _skus(sliding)
+    assert {"INF-POR-002", "BAG-SAN-002"} == {work.sku for work in sliding.manual_work}
+
+
+@pytest.mark.parametrize("corrected", [False, True], ids=["computed", "corrected_by_the_technician"])
+def test_a_sliding_door_already_in_a_draft_goes_by_hand(corrected: bool) -> None:
+    """Priced by the old library; a change in another room computes this one again."""
+    spec = _spec(
+        measures=[StoredMeasure(name="n_porte", value=2, source="declared")],
+        packages=[StoredPackage(assembly_id=_DOORS, conditions=["if_scorrevole"])],
+    )
+    door = PricingService.create_quote_from_skus(
+        PID, UID, [{"sku": "INF-POR-002", "qty": 2, "room_id": "bagno1"}]
+    ).items[0]
+    current = CurrentQuote(items=[door.model_copy(update={"manual_override": corrected})], rooms=[], manual_work=[])
+
+    built, _ = build_draft_keeping(
+        PID, UID, [_unit("cucina1", "Cucina", _line("CUC-TOP-002", "3", origin="extra"))], ROOMS,
+        to_quote=True, current=current, archived_room_ids=set(), keep_archived=False,
+        rest_of_home_quoted=False, stored_specs={"bagno1": spec},
+    )
+
+    priced = [(i.qty, i.manual_override) for i in built.quote.items if i.sku == "INF-POR-002"]
+    by_hand = [work.work for work in built.manual_work if "INF-POR-002" in work.work]
+    assert priced == ([(2, True)] if corrected else [])
+    assert len(by_hand) == (0 if corrected else 1)
+
+
+@pytest.mark.parametrize("conditions", [(), ("if_pvc",), ("if_alluminio",)], ids=["unsaid", "pvc", "aluminium"])
+def test_new_windows_are_quoted_by_hand(conditions: tuple[str, ...]) -> None:
+    expansion = _expanded(_WINDOWS, *conditions, room_type="altro", n_finestre="3")
+    material = {(): "", ("if_pvc",): " in PVC", ("if_alluminio",): " in alluminio"}[conditions]
+
+    assert _qty(expansion) == {"INF-CTR-001": Decimal(3), "MUR-004": Decimal("1.50"), "PIT-001": Decimal("4.50")}
+    assert _works(expansion) == [_WINDOW_WORK.format(material), "Davanzale"]
+    assert any("400 €/mq" in check for check in _checks(expansion))
+
+
+def test_the_light_points_of_a_new_system_are_to_check() -> None:
+    expansion = _expanded(_ELECTRICS, room_type="altro", mq="80")
+
+    assert _qty(expansion) == {"IMP-EL-001": Decimal(12)}
+    assert any("0,15" in check for check in _checks(expansion))
+
+
+@pytest.mark.parametrize("sku", [
+    "BAG-MOB-001", "CLIM-001", "CUC-EL-001", "DEM-005", "DEM-007", "ISO-TERM-002", "PAV-002", "SC-001", "SC-002",
+    "TERM-PAV-001",
+])
+def test_every_uncertain_price_is_flagged(sku: str) -> None:
+    expansion = _expanded(_WALLS, "if_solo_pittura", extras=[(sku, 1)], room_type="altro", mq_pareti="40")
+
+    assert _qty(expansion)[sku] == Decimal(1)
+    assert [w.skus for w in expansion.warnings if w.kind == "admin_check"] == [(sku,)]

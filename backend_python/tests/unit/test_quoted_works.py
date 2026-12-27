@@ -15,6 +15,7 @@ from src.schemas.assembly_library import Assembly, AssemblyLibrary
 from src.schemas.intervention_spec import ClientRequest, PrezzarioLine, RoomInterventionSpec
 from src.schemas.quote import ManualWorkItem, QuoteItem, QuoteRoom
 from src.schemas.room import RoomSchema
+from src.services import assembly_library
 from src.services.insight_engine import ElementChoice, InsightAnalysis, PackageChoice, SKUItemSuggestion, SpecMeasure
 from src.services.intervention_expansion import ExpandedLine, Expansion, ExpansionWarning
 from src.services.quote_build import expand_stored_spec, price_book_units
@@ -29,6 +30,49 @@ from tests.unit.test_room_quote import ROOMS, _earlier_call, _file, _project, _q
 CAMERA = _room("camera1", "Camera", "camera")
 BAGNO = ROOMS[1]
 WINDOW, PAINT, FLOOR = "INF-FIN-001", "PIT-001", "PAV-001"
+
+# The window package as it priced the window before L4 (the library now quotes windows by hand):
+# these tests are about the quoted works, and need a package with a line for each window.
+def _sku(sku: str, unit: str, formula: str, **fields: Any) -> dict[str, Any]:
+    return {"sku": sku, "unit": unit, "qty_formula": formula, "note": sku, **fields}
+
+
+_PRICED_WINDOWS = Assembly.model_validate({
+    "id": "ASM-INFISSI", "name": "Sostituzione Finestre / Serramenti", "description": "Infissi prezzati a finestra",
+    "triggers": ["finestre"], "questions_required": [],
+    "phases": [
+        {"phase": "Demolizioni", "skus": [_sku("DEM-004", "cad", "n_finestre")]},
+        {"phase": "Opere Murarie", "skus": [_sku("MUR-004", "mq", "n_finestre * 0.5")]},
+        {"phase": "Finiture", "skus": [
+            _sku(WINDOW, "cad", "n_finestre", conditional="if_pvc", default_choice=True),
+            _sku("INF-FIN-002", "cad", "n_finestre", conditional="if_alluminio"),
+            _sku(PAINT, "mq", "n_finestre * 1.5"),
+        ]},
+    ],
+    "manual_items": [{"work": "Davanzale e controtelaio", "note": "Da quotare a mano."}],
+})
+
+
+def _use_package(monkeypatch: pytest.MonkeyPatch, package: Assembly) -> None:
+    """The bundled library with `package` in the place of its own."""
+    library = assembly_library.load_library()
+    assert library is not None
+    assemblies = [package if a.id == package.id else a for a in library.assemblies]
+    monkeypatch.setattr(assembly_library, "_cache", library.model_copy(update={"assemblies": assemblies}))
+
+
+@pytest.fixture(autouse=True)
+def _priced_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    _use_package(monkeypatch, _PRICED_WINDOWS)
+
+
+# The painting package before L4: its work by hand told it apart from the ceiling, which shares its lines.
+_WALLS_WITH_STUCCO = Assembly.model_validate({
+    "id": "ASM-PARETI-BIANCHE", "name": "Imbiancatura / Tinteggiatura Pareti", "description": "Pareti",
+    "triggers": ["pareti"], "questions_required": [],
+    "phases": [{"phase": "Finiture", "skus": [_sku("MUR-005", "mq", "mq_pareti"), _sku(PAINT, "mq", "mq_pareti")]}],
+    "manual_items": [{"work": "Stuccatura angoli e cornici", "note": "Da quotare a mano."}],
+})
 
 
 def _line(sku: str, qty: float = 1, room_id: str = "camera1", **fields: Any) -> QuoteItem:
@@ -531,7 +575,8 @@ async def test_the_walls_asked_again_keep_the_touch_up_of_the_window():
     assert works["MUR-005"] == 30 and works[PAINT] == 31.5 and works[WINDOW] == 1
 
 
-async def test_a_new_ceiling_adds_to_the_quoted_walls():
+async def test_a_new_ceiling_adds_to_the_quoted_walls(monkeypatch: pytest.MonkeyPatch):
+    _use_package(monkeypatch, _WALLS_WITH_STUCCO)
     current = _quoted(_line("MUR-005", 38), _line(PAINT, 38), manual=("Stuccatura angoli e cornici",))
     works = _works(await _proposal(_analysis("ASM-SOFFITTO", measures={"mq": 13}), current=current, spec=None,
                                    words="Anche il soffitto"))
@@ -923,6 +968,19 @@ def test_a_line_a_condition_or_a_reuse_decides_is_not_always_given() -> None:
                       "reuse_work": "Rimontaggio"}],
     })
     assert _always(package, project_wide=()) == {"FISSA"}
+
+
+def test_the_default_choice_of_a_package_tells_it_is_there() -> None:
+    """A line given when the client says nothing is a sign of the package, unlike the other choices."""
+    line = {"unit": "cad", "qty_formula": "1", "note": "n"}
+    package = Assembly.model_validate({
+        "id": "ASM-T", "name": "Prova", "description": "t", "triggers": ["t"], "questions_required": [],
+        "phases": [{"phase": "Lavori", "skus": [
+            {**line, "sku": "SOLITA", "conditional": "if_a", "default_choice": True, "unless": ["if_x"]},
+            {**line, "sku": "ALTRA", "conditional": "if_b"},
+        ]}],
+    })
+    assert _always(package, project_wide=()) == {"SOLITA"}
 
 
 def test_a_work_by_hand_leaves_with_its_package() -> None:

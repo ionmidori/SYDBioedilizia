@@ -103,7 +103,11 @@ def test_admin_flag_rule_points_to_structural_item() -> None:
     library = assembly_library.load_library()
     assert library is not None
     flagged = [r for r in library.dependency_rules if r.requires_admin_flag]
-    assert [r.triggers_sku for r in flagged] == [["MUR-003"]]
+    # The load-bearing wall, then one rule for each price the technician has not confirmed.
+    assert [r.triggers_sku for r in flagged] == [["MUR-003"]] + [[sku] for sku in (
+        "BAG-MOB-001", "CLIM-001", "CUC-EL-001", "DEM-005", "DEM-007", "ISO-TERM-002", "PAV-002", "SC-001",
+        "SC-002", "TERM-PAV-001",
+    )]
 
 
 def test_invalid_formula_in_file_returns_none(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -251,5 +255,5 @@ def test_bundled_defaults_and_rule_quantity() -> None:
     defaults = {
         item.sku for a in library.assemblies for p in a.phases for item in p.skus if item.default_choice
     }
-    assert defaults == {"INF-FIN-001", "INF-POR-001", "DEM-002", "PAV-001"}
+    assert defaults == {"INF-POR-004", "MUR-005", "ISO-TERM-001", "DEM-002", "PAV-001"}
     assert library.dependency_rules[0].requires_qty_formula == "mq * 0.4 / 7"

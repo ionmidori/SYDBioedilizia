@@ -134,18 +134,18 @@ def test_conditional_line_or_phase_only_when_chosen(
 
 
 def test_default_alternative_is_used_and_flagged(library: AssemblyLibrary, units: dict[str, str]) -> None:
-    unset = _run(library, units, _analysis(("ASM-INFISSI", [])), n_finestre="3")
-    assert _qty(unset)["INF-FIN-001"] == Decimal("3")
-    assert "INF-FIN-002" not in _qty(unset)
+    unset = _run(library, units, _analysis(("ASM-PARETI-BIANCHE", [])), mq_pareti="30")
+    assert _qty(unset)["MUR-005"] == Decimal("30")
+    assert "MUR-008" not in _qty(unset)
     assert [w.kind for w in unset.warnings] == ["choice_defaulted"]
-    chosen = _run(library, units, _analysis(("ASM-INFISSI", ["if_alluminio"])), n_finestre="3")
-    assert _qty(chosen)["INF-FIN-002"] == Decimal("3")
-    assert "INF-FIN-001" not in _qty(chosen)
+    chosen = _run(library, units, _analysis(("ASM-PARETI-BIANCHE", ["if_rasatura_zl"])), mq_pareti="30")
+    assert _qty(chosen)["MUR-008"] == Decimal("30")
+    assert "MUR-005" not in _qty(chosen)
     assert chosen.warnings == []
-    no_measure = _run(library, units, _analysis(("ASM-INFISSI", [])))
-    assert "INF-FIN-001" not in _qty(no_measure)
+    no_measure = _run(library, units, _analysis(("ASM-PARETI-BIANCHE", [])))
+    assert "MUR-005" not in _qty(no_measure)
     assert "choice_defaulted" not in _kinds(no_measure), "no warning for a line that is not there"
-    assert no_measure.missing_measures == ["n_finestre"]
+    assert no_measure.missing_measures == ["mq_pareti"]
 
 
 def test_quantity_rounding(library: AssemblyLibrary, units: dict[str, str]) -> None:

@@ -105,7 +105,8 @@ async def test_a_given_height_is_not_an_assumption() -> None:
 
 
 async def test_no_calculation_no_note() -> None:
-    assert await _warnings_for(RoomBrief(floor_mq=6, walls_mq=20)) == []
+    # Only the check on a price of the bathroom's analysis: nothing about calculated or assumed measures.
+    assert await _warnings_for(RoomBrief(floor_mq=6, walls_mq=20)) == ["Protezioni: prezzo mai discusso con il tecnico"]
 
 
 def _stored_estimate(*, net: bool = True) -> PhotoEstimate:

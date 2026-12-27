@@ -167,8 +167,10 @@ class TestAssemblyPrompt:
         assert f"`mq` = {MEASURE_LABELS['mq']}" in bath
         assert "`sanitari` (Sanitari)" in bath
         assert "`if_cottura_gas`" in prompt
+        doors = prompt.split("(`ASM-PORTE-INTERNE`)", 1)[1].split("###", 1)[0]
+        assert "il backend usa `if_battente`" in doors, "the default alternative is explained"
         windows = prompt.split("(`ASM-INFISSI`)", 1)[1].split("###", 1)[0]
-        assert "il backend usa `if_pvc`" in windows, "the default alternative is explained"
+        assert "`if_pvc`" in windows and "`if_alluminio`" in windows, "conditions of works by hand"
 
     def test_every_package_and_element_named_in_the_system_prompt_exists(self, engine: InsightEngine) -> None:
         """Rules and few-shot name packages and elements: a stale name would teach a value the schema rejects."""
