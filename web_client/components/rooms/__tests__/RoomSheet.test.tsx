@@ -32,6 +32,8 @@ const SHEET: RoomSheetData = {
     pending: true,
     measures: [{ name: 'mq_pareti', label: 'superficie pareti', value: null, source: null, proposed: null, candidates: [] }],
     element_choices: [],
+    package_choices: [],
+    windows: [],
   },
   works: [
     { description: 'Demolizione pavimento', qty: 6, unit: 'mq' },
@@ -319,6 +321,15 @@ describe('RoomSheet', () => {
     expect(screen.getByText(/Quando racconti a SYD com'è il Bagno/)).toBeInTheDocument();
     expect(screen.getByText(/I lavori compaiono qui/)).toBeInTheDocument();
     expect(screen.queryByText('Da completare')).not.toBeInTheDocument();
+  });
+
+  it('shows the same rows of windows as the card, each with its "Modifica"', async () => {
+    const window = { kind: 'finestra' as const, count: 2, width_m: 1.2, height_m: 1.4, opening: 'battente' as const, source: 'declared' as const };
+    getRoomSheet.mockResolvedValue({ ...SHEET, section: { ...SHEET.section!, windows: [window] } });
+    renderSheet();
+
+    expect(await screen.findByText('1,20 × 1,40 m')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Modifica 2 finestre' })).toBeInTheDocument();
   });
 
   it('confirms what is missing from the sheet', async () => {

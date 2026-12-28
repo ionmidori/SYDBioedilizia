@@ -13,6 +13,11 @@ export const MEASURE_MAX = 10_000;
 const measureValueSchema = z.number().min(0).max(MEASURE_MAX);
 // _MAX_CHOICES in schemas/confirmation.py (the measures are checked by name there).
 const MAX_CHOICES = 32;
+// WindowSide, WindowCount and WINDOWS_MAX in schemas/windows.py.
+export const WINDOW_SIDE_MIN = 0.2;
+export const WINDOW_SIDE_MAX = 6;
+export const WINDOW_COUNT_MAX = 50;
+export const WINDOWS_MAX = 10;
 
 export const measureSourceSchema = z.enum(['declared', 'photo', 'estimated', 'brief', 'confirmed', 'calculated']);
 export type MeasureSource = z.infer<typeof measureSourceSchema>;
@@ -135,15 +140,31 @@ export const choiceConfirmationSchema = z.strictObject({
   action: elementActionSchema,
 });
 
+const windowSideSchema = z.number().min(WINDOW_SIDE_MIN).max(WINDOW_SIDE_MAX);
+
+/** A row as the client saves it: no source, the backend settles it. */
+export const windowRowSchema = z
+  .strictObject({
+    kind: windowKindSchema,
+    count: z.number().int().min(1).max(WINDOW_COUNT_MAX),
+    width_m: windowSideSchema.nullable(),
+    height_m: windowSideSchema.nullable(),
+    opening: windowOpeningSchema.nullable(),
+  })
+  .refine((row) => (row.width_m === null) === (row.height_m === null), 'a window has both sides or neither');
+export type WindowRow = z.infer<typeof windowRowSchema>;
+
 const unique = (values: string[]) => new Set(values).size === values.length;
 
-/** At least one measure or choice, each once (the backend checks the names). */
+/** At least one measure, choice or the windows, each once (the backend checks the names). */
 export const confirmationUpdateSchema = z
   .strictObject({
     measures: z.array(measureConfirmationSchema).default([]),
     element_choices: z.array(choiceConfirmationSchema).max(MAX_CHOICES).default([]),
+    // Every row of the section. No default: a body that does not touch them has no key.
+    windows: z.array(windowRowSchema).min(1).max(WINDOWS_MAX).optional(),
   })
-  .refine((u) => u.measures.length + u.element_choices.length > 0, 'nothing to confirm')
+  .refine((u) => u.measures.length + u.element_choices.length > 0 || u.windows !== undefined, 'nothing to confirm')
   .refine(
     (u) => unique(u.measures.map((m) => m.name)) && unique(u.element_choices.map((c) => c.element)),
     'a measure or an element confirmed twice',

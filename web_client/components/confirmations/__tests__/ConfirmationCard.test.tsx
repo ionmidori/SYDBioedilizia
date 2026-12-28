@@ -5,7 +5,8 @@ import '@testing-library/jest-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ConfirmationCard } from '../ConfirmationCard';
 import { confirmationsApi } from '@/lib/confirmations-api';
-import type { ConfirmationState, MeasureState, SectionState } from '@/types/confirmation';
+import { quotesApi } from '@/lib/quotes-api';
+import type { ConfirmationState, MeasureState, SectionState, WindowState } from '@/types/confirmation';
 
 jest.mock('@/lib/confirmations-api', () => ({
   confirmationsApi: { getState: jest.fn(), confirm: jest.fn() },
@@ -1004,5 +1005,154 @@ describe('ConfirmationCard — opening the room sheet (card-recap PR C)', () => 
 
     await screen.findByText('Da completare');
     expect(screen.queryByRole('button', { name: /^Apri scheda/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('ConfirmationCard — the windows', () => {
+  const PHOTO: WindowState = { kind: 'finestra', count: 2, width_m: 1.2, height_m: 1.4, opening: 'battente', source: 'photo' };
+  const UNSIZED: WindowState = { kind: 'porta_finestra', count: 1, width_m: null, height_m: null, opening: null, source: 'reserve' };
+  const sent = (window: WindowState) => ({
+    kind: window.kind,
+    count: window.count,
+    width_m: window.width_m,
+    height_m: window.height_m,
+    opening: window.opening,
+  });
+  const DRAFT = {
+    project_id: 'chat-1',
+    user_id: 'u1',
+    status: 'draft',
+    items: [{ sku: 'X', description: 'Infissi', unit: 'mq', qty: 3, unit_price: 0, total: 0, room_id: 'bagno1' }],
+  };
+  const windowsOnly = (windows: WindowState[] = [PHOTO, UNSIZED]) =>
+    bagno({ pending: false, measures: [], element_choices: [], windows });
+  const show = (windows?: WindowState[], patch: Partial<ConfirmationState> = {}) =>
+    getState.mockResolvedValue(state({ sections: [windowsOnly(windows)], ...patch }));
+  const sentRows = () => confirm.mock.calls[0][2];
+
+  beforeEach(() => {
+    confirm.mockResolvedValue({ recalculated: true, blocked_sections: [], state: state({ sections: [windowsOnly()] }) });
+  });
+  afterEach(() => {
+    (quotesApi.getQuote as jest.Mock).mockResolvedValue(null);
+  });
+
+  it('a section with only windows is shown, row by row, with where each size comes from', async () => {
+    show();
+    renderCard();
+
+    expect(await screen.findByText('2 finestre')).toBeInTheDocument();
+    expect(screen.getByText('1,20 × 1,40 m')).toBeInTheDocument();
+    expect(screen.getByText('a battente · stima dalla foto')).toBeInTheDocument();
+    expect(screen.getByText('1 porta-finestra')).toBeInTheDocument();
+    expect(screen.getByText('misura standard')).toBeInTheDocument();
+    expect(screen.getByText('apertura da indicare')).toBeInTheDocument();
+  });
+
+  it('a window without a size or an opening never holds "Invia richiesta"', async () => {
+    (quotesApi.getQuote as jest.Mock).mockResolvedValue(DRAFT);
+    show();
+    renderCard();
+
+    const send = await screen.findByRole('button', { name: 'Invia richiesta' });
+    await waitFor(() => expect(send).not.toHaveAttribute('aria-disabled'));
+    expect(screen.queryByText('Da completare')).not.toBeInTheDocument();
+  });
+
+  it('changes the number of one row and sends only the windows, every row of them', async () => {
+    show();
+    const user = userEvent.setup();
+    renderCard();
+
+    await user.click(await screen.findByRole('button', { name: 'Modifica 2 finestre, riga 1' }));
+    const count = screen.getByRole('textbox', { name: 'Quante' });
+    await user.clear(count);
+    await user.type(count, '3');
+    await user.click(screen.getByRole('button', { name: 'Conferma' }));
+
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    expect(sentRows()).toEqual({
+      measures: [],
+      element_choices: [],
+      windows: [{ ...sent(PHOTO), count: 3 }, sent(UNSIZED)],
+    });
+  });
+
+  it('sets the opening and the size nobody gave, typed with a comma', async () => {
+    show([UNSIZED]);
+    const user = userEvent.setup();
+    renderCard();
+
+    await user.click(await screen.findByRole('button', { name: 'Modifica 1 porta-finestra' }));
+    await user.type(screen.getByRole('textbox', { name: 'Larghezza' }), '0,90');
+    await user.type(screen.getByRole('textbox', { name: 'Altezza' }), '2,30');
+    await user.click(screen.getByRole('radio', { name: 'Scorrevole' }));
+    await user.click(screen.getByRole('button', { name: 'Conferma' }));
+
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    expect(sentRows().windows).toEqual([{ ...sent(UNSIZED), width_m: 0.9, height_m: 2.3, opening: 'scorrevole' }]);
+  });
+
+  it('says that a side written in centimetres goes in metres, and sends nothing', async () => {
+    show([PHOTO]);
+    const user = userEvent.setup();
+    renderCard();
+
+    await user.click(await screen.findByRole('button', { name: 'Modifica 2 finestre' }));
+    const width = screen.getByRole('textbox', { name: 'Larghezza' });
+    await user.clear(width);
+    await user.type(width, '120');
+    const save = screen.getByRole('button', { name: 'Conferma' });
+
+    expect(save).toHaveAttribute('aria-disabled', 'true');
+    expect(save).toHaveAccessibleDescription('Le misure vanno in metri: scrivi 1,20 e non 120.');
+    await user.click(save);
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it('adds a row, with the focus in its first field', async () => {
+    show([PHOTO]);
+    const user = userEvent.setup();
+    renderCard();
+
+    await user.click(await screen.findByRole('button', { name: 'Aggiungi finestra' }));
+    expect(screen.getByRole('radio', { name: 'Finestra' })).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: 'Conferma' }));
+
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    expect(sentRows().windows).toEqual([
+      sent(PHOTO),
+      { kind: 'finestra', count: 1, width_m: null, height_m: null, opening: null },
+    ]);
+  });
+
+  it('takes a row out, and never the last one', async () => {
+    show();
+    const user = userEvent.setup();
+    renderCard();
+
+    await user.click(await screen.findByRole('button', { name: 'Modifica 1 porta-finestra, riga 2' }));
+    await user.click(screen.getByRole('button', { name: 'Togli questa riga' }));
+
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    expect(sentRows().windows).toEqual([sent(PHOTO)]);
+  });
+
+  it('offers no way to take out the only row', async () => {
+    show([PHOTO]);
+    const user = userEvent.setup();
+    renderCard();
+
+    await user.click(await screen.findByRole('button', { name: 'Modifica 2 finestre' }));
+
+    expect(screen.queryByRole('button', { name: 'Togli questa riga' })).not.toBeInTheDocument();
+  });
+
+  it('changes nothing once the quote is with the team', async () => {
+    show([PHOTO], { editable: false, sections: [{ ...windowsOnly([PHOTO]), pending: true, measures: [bagno().measures[1]] }] });
+    renderCard();
+
+    expect(await screen.findByText('2 finestre')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Modifica|Aggiungi/ })).not.toBeInTheDocument();
   });
 });

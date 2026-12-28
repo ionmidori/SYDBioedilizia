@@ -8,6 +8,10 @@ import {
   splitUnit,
 } from "./text";
 
+/** A short number field of the card: touch height, no spinner arrows. */
+export const INPUT_CLASS =
+  "h-11 w-28 rounded-lg border border-line-strong bg-surface px-2.5 text-right text-base tabular-nums text-ink [appearance:textfield] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:bg-surface-muted disabled:text-ink-muted md:h-9 md:text-sm [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none";
+
 interface MeasureFieldProps {
   measure: MeasureState;
   /** What the input holds (text: the client may be typing). */
@@ -55,7 +59,7 @@ export function MeasureField({
             disabled={disabled}
             onChange={(event) => onChange(event.target.value)}
             // Touch height; no spinner arrows (typing is faster than clicking 0.1 steps).
-            className="h-11 w-28 rounded-lg border border-line-strong bg-surface px-2.5 text-right text-base tabular-nums text-ink [appearance:textfield] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:bg-surface-muted disabled:text-ink-muted md:h-9 md:text-sm [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+            className={INPUT_CLASS}
           />
           {unit && (
             <span id={unitId} className="text-sm text-ink-muted">

@@ -1,4 +1,4 @@
-import type { MeasureSource } from '@/types/confirmation';
+import type { MeasureSource, WindowKind, WindowOpening, WindowSource, WindowState } from '@/types/confirmation';
 
 /** The backend labels start in lower case ("pavimento della stanza (m²)", "lascia in posa"). */
 /** A measure as the client reads it ("1.250,5"). */
@@ -34,3 +34,28 @@ export const SOURCE_LABEL: Record<MeasureSource, string> = {
   confirmed: 'confermata',
   calculated: 'calcolata dalle misure della stanza',
 };
+
+/** A side as the client reads it ("1,20"). */
+export const formatSide = (metres: number) =>
+  metres.toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+export const WINDOW_KIND_LABEL: Record<WindowKind, string> = { finestra: 'Finestra', porta_finestra: 'Porta-finestra' };
+export const WINDOW_OPENING_LABEL: Record<WindowOpening, string> = { battente: 'a battente', scorrevole: 'scorrevole' };
+// Nothing to say: a size the client saved on the card, and the reserve ("misura standard" is its value).
+const WINDOW_SOURCE_LABEL: Record<WindowSource, string | null> = {
+  declared: 'indicata da te',
+  photo: 'stima dalla foto',
+  confirmed: null,
+  reserve: null,
+};
+
+/** A row of windows as the summary shows it: how many of what, their size, the opening and where the size comes from. */
+export function windowRowText({ kind, count, width_m, height_m, opening, source }: WindowState) {
+  const [one, many] = kind === 'finestra' ? ['finestra', 'finestre'] : ['porta-finestra', 'porte-finestre'];
+  const openingText = opening === null ? 'apertura da indicare' : WINDOW_OPENING_LABEL[opening];
+  return {
+    label: countLabel(count, one, many),
+    value: width_m === null || height_m === null ? 'misura standard' : `${formatSide(width_m)} × ${formatSide(height_m)} m`,
+    note: [openingText, WINDOW_SOURCE_LABEL[source]].filter(Boolean).join(' · '),
+  };
+}
