@@ -142,6 +142,10 @@ def _orchestrator_without_rooms():
                 # every message changes it (tests/unit/test_quote_change_check.py drives it).
                 if hasattr(module, "asks_quote_change"):
                     stack.enter_context(patch.object(module, "asks_quote_change", new=AsyncMock(return_value=module.QuoteChange.CHANGE)))
+                # Rooms of a change already prepared for the team: none
+                # (tests/unit/test_quote_change_check.py drives it).
+                if hasattr(module, "proposed_room_ids"):
+                    stack.enter_context(patch.object(module, "proposed_room_ids", new=AsyncMock(return_value=frozenset())))
                 # The quick "which rooms is it about?" call: never made in tests, no message is
                 # reassigned (tests/unit/test_quote_room_scope.py and test_room_quote.py drive it).
                 if hasattr(module, "classify_room_scope"):

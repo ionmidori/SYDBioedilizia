@@ -68,8 +68,7 @@ def _with(current: CurrentQuote | None, *, relay: bool, **project):
     with _project(**project) as mocks, \
          patch.object(quote_tools, "read_current_quote", AsyncMock(return_value=current)), \
          patch.object(quote_tools, "read_quote_status", AsyncMock(return_value=WITH_THE_TEAM if relay else None)), \
-         patch.object(quote_tools, "stage_proposal", relay_mock), \
-         patch.object(quote_tools, "proposed_room_ids", AsyncMock(return_value=frozenset())):  # nothing prepared yet
+         patch.object(quote_tools, "stage_proposal", relay_mock):
         yield {**mocks, "relay": relay_mock}
 
 
