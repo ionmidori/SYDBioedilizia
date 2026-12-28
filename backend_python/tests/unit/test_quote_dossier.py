@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from pydantic import ValidationError
 from src.schemas.quote import ClientSnapshot, QuoteRequest
 from src.services.client_profile import ClientProfile, build_client_snapshot, build_search_keys, get_client_profile
 from src.services.erasure.project_purge import purge_projection
@@ -188,3 +189,19 @@ async def test_claim_without_a_quote_is_a_no_op():
 
 def test_request_model_accepts_merged_details():
     QuoteRequest(summary="x", address="Via Roma 1", footage_sqm=7.5, budget_cap=1000, technical_notes="n")
+
+
+def test_the_floor_reads_from_the_ground_floor_up():
+    assert QuoteRequest(floor_number=0).model_dump(exclude_none=True)["floor_number"] == 0
+    assert QuoteRequest().floor_number is None
+    # Not said: not written, so a backend without the field (extra="forbid") still reads the quote.
+    assert "floor_number" not in QuoteRequest().model_dump()
+    for floor in (-3, 61):
+        with pytest.raises(ValidationError):
+            QuoteRequest(floor_number=floor)
+
+
+def test_the_elevator_reads_as_yes_no_or_not_said():
+    assert QuoteRequest(has_elevator=False).model_dump(exclude_none=True)["has_elevator"] is False
+    assert QuoteRequest().has_elevator is None
+    assert "has_elevator" not in QuoteRequest().model_dump()

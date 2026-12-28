@@ -6,6 +6,7 @@ import pytest
 from pydantic import ValidationError
 from src.schemas.intervention_spec import RoomInterventionSpec, StoredMeasure
 from src.schemas.room import RoomBrief, RoomSchema
+from src.schemas.windows import WindowRow
 from src.services.insight_engine import (
     ElementChoice,
     InsightAnalysis,
@@ -136,3 +137,46 @@ def test_proposed_measure_has_the_measure_bounds() -> None:
     assert StoredMeasure(name="mq", value=8.0, source="confirmed", proposed=10_000).proposed == 10_000
     with pytest.raises(ValidationError):
         StoredMeasure(name="mq", value=8.0, source="confirmed", proposed=10_001)
+
+
+_WINDOW = {
+    "kind": "finestra", "count": 2, "width_m": 1.2, "height_m": 1.4, "opening": "battente",
+    "size_source": "declared", "count_source": "declared",
+}
+_PACKAGE_CHOICE = {"assembly_id": "ASM-INFISSI", "choice": "materiale_infissi", "option": "pvc"}
+
+
+def test_a_spec_with_windows_and_package_choices_reads() -> None:
+    data = _spec().model_dump() | {"windows": [_WINDOW], "package_choices": [_PACKAGE_CHOICE]}
+    spec = RoomInterventionSpec.from_stored(data)
+    assert spec.windows[0].model_dump() == _WINDOW
+    assert spec.package_choices[0].model_dump() == _PACKAGE_CHOICE
+    assert RoomInterventionSpec.from_stored(spec.model_dump()) == spec
+    with pytest.raises(ValidationError):
+        RoomInterventionSpec.from_stored(data | {"windows": [_WINDOW] * 11})
+
+
+def test_empty_windows_are_not_written() -> None:
+    """A backend rolled back past these fields (extra="forbid") still reads the spec."""
+    spec = _spec()
+    assert (spec.windows, spec.package_choices) == ([], [])
+    assert not {"windows", "package_choices"} & set(spec.model_dump())
+
+
+def test_a_window_with_one_side_is_rejected() -> None:
+    for one_side in ({"width_m": 1.2}, {"height_m": 1.4}):
+        with pytest.raises(ValidationError, match="both sides or neither"):
+            WindowRow.model_validate({"kind": "finestra", "count": 1} | one_side)
+    for out_of_bounds in ({"width_m": 0.19, "height_m": 1.4}, {"width_m": 1.2, "height_m": 6.01}):
+        with pytest.raises(ValidationError):
+            WindowRow.model_validate({"kind": "finestra", "count": 1} | out_of_bounds)
+    for count in (0, 51):
+        with pytest.raises(ValidationError):
+            WindowRow(kind="finestra", count=count)
+    assert WindowRow(kind="porta_finestra", count=1).width_m is None
+
+
+def test_an_unknown_opening_is_rejected_and_a_missing_one_reads() -> None:
+    with pytest.raises(ValidationError):
+        WindowRow.model_validate({"kind": "finestra", "count": 1, "opening": "vasistas"})
+    assert WindowRow(kind="finestra", count=1).opening is None
