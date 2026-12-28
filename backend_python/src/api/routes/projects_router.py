@@ -284,7 +284,8 @@ async def put_confirmation(
     user_session: UserSession = Depends(verify_token),
 ) -> ConfirmationResult:
     """Confirm one section; the draft is recomputed by code (no model call) once
-    no section misses a measure. 404 unknown section, 409 quote with the team or chat frozen."""
+    no section misses a measure. 404 unknown section, 409 quote with the team, chat frozen or
+    windows changed since the card read them."""
     await _require_registered_owner(session_id, user_session)
     await ensure_not_frozen(get_async_firestore_client(), session_id)
     return await confirm_section(session_id, user_session.uid, section_key, update)

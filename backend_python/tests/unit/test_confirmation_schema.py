@@ -48,3 +48,24 @@ def test_windows_alone_are_a_confirmation_and_absent_ones_are_not_touched() -> N
     update = ConfirmationUpdate.model_validate({"windows": [{"kind": "porta_finestra", "count": 1}]})
     assert update.windows is not None and update.windows[0].width_m is None
     assert ConfirmationUpdate.model_validate({"measures": [{"name": "mq", "value": 6}]}).windows is None
+
+
+def test_the_rows_the_card_showed_travel_with_the_new_ones() -> None:
+    update = ConfirmationUpdate.model_validate({"windows": [_WINDOW], "windows_before": [{**_WINDOW, "count": 1}]})
+    assert update.windows_before is not None and update.windows_before[0].count == 1
+    assert ConfirmationUpdate.model_validate({"windows": [_WINDOW]}).windows_before is None
+
+
+@pytest.mark.parametrize("rows", [
+    pytest.param([], id="no-rows"),
+    pytest.param([_WINDOW] * 11, id="eleven-rows"),
+    pytest.param([{**_WINDOW, "size_source": "confirmed"}], id="a-source-from-the-client"),
+])
+def test_invalid_shown_rows_are_rejected(rows: list[dict]) -> None:
+    with pytest.raises(ValidationError, match="windows_before"):
+        ConfirmationUpdate.model_validate({"windows": [_WINDOW], "windows_before": rows})
+
+
+def test_shown_rows_alone_are_not_a_confirmation() -> None:
+    with pytest.raises(ValidationError, match="without the new ones"):
+        ConfirmationUpdate.model_validate({"measures": [{"name": "mq", "value": 6}], "windows_before": [_WINDOW]})

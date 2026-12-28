@@ -10,6 +10,7 @@ from src.services.window_measures import (
     confirmed_group,
     reference_note,
     resolve_windows,
+    same_rows,
     unit_windows,
     window_measures,
     window_notes,
@@ -271,3 +272,30 @@ def test_one_confirmed_row_keeps_the_whole_group() -> None:
     assert unit_windows([], stored) == stored
     assert unit_windows([_said(5, 0.80, 1.00)], stored) == stored
     assert confirmed_group([_row(1), _row(2)]) == []
+
+
+def test_the_same_rows_whatever_their_order_and_sources() -> None:
+    kitchen = _row(2, 1.2, 1.4, size="declared", number="declared")
+    door = _row(1, kind="porta_finestra", size="reserve", number="reserve")
+
+    assert same_rows([kitchen, door], [_row(1, kind="porta_finestra"), _row(2, 1.2, 1.4)])
+
+
+@pytest.mark.parametrize("changed", [
+    pytest.param({"kind": "porta_finestra"}, id="kind"),
+    pytest.param({"count": 3}, id="count"),
+    pytest.param({"width_m": 1.3}, id="width"),
+    pytest.param({"height_m": 1.5}, id="height"),
+    pytest.param({"opening": "scorrevole"}, id="opening"),
+])
+def test_a_row_that_differs_in_one_detail_is_another_one(changed: dict[str, object]) -> None:
+    row = _row(2, 1.2, 1.4)
+
+    assert not same_rows([row], [StoredWindow.model_validate({**row.model_dump(), **changed})])
+
+
+def test_two_equal_rows_are_not_one() -> None:
+    row = _row(2, 1.2, 1.4)
+
+    assert not same_rows([row, row], [row])
+    assert not same_rows([row, row, _row(1)], [row, _row(1), _row(1)])

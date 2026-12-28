@@ -25,6 +25,7 @@ from src.core.exceptions import (
     ConfirmationSectionNotFoundError,
     QuoteNotEditableError,
     ServiceError,
+    WindowsChangedError,
 )
 from src.core.logger import get_logger
 from src.db.firebase_client import get_async_firestore_client
@@ -76,6 +77,7 @@ from src.services.quote_followup import has_pending_proposal
 from src.services.quote_state import ai_draft_action
 from src.services.quoted_works import team_line_checks
 from src.services.spec_confirmation import confirm, measure_needs_answer
+from src.services.window_measures import same_rows
 from src.utils.datetime_utils import utc_now
 
 logger = get_logger(__name__)
@@ -222,10 +224,13 @@ def _check_update(
     section: _Section, update: ConfirmationUpdate, library: AssemblyLibrary, prices: dict[str, str]
 ) -> None:
     """422 for what the section does not have: an element or action of no chosen package,
-    windows without the window package."""
+    windows without the window package. 409 when the card was showing rows of a package
+    removed since."""
     if update.windows is not None and not expand_stored_spec(
         section.spec, library, prices, room_type=section.room_type
     ).windows:
+        if update.windows_before is not None:
+            raise WindowsChangedError(section.key)
         raise ConfirmationInvalidError(section.key)
     elements = package_elements(section.spec, library, section.room_type)
     for choice in update.element_choices:
@@ -473,6 +478,12 @@ async def confirm_section(
     def change(current: RoomInterventionSpec | None) -> RoomInterventionSpec:
         if current is None:  # "Generale" or the chat lost its spec meanwhile
             raise ConfirmationSectionNotFoundError(section_key)
+        # Checked in the transaction: the chat may have saved rows since the card read them.
+        # Today's rows already being the ones sent is a repeated send, nothing is lost.
+        if update.windows is not None and update.windows_before is not None:
+            today = expand_stored_spec(current, library, prices, room_type=target.room_type).windows
+            if not (same_rows(today, update.windows_before) or same_rows(today, update.windows)):
+                raise WindowsChangedError(section_key)
         confirmed = confirm(current, update)
         # A choice may bring lines whose measure nobody gave: the card asks for it.
         expansion = expand_stored_spec(confirmed, library, prices, room_type=target.room_type)

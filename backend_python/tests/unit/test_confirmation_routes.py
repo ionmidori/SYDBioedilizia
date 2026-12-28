@@ -6,7 +6,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from main import app
 from src.auth.jwt_handler import verify_token
-from src.core.exceptions import ConfirmationSectionNotFoundError, QuoteNotEditableError
+from src.core.exceptions import ConfirmationSectionNotFoundError, QuoteNotEditableError, WindowsChangedError
 from src.schemas.confirmation import ConfirmationResult, ConfirmationState, ConfirmationUpdate, SectionState
 from src.schemas.internal import UserSession
 from tests.unit.firestore_fakes import FakeDb
@@ -103,6 +103,17 @@ async def test_not_editable_409(db):
 
     assert resp.status_code == 409
     assert resp.json()["error_code"] == "QUOTE_NOT_EDITABLE"
+
+
+async def test_windows_changed_409(db):
+    window = {"kind": "finestra", "count": 2}
+    body = {"windows": [window], "windows_before": [window]}
+    with patch(f"{_ROUTER}.confirm_section", AsyncMock(side_effect=WindowsChangedError("bagno1"))):
+        resp = await _call("PUT", f"/api/projects/{PID}/confirmations/bagno1", json=body)
+
+    assert resp.status_code == 409
+    assert resp.json()["error_code"] == "WINDOWS_CHANGED"
+    assert resp.json()["message"].startswith("Le finestre sono cambiate nel frattempo")
 
 
 @pytest.mark.parametrize("body", [{}, {"measures": [{"name": "mq", "value": -1}]}, {"price": 10}])
