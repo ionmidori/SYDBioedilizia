@@ -608,3 +608,12 @@ def test_a_chat_that_contradicts_the_card_is_a_check(said: dict[str, object]) ->
 def test_unconfirmed_windows_follow_the_chat_without_a_check() -> None:
     assert window_check_items(_says({"kind": "finestra", "count": 4}), _with_windows(_window(count=2))) == []
     assert window_check_items(_says({"kind": "finestra", "count": 4}), None) == []
+
+
+def test_the_unassigned_note_names_the_windows() -> None:
+    chat = _with_windows(
+        _window(count=2, width=1.2, height=1.4, size="confirmed", number="confirmed"),
+        _window(kind="porta_finestra", number="confirmed"),
+    )
+
+    assert "2 finestre 1,20 × 1,40 m; 1 porta-finestra" in unassigned_note(chat)

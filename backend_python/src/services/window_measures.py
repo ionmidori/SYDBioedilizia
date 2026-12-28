@@ -150,7 +150,8 @@ def _matches(entry: WindowSaid, rows: Sequence[StoredWindow]) -> bool:
     return bool(alike) and (entry.count is None or entry.count in counts)
 
 
-def _said_text(entry: WindowSaid) -> str:
+def window_text(entry: WindowSaid | WindowRow) -> str:
+    """A group of windows as the team reads it, with what is known of it."""
     noun = (_SINGULAR if entry.count == 1 else PLURAL)[entry.kind].lower()
     text = f"{entry.count} {noun}" if entry.count is not None else noun
     if sides := [metres(side) for side in (entry.width_m, entry.height_m) if side is not None]:
@@ -161,7 +162,7 @@ def _said_text(entry: WindowSaid) -> str:
 def card_disagreements(said: Sequence[WindowSaid], rows: Sequence[StoredWindow]) -> list[str]:
     """What the chat says that the rows the client confirmed do not: the card wins."""
     return [
-        f"Finestre confermate sulla scheda, la chat dice altro ({_said_text(entry)}). Usata la scheda"
+        f"Finestre confermate sulla scheda, la chat dice altro ({window_text(entry)}). Usata la scheda"
         for entry in said if not _matches(entry, rows)
     ]
 

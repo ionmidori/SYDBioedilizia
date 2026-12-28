@@ -32,7 +32,7 @@ from src.services.intervention_expansion import (
     conflict_check,
     requested_actions,
 )
-from src.services.window_measures import card_disagreements, card_rows, confirmed_group
+from src.services.window_measures import card_disagreements, card_rows, confirmed_group, window_text
 
 # The measure a check on the windows is filed under: saving the rows answers it.
 _WINDOWS_CHECK = "n_finestre"
@@ -251,8 +251,10 @@ def unassigned_note(spec: RoomInterventionSpec) -> str:
     the project then has several rooms: no section takes it (whose was it?)."""
     measures = [f"{MEASURE_LABELS.get(m.name, m.name)} {_number(m.value)}" for m in _confirmed_measures(spec).values()]
     choices = [f"{c.element}: {ACTION_LABELS[c.action]}" for c in _confirmed_choices(spec).values()]
+    windows = [window_text(row) for row in _confirmed_windows(spec)]
+    found = "; ".join([*measures, *choices, *windows])
     return (
-        f"Conferme fatte in chat prima delle stanze, non assegnate a una stanza: {'; '.join([*measures, *choices])}. "
+        f"Conferme fatte in chat prima delle stanze, non assegnate a una stanza: {found}. "
         "Il cliente le conferma di nuovo sulla stanza giusta"
     )
 
