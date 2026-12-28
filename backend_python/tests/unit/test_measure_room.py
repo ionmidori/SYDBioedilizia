@@ -102,3 +102,15 @@ def test_insight_block_marks_measures_as_net() -> None:
     # The photo's walls are all the room's: `mq_pareti` is the part to treat.
     assert "così come sono" not in block
     assert "`mq_pareti` solo se si trattano tutte le pareti" in block
+
+
+def test_the_waste_is_in_the_prices_not_added_by_the_system() -> None:
+    """Since card L4 no formula adds the laying waste: the unit prices include it."""
+    block = format_measurements_for_insight(RoomMeasurements(
+        room_type="bagno", estimated_floor_mq=6, estimated_walls_mq=20,
+        estimated_ceiling_mq=6, estimated_perimeter_ml=10,
+    ))
+    for text in (measure_room._MEASURE_PROMPT, block, RoomMeasurements.__doc__ or ""):
+        flat = " ".join(text.split())
+        assert "lo scarto di posa è già compreso nei prezzi" in flat
+        assert "lo calcola il sistema" not in flat and "lo aggiunge il sistema" not in flat

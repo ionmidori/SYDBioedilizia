@@ -44,8 +44,7 @@ class SurfaceWork(BaseModel):
 class RoomMeasurements(BaseModel):
     """
     Structured output from RoomMeasurementAgent.
-    Misure geometriche NETTE, senza scarto: lo scarto di posa lo applicano solo
-    le formule di `renovation_assemblies.json`.
+    Misure geometriche NETTE, senza scarto: lo scarto di posa è già compreso nei prezzi.
     """
     model_config = {"extra": "forbid"}
     room_type: str = Field(..., description="bagno | cucina | soggiorno | camera | altro")
@@ -110,7 +109,7 @@ Per ogni superficie visibile, valuta:
 
 **STEP 4 — CALCOLO SUPERFICI NETTE**
 - Pareti nette = perimetro × altezza − aperture (ogni porta ≈ 2.0mq, finestra ≈ 1.4mq)
-- NON aggiungere scarti o maggiorazioni: restituisci le superfici nette; lo scarto di posa lo calcola il sistema.
+- NON aggiungere scarti o maggiorazioni: restituisci le superfici nette; lo scarto di posa è già compreso nei prezzi.
 
 ## FEW-SHOT EXAMPLES
 
@@ -279,7 +278,7 @@ def format_measurements_for_insight(measurements: RoomMeasurements) -> str:
         "USA QUESTE MISURE come quantità base per gli SKU di pavimentazione, rivestimento e tinteggiatura.",
         "Misure nette, senza scarto, da usare come valori di partenza: `mq` = pavimento; "
         "`mq_pareti` solo se si trattano tutte le pareti, altrimenti la parte da trattare. "
-        "Riportale con fonte `photo` senza aggiungere scarto: lo scarto di posa lo aggiunge il sistema.",
+        "Riportale con fonte `photo` senza aggiungere scarto: lo scarto di posa è già compreso nei prezzi.",
         "Non usare le medie italiane di default — hai dati reali dalla foto.",
     ]
     return "\n".join(lines)
