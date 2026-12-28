@@ -16,6 +16,7 @@ from google.genai import types
 from pydantic import BaseModel, Field
 from src.core.chat_timing import record_genai_usage
 from src.core.models import ModelRole, get_genai_client, get_model_id
+from src.schemas.windows import WindowKind
 from src.utils.data_sanitizer import sanitize_line
 from src.utils.json_parser import extract_json_response
 
@@ -39,6 +40,16 @@ class SurfaceWork(BaseModel):
     condition: str = Field(..., description="excellent | good | fair | poor")
     needs_demolition: bool = Field(False, description="True if existing material must be removed")
     work_description: str = Field(..., description="Concise Italian description of the work needed")
+
+
+class PhotoWindow(BaseModel):
+    """Equal windows seen in the photo. A None side: not measured."""
+    model_config = {"extra": "forbid"}
+    kind: WindowKind
+    count: int = Field(..., ge=1, le=50)
+    width_m: float | None = Field(default=None, ge=0.0)
+    height_m: float | None = Field(default=None, ge=0.0)
+    partly_hidden: bool = Field(default=False, description="Cut by the frame or covered: its size is not reliable")
 
 
 class RoomMeasurements(BaseModel):
@@ -66,6 +77,8 @@ class RoomMeasurements(BaseModel):
         default="",
         description="How measurements were derived (perspective geometry, reference objects, defaults)"
     )
+    # None: windows were never looked for (left out of a dump); []: none seen.
+    windows: list[PhotoWindow] | None = Field(default=None, exclude_if=lambda windows: windows is None)
 
 
 # ── Prompt ────────────────────────────────────────────────────────────────────

@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from src.core.money import Money
 from src.schemas.assembly_library import MEASURE_LABELS, ElementAction
+from src.schemas.windows import StoredWindow
 from src.utils.data_sanitizer import sanitize_line
 
 # "brief": the measure came from the room brief (scheda stanza), not from the model.
@@ -61,6 +62,15 @@ class StoredElementChoice(BaseModel):
     action: ElementAction
     # Chosen by the client on the card: a new analysis cannot change it.
     confirmed: bool = False
+
+
+class StoredPackageChoice(BaseModel):
+    """An option the client chose on the card for a package (floor laying, material...)."""
+    model_config = ConfigDict(extra="forbid")
+
+    assembly_id: str
+    choice: str
+    option: str
 
 
 class StoredExtraItem(BaseModel):
@@ -229,6 +239,10 @@ class RoomInterventionSpec(BaseModel):
     client_requests: list[ClientRequest] = Field(
         default_factory=list, max_length=CLIENT_REQUESTS_MAX, exclude_if=lambda requests: not requests
     )
+    # The windows to change, and the options chosen on the card. Left out of a dump
+    # when empty, like `admin_checks`.
+    windows: list[StoredWindow] = Field(default_factory=list, max_length=10, exclude_if=lambda rows: not rows)
+    package_choices: list[StoredPackageChoice] = Field(default_factory=list, exclude_if=lambda chosen: not chosen)
     library_version: str
     generated_at: datetime
     # The photo measures are net (P0.3): the library adds the scrap. A spec stored

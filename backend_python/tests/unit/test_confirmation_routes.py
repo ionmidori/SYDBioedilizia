@@ -130,3 +130,22 @@ async def test_denied_access_never_logs_the_project_id(db, caplog):
 
     assert resp.status_code == 403
     assert "guest-token-123" not in caplog.text
+
+
+def test_a_section_has_no_windows_or_package_choices_by_default():
+    section = _STATE.sections[0]
+    assert (section.windows, section.package_choices) == ([], [])
+
+
+def test_a_section_reads_its_windows_and_package_choices():
+    data = _STATE.sections[0].model_dump() | {
+        "windows": [{
+            "kind": "porta_finestra", "count": 1, "width_m": None, "height_m": None,
+            "opening": None, "source": "reserve",
+        }],
+        "package_choices": [{
+            "assembly_id": "ASM-INFISSI", "choice": "materiale_infissi", "label": "Finestre in",
+            "option": "pvc", "confirmed": False, "options": [{"option": "pvc", "label": "PVC"}],
+        }],
+    }
+    assert SectionState.model_validate(data).model_dump() == data

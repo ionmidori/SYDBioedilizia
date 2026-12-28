@@ -28,6 +28,8 @@ const SHEET = {
     pending: true,
     measures: [{ name: 'mq', label: 'Pavimento', value: null, source: null, proposed: null, candidates: [] }],
     element_choices: [],
+    package_choices: [],
+    windows: [],
   },
   works: [{ description: 'Demolizione pavimento', qty: 6, unit: 'mq' }],
   editable: true,

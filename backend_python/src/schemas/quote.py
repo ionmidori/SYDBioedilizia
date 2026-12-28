@@ -107,6 +107,13 @@ class QuoteRequest(BaseModel):
     technical_notes: str | None = Field(default=None, description="Site notes from the project's construction details")
     address: str | None = Field(default=None, description="Site address")
     footage_sqm: float | None = Field(default=None, ge=0, description="Surface in square metres")
+    # Left out of a dump when not said: a backend without these fields still reads the quote.
+    floor_number: int | None = Field(
+        default=None, ge=-2, le=60, exclude_if=lambda floor: floor is None, description="Floor, 0 = ground floor"
+    )
+    has_elevator: bool | None = Field(
+        default=None, exclude_if=lambda elevator: elevator is None, description="Whether the building has a lift"
+    )
     budget_cap: float | None = Field(default=None, ge=0, description="Client budget cap in EUR")
     channel: QuoteChannelType | None = Field(default=None, description="Where the request started")
     session_id: str | None = Field(default=None, description="Chat session the draft was generated from")

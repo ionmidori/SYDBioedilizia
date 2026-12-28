@@ -53,6 +53,42 @@ export const elementChoiceStateSchema = z.object({
 });
 export type ElementChoiceState = z.infer<typeof elementChoiceStateSchema>;
 
+// WindowKind, WindowOpening and WindowSource in schemas/windows.py.
+export const windowKindSchema = z.enum(['finestra', 'porta_finestra']);
+export type WindowKind = z.infer<typeof windowKindSchema>;
+export const windowOpeningSchema = z.enum(['battente', 'scorrevole']);
+export type WindowOpening = z.infer<typeof windowOpeningSchema>;
+export const windowSourceSchema = z.enum(['confirmed', 'declared', 'photo', 'reserve']);
+export type WindowSource = z.infer<typeof windowSourceSchema>;
+
+/** A group of equal windows; a null side or opening: not said. */
+export const windowStateSchema = z.object({
+  kind: windowKindSchema,
+  count: z.number().int(),
+  width_m: z.number().nullable(),
+  height_m: z.number().nullable(),
+  opening: windowOpeningSchema.nullable(),
+  source: windowSourceSchema,
+});
+export type WindowState = z.infer<typeof windowStateSchema>;
+
+export const packageOptionSchema = z.object({
+  option: z.string(),
+  label: z.string(),
+});
+export type PackageOption = z.infer<typeof packageOptionSchema>;
+
+/** An option of a chosen package that changes the price; `options` come from the library. */
+export const packageChoiceStateSchema = z.object({
+  assembly_id: z.string(),
+  choice: z.string(),
+  label: z.string(),
+  option: z.string(),
+  confirmed: z.boolean(),
+  options: z.array(packageOptionSchema),
+});
+export type PackageChoiceState = z.infer<typeof packageChoiceStateSchema>;
+
 /** One quote unit: a room, "generale", or "chat" (a project without rooms, `label` null). */
 export const sectionStateSchema = z.object({
   section_key: z.string(),
@@ -61,6 +97,8 @@ export const sectionStateSchema = z.object({
   pending: z.boolean(),
   measures: z.array(measureStateSchema),
   element_choices: z.array(elementChoiceStateSchema),
+  package_choices: z.array(packageChoiceStateSchema).default([]),
+  windows: z.array(windowStateSchema).default([]),
 });
 export type SectionState = z.infer<typeof sectionStateSchema>;
 

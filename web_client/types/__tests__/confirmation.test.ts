@@ -44,8 +44,18 @@ const STATE = {
           ],
         },
       ],
+      package_choices: [],
+      windows: [],
     },
-    { section_key: 'chat', label: null, pending: false, measures: [], element_choices: [] },
+    {
+      section_key: 'chat',
+      label: null,
+      pending: false,
+      measures: [],
+      element_choices: [],
+      package_choices: [],
+      windows: [],
+    },
   ],
   editable: true,
   precision: null,
@@ -62,6 +72,43 @@ describe('confirmation schemas (Golden Sync with schemas/confirmation.py)', () =
     const older: Record<string, unknown> = { ...STATE };
     delete older.proposal_pending;
     expect(confirmationStateSchema.parse(older).proposal_pending).toBe(false);
+  });
+
+  it('gives no windows and no package choices for a section of a backend that does not say', () => {
+    const older: Record<string, unknown> = { ...STATE.sections[0] };
+    delete older.windows;
+    delete older.package_choices;
+    const [section] = confirmationStateSchema.parse({ ...STATE, sections: [older] }).sections;
+    expect(section.windows).toEqual([]);
+    expect(section.package_choices).toEqual([]);
+  });
+
+  const WINDOW = { kind: 'porta_finestra', count: 1, width_m: null, height_m: null, opening: null, source: 'reserve' };
+  const CHOICE = {
+    assembly_id: 'ASM-INFISSI',
+    choice: 'materiale_infissi',
+    label: 'Finestre in',
+    option: 'pvc',
+    confirmed: false,
+    options: [{ option: 'pvc', label: 'PVC' }],
+  };
+  const stateWith = (extra: object) => ({ ...STATE, sections: [{ ...STATE.sections[0], ...extra }] });
+
+  it('reads the windows and the package choices of a section', () => {
+    const state = stateWith({ windows: [WINDOW], package_choices: [CHOICE] });
+    expect(confirmationStateSchema.parse(state).sections[0]).toMatchObject({
+      windows: [WINDOW],
+      package_choices: [CHOICE],
+    });
+  });
+
+  it.each([
+    ['kind', { kind: 'oblo' }],
+    ['opening', { opening: 'vasistas' }],
+    ['source', { source: 'guess' }],
+  ])('rejects a window with an unknown %s', (_label, patch) => {
+    const state = stateWith({ windows: [{ ...WINDOW, ...patch }] });
+    expect(confirmationStateSchema.safeParse(state).success).toBe(false);
   });
 
   it('accepts the result of a confirmation', () => {

@@ -114,3 +114,22 @@ def test_the_waste_is_in_the_prices_not_added_by_the_system() -> None:
         flat = " ".join(text.split())
         assert "lo scarto di posa è già compreso nei prezzi" in flat
         assert "lo calcola il sistema" not in flat and "lo aggiunge il sistema" not in flat
+
+
+_READING = {
+    "room_type": "bagno", "estimated_floor_mq": 6.0, "estimated_walls_mq": 20.0,
+    "estimated_ceiling_mq": 6.0, "estimated_perimeter_ml": 10.0,
+}
+
+
+def test_a_reading_without_windows_still_reads() -> None:
+    reading = RoomMeasurements.model_validate(_READING)
+    assert reading.windows is None  # never looked for
+    assert "windows" not in reading.model_dump()
+
+
+def test_a_reading_keeps_the_windows_it_saw() -> None:
+    window = {"kind": "finestra", "count": 2, "width_m": 1.2, "height_m": None, "partly_hidden": True}
+    assert RoomMeasurements.model_validate(_READING | {"windows": [window]}).model_dump()["windows"] == [window]
+    # Looked for and none seen is not the same as never looked for.
+    assert RoomMeasurements.model_validate(_READING | {"windows": []}).model_dump()["windows"] == []

@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from src.schemas.assembly_library import FORMULA_VARIABLES, ElementAction
 from src.schemas.intervention_spec import MeasureValue, StoredMeasureSource
+from src.schemas.windows import WindowKind, WindowOpening, WindowSource
 
 # Elements of the chosen packages a section can list (the library has far fewer).
 _MAX_CHOICES = 32
@@ -87,6 +88,37 @@ class ElementChoiceState(BaseModel):
     options: list[ElementOption]
 
 
+class WindowState(BaseModel):
+    """A group of equal windows as the card shows it. A None side or opening: not said."""
+    model_config = ConfigDict(extra="forbid")
+
+    kind: WindowKind
+    count: int
+    width_m: float | None
+    height_m: float | None
+    opening: WindowOpening | None
+    source: WindowSource
+
+
+class PackageOption(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    option: str
+    label: str
+
+
+class PackageChoiceState(BaseModel):
+    """An option of a chosen package that changes the price; `options` come from the library."""
+    model_config = ConfigDict(extra="forbid")
+
+    assembly_id: str
+    choice: str
+    label: str
+    option: str
+    confirmed: bool
+    options: list[PackageOption]
+
+
 class SectionState(BaseModel):
     """One quote unit: a room, "generale", or "chat" (a project without rooms, `label` None)."""
     model_config = ConfigDict(extra="forbid")
@@ -97,6 +129,8 @@ class SectionState(BaseModel):
     pending: bool
     measures: list[MeasureState]
     element_choices: list[ElementChoiceState]
+    package_choices: list[PackageChoiceState] = Field(default_factory=list)
+    windows: list[WindowState] = Field(default_factory=list)
 
 
 class ConfirmationState(BaseModel):
