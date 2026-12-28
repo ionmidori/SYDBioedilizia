@@ -14,14 +14,13 @@ from pydantic import BaseModel, ConfigDict
 
 from src.core.money import round_half_up, sum_quantities, to_decimal
 from src.schemas.intervention_spec import StoredMeasureSource
-from src.schemas.windows import StoredWindow, WindowKind, WindowOpening, WindowSource
+from src.schemas.windows import WINDOWS_MAX, StoredWindow, WindowKind, WindowOpening, WindowRow, WindowSource
 from src.services.insight_engine import WindowSaid
 
 REFERENCES_PATH = Path(__file__).resolve().parent.parent / "data" / "window_price_references.json"
 
 # What a window nobody sized counts for (decision D2, 28 Dec 2026).
 RESERVE_MQ: dict[WindowKind, Decimal] = {"finestra": Decimal("1.40"), "porta_finestra": Decimal("2.40")}
-ROWS_MAX = 10  # as many as a stored spec keeps (`RoomInterventionSpec.windows`)
 # The conditions of the window package that name a material, as the team reads it.
 MATERIALS: dict[str, str] = {"if_pvc": "PVC", "if_alluminio": "alluminio", "if_legno": "legno"}
 _PRICED_MATERIAL = "PVC"  # the only one with a price, and only casement (decision C7)
@@ -78,6 +77,46 @@ def _one_reserve_window() -> StoredWindow:
     return StoredWindow(kind="finestra", count=1, size_source="reserve", count_source="reserve")
 
 
+def confirmed_group(rows: Sequence[StoredWindow]) -> list[StoredWindow]:
+    """Every row once the client confirmed any of them on the card (confirming some and
+    losing the others would be worse than keeping one they never touched); else none."""
+    confirmed = any("confirmed" in (row.size_source, row.count_source) for row in rows)
+    return list(rows) if confirmed else []
+
+
+def _sizes_kept(sent: Sequence[WindowRow], stored: Sequence[StoredWindow]) -> dict[int, WindowSource]:
+    """By place in `sent`, the source of each size the client did not change. Untouched rows
+    are paired first, so a row given another one's size never takes its source; then rows
+    with another number or opening, then of another kind."""
+    left = list(stored)
+    found: dict[int, WindowSource] = {}
+    for fields in (("kind", "count", "opening"), ("kind",), ()):
+        keys = (*fields, "width_m", "height_m")
+        for place, row in enumerate(sent):
+            if place in found or row.width_m is None:
+                continue
+            same = next((s for s in left if all(getattr(s, key) == getattr(row, key) for key in keys)), None)
+            if same is not None:
+                left.remove(same)
+                found[place] = same.size_source
+    return found
+
+
+def card_rows(sent: Sequence[WindowRow], stored: Sequence[StoredWindow]) -> list[StoredWindow]:
+    """The rows the client saved on the card. Every count is theirs (they saw them all), so
+    the group stays over a new analysis even when only an opening changed. A size is theirs
+    only when changed: one still as the chat, the photo or the reserve gave it keeps its
+    source, and with it the team's warning and the width of the price range."""
+    kept = _sizes_kept(sent, stored)
+    return [
+        StoredWindow(
+            **row.model_dump(), count_source="confirmed",
+            size_source="reserve" if row.width_m is None else kept.get(place, "confirmed"),
+        )
+        for place, row in enumerate(sent)
+    ]
+
+
 def resolve_windows(
     said: Sequence[WindowSaid], photo: Sequence[StoredWindow], confirmed: Sequence[StoredWindow]
 ) -> list[StoredWindow]:
@@ -86,7 +125,7 @@ def resolve_windows(
     if confirmed:
         return list(confirmed)
     if not said:
-        return list(photo[:ROWS_MAX]) or [_one_reserve_window()]
+        return list(photo[:WINDOWS_MAX]) or [_one_reserve_window()]
     rows = [
         row
         for entry in said
@@ -97,27 +136,69 @@ def resolve_windows(
     ]
     if all(entry.count is None for entry in said):
         rows += [p for p in photo if p.kind not in {entry.kind for entry in said}]
-    return rows[:ROWS_MAX]
+    return rows[:WINDOWS_MAX]
 
 
 def unit_windows(
     said: Sequence[WindowSaid], stored: Sequence[StoredWindow], photo: Sequence[StoredWindow] = ()
 ) -> list[StoredWindow]:
     """The rows of a unit that has a stored spec: its own stay when the new analysis
-    says nothing about windows; the ones the client confirmed stay whatever it says. A
+    says nothing about windows; once the client confirmed any, all stay whatever it says. A
     number or size the chat no longer repeats comes from the photo, else from the stored row."""
     if stored and not said and not photo:
         return list(stored)
-    confirmed = [row for row in stored if "confirmed" in (row.size_source, row.count_source)]
+    confirmed = confirmed_group(stored)
     known = [row for row in stored if row.width_m is not None or row.count_source != "reserve"]
     return resolve_windows(said, photo or known, confirmed)
 
 
+def _matches(entry: WindowSaid, rows: Sequence[StoredWindow]) -> bool:
+    """Whether the card's rows already say what the client said: every detail given fits
+    some row of the kind, the number being that row's or the kind's total."""
+    alike = [
+        row for row in rows
+        if row.kind == entry.kind
+        and entry.width_m in (None, row.width_m) and entry.height_m in (None, row.height_m)
+        and entry.opening in (None, row.opening)
+    ]
+    counts = {row.count for row in alike} | {sum(row.count for row in alike)}
+    return bool(alike) and (entry.count is None or entry.count in counts)
+
+
+def window_text(entry: WindowSaid | WindowRow) -> str:
+    """A group of windows as the team reads it, with what is known of it."""
+    noun = (_SINGULAR if entry.count == 1 else PLURAL)[entry.kind].lower()
+    text = f"{entry.count} {noun}" if entry.count is not None else noun
+    if sides := [metres(side) for side in (entry.width_m, entry.height_m) if side is not None]:
+        text += f" {' × '.join(sides)} m"
+    return f"{text}, apertura {entry.opening}" if entry.opening else text
+
+
+def _together(said: Sequence[WindowSaid]) -> list[WindowSaid]:
+    """Equal groups as one, their numbers summed: the card may keep them in one row."""
+    groups: dict[tuple[object, ...], WindowSaid] = {}
+    for entry in said:
+        key = (entry.kind, entry.width_m, entry.height_m, entry.opening, entry.count is None)
+        if (first := groups.get(key)) is None:
+            groups[key] = entry
+        elif first.count is not None and entry.count is not None:
+            groups[key] = first.model_copy(update={"count": first.count + entry.count})
+    return list(groups.values())
+
+
+def card_disagreements(said: Sequence[WindowSaid], rows: Sequence[StoredWindow]) -> list[str]:
+    """What the chat says that the rows the client confirmed do not: the card wins."""
+    return [
+        f"Finestre confermate sulla scheda, la chat dice altro ({window_text(entry)}). Usata la scheda"
+        for entry in _together(said) if not _matches(entry, rows)
+    ]
+
+
 def groups_note(said: Sequence[WindowSaid]) -> list[str]:
     """The team's check when the client described more groups than a spec keeps."""
-    if len(said) <= ROWS_MAX:
+    if len(said) <= WINDOWS_MAX:
         return []
-    return [f"Più di {ROWS_MAX} gruppi di finestre: calcolati i primi {ROWS_MAX}, verificare gli altri"]
+    return [f"Più di {WINDOWS_MAX} gruppi di finestre: calcolati i primi {WINDOWS_MAX}, verificare gli altri"]
 
 
 def about_windows(request: str) -> bool:

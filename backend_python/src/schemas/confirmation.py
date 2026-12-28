@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from src.schemas.assembly_library import FORMULA_VARIABLES, ElementAction
 from src.schemas.intervention_spec import MeasureValue, StoredMeasureSource
-from src.schemas.windows import WindowKind, WindowOpening, WindowSource
+from src.schemas.windows import WINDOWS_MAX, WindowKind, WindowOpening, WindowRow, WindowSource
 
 # Elements of the chosen packages a section can list (the library has far fewer).
 _MAX_CHOICES = 32
@@ -38,15 +38,18 @@ class ChoiceConfirmation(BaseModel):
 
 
 class ConfirmationUpdate(BaseModel):
-    """What the client confirms for one section: at least one measure or choice, each once."""
+    """What the client confirms for one section: at least one measure, choice or the windows.
+    `windows` replaces every row of the section (absent: left as they are); the client sends
+    no source, the code settles it (`card_rows`)."""
     model_config = ConfigDict(extra="forbid")
 
     measures: list[MeasureConfirmation] = Field(default_factory=list, max_length=len(FORMULA_VARIABLES))
     element_choices: list[ChoiceConfirmation] = Field(default_factory=list, max_length=_MAX_CHOICES)
+    windows: list[WindowRow] | None = Field(default=None, min_length=1, max_length=WINDOWS_MAX)
 
     @model_validator(mode="after")
     def _something_once(self) -> Self:
-        if not self.measures and not self.element_choices:
+        if not self.measures and not self.element_choices and self.windows is None:
             raise ValueError("nothing to confirm")
         names = [m.name for m in self.measures]
         elements = [c.element for c in self.element_choices]

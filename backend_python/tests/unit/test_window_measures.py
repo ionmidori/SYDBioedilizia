@@ -7,6 +7,7 @@ from src.schemas.windows import StoredWindow, WindowKind, WindowOpening, WindowS
 from src.services import window_measures as module
 from src.services.insight_engine import InsightAnalysis, WindowSaid
 from src.services.window_measures import (
+    confirmed_group,
     reference_note,
     resolve_windows,
     unit_windows,
@@ -257,3 +258,16 @@ def test_a_wrong_field_does_not_take_the_windows_with_it(
 
     [window] = analysis.windows
     assert (window.count, (window.width_m, window.height_m), window.opening) == (count, sides, None)
+
+
+def test_one_confirmed_row_keeps_the_whole_group() -> None:
+    """The client confirmed one row of the card: the others are theirs to keep too."""
+    stored = [
+        _row(2, 1.20, 1.40, size="confirmed", number="declared"),
+        _row(1, None, None, kind="porta_finestra", size="reserve", number="reserve"),
+    ]
+
+    assert confirmed_group(stored) == stored
+    assert unit_windows([], stored) == stored
+    assert unit_windows([_said(5, 0.80, 1.00)], stored) == stored
+    assert confirmed_group([_row(1), _row(2)]) == []

@@ -37,6 +37,7 @@ from src.services.spec_confirmation import (
     spec_measures,
     team_checks,
     unassigned_note,
+    window_check_items,
 )
 
 T0 = datetime(2026, 11, 12, 9, 0, tzinfo=UTC)
@@ -486,5 +487,157 @@ def test_confirmed_windows_count_among_the_confirmations() -> None:
     assert not same_confirmations(confirmed, _windows_of("declared"))
     assert same_confirmations(_windows_of("photo"), _windows_of("declared"))
     only = confirmations_only(_windows_of("declared", "confirmed"))
-    assert only is not None and [w.size_source for w in only.windows] == ["confirmed"]
+    assert only is not None and [w.size_source for w in only.windows] == ["declared", "confirmed"]
     assert confirmations_only(_windows_of("declared")) is None
+
+
+def test_one_confirmed_row_keeps_the_whole_group_over_a_new_analysis() -> None:
+    stored = _windows_of("declared", "confirmed", "reserve")
+    merged = apply_confirmations(_windows_of("declared"), stored)[0]
+    assert merged.windows == stored.windows
+    only = confirmations_only(stored)
+    assert only is not None and only.windows == stored.windows
+
+
+def _window(kind: str = "finestra", count: int = 1, width: float | None = None, height: float | None = None,
+            size: str = "reserve", number: str = "declared", opening: str | None = None) -> StoredWindow:
+    return StoredWindow.model_validate({
+        "kind": kind, "count": count, "width_m": width, "height_m": height, "opening": opening,
+        "size_source": size, "count_source": number,
+    })
+
+
+def _from_the_card(*rows: StoredWindow, **change: object) -> ConfirmationUpdate:
+    """The rows as the card sends them back: no sources. `change` edits the first one."""
+    sent = [row.model_dump(exclude={"size_source", "count_source"}) for row in rows]
+    sent[0].update(change)
+    return ConfirmationUpdate.model_validate({"windows": sent})
+
+
+def _with_windows(*rows: StoredWindow) -> RoomInterventionSpec:
+    return _spec().model_copy(update={"windows": list(rows)})
+
+
+def test_an_untouched_reserve_or_photo_size_is_not_confirmed() -> None:
+    """Its warning to the technician and the width of the price range must stay."""
+    photo = _window(width=1.2, height=1.4, size="photo", number="photo")
+    reserve = _window(kind="porta_finestra", size="reserve", number="reserve")
+
+    rows = confirm(_with_windows(photo, reserve), _from_the_card(photo, reserve, count=3)).windows
+
+    assert [(r.size_source, r.count_source, r.count) for r in rows] == [
+        ("photo", "confirmed", 3), ("reserve", "confirmed", 1),
+    ]
+
+
+@pytest.mark.parametrize(("change", "size_source"), [
+    pytest.param({"width_m": 1.0}, "confirmed", id="a-new-side"),
+    pytest.param({"width_m": None, "height_m": None}, "reserve", id="sides-erased"),
+    pytest.param({"opening": "scorrevole"}, "declared", id="only-the-opening"),
+    pytest.param({"kind": "porta_finestra"}, "declared", id="only-the-kind"),
+])
+def test_a_size_is_the_client_s_only_when_they_change_it(change: dict[str, object], size_source: str) -> None:
+    stored = _window(count=2, width=1.2, height=1.4, size="declared")
+
+    [row] = confirm(_with_windows(stored), _from_the_card(stored, **change)).windows
+
+    assert (row.size_source, row.count_source) == (size_source, "confirmed")
+
+
+def test_the_sources_follow_the_row_not_its_place() -> None:
+    """A row taken out on the card: the ones left keep their own source."""
+    first = _window(width=1.2, height=1.4, size="declared")
+    second = _window(width=0.8, height=1.0, size="photo")
+
+    [row] = confirm(_with_windows(first, second), _from_the_card(second)).windows
+
+    assert (row.width_m, row.size_source) == (0.8, "photo")
+
+
+def test_saved_windows_drop_the_check_of_a_chat_that_said_otherwise() -> None:
+    stored = _window(count=2, size="reserve")
+    spec = _with_windows(stored).model_copy(update={"admin_checks": [
+        StoredAdminCheck(message="la chat dice altro", measure="n_finestre"),
+        StoredAdminCheck(message="altra nota"),
+    ]})
+
+    checks = confirm(spec, _from_the_card(stored, count=3)).admin_checks
+
+    assert [c.message for c in checks] == ["altra nota"]
+
+
+def test_a_confirmation_without_windows_leaves_them() -> None:
+    stored = _window(width=1.2, height=1.4, size="photo", number="photo")
+    update = ConfirmationUpdate(measures=[MeasureConfirmation(name="mq", value=6)])
+
+    assert confirm(_with_windows(stored), update).windows == [stored]
+
+
+_CARD = _with_windows(
+    _window(count=2, width=1.2, height=1.4, size="confirmed", number="confirmed", opening="battente"),
+    _window(count=1, width=0.8, height=1.0, size="confirmed", number="confirmed", opening="battente"),
+)
+
+
+def _says(*windows: dict[str, object]) -> InsightAnalysis:
+    return InsightAnalysis.model_validate({"summary": "", "windows": list(windows)})
+
+
+@pytest.mark.parametrize("said", [
+    pytest.param({}, id="nothing-about-them"),
+    pytest.param({"count": 2}, id="one-group-s-number"),
+    pytest.param({"count": 3}, id="all-of-them"),
+    pytest.param({"width_m": 0.8, "height_m": 1.0, "opening": "battente"}, id="one-row-s-size"),
+])
+def test_a_chat_that_agrees_with_the_card_is_no_news(said: dict[str, object]) -> None:
+    assert window_check_items(_says({"kind": "finestra", **said}), _CARD) == []
+
+
+@pytest.mark.parametrize("said", [
+    pytest.param({"kind": "finestra", "count": 4}, id="another-number"),
+    pytest.param({"kind": "finestra", "width_m": 1.0, "height_m": 1.0}, id="another-size"),
+    pytest.param({"kind": "finestra", "opening": "scorrevole"}, id="another-opening"),
+    pytest.param({"kind": "porta_finestra"}, id="a-kind-not-on-the-card"),
+])
+def test_a_chat_that_contradicts_the_card_is_a_check(said: dict[str, object]) -> None:
+    [check] = window_check_items(_says(said), _CARD)
+
+    assert check.measure == "n_finestre" and "Usata la scheda" in check.message
+
+
+def test_unconfirmed_windows_follow_the_chat_without_a_check() -> None:
+    assert window_check_items(_says({"kind": "finestra", "count": 4}), _with_windows(_window(count=2))) == []
+    assert window_check_items(_says({"kind": "finestra", "count": 4}), None) == []
+
+
+def test_the_unassigned_note_names_the_windows() -> None:
+    chat = _with_windows(
+        _window(count=2, width=1.2, height=1.4, size="confirmed", number="confirmed"),
+        _window(kind="porta_finestra", number="confirmed"),
+    )
+
+    assert "2 finestre 1,20 × 1,40 m; 1 porta-finestra" in unassigned_note(chat)
+
+
+def test_a_photo_size_stays_the_photo_s_when_only_the_kind_changes() -> None:
+    photo = _window(width=0.9, height=2.2, size="photo", number="photo")
+
+    [row] = confirm(_with_windows(photo), _from_the_card(photo, kind="porta_finestra")).windows
+
+    assert row.size_source == "photo"
+
+
+def test_the_untouched_row_keeps_its_source_when_another_is_given_its_size() -> None:
+    typed = _window(width=1.0, height=1.0, size="declared")
+    photo = _window(count=4, width=1.2, height=1.4, size="photo")
+
+    rows = confirm(_with_windows(typed, photo), _from_the_card(typed, photo, width_m=1.2, height_m=1.4)).windows
+
+    assert [r.size_source for r in rows] == ["confirmed", "photo"]
+
+
+def test_equal_groups_of_the_chat_that_the_card_has_in_one_row_are_no_news() -> None:
+    card = _with_windows(_window(count=2, width=1.2, height=1.4, size="confirmed", number="confirmed"))
+    one = {"kind": "finestra", "count": 1, "width_m": 1.2, "height_m": 1.4}
+
+    assert window_check_items(_says(one, one), card) == []

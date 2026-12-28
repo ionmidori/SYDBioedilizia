@@ -32,7 +32,10 @@ from src.services.intervention_expansion import (
     conflict_check,
     requested_actions,
 )
+from src.services.window_measures import card_disagreements, card_rows, confirmed_group, window_text
 
+# The measure a check on the windows is filed under: saving the rows answers it.
+WINDOWS_CHECK = "n_finestre"
 # A measure label ends with its unit: "pavimento della stanza (m²)".
 _LABEL_UNIT = re.compile(r"(.+) \(([^()]+)\)")
 # Values nobody gave: a photo reading, the model's estimate. The client confirms them on the card.
@@ -172,8 +175,7 @@ def team_checks(spec: RoomInterventionSpec) -> list[str]:
 
 
 def _confirmed_windows(spec: RoomInterventionSpec | None) -> list[StoredWindow]:
-    rows = spec.windows if spec is not None else []
-    return [row for row in rows if "confirmed" in (row.size_source, row.count_source)]
+    return confirmed_group(spec.windows) if spec is not None else []
 
 
 def apply_confirmations(
@@ -235,13 +237,24 @@ def choice_check_items(analysis: InsightAnalysis, stored: RoomInterventionSpec |
     ]
 
 
+def window_check_items(analysis: InsightAnalysis, stored: RoomInterventionSpec | None) -> list[StoredAdminCheck]:
+    """The team's checks for what the analysis says against the windows confirmed on the
+    card; saving the rows again answers them."""
+    return [
+        StoredAdminCheck(message=message, measure=WINDOWS_CHECK)
+        for message in card_disagreements(analysis.windows, rows)
+    ] if (rows := _confirmed_windows(stored)) else []
+
+
 def unassigned_note(spec: RoomInterventionSpec) -> str:
     """The team's check for what the client confirmed in a chat without rooms, when
     the project then has several rooms: no section takes it (whose was it?)."""
     measures = [f"{MEASURE_LABELS.get(m.name, m.name)} {_number(m.value)}" for m in _confirmed_measures(spec).values()]
     choices = [f"{c.element}: {ACTION_LABELS[c.action]}" for c in _confirmed_choices(spec).values()]
+    windows = [window_text(row) for row in _confirmed_windows(spec)]
+    found = "; ".join([*measures, *choices, *windows])
     return (
-        f"Conferme fatte in chat prima delle stanze, non assegnate a una stanza: {'; '.join([*measures, *choices])}. "
+        f"Conferme fatte in chat prima delle stanze, non assegnate a una stanza: {found}. "
         "Il cliente le conferma di nuovo sulla stanza giusta"
     )
 
@@ -303,7 +316,8 @@ def same_confirmations(a: RoomInterventionSpec | None, b: RoomInterventionSpec |
 
 def confirm(spec: RoomInterventionSpec, update: ConfirmationUpdate) -> RoomInterventionSpec:
     """The section's spec with what the client confirmed on the card: each measure
-    becomes the client's (any proposal is answered), each element choice too, and
+    becomes the client's (any proposal is answered), each element choice and the
+    windows too (`card_rows`), and
     the team's checks on what was just confirmed are answered. An element they now
     choose to replace loses the limits they had set on it."""
     measures = {m.name: StoredMeasure(name=m.name, value=m.value, source="confirmed") for m in update.measures}
@@ -319,7 +333,13 @@ def confirm(spec: RoomInterventionSpec, update: ConfirmationUpdate) -> RoomInter
     answered_measures = {name for name, m in measures.items() if was_measure.get(name) != m.value}
     answered_choices = {element for element, c in choices.items() if was_choice.get(element) != c.action}
     replaced = {element for element in answered_choices if choices[element].action == "replace"}
+    windows = spec.windows
+    if update.windows is not None:
+        windows = card_rows(update.windows, spec.windows)
+        if windows != _confirmed_windows(spec):
+            answered_measures.add(WINDOWS_CHECK)
     return _settled(spec.model_copy(update={
+        "windows": windows,
         "client_requests": without_lifted_limits(spec.client_requests, replaced),
         "admin_checks": [
             c for c in spec.admin_checks

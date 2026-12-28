@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from src.core.money import Money
 from src.schemas.assembly_library import COMPUTED_MEASURES, MEASURE_LABELS, ElementAction
-from src.schemas.windows import StoredWindow
+from src.schemas.windows import WINDOWS_MAX, StoredWindow
 from src.utils.data_sanitizer import sanitize_line
 
 # "brief": the measure came from the room brief (scheda stanza), not from the model.
@@ -241,7 +241,7 @@ class RoomInterventionSpec(BaseModel):
     )
     # The windows to change, and the options chosen on the card. Left out of a dump
     # when empty, like `admin_checks`.
-    windows: list[StoredWindow] = Field(default_factory=list, max_length=10, exclude_if=lambda rows: not rows)
+    windows: list[StoredWindow] = Field(default_factory=list, max_length=WINDOWS_MAX, exclude_if=lambda rows: not rows)
     package_choices: list[StoredPackageChoice] = Field(default_factory=list, exclude_if=lambda chosen: not chosen)
     library_version: str
     generated_at: datetime

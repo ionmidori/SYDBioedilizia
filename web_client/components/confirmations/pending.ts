@@ -1,4 +1,4 @@
-import type { MeasureSource, MeasureState, SectionState } from '@/types/confirmation';
+import { type MeasureSource, type MeasureState, type SectionState, WINDOWS_MAX } from '@/types/confirmation';
 
 /** Values nobody gave: a photo reading, SYD's estimate. The client confirms them on the card. */
 const SOURCES_TO_CONFIRM: ReadonlySet<MeasureSource> = new Set(['photo', 'estimated']);
@@ -15,9 +15,16 @@ export const measurePending = (measure: MeasureState) =>
   measure.proposed !== null ||
   (measure.source !== null && SOURCES_TO_CONFIRM.has(measure.source));
 
-/** Identifies one voice (a measure or an element choice) inside a section. */
+/** Identifies one voice (a measure, an element choice or a row of windows) inside a section. */
 export const measureVoice = (name: string) => `measure:${name}`;
 export const choiceVoice = (element: string) => `choice:${element}`;
+export const windowVoice = (index: number) => `window:${index}`;
+/** The row the client is adding. */
+export const NEW_WINDOW_VOICE = windowVoice(-1);
+
+/** A row can be added to the windows the section has, up to what a section keeps. */
+export const canAddWindow = (section: SectionState) =>
+  section.windows.length > 0 && section.windows.length < WINDOWS_MAX;
 
 /** What is being saved: a section, through one summary voice or (`null`) its group "Conferma". */
 export interface SaveOrigin {
@@ -29,5 +36,7 @@ export interface SaveOrigin {
 export function voiceConfirmed(section: SectionState, voice: string): boolean {
   const measure = section.measures.find((m) => measureVoice(m.name) === voice);
   if (measure) return !measurePending(measure);
+  if (voice === NEW_WINDOW_VOICE) return canAddWindow(section);
+  if (section.windows.some((_, index) => windowVoice(index) === voice)) return true;
   return section.element_choices.some((c) => choiceVoice(c.element) === voice);
 }

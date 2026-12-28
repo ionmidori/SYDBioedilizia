@@ -3,7 +3,13 @@ import {
   type ElementAction,
   type ElementChoiceState,
   type MeasureState,
+  type WindowKind,
+  type WindowOpening,
+  type WindowRow,
   MEASURE_MAX,
+  WINDOW_COUNT_MAX,
+  WINDOW_SIDE_MAX,
+  WINDOW_SIDE_MIN,
   confirmationUpdateSchema,
 } from '@/types/confirmation';
 
@@ -46,3 +52,51 @@ export function buildDraft(
   // The schema is the backend's: what it refuses is a value out of range or a repeated name.
   return parsed.success ? { update: parsed.data } : { problem: 'range' };
 }
+
+/** A row of windows as its fields hold it (text: the client may be typing). */
+export interface WindowText {
+  kind: WindowKind;
+  count: string;
+  width: string;
+  height: string;
+  opening: WindowOpening | null;
+}
+
+export type WindowProblem = 'count' | 'sides' | 'number' | 'centimetres' | 'range';
+
+export const WINDOW_HINT: Record<WindowProblem, string> = {
+  count: `Indica quante sono: un numero da 1 a ${WINDOW_COUNT_MAX}.`,
+  sides: 'Indica larghezza e altezza, oppure lascia vuote entrambe.',
+  number: 'Scrivi un numero, per esempio 1,20.',
+  centimetres: 'Le misure vanno in metri: scrivi 1,20 e non 120.',
+  range: 'Ogni lato va da 0,20 a 6,00 metri.',
+};
+
+// From this a side can only be centimetres: the narrowest window there is, 20 cm.
+const CENTIMETRES_FROM = 20;
+
+/** A side in metres, with a comma or a point; `null`: left empty. */
+function parseSide(text: string): { side: number | null } | { problem: WindowProblem } {
+  const typed = text.trim().replace(',', '.');
+  if (typed === '') return { side: null };
+  if (!/^(\d+(\.\d*)?|\.\d+)$/.test(typed)) return { problem: 'number' };
+  const side = Number(typed);
+  if (side >= CENTIMETRES_FROM) return { problem: 'centimetres' };
+  return side >= WINDOW_SIDE_MIN && side <= WINDOW_SIDE_MAX ? { side } : { problem: 'range' };
+}
+
+/** The row the client typed, or what is wrong with it. */
+export function parseWindow(text: WindowText): { row: WindowRow } | { problem: WindowProblem } {
+  const count = Number(text.count.trim());
+  if (!/^\d+$/.test(text.count.trim()) || count < 1 || count > WINDOW_COUNT_MAX) return { problem: 'count' };
+  const width = parseSide(text.width);
+  if ('problem' in width) return width;
+  const height = parseSide(text.height);
+  if ('problem' in height) return height;
+  if ((width.side === null) !== (height.side === null)) return { problem: 'sides' };
+  return { row: { kind: text.kind, count, width_m: width.side, height_m: height.side, opening: text.opening } };
+}
+
+/** The body that saves the windows: every row of the section, nothing else. */
+export const windowsUpdate = (rows: readonly WindowRow[]): ConfirmationUpdate =>
+  confirmationUpdateSchema.parse({ windows: rows });

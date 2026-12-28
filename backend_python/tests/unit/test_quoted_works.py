@@ -1139,6 +1139,21 @@ async def test_new_window_sizes_recompute_the_quoted_package(real_windows):
     assert (works["INF-FIN-003"], works["INF-CTR-001"], works[PAINT]) == (5.04, 3, 4.5)
 
 
+@pytest.mark.parametrize("relay", [True, False], ids=["with_the_team", "draft"])
+async def test_a_chat_against_the_card_s_windows_reaches_the_team(real_windows, relay):
+    """The card wins, so the lines do not change: the team must still hear what the client said."""
+    card = {**_ROW, "size_source": "confirmed", "count_source": "confirmed"}
+    spec = _stored(packages=[{"assembly_id": "ASM-INFISSI", "conditions": ["if_pvc"]}], windows=[card])
+    analysis = _analysis().model_copy(update={"windows": [WindowSaid(
+        kind="finestra", count=4, width_m=None, height_m=None, opening=None,
+    )]})
+
+    built = await _proposal(analysis, relay=relay, current=_new_windows(), spec=spec, words="Le finestre sono 4")
+
+    assert _works(built)["INF-FIN-003"] == 3.36
+    assert _warned(built, "4 finestre", "Usata la scheda")
+
+
 async def test_new_works_keep_the_quoted_windows_as_they_are(real_windows):
     built = await _proposal(NEW_FLOOR, current=_new_windows(), spec=_new_windows_spec("if_pvc"))
 

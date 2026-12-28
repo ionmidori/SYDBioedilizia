@@ -119,6 +119,7 @@ from src.services.spec_confirmation import (
     proposal_notes,
     same_confirmations,
     unassigned_note,
+    window_check_items,
 )
 from src.services.window_measures import about_windows, groups_note, unit_windows
 from src.tools.message_photos import rooms_by_media_path, rooms_of_media
@@ -1022,7 +1023,9 @@ def _merged_spec(
     """The model's spec with the client's confirmations and the team's checks on the
     confirmed choices the analysis contradicts (the card recomputes without it)."""
     merged = apply_confirmations(fresh, confirmed)[0]
-    checks = capped_checks([*choice_check_items(analysis, confirmed), *merged.admin_checks])
+    checks = capped_checks([
+        *choice_check_items(analysis, confirmed), *window_check_items(analysis, confirmed), *merged.admin_checks,
+    ])
     return merged.model_copy(update={"admin_checks": checks})
 
 
@@ -1281,6 +1284,7 @@ def _checked(
     notes = [
         *analysed.calculation_notes, *analysed.work_notes, *analysed.asked_notes,
         *choice_checks(analysed.validated, stored),
+        *(check.message for check in window_check_items(analysed.validated, stored)),
     ]
     spec = written
     if analysed.fresh is not None:

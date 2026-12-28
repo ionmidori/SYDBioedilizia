@@ -6,6 +6,8 @@ interface ConfirmedRowProps {
   value: string;
   /** Where the value comes from (a measure the client did not confirm on the card): shown under it. */
   note?: string;
+  /** The name its "Modifica" is told apart by, when two rows read the same (default: `label`). */
+  editName?: string;
   /** The quote is still a draft: the voice can be changed. */
   canEdit: boolean;
   /** Something else is open or being saved. */
@@ -22,6 +24,7 @@ export function ConfirmedRow({
   label,
   value,
   note,
+  editName,
   canEdit,
   disabled,
   restoreFocus,
@@ -52,7 +55,7 @@ export function ConfirmedRow({
             // Unavailable while another voice is open: still readable, not faded.
             className="h-11 disabled:text-ink-muted disabled:opacity-100 md:h-9"
             disabled={disabled}
-            aria-label={`Modifica ${label}`}
+            aria-label={`Modifica ${editName ?? label}`}
             onClick={onEdit}
           >
             Modifica

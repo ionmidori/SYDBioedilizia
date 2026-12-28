@@ -1,10 +1,18 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
-import type { ConfirmationUpdate, ElementAction, ElementChoiceState, MeasureState } from '@/types/confirmation';
-import { PROBLEM_HINT, buildDraft } from './draft';
+import type {
+  ConfirmationUpdate,
+  ElementAction,
+  ElementChoiceState,
+  MeasureState,
+  WindowRow,
+  WindowState,
+} from '@/types/confirmation';
+import { PROBLEM_HINT, WINDOW_HINT, type WindowText, buildDraft, parseWindow, windowsUpdate } from './draft';
 import { ElementChoiceField } from './ElementChoiceField';
 import { MeasureField } from './MeasureField';
 import { measureName } from './text';
+import { WindowsField } from './WindowsField';
 
 interface EditorFrameProps {
   children: ReactNode;
@@ -17,10 +25,12 @@ interface EditorFrameProps {
   hint?: string;
   onSave: () => void;
   onCancel: () => void;
+  /** A further action of the voice, after Conferma and Annulla. */
+  extra?: ReactNode;
 }
 
 /** The field being changed with its own Conferma and Annulla. Nothing is sent on Enter: only the button saves. */
-function EditorFrame({ children, label, canSave, saving, locked, hint, onSave, onCancel }: EditorFrameProps) {
+function EditorFrame({ children, label, canSave, saving, locked, hint, onSave, onCancel, extra }: EditorFrameProps) {
   const frame = useRef<HTMLDivElement>(null);
   const hintId = useId();
   // Not `disabled`: the button keeps the focus while it saves, and its hint is read with it.
@@ -53,6 +63,7 @@ function EditorFrame({ children, label, canSave, saving, locked, hint, onSave, o
         <Button type="button" variant="ghost" size="sm" className="h-11 md:h-9" disabled={locked} onClick={onCancel}>
           Annulla
         </Button>
+        {extra}
       </div>
       {hint && (
         <p id={hintId} className="text-xs text-ink-muted">
@@ -106,6 +117,76 @@ export function ChoiceRowEditor({ voice: choice, saving, locked, onSave, onCance
       onCancel={onCancel}
     >
       <ElementChoiceField choice={choice} value={action} disabled={locked} onChange={setAction} />
+    </EditorFrame>
+  );
+}
+
+/** What a new row starts from: one window, the rest still to say. */
+const NEW_WINDOW: WindowText = { kind: 'finestra', count: '1', width: '', height: '', opening: null };
+
+// Never rounded: a side sent back as it came stays the chat's or the photo's.
+const sideText = (side: number | null) => (side === null ? '' : String(side).replace('.', ','));
+
+const windowText = ({ kind, count, width_m, height_m, opening }: WindowState): WindowText => ({
+  kind,
+  count: String(count),
+  width: sideText(width_m),
+  height: sideText(height_m),
+  opening,
+});
+
+const windowRow = ({ kind, count, width_m, height_m, opening }: WindowState): WindowRow => ({
+  kind,
+  count,
+  width_m,
+  height_m,
+  opening,
+});
+
+interface WindowRowEditorProps {
+  /** Every row of the section: they are all saved together. */
+  rows: readonly WindowState[];
+  /** The row being changed; `null`: a new one. */
+  index: number | null;
+  /** The row as the summary names it. */
+  label: string;
+  saving: boolean;
+  locked: boolean;
+  onSave: (update: ConfirmationUpdate) => void;
+  onCancel: () => void;
+}
+
+/** Changes, adds or takes out one row of windows. A section always keeps at least one. */
+export function WindowRowEditor({ rows, index, label, saving, locked, onSave, onCancel }: WindowRowEditorProps) {
+  const [text, setText] = useState<WindowText>(() => (index === null ? NEW_WINDOW : windowText(rows[index])));
+  const parsed = parseWindow(text);
+
+  const save = () => {
+    if (!('row' in parsed)) return;
+    const kept = rows.map(windowRow);
+    onSave(windowsUpdate(index === null ? [...kept, parsed.row] : kept.map((row, i) => (i === index ? parsed.row : row))));
+  };
+  const remove = () => onSave(windowsUpdate(rows.filter((_, i) => i !== index).map(windowRow)));
+
+  return (
+    <EditorFrame
+      label={label}
+      canSave={'row' in parsed}
+      saving={saving}
+      locked={locked}
+      hint={'problem' in parsed ? WINDOW_HINT[parsed.problem] : undefined}
+      onSave={save}
+      onCancel={onCancel}
+      extra={
+        index !== null &&
+        rows.length > 1 && (
+          <Button type="button" variant="ghost" size="sm" className="h-11 md:h-9" disabled={locked} onClick={remove}>
+            Togli questa riga
+          </Button>
+        )
+      }
+    >
+      <WindowsField value={text} disabled={locked} onChange={setText} />
     </EditorFrame>
   );
 }

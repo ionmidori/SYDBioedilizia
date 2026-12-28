@@ -45,6 +45,7 @@ from src.schemas.confirmation import (
     ElementOption,
     MeasureState,
     SectionState,
+    WindowState,
 )
 from src.schemas.intervention_spec import RoomInterventionSpec
 from src.schemas.quote import QuoteRequest
@@ -217,7 +218,15 @@ def _options(element: AssemblyElement) -> list[ElementAction]:
     return [action for action in get_args(ElementAction) if action != "reuse" or element.reuse_work]
 
 
-def _check_choices(section: _Section, update: ConfirmationUpdate, library: AssemblyLibrary) -> None:
+def _check_update(
+    section: _Section, update: ConfirmationUpdate, library: AssemblyLibrary, prices: dict[str, str]
+) -> None:
+    """422 for what the section does not have: an element or action of no chosen package,
+    windows without the window package."""
+    if update.windows is not None and not expand_stored_spec(
+        section.spec, library, prices, room_type=section.room_type
+    ).windows:
+        raise ConfirmationInvalidError(section.key)
     elements = package_elements(section.spec, library, section.room_type)
     for choice in update.element_choices:
         element = elements.get(choice.element)
@@ -261,13 +270,25 @@ def _choice_states(
     ]
 
 
+def _window_states(expansion: Expansion) -> list[WindowState]:
+    """The rows the lines were computed from (none without the window package)."""
+    return [
+        WindowState(
+            kind=row.kind, count=row.count, width_m=row.width_m, height_m=row.height_m,
+            opening=row.opening, source=row.size_source,
+        )
+        for row in expansion.windows
+    ]
+
+
 def _section_state(section: _Section, expansion: Expansion, library: AssemblyLibrary) -> SectionState:
     measures = _measure_states(section.spec, expansion.missing_measures)
     choices = _choice_states(section.spec, library, section.room_type)
     # Only the measures to answer: the element choices are a summary with "Modifica" (U3).
     pending = any(measure_needs_answer(m, section.spec.conflicts) for m in measures)
     return SectionState(
-        section_key=section.key, label=section.label, pending=pending, measures=measures, element_choices=choices
+        section_key=section.key, label=section.label, pending=pending, measures=measures, element_choices=choices,
+        windows=_window_states(expansion),
     )
 
 
@@ -443,7 +464,7 @@ async def confirm_section(
     if target is None:
         raise ConfirmationSectionNotFoundError(section_key)
     library = _library()
-    _check_choices(target, update, library)
+    _check_update(target, update, library, price_book_units())
     if not _editable(status):  # early 409; the write checks again in its transaction
         raise QuoteNotEditableError()
     await PricingService.ensure_fresh()  # prices edited in the admin console

@@ -25,3 +25,26 @@ def test_a_valid_update() -> None:
         {"measures": [{"name": "mq", "value": 6.5}], "element_choices": [{"element": "sanitari", "action": "keep"}]}
     )
     assert update.measures[0].value == 6.5 and update.element_choices[0].action == "keep"
+
+
+_WINDOW = {"kind": "finestra", "count": 2, "width_m": 1.2, "height_m": 1.4, "opening": "battente"}
+
+
+@pytest.mark.parametrize("windows", [
+    pytest.param([], id="no-rows"),
+    pytest.param([_WINDOW] * 11, id="eleven-rows"),
+    pytest.param([{**_WINDOW, "count": 0}], id="count-zero"),
+    pytest.param([{**_WINDOW, "count": 51}], id="count-too-large"),
+    pytest.param([{**_WINDOW, "width_m": 120, "height_m": 140}], id="centimetres"),
+    pytest.param([{**_WINDOW, "height_m": None}], id="one-side"),
+    pytest.param([{**_WINDOW, "size_source": "confirmed"}], id="a-source-from-the-client"),
+])
+def test_invalid_window_rows_are_rejected(windows: list[dict]) -> None:
+    with pytest.raises(ValidationError):
+        ConfirmationUpdate.model_validate({"windows": windows})
+
+
+def test_windows_alone_are_a_confirmation_and_absent_ones_are_not_touched() -> None:
+    update = ConfirmationUpdate.model_validate({"windows": [{"kind": "porta_finestra", "count": 1}]})
+    assert update.windows is not None and update.windows[0].width_m is None
+    assert ConfirmationUpdate.model_validate({"measures": [{"name": "mq", "value": 6}]}).windows is None

@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Windows on the confirmation card**: the client reads each row of windows (kind, number, width and
+  height, opening) on the card and on the room sheet, changes it, adds one or takes one out, and the
+  estimate is recomputed without the model. No row holds "Invia richiesta". What was saved there wins
+  over the chat, and the team is told when the chat says otherwise.
 - **Passkeys in the profile**: the list with device, activation and last use, and a button
   to remove one (it asks for a recent sign-in).
 - **AI transparency**: SYD presents itself as an AI assistant and says so when asked, and the

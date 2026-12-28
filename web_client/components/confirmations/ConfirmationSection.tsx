@@ -1,12 +1,20 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import type { ConfirmationUpdate, SectionState } from '@/types/confirmation';
 import { ConfirmedRow } from './ConfirmedRow';
 import { PROBLEM_HINT, buildDraft, reconcileDraft } from './draft';
 import { MeasureField } from './MeasureField';
-import { type SaveOrigin, choiceVoice, measurePending, measureVoice } from './pending';
-import { ChoiceRowEditor, MeasureRowEditor } from './RowEditor';
-import { NO_VALUE_LABEL, SOURCE_LABEL, capitalize, formatMeasure, measureName, splitUnit } from './text';
+import {
+  NEW_WINDOW_VOICE,
+  type SaveOrigin,
+  canAddWindow,
+  choiceVoice,
+  measurePending,
+  measureVoice,
+  windowVoice,
+} from './pending';
+import { ChoiceRowEditor, MeasureRowEditor, WindowRowEditor } from './RowEditor';
+import { NO_VALUE_LABEL, SOURCE_LABEL, capitalize, formatMeasure, measureName, splitUnit, windowRowText } from './text';
 
 interface ConfirmationSectionProps {
   section: SectionState;
@@ -38,6 +46,40 @@ interface Fields {
 }
 
 const OPEN_EDIT_HINT = 'Chiudi prima la modifica aperta.';
+
+/** Adds a row of windows; it gets the focus back once its editor, or a row taken out, is gone. */
+function AddWindowButton({
+  disabled,
+  restoreFocus,
+  onRestored,
+  onAdd,
+}: {
+  disabled: boolean;
+  restoreFocus: boolean;
+  onRestored: () => void;
+  onAdd: () => void;
+}) {
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!restoreFocus) return;
+    button.current?.focus();
+    onRestored();
+  }, [restoreFocus, onRestored]);
+
+  return (
+    <Button
+      ref={button}
+      type="button"
+      variant="secondary"
+      size="sm"
+      className="h-11 disabled:text-ink-muted disabled:opacity-100 md:h-9"
+      disabled={disabled}
+      onClick={onAdd}
+    >
+      Aggiungi finestra
+    </Button>
+  );
+}
 
 /**
  * One quote section (a room), as the summary of the request (card-recap flow, U3). On top, under
@@ -185,6 +227,51 @@ export function ConfirmationSection({
           <ConfirmedRow key={voice} label={choice.label} value={capitalize(chosen)} {...rowProps(voice)} />
         );
       })}
+      {section.windows.map((row, index) => {
+        const voice = windowVoice(index);
+        const { label, value, note } = windowRowText(row);
+        const name = section.windows.length > 1 ? `${label}, riga ${index + 1}` : label;
+        return editingVoice === voice ? (
+          <WindowRowEditor
+            // A row changed by the chat meanwhile starts again from what it is now.
+            key={`${voice}:${JSON.stringify(row)}`}
+            rows={section.windows}
+            index={index}
+            label={name}
+            saving={saving?.voice === voice}
+            locked={locked}
+            onSave={(update) => onConfirm(update, voice)}
+            onCancel={onCancelEdit}
+          />
+        ) : (
+          <ConfirmedRow key={voice} label={label} editName={name} value={value} note={note} {...rowProps(voice)} />
+        );
+      })}
+      {editingVoice === NEW_WINDOW_VOICE ? (
+        <WindowRowEditor
+          rows={section.windows}
+          index={null}
+          label="nuova finestra"
+          saving={saving?.voice === NEW_WINDOW_VOICE}
+          locked={locked}
+          onSave={(update) => onConfirm(update, NEW_WINDOW_VOICE)}
+          onCancel={onCancelEdit}
+        />
+      ) : (
+        editable &&
+        canAddWindow(section) && (
+          <AddWindowButton
+            disabled={locked || editingElsewhere}
+            // Also after the last row was taken out: its "Modifica" is gone.
+            restoreFocus={
+              restoreVoice?.startsWith('window:') === true &&
+              !section.windows.some((_, index) => windowVoice(index) === restoreVoice)
+            }
+            onRestored={onRestored}
+            onAdd={() => onEdit(NEW_WINDOW_VOICE)}
+          />
+        )
+      )}
     </div>
   );
 }

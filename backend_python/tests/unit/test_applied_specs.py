@@ -18,11 +18,13 @@ from src.schemas.admin_quote import QuoteProposal
 from src.schemas.intervention_spec import (
     ClientRequest,
     RoomInterventionSpec,
+    StoredAdminCheck,
     StoredExtraItem,
     StoredMeasure,
     StoredPackage,
 )
 from src.schemas.quote import QuoteItem, RevisionRoomSpec
+from src.schemas.windows import StoredWindow
 from src.services import admin_quotes as svc
 from src.services.quote_build import BuiltDraft, build_draft, build_draft_keeping
 from src.services.quote_drafts import build_revision, read_current_quote
@@ -257,6 +259,46 @@ async def test_going_back_keeps_what_the_client_said() -> None:
 
     stored = (await _specs(db))["bagno1"]
     assert stored.extra_items == [] and stored.client_requests == [DRAINS] and stored.measures == [confirmed]
+
+
+def _window(source: str, count: int = 1) -> StoredWindow:
+    return StoredWindow.model_validate({"kind": "finestra", "count": count, "size_source": "reserve", "count_source": source})
+
+
+async def test_restoring_a_version_keeps_the_confirmed_windows() -> None:
+    """The earlier spec had other rows: the ones the client saved on the card stay, all of them."""
+    card = [_window("confirmed", 3), _window("reserve")]
+    db = _home()
+    await _apply(db, WITH_POINTS.model_copy(update={"windows": card}))
+    await _restore(db, 1, expected=2)
+
+    assert (await _specs(db))["bagno1"].windows == card
+
+
+async def test_restoring_a_version_drops_the_check_on_its_old_windows() -> None:
+    """That revision's chat said otherwise than the rows it had: the card's rows are others now."""
+    old = FIRST.model_copy(update={"admin_checks": [
+        StoredAdminCheck(message="la chat dice altro", measure="n_finestre"), StoredAdminCheck(message="altra nota"),
+    ]})
+    db = _home()
+    db.put(*QUOTE, "revisions", "1", {
+        **db.get_data(*QUOTE, "revisions", "1"), "specs": [{"room_id": "bagno1", "spec": old.model_dump()}],
+    })
+    await _apply(db, WITH_POINTS.model_copy(update={"windows": [_window("confirmed", 3)]}))
+    await _restore(db, 1, expected=2)
+
+    assert [c.message for c in (await _specs(db))["bagno1"].admin_checks] == ["altra nota"]
+
+
+async def test_a_room_without_works_drops_unconfirmed_windows() -> None:
+    db = _home(stored=None)
+    db.put(*QUOTE, "revisions", "1", {
+        **db.get_data(*QUOTE, "revisions", "1"), "specs": [{"room_id": "cucina1", "spec": FIRST.model_dump()}],
+    })
+    await _apply(db, WITH_POINTS.model_copy(update={"windows": [_window("declared")]}))
+    await _restore(db, 1, expected=2)
+
+    assert (await _specs(db))["bagno1"].windows == []
 
 
 async def test_going_back_takes_the_works_out_of_a_room_the_proposal_added() -> None:

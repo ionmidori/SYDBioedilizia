@@ -176,3 +176,25 @@ describe('price estimate (Golden Sync with schemas/price_range.py)', () => {
     expect(revision.estimate).toEqual(FULL);
   });
 });
+
+describe('confirmation body with the windows (L5)', () => {
+  const ROW = { kind: 'finestra', count: 2, width_m: 1.2, height_m: 1.4, opening: 'battente' };
+
+  it('takes the rows alone, and leaves the key out when the windows are not touched', () => {
+    expect(confirmationUpdateSchema.parse({ windows: [ROW] }).windows).toEqual([ROW]);
+    const measures = confirmationUpdateSchema.parse({ measures: [{ name: 'mq', value: 6 }] });
+    expect('windows' in measures).toBe(false);
+  });
+
+  it.each([
+    ['no rows', []],
+    ['eleven rows', Array.from({ length: 11 }, () => ROW)],
+    ['a count of zero', [{ ...ROW, count: 0 }]],
+    ['half a window', [{ ...ROW, count: 1.5 }]],
+    ['sides in centimetres', [{ ...ROW, width_m: 120, height_m: 140 }]],
+    ['one side only', [{ ...ROW, height_m: null }]],
+    ['a source, which the client never sends', [{ ...ROW, source: 'confirmed' }]],
+  ])('rejects %s', (_label, windows) => {
+    expect(confirmationUpdateSchema.safeParse({ windows }).success).toBe(false);
+  });
+});
