@@ -103,7 +103,11 @@ def test_admin_flag_rule_points_to_structural_item() -> None:
     library = assembly_library.load_library()
     assert library is not None
     flagged = [r for r in library.dependency_rules if r.requires_admin_flag]
-    assert [r.triggers_sku for r in flagged] == [["MUR-003"]]
+    # The load-bearing wall, then one rule for each price the technician has not confirmed.
+    assert [r.triggers_sku for r in flagged] == [["MUR-003"]] + [[sku] for sku in (
+        "BAG-MOB-001", "CLIM-001", "CUC-EL-001", "DEM-005", "DEM-007", "ISO-TERM-002", "PAV-002", "SC-001",
+        "SC-002", "TERM-PAV-001",
+    )]
 
 
 def test_invalid_formula_in_file_returns_none(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -202,30 +206,35 @@ def test_conditions_and_element_names_are_sorted_and_unique() -> None:
 def test_bundled_library_v2_1_has_bathroom_elements() -> None:
     library = assembly_library.load_library()
     assert library is not None
-    assert library.version == "2.1.0"
+    assert library.version == "3.0.0"
     found = {
         (a.id, e.element): (e.remove_skus, e.supply_skus, e.supply_manual, e.reuse_work, e.keep_conflicts_with)
         for a in library.assemblies
         for e in a.elements
     }
     sanitari_work = "Smontaggio con cura e rimontaggio dei sanitari esistenti"
+    sanitari_refit = "Rimontaggio dei sanitari esistenti"
     rubinetteria_work = "Rimontaggio della rubinetteria esistente"
     assert found == {
-        ("ASM-BAGNO-FULL", "sanitari"): (["DEM-006"], ["BAG-SAN-001"], [], sanitari_work, ["DEM-002", "DEM-003"]),
+        ("ASM-BAGNO-FULL", "sanitari"): ([], ["BAG-POSA-001"], [], sanitari_refit, ["DEM-002", "DEM-003"]),
         ("ASM-BAGNO-FULL", "box_doccia"): (
-            [], ["BAG-BOX-001"], [], "Smontaggio e rimontaggio del box doccia esistente", ["DEM-002", "DEM-003"],
+            ["BAG-PIATTO-001"], ["BAG-POSA-001"], [], "Smontaggio e rimontaggio del box doccia esistente",
+            ["DEM-002", "DEM-003"],
         ),
-        ("ASM-BAGNO-FULL", "rubinetteria"): ([], [], ["Rubinetteria (fornitura)"], rubinetteria_work, ["DEM-003"]),
+        ("ASM-BAGNO-FULL", "rubinetteria"): ([], ["BAG-POSA-001"], [], rubinetteria_work, ["DEM-003"]),
         ("ASM-BAGNO-FULL", "pavimento"): (["DEM-002"], ["PAV-004", "PAV-001"], [], None, []),
         ("ASM-BAGNO-FULL", "rivestimento_pareti"): (["DEM-003"], ["MUR-004", "BAG-RIV-001"], [], None, []),
-        ("ASM-BAGNO-LIGHT", "sanitari"): (["DEM-006"], ["BAG-SAN-001"], [], sanitari_work, []),
-        ("ASM-BAGNO-LIGHT", "rubinetteria"): ([], [], ["Rubinetteria (fornitura)"], rubinetteria_work, []),
-        ("ASM-CUCINA-FULL", "pavimento"): (["DEM-002"], ["PAV-004", "PAV-001"], [], None, []),
+        ("ASM-BAGNO-LIGHT", "sanitari"): ([], [], ["Rimozione, posa e allacci dei sanitari"], sanitari_work, []),
+        ("ASM-BAGNO-LIGHT", "rubinetteria"): ([], [], ["Posa della rubinetteria"], rubinetteria_work, []),
+        ("ASM-CUCINA-FULL", "pavimento"): (
+            ["DEM-002"], ["PAV-004", "PAV-001", "PAV-002", "PAV-003", "PAV-005"], [], None, [],
+        ),
     }
     bathroom = next(a for a in library.assemblies if a.id == "ASM-BAGNO-FULL")
     assert [e.element for e in bathroom.elements] == [
         "sanitari", "box_doccia", "rubinetteria", "pavimento", "rivestimento_pareti",
     ]
+    assert {e.element: e.reuse_skus for e in bathroom.elements if e.reuse_skus} == {"sanitari": ["DEM-009"]}
 
 
 def test_element_needs_something_to_remove_or_supply() -> None:
@@ -246,5 +255,5 @@ def test_bundled_defaults_and_rule_quantity() -> None:
     defaults = {
         item.sku for a in library.assemblies for p in a.phases for item in p.skus if item.default_choice
     }
-    assert defaults == {"INF-FIN-001", "INF-POR-001"}
+    assert defaults == {"INF-POR-004", "MUR-005", "ISO-TERM-001", "DEM-002", "PAV-001"}
     assert library.dependency_rules[0].requires_qty_formula == "mq * 0.4 / 7"

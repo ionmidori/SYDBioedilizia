@@ -30,7 +30,13 @@ from src.schemas.quote import ManualWorkItem, QuoteAiWarning, QuoteItem, QuoteRe
 from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, ROOM_TYPES, PhotoEstimate, RoomSchema
 from src.services.assembly_library import load_library
 from src.services.card_event import CARD_EVENT_TEXTS
-from src.services.client_requests import constraints, merge_requests, with_constraints, without_requests
+from src.services.client_requests import (
+    asked_out,
+    constraints,
+    merge_requests,
+    with_constraints,
+    without_requests,
+)
 from src.services.insight_engine import InsightAnalysis, InsightEngineError, SKUItemSuggestion, get_insight_engine
 from src.services.intervention_expansion import (
     MAIN_MEASURES,
@@ -71,7 +77,7 @@ from src.services.quote_build import (
 )
 from src.services.quote_carry_over import CarriedSections, CurrentQuote, priced_labels
 from src.services.quote_change_check import QuoteChange, asks_quote_change
-from src.services.quote_diff import adds_works, only_drops
+from src.services.quote_diff import adds_works, only_asked_goes, only_drops
 from src.services.quote_dossier import gather_dossier_inputs
 from src.services.quote_drafts import DraftSaveOutcome, read_current_quote, read_quote_status, save_ai_draft
 from src.services.quote_followup import ProposalStaged, proposed_room_ids, stage_proposal
@@ -583,6 +589,8 @@ class _QuoteUnit:
     photo: RoomMeasurements | None = None
     # What the current quote holds for the room (None: nothing to keep).
     quoted: QuotedWorks | None = None
+    # The client's messages the analysis reads.
+    said: Sequence[str] = ()
 
     @property
     def section_id(self) -> str | None:
@@ -619,6 +627,8 @@ class _Analysed:
     keeps_works: bool = False
     home_drops: frozenset[str] = frozenset()  # its lines in "Generale" the client takes out
     quoted_skus: frozenset[str] | None = None  # what the quote has in its section (None: not known)
+    asked_out: frozenset[str] = frozenset()  # the codes the client takes out with a condition
+    asked_notes: tuple[str, ...] = ()  # the team's checks on the ones still quoted
 
 
 @dataclass(frozen=True)
@@ -739,7 +749,8 @@ async def _single_unit(history: list[dict[str, Any]], session_id: str) -> _Quote
         + build_chat_summary(history)
     )
     return _QuoteUnit(
-        room=None, context=context, media=media_urls[-_QUOTE_MEDIA_MAX:], photo=measured.measurements
+        room=None, context=context, media=media_urls[-_QUOTE_MEDIA_MAX:], photo=measured.measurements,
+        said=_client_messages(history),
     )
 
 
@@ -887,7 +898,7 @@ async def _room_unit(
     )
     return _QuoteUnit(
         room=room, context=context, media=[_file_ref(f) for f in reversed(media)], photo=measured.measurements,
-        quoted=quoted,
+        quoted=quoted, said=_client_messages([*room_messages, *general]),
     )
 
 
@@ -1192,6 +1203,7 @@ async def _analyse(
     # The works the price book lacks, priced from the regional prezzario for the team's
     # draft: looked up once here and stored on the spec (re-expansions never search again).
     prezzario = tuple(await price_unmapped(validated.unmapped_work_requests, analysis.unmapped_work_estimates))
+    asked = frozenset(asked_out(validated, library, unit.said)) if library is not None else frozenset()
     # The works the quote already has for the room join the new ones (never replaced in silence).
     merged = None
     if unit.quoted is not None:
@@ -1201,10 +1213,11 @@ async def _analyse(
         def lines_of(part: InsightAnalysis) -> list[ExpandedLine]:
             return _expansion(part, resolve_measures(part, brief, unit.photo), library, confirmed, room_type).lines
 
-        merged = add_quoted_works(validated, unit.quoted, library, sources, lines_of, prezzario)
+        merged = add_quoted_works(validated, unit.quoted, library, sources, lines_of, prezzario, asked)
     if merged is not None:
         validated, prezzario = merged.analysis, merged.prezzario
     work_notes = merged.notes if merged is not None else ()
+    asked_notes = merged.asked_notes if merged is not None else ()
     # "Generale" has no brief of its own measures: its floor is not the rest of the home's.
     measures = resolve_measures(validated, unit.room.brief if unit.room else None, unit.photo)
     stored = before = stored_specs.get(unit.spec_key) if stored_specs is not None else None
@@ -1212,7 +1225,9 @@ async def _analyse(
     brief = unit.room.brief if unit.room else None
     calculation = calculated_notes(validated, brief, stored, photo=unit.photo)
     # Built from the model's values: one that differs from a confirmed value is a proposal.
-    fresh = _build_spec(unit, validated, measures, library, expansion, calculation, prezzario, work_notes)
+    fresh = _build_spec(
+        unit, validated, measures, library, expansion, calculation, prezzario, (*work_notes, *asked_notes),
+    )
     spec: RoomInterventionSpec | None = None
     keeps_stored = fresh is not None and priced and _loses_the_works(fresh, stored)
     if fresh is not None and stored is not None and (keeps_stored or not persist_specs):
@@ -1233,6 +1248,7 @@ async def _analyse(
         keeps_works=merged is not None and merged.kept,
         home_drops=merged.home_drops if merged is not None else frozenset(),
         quoted_skus=quoted_skus,
+        asked_out=asked, asked_notes=asked_notes,
     )
     expansion, spec = _checked(analysed, expansion, stored, spec)
     return _UnitResult(
@@ -1247,7 +1263,10 @@ def _checked(
     """The lines with the team's checks on what the model and the client's
     confirmations (`stored`) disagree on, and the unit's spec: the one written, else
     the merge of the model's with the confirmations."""
-    notes = [*analysed.calculation_notes, *analysed.work_notes, *choice_checks(analysed.validated, stored)]
+    notes = [
+        *analysed.calculation_notes, *analysed.work_notes, *analysed.asked_notes,
+        *choice_checks(analysed.validated, stored),
+    ]
     spec = written
     if analysed.fresh is not None:
         measure_notes = apply_confirmations(analysed.fresh, stored)[1]
@@ -1512,6 +1531,10 @@ async def _reserve_analysis(user_id: str | None) -> QuotaReservation | str:
     except (QuotaExceededError, QuotaNotAvailableError, QuotaUnavailableError) as denial:
         logger.warning(f"[QuoteTool] Analysis refused: quota {denial.error_code}")
         return denial.message
+
+
+def _client_messages(messages: Sequence[Mapping[str, Any]]) -> list[str]:
+    return [str(m.get("content") or "") for m in messages if m.get("role") == "user"]
 
 
 def _client_words(history: list[dict[str, Any]]) -> str:
@@ -2267,13 +2290,26 @@ async def suggest_quote_items_wrapper(
             before_after = (current_quote.items, built.quote.items, current_quote.manual_work, built.manual_work)
             return not adds_works(*before_after) and not only_drops(*before_after)
 
+        def asked_lines() -> set[tuple[str | None, str]]:
+            """The lines, by room, the client's own words take out with a condition of a package."""
+            asked = {(r.unit.section_id, sku) for r in results for sku in r.analysed.asked_out}
+            # A room's debris is in "Generale", as containers or as trips.
+            return asked | {
+                (section, code)
+                for room_id, sku in asked if sku in debris
+                for section in (room_id, DEFAULT_ROOM_ID) for code in debris
+            }
+
         def model_slip() -> bool:
             """The proposal only drops lines of the team's quote and the client asked no
             removal, or it is the same only because the lines the model left out were kept:
-            the model's slip, not a request (30 Nov 2026, MUR-004)."""
+            the model's slip, not a request (30 Nov 2026, MUR-004). Lines the client asked to
+            leave out with a condition are a request (28 Dic 2026: "posatelo sopra")."""
             if current_quote is None or asks_more() or given_again():
                 return False
             before_after = (current_quote.items, built.quote.items, current_quote.manual_work, built.manual_work)
+            if only_asked_goes(*before_after, asked_lines()):
+                return False
             return only_drops(*before_after) or (
                 any(r.analysed.keeps_works for r in results) and not adds_works(*before_after)
             )

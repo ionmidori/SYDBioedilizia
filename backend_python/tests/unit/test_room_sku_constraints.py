@@ -14,7 +14,7 @@ from src.repositories import spec_store
 from src.schemas.assembly_library import Assembly, AssemblyLibrary
 from src.schemas.intervention_spec import RoomInterventionSpec, StoredExtraItem, StoredMeasure
 from src.schemas.room import RoomSchema
-from src.services import assembly_library, price_book
+from src.services import assembly_library
 from src.services.insight_engine import (
     InsightAnalysis,
     InsightEngine,
@@ -27,6 +27,9 @@ from src.services.pricing_service import PricingService
 from src.services.quote_build import expand_stored_spec
 from src.services.room_sku_domain import allowed_skus, assembly_allowed, sku_allowed, sku_domain
 from src.vision.measure_room import RoomMeasurements
+from tests.unit.new_price_book import new_book
+
+pytestmark = pytest.mark.usefixtures("price_book_with_old_codes")
 
 
 @pytest.fixture(scope="module")
@@ -39,13 +42,13 @@ def library() -> AssemblyLibrary:
 
 @pytest.fixture(scope="module")
 def units() -> dict[str, str]:
-    return {str(i["sku"]): str(i["unit"]) for i in price_book.seed_items()}
+    return {str(i["sku"]): str(i["unit"]) for i in new_book()}
 
 
-# ── F-03: scrap once ─────────────────────────────────────────────────────────
+# ── F-03: scrap never twice ─────────────────────────────────────────────────────────
 
 
-def test_net_photo_floor_gets_scrap_once(library: AssemblyLibrary, units: dict[str, str]) -> None:
+def test_net_photo_floor_is_quoted_without_scrap(library: AssemblyLibrary, units: dict[str, str]) -> None:
     photo = RoomMeasurements(
         room_type="altro", estimated_floor_mq=6.0, estimated_walls_mq=20.0,
         estimated_ceiling_mq=6.0, estimated_perimeter_ml=10.0,
@@ -55,7 +58,7 @@ def test_net_photo_floor_gets_scrap_once(library: AssemblyLibrary, units: dict[s
     qty = {line.sku: line.qty for line in expansion.lines}
     assert qty["DEM-002"] == Decimal("6.00")
     assert qty["PAV-004"] == Decimal("6.00")
-    assert qty["PAV-001"] == Decimal("6.30")
+    assert qty["PAV-001"] == Decimal("6.00")  # the price includes the waste
 
 
 # ── F-05: room domains ───────────────────────────────────────────────────────
@@ -63,7 +66,7 @@ def test_net_photo_floor_gets_scrap_once(library: AssemblyLibrary, units: dict[s
 
 @pytest.fixture(scope="module")
 def seed_skus() -> list[str]:
-    return [str(item["sku"]) for item in price_book.seed_items()]
+    return [str(item["sku"]) for item in new_book()]
 
 
 def _enums(schema: type[InsightAnalysis]) -> tuple[list[str], list[str]]:

@@ -23,6 +23,7 @@ from src.schemas.intervention_spec import (
 )
 from src.services.insight_engine import InsightAnalysis
 from src.services.intervention_expansion import ExpandedLine, Expansion, ExpansionWarning, requested_actions
+from src.utils.data_sanitizer import sanitize_line
 
 logger = logging.getLogger(__name__)
 
@@ -54,28 +55,31 @@ def _codes(
 
 
 ELEMENT_CODES: Mapping[RequestElement, ElementCodes] = {
-    "scarichi": _codes("scarichi", "IMP-ID-002 IMP-ID-003", single="IMP-ID-001"),
-    "punti_acqua": _codes("punti acqua", "IMP-ID-001"),
-    "pavimento": _codes("pavimento", "DEM-002 PAV-001 PAV-002 PAV-003 PAV-004 PAV-005 TERM-PAV-001"),
-    "rivestimento_pareti": _codes("rivestimento delle pareti", "DEM-003 BAG-RIV-001"),
+    "scarichi": _codes("scarichi", "IMP-ID-002 IMP-ID-003", single="IMP-ID-001 CUC-ID-001 BAG-PIATTO-001"),
+    "punti_acqua": _codes("punti acqua", "IMP-ID-001 CUC-ID-001"),
+    "pavimento": _codes("pavimento", "DEM-002 PAV-001 PAV-002 PAV-003 PAV-004 PAV-005 PAV-006 TERM-PAV-001"),
+    "rivestimento_pareti": _codes("rivestimento delle pareti", "DEM-003 BAG-RIV-001 CUC-RIV-001"),
     # MUR-005 smooths the walls of the kitchen package, the ceiling in the ceiling one.
     "pareti": _codes(
-        "pareti", "PIT-002 PIT-003 CS-003", single="PIT-001 MUR-004 MUR-005",
+        "pareti", "PIT-002 PIT-003 CS-003", single="PIT-001 MUR-004 MUR-005 MUR-008",
         packages="ASM-PARETI-BIANCHE", limits_only="ISO-TERM-002", package_lines="ASM-CUCINA-FULL:MUR-005",
     ),
-    "tramezzi": _codes("tramezzi", "DEM-001 MUR-001 MUR-002 MUR-003"),
+    "tramezzi": _codes("tramezzi", "DEM-001 MUR-001 MUR-002 MUR-003 MUR-006 MUR-007"),
     "soffitto": _codes("soffitto", "CS-001 CS-002", packages="ASM-SOFFITTO"),
-    "sanitari": _codes("sanitari", "DEM-006 BAG-SAN-001 BAG-SAN-002"),
-    "box_doccia": _codes("box doccia", "DEM-007 BAG-BOX-001 IMP-ID-002"),
-    "rubinetteria": _codes("rubinetteria", "IMP-ID-004"),
-    "infissi": _codes("infissi", "DEM-004 INF-FIN-001 INF-FIN-002 PIT-004"),
-    "porte": _codes("porte", "DEM-005 INF-POR-001 INF-POR-002 INF-POR-003"),
+    "sanitari": _codes("sanitari", "DEM-006 DEM-009 BAG-SAN-001 BAG-SAN-002 BAG-POSA-001"),
+    "box_doccia": _codes("box doccia", "DEM-007 BAG-BOX-001 IMP-ID-002 BAG-PIATTO-001 BAG-POSA-001"),
+    "rubinetteria": _codes("rubinetteria", "IMP-ID-004 BAG-POSA-001"),
+    "infissi": _codes("infissi", "DEM-004 INF-FIN-001 INF-FIN-002 INF-FIN-003 INF-CTR-001 PIT-004"),
+    "porte": _codes("porte", "DEM-005 INF-POR-001 INF-POR-002 INF-POR-003 INF-POR-004 INF-SOG-001"),
     "impianto_elettrico": _codes(
         "impianto elettrico", "IMP-EL-001 IMP-EL-002 IMP-EL-003 IMP-EL-004 IMP-EL-005 IMP-EL-006",
         limits_only="CUC-EL-001",
     ),
     # TERM-PAV-001 is a floor work too: it breaks the floor.
-    "riscaldamento": _codes("riscaldamento", "TERM-RAD-001 TERM-PAV-001 TERM-CAL-001 TERM-FANCOIL-001"),
+    "riscaldamento": _codes(
+        "riscaldamento",
+        "TERM-RAD-001 TERM-RAD-002 TERM-PAV-001 TERM-CAL-001 TERM-CAL-002 TERM-CAL-003 TERM-FANCOIL-001",
+    ),
     "altro": _codes("altro"),
 }
 
@@ -125,6 +129,36 @@ def merge_requests(stored: Sequence[ClientRequest], fresh: Sequence[ClientReques
             extra={"cut": len(merged) - CLIENT_REQUESTS_MAX},
         )
     return merged[:CLIENT_REQUESTS_MAX]
+
+
+_CONDITION = re.compile(r"\bif_\w+")
+
+
+def _plain(text: str) -> str:
+    """Words as they are compared: no case, no punctuation."""
+    return " ".join(re.sub(r"\W+", " ", sanitize_line(text).casefold()).split())
+
+
+def asked_out(analysis: InsightAnalysis, library: AssemblyLibrary, said: Iterable[str]) -> set[str]:
+    """The SKUs the client asked to leave out through a condition. All three hold: the package
+    says the condition takes the line out (`unless`), the analysis chose it for that package,
+    and a request names it (`covered_by`) with words the client wrote (`said`). A condition
+    read from a photo, or one only the stored spec has, asks nothing."""
+    messages = [f" {_plain(message)} " for message in said]
+    named = {
+        condition
+        for request in analysis.client_requests
+        if (words := _plain(request.words)) and any(f" {words} " in message for message in messages)
+        for reference in request.covered_by
+        for condition in _CONDITION.findall(reference)
+    }
+    by_id = {assembly.id: assembly for assembly in library.assemblies}
+    return {
+        item.sku
+        for choice in analysis.packages if choice.assembly_id in by_id
+        for phase in by_id[choice.assembly_id].phases
+        for item in phase.skus if named.intersection(choice.conditions, item.unless)
+    }
 
 
 def with_constraints(spec: RoomInterventionSpec, fresh: Sequence[ClientRequest]) -> RoomInterventionSpec:
@@ -267,6 +301,7 @@ class _Placed:
     """What the draft holds, as `ClientRequest.covered_by` may name it."""
     codes: frozenset[str]
     texts: frozenset[str]
+    conditions: frozenset[str]
 
     @classmethod
     def of(cls, expansion: Expansion, analysis: InsightAnalysis, library: AssemblyLibrary) -> "_Placed":
@@ -279,6 +314,7 @@ class _Placed:
                 *(sku for warning in expansion.warnings for sku in warning.skus),
             }),
             texts=frozenset(work_key(work) for work in works) - {""},
+            conditions=frozenset(condition for choice in analysis.packages for condition in choice.conditions),
         )
 
     def names(self, covered_by: Iterable[str]) -> bool:
@@ -287,6 +323,8 @@ class _Placed:
 
     def _has(self, reference: str) -> bool:
         if not self.codes.isdisjoint(_codes_in(reference)):
+            return True
+        if not self.conditions.isdisjoint(_CONDITION.findall(reference)):
             return True
         named = work_key(reference)
         return bool(named) and any(named in text or text in named for text in self.texts)

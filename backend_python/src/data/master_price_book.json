@@ -1,6 +1,6 @@
 {
   "version": "2.1.0",
-  "last_updated": "2026-03-10",
+  "last_updated": "2026-12-27",
   "currency": "EUR",
   "vat_standard": 0.22,
   "vat_agevolata": 0.1,
@@ -10,7 +10,7 @@
       "sku": "DEM-001",
       "description": "Demolizione tramezzi interni in laterizio (max 12 cm)",
       "unit": "mq",
-      "unit_price": 25.0,
+      "unit_price": 27.5,
       "category": "Demolizioni",
       "subcategory": "Strutture verticali",
       "vat_agevolata": true,
@@ -21,14 +21,14 @@
         "tramezzi",
         "muratura"
       ],
-      "range_min": 20.0,
+      "range_min": 25.0,
       "range_max": 30.0
     },
     {
       "sku": "DEM-002",
       "description": "Rimozione pavimento esistente e massetto (spessore max 10 cm)",
       "unit": "mq",
-      "unit_price": 18.5,
+      "unit_price": 25.0,
       "category": "Demolizioni",
       "subcategory": "Pavimenti",
       "vat_agevolata": true,
@@ -39,14 +39,14 @@
         "pavimento",
         "massetto"
       ],
-      "range_min": 15.0,
-      "range_max": 20.0
+      "range_min": 25.0,
+      "range_max": 25.0
     },
     {
       "sku": "DEM-003",
       "description": "Rimozione rivestimento ceramico/piastrelle pareti",
       "unit": "mq",
-      "unit_price": 22.0,
+      "unit_price": 25.0,
       "category": "Demolizioni",
       "subcategory": "Rivestimenti",
       "vat_agevolata": true,
@@ -58,7 +58,7 @@
         "rivestimento",
         "pareti"
       ],
-      "range_min": 20.0,
+      "range_min": 25.0,
       "range_max": 25.0
     },
     {
@@ -99,25 +99,6 @@
       "range_max": 55.0
     },
     {
-      "sku": "DEM-006",
-      "description": "Rimozione sanitari completi (WC + bidet + lavabo)",
-      "unit": "ps",
-      "unit_price": 120.0,
-      "category": "Demolizioni",
-      "subcategory": "Sanitari",
-      "vat_agevolata": true,
-      "min_qty": 1.0,
-      "max_qty": 10.0,
-      "tags": [
-        "demolizione",
-        "sanitari",
-        "bagno",
-        "wc"
-      ],
-      "range_min": 110.0,
-      "range_max": 140.0
-    },
-    {
       "sku": "DEM-007",
       "description": "Rimozione vasca da bagno / box doccia",
       "unit": "cad",
@@ -151,24 +132,6 @@
       ],
       "range_min": 180.0,
       "range_max": 240.0
-    },
-    {
-      "sku": "MUR-001",
-      "description": "Costruzione tramezzi in cartongesso (lastra singola, senza isolamento)",
-      "unit": "mq",
-      "unit_price": 45.0,
-      "category": "Opere Murarie",
-      "subcategory": "Partizioni",
-      "vat_agevolata": true,
-      "min_qty": 1.0,
-      "max_qty": 500.0,
-      "tags": [
-        "muratura",
-        "cartongesso",
-        "tramezzi"
-      ],
-      "range_min": 40.0,
-      "range_max": 60.0
     },
     {
       "sku": "MUR-002",
@@ -228,9 +191,9 @@
     },
     {
       "sku": "MUR-005",
-      "description": "Rasatura fine pareti con gesso o stucco (finitura pittura)",
+      "description": "Rasatura pareti con solo stucco, da aggiungere alla pittura",
       "unit": "mq",
-      "unit_price": 14.0,
+      "unit_price": 12.5,
       "category": "Opere Murarie",
       "subcategory": "Intonaci",
       "vat_agevolata": true,
@@ -243,7 +206,7 @@
         "finitura"
       ],
       "range_min": 10.0,
-      "range_max": 20.0
+      "range_max": 15.0
     },
     {
       "sku": "IMP-EL-001",
@@ -261,7 +224,7 @@
         "impianto"
       ],
       "range_min": 45.0,
-      "range_max": 70.0
+      "range_max": 80.0
     },
     {
       "sku": "IMP-EL-002",
@@ -358,7 +321,7 @@
       "sku": "IMP-ID-001",
       "description": "Punto acqua completo (carico e scarico) — ex. per lavatrice",
       "unit": "cad",
-      "unit_price": 180.0,
+      "unit_price": 280.0,
       "category": "Impianto Idraulico",
       "subcategory": "Punti acqua",
       "vat_agevolata": true,
@@ -369,26 +332,8 @@
         "acqua",
         "scarico"
       ],
-      "range_min": 150.0,
-      "range_max": 230.0
-    },
-    {
-      "sku": "IMP-ID-002",
-      "description": "Fornitura e posa piatto doccia con scarico a pavimento e piletta",
-      "unit": "cad",
-      "unit_price": 320.0,
-      "category": "Impianto Idraulico",
-      "subcategory": "Doccia",
-      "vat_agevolata": true,
-      "min_qty": 1.0,
-      "max_qty": 5.0,
-      "tags": [
-        "idraulico",
-        "doccia",
-        "piatto"
-      ],
-      "range_min": 270.0,
-      "range_max": 420.0
+      "range_min": 280.0,
+      "range_max": 280.0
     },
     {
       "sku": "IMP-ID-003",
@@ -447,26 +392,6 @@
       "range_max": 320.0
     },
     {
-      "sku": "BAG-SAN-001",
-      "description": "Fornitura e posa sanitari completi (WC, bidet, lavabo con colonna)",
-      "unit": "ps",
-      "unit_price": 550.0,
-      "category": "Bagno",
-      "subcategory": "Sanitari",
-      "vat_agevolata": true,
-      "min_qty": 1.0,
-      "max_qty": 10.0,
-      "tags": [
-        "bagno",
-        "sanitari",
-        "wc",
-        "bidet",
-        "lavabo"
-      ],
-      "range_min": 410.0,
-      "range_max": 820.0
-    },
-    {
       "sku": "BAG-SAN-002",
       "description": "Sostituzione solo WC sospeso con cassetta incasso",
       "unit": "cad",
@@ -485,29 +410,10 @@
       "range_max": 570.0
     },
     {
-      "sku": "BAG-BOX-001",
-      "description": "Fornitura e posa box doccia in vetro temperato (80x80 o su misura)",
-      "unit": "cad",
-      "unit_price": 650.0,
-      "category": "Bagno",
-      "subcategory": "Doccia",
-      "vat_agevolata": true,
-      "min_qty": 1.0,
-      "max_qty": 5.0,
-      "tags": [
-        "bagno",
-        "doccia",
-        "box",
-        "vetro"
-      ],
-      "range_min": 490.0,
-      "range_max": 980.0
-    },
-    {
       "sku": "BAG-RIV-001",
       "description": "Posa rivestimento ceramico pareti bagno (fino a h 210 cm, inclusa spessoratrice)",
       "unit": "mq",
-      "unit_price": 38.0,
+      "unit_price": 50.0,
       "category": "Bagno",
       "subcategory": "Rivestimenti",
       "vat_agevolata": true,
@@ -519,27 +425,8 @@
         "piastrelle",
         "pareti"
       ],
-      "range_min": 30.0,
-      "range_max": 55.0
-    },
-    {
-      "sku": "BAG-IMP-001",
-      "description": "Impermeabilizzazione piano doccia/vasca con guaina liquida e tessuto non tessuto",
-      "unit": "mq",
-      "unit_price": 55.0,
-      "category": "Bagno",
-      "subcategory": "Impermeabilizzazione",
-      "vat_agevolata": true,
-      "min_qty": 1.0,
-      "max_qty": 30.0,
-      "tags": [
-        "bagno",
-        "impermeabilizzazione",
-        "guaina",
-        "doccia"
-      ],
-      "range_min": 40.0,
-      "range_max": 80.0
+      "range_min": 50.0,
+      "range_max": 50.0
     },
     {
       "sku": "BAG-MOB-001",
@@ -657,7 +544,7 @@
       "sku": "PAV-001",
       "description": "Posa in opera pavimento ceramica/gres porcellanato (format max 60x60)",
       "unit": "mq",
-      "unit_price": 30.0,
+      "unit_price": 50.0,
       "category": "Pavimentazioni",
       "subcategory": "Ceramica",
       "vat_agevolata": true,
@@ -668,8 +555,8 @@
         "ceramica",
         "gres"
       ],
-      "range_min": 25.0,
-      "range_max": 35.0
+      "range_min": 50.0,
+      "range_max": 50.0
     },
     {
       "sku": "PAV-002",
@@ -711,7 +598,7 @@
       "sku": "PAV-004",
       "description": "Massetto di livellamento per posa pavimento (spessore 5 cm)",
       "unit": "mq",
-      "unit_price": 22.0,
+      "unit_price": 35.0,
       "category": "Pavimentazioni",
       "subcategory": "Massetti",
       "vat_agevolata": true,
@@ -722,14 +609,14 @@
         "pavimento",
         "livellamento"
       ],
-      "range_min": 20.0,
-      "range_max": 25.0
+      "range_min": 35.0,
+      "range_max": 35.0
     },
     {
       "sku": "PAV-005",
       "description": "Posa resina epossidica/microcemento (2 mani, copertura completa)",
       "unit": "mq",
-      "unit_price": 65.0,
+      "unit_price": 90.0,
       "category": "Pavimentazioni",
       "subcategory": "Resina",
       "vat_agevolata": true,
@@ -741,14 +628,14 @@
         "microcemento",
         "epossidica"
       ],
-      "range_min": 60.0,
-      "range_max": 80.0
+      "range_min": 90.0,
+      "range_max": 90.0
     },
     {
       "sku": "PIT-001",
-      "description": "Tinteggiatura pareti e soffitti con pittura lavabile bianca (2 mani)",
+      "description": "Tinteggiatura pareti e soffitti con pittura lavabile bianca (2 mani), buchi, angoli e cornici compresi",
       "unit": "mq",
-      "unit_price": 12.0,
+      "unit_price": 15.0,
       "category": "Tinteggiature",
       "subcategory": "Pittura standard",
       "vat_agevolata": true,
@@ -760,7 +647,7 @@
         "pareti",
         "soffitto"
       ],
-      "range_min": 10.0,
+      "range_min": 15.0,
       "range_max": 15.0
     },
     {
@@ -820,63 +707,6 @@
       "range_max": 35.0
     },
     {
-      "sku": "INF-FIN-001",
-      "description": "Fornitura e posa finestra PVC doppio vetro basso-emissivo (60x120 cm)",
-      "unit": "cad",
-      "unit_price": 420.0,
-      "category": "Infissi",
-      "subcategory": "Finestre",
-      "vat_agevolata": true,
-      "min_qty": 1.0,
-      "max_qty": 30.0,
-      "tags": [
-        "infisso",
-        "finestra",
-        "PVC",
-        "doppio vetro"
-      ],
-      "range_min": 320.0,
-      "range_max": 630.0
-    },
-    {
-      "sku": "INF-FIN-002",
-      "description": "Fornitura e posa finestra alluminio taglio termico triplo vetro (60x120 cm)",
-      "unit": "cad",
-      "unit_price": 680.0,
-      "category": "Infissi",
-      "subcategory": "Finestre",
-      "vat_agevolata": true,
-      "min_qty": 1.0,
-      "max_qty": 30.0,
-      "tags": [
-        "infisso",
-        "finestra",
-        "alluminio",
-        "triplo vetro"
-      ],
-      "range_min": 510.0,
-      "range_max": 1020.0
-    },
-    {
-      "sku": "INF-POR-001",
-      "description": "Fornitura e posa porta interna battente con telaio e maniglia (80x210)",
-      "unit": "cad",
-      "unit_price": 380.0,
-      "category": "Infissi",
-      "subcategory": "Porte interne",
-      "vat_agevolata": false,
-      "min_qty": 1.0,
-      "max_qty": 20.0,
-      "tags": [
-        "infisso",
-        "porta",
-        "battente",
-        "interna"
-      ],
-      "range_min": 280.0,
-      "range_max": 570.0
-    },
-    {
       "sku": "INF-POR-002",
       "description": "Fornitura e posa porta scorrevole a scomparsa con controtelaio (80x210)",
       "unit": "cad",
@@ -915,28 +745,10 @@
       "range_max": 2100.0
     },
     {
-      "sku": "TERM-RAD-001",
-      "description": "Sostituzione radiatore in alluminio (compreso smaltimento vecchio)",
-      "unit": "cad",
-      "unit_price": 220.0,
-      "category": "Riscaldamento",
-      "subcategory": "Radiatori",
-      "vat_agevolata": true,
-      "min_qty": 1.0,
-      "max_qty": 20.0,
-      "tags": [
-        "riscaldamento",
-        "radiatore",
-        "termosifone"
-      ],
-      "range_min": 160.0,
-      "range_max": 330.0
-    },
-    {
       "sku": "TERM-PAV-001",
       "description": "Impianto riscaldamento a pavimento radiante idronico (collettore, tubi, massetto)",
       "unit": "mq",
-      "unit_price": 75.0,
+      "unit_price": 80.0,
       "category": "Riscaldamento",
       "subcategory": "Pavimento radiante",
       "vat_agevolata": true,
@@ -947,26 +759,8 @@
         "pavimento radiante",
         "idronico"
       ],
-      "range_min": 55.0,
-      "range_max": 110.0
-    },
-    {
-      "sku": "TERM-CAL-001",
-      "description": "Sostituzione caldaia a condensazione (posa, collaudo, fumi max 5 ml)",
-      "unit": "cad",
-      "unit_price": 1200.0,
-      "category": "Riscaldamento",
-      "subcategory": "Caldaie",
-      "vat_agevolata": true,
-      "min_qty": 1.0,
-      "max_qty": 3.0,
-      "tags": [
-        "riscaldamento",
-        "caldaia",
-        "condensazione"
-      ],
-      "range_min": 900.0,
-      "range_max": 1800.0
+      "range_min": 80.0,
+      "range_max": 80.0
     },
     {
       "sku": "TERM-FANCOIL-001",
@@ -1028,7 +822,7 @@
       "sku": "CS-001",
       "description": "Controsoffitto in cartongesso liscio (monostrato, con struttura metallica)",
       "unit": "mq",
-      "unit_price": 42.0,
+      "unit_price": 70.0,
       "category": "Controsoffitti",
       "subcategory": "Cartongesso",
       "vat_agevolata": true,
@@ -1038,8 +832,7 @@
         "controsoffitto",
         "cartongesso"
       ],
-      "range_min": 35.0,
-      "range_max": 55.0
+      "range_min": 70.0
     },
     {
       "sku": "CS-002",
@@ -1081,7 +874,7 @@
     },
     {
       "sku": "ISO-TERM-001",
-      "description": "Cappotto termico esterno (pannelli EPS 10cm + rasatura + rete + finitura)",
+      "description": "Cappotto termico esterno (pannelli EPS 10cm + rasatura + rete + finitura), pittura ai silossani compresa, ponteggio escluso",
       "unit": "mq",
       "unit_price": 95.0,
       "category": "Isolamento",
@@ -1096,7 +889,7 @@
         "EPS",
         "superbonus"
       ],
-      "range_min": 80.0,
+      "range_min": 70.0,
       "range_max": 120.0
     },
     {
@@ -1228,6 +1021,356 @@
       ],
       "range_min": 90.0,
       "range_max": 180.0
+    },
+    {
+      "sku": "BAG-POSA-001",
+      "description": "Posa di sanitari, box doccia e rubinetteria (forniture escluse)",
+      "unit": "ps",
+      "unit_price": 650.0,
+      "category": "Bagno",
+      "subcategory": "Sanitari",
+      "vat_agevolata": true,
+      "min_qty": 1.0,
+      "max_qty": 10.0,
+      "tags": [
+        "bagno",
+        "sanitari",
+        "box",
+        "rubinetteria",
+        "posa"
+      ],
+      "range_min": 600.0,
+      "range_max": 700.0
+    },
+    {
+      "sku": "BAG-PIATTO-001",
+      "description": "Posa piatto doccia e scarico (piatto escluso)",
+      "unit": "cad",
+      "unit_price": 250.0,
+      "category": "Bagno",
+      "subcategory": "Doccia",
+      "vat_agevolata": true,
+      "min_qty": 1.0,
+      "max_qty": 5.0,
+      "tags": [
+        "bagno",
+        "doccia",
+        "piatto",
+        "scarico"
+      ],
+      "range_min": 200.0,
+      "range_max": 300.0
+    },
+    {
+      "sku": "BAG-IMP-002",
+      "description": "Impermeabilizzazione zona doccia, a corpo",
+      "unit": "ps",
+      "unit_price": 90.0,
+      "category": "Bagno",
+      "subcategory": "Impermeabilizzazione",
+      "vat_agevolata": true,
+      "min_qty": 1.0,
+      "max_qty": 5.0,
+      "tags": [
+        "bagno",
+        "impermeabilizzazione",
+        "doccia"
+      ],
+      "range_min": 90.0,
+      "range_max": 90.0
+    },
+    {
+      "sku": "DEM-009",
+      "description": "Smontaggio sanitari da conservare",
+      "unit": "ps",
+      "unit_price": 100.0,
+      "category": "Demolizioni",
+      "subcategory": "Sanitari",
+      "vat_agevolata": true,
+      "min_qty": 1.0,
+      "max_qty": 10.0,
+      "tags": [
+        "demolizione",
+        "sanitari",
+        "smontaggio",
+        "bagno"
+      ],
+      "range_min": 100.0,
+      "range_max": 100.0
+    },
+    {
+      "sku": "TERM-RAD-002",
+      "description": "Sostituzione termosifone nello stesso punto (termosifone escluso)",
+      "unit": "cad",
+      "unit_price": 100.0,
+      "category": "Riscaldamento",
+      "subcategory": "Radiatori",
+      "vat_agevolata": true,
+      "min_qty": 1.0,
+      "max_qty": 20.0,
+      "tags": [
+        "riscaldamento",
+        "radiatore",
+        "termosifone"
+      ],
+      "range_min": 100.0,
+      "range_max": 100.0
+    },
+    {
+      "sku": "TERM-CAL-002",
+      "description": "Montaggio caldaia, con smontaggio e smaltimento della vecchia",
+      "unit": "cad",
+      "unit_price": 350.0,
+      "category": "Riscaldamento",
+      "subcategory": "Caldaie",
+      "vat_agevolata": true,
+      "min_qty": 1.0,
+      "max_qty": 3.0,
+      "tags": [
+        "riscaldamento",
+        "caldaia",
+        "montaggio"
+      ],
+      "range_min": 350.0,
+      "range_max": 350.0
+    },
+    {
+      "sku": "TERM-CAL-003",
+      "description": "Fornitura caldaia a condensazione",
+      "unit": "cad",
+      "unit_price": 1100.0,
+      "category": "Riscaldamento",
+      "subcategory": "Caldaie",
+      "vat_agevolata": true,
+      "min_qty": 1.0,
+      "max_qty": 3.0,
+      "tags": [
+        "riscaldamento",
+        "caldaia",
+        "condensazione",
+        "fornitura"
+      ],
+      "range_min": 800.0,
+      "range_max": 1400.0
+    },
+    {
+      "sku": "INF-FIN-003",
+      "description": "Infissi forniti e montati, con smaltimento dei vecchi",
+      "unit": "mq",
+      "unit_price": 400.0,
+      "category": "Infissi",
+      "subcategory": "Finestre",
+      "vat_agevolata": true,
+      "min_qty": 1.0,
+      "max_qty": 100.0,
+      "tags": [
+        "infisso",
+        "finestra",
+        "fornitura",
+        "posa"
+      ],
+      "range_min": 400.0,
+      "range_max": 400.0
+    },
+    {
+      "sku": "INF-POR-004",
+      "description": "Montaggio porta interna (porta esclusa)",
+      "unit": "cad",
+      "unit_price": 80.0,
+      "category": "Infissi",
+      "subcategory": "Porte interne",
+      "vat_agevolata": false,
+      "min_qty": 1.0,
+      "max_qty": 20.0,
+      "tags": [
+        "infisso",
+        "porta",
+        "interna",
+        "montaggio"
+      ],
+      "range_min": 80.0,
+      "range_max": 80.0
+    },
+    {
+      "sku": "MUR-006",
+      "description": "Parete in cartongesso finita",
+      "unit": "mq",
+      "unit_price": 100.0,
+      "category": "Opere Murarie",
+      "subcategory": "Partizioni",
+      "vat_agevolata": true,
+      "min_qty": 1.0,
+      "max_qty": 500.0,
+      "tags": [
+        "muratura",
+        "cartongesso",
+        "parete",
+        "tramezzi"
+      ],
+      "range_min": 100.0
+    },
+    {
+      "sku": "MUR-007",
+      "description": "Parete in pannelli tipo Alfa",
+      "unit": "mq",
+      "unit_price": 67.5,
+      "category": "Opere Murarie",
+      "subcategory": "Partizioni",
+      "vat_agevolata": true,
+      "min_qty": 1.0,
+      "max_qty": 500.0,
+      "tags": [
+        "muratura",
+        "pannelli",
+        "alfa",
+        "parete"
+      ],
+      "range_min": 65.0,
+      "range_max": 70.0
+    },
+    {
+      "sku": "MUR-008",
+      "description": "Rasatura con ZL e stucco, da aggiungere alla pittura",
+      "unit": "mq",
+      "unit_price": 25.0,
+      "category": "Opere Murarie",
+      "subcategory": "Intonaci",
+      "vat_agevolata": true,
+      "min_qty": 5.0,
+      "max_qty": 2000.0,
+      "tags": [
+        "rasatura",
+        "stucco",
+        "pareti",
+        "finitura"
+      ],
+      "range_min": 25.0,
+      "range_max": 25.0
+    },
+    {
+      "sku": "CUC-ID-001",
+      "description": "Punto acqua della cucina (carico e scarico)",
+      "unit": "cad",
+      "unit_price": 300.0,
+      "category": "Cucina",
+      "subcategory": "Impianto idraulico",
+      "vat_agevolata": true,
+      "min_qty": 1.0,
+      "max_qty": 3.0,
+      "tags": [
+        "cucina",
+        "idraulico",
+        "acqua",
+        "lavello"
+      ],
+      "range_min": 300.0,
+      "range_max": 300.0
+    },
+    {
+      "sku": "CUC-RIV-001",
+      "description": "Posa paraschizzi cucina (piastrelle escluse)",
+      "unit": "mq",
+      "unit_price": 42.5,
+      "category": "Cucina",
+      "subcategory": "Rivestimenti",
+      "vat_agevolata": true,
+      "min_qty": 1.0,
+      "max_qty": 30.0,
+      "tags": [
+        "cucina",
+        "paraschizzi",
+        "rivestimento",
+        "posa"
+      ],
+      "range_min": 35.0,
+      "range_max": 50.0
+    },
+    {
+      "sku": "DEM-010",
+      "description": "Smontaggio e rimontaggio della cucina esistente",
+      "unit": "cad",
+      "unit_price": 375.0,
+      "category": "Demolizioni",
+      "subcategory": "Cucina",
+      "vat_agevolata": true,
+      "min_qty": 1.0,
+      "max_qty": 3.0,
+      "tags": [
+        "cucina",
+        "smontaggio",
+        "rimontaggio"
+      ],
+      "range_min": 350.0,
+      "range_max": 400.0
+    },
+    {
+      "sku": "PAV-006",
+      "description": "Battiscopa",
+      "unit": "ml",
+      "unit_price": 6.0,
+      "category": "Pavimentazioni",
+      "subcategory": "Battiscopa",
+      "vat_agevolata": true,
+      "min_qty": 1.0,
+      "max_qty": 500.0,
+      "tags": [
+        "pavimento",
+        "battiscopa"
+      ],
+      "range_min": 5.0,
+      "range_max": 7.0
+    },
+    {
+      "sku": "INF-CTR-001",
+      "description": "Controtelaio per finestra",
+      "unit": "cad",
+      "unit_price": 37.5,
+      "category": "Infissi",
+      "subcategory": "Finestre",
+      "vat_agevolata": true,
+      "min_qty": 1.0,
+      "max_qty": 30.0,
+      "tags": [
+        "infisso",
+        "controtelaio"
+      ],
+      "range_min": 35.0,
+      "range_max": 40.0
+    },
+    {
+      "sku": "INF-SOG-001",
+      "description": "Montaggio soglia (soglia esclusa)",
+      "unit": "cad",
+      "unit_price": 150.0,
+      "category": "Infissi",
+      "subcategory": "Soglie",
+      "vat_agevolata": true,
+      "min_qty": 1.0,
+      "max_qty": 30.0,
+      "tags": [
+        "soglia",
+        "montaggio"
+      ],
+      "range_min": 150.0,
+      "range_max": 150.0
+    },
+    {
+      "sku": "SMAL-003",
+      "description": "Viaggio in discarica con le macerie, 2 mc",
+      "unit": "cad",
+      "unit_price": 160.0,
+      "category": "Smaltimento",
+      "subcategory": "Macerie",
+      "vat_agevolata": false,
+      "min_qty": 1.0,
+      "max_qty": 20.0,
+      "tags": [
+        "smaltimento",
+        "macerie",
+        "discarica"
+      ],
+      "range_min": 160.0,
+      "range_max": 160.0
     }
   ]
 }

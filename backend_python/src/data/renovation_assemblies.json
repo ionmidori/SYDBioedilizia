@@ -1,5 +1,5 @@
 {
-    "version": "2.1.0",
+    "version": "3.0.0",
     "description": "Renovation Assembly Library for SYD Bioedilizia. Maps user desires (natural language intents) to structured Work Breakdown Structure (WBS) phases, each composed of required SKUs from the master_price_book. Used by InsightEngine to expand implicit user requests into complete technical BOQ.",
     "assemblies": [
         {
@@ -27,22 +27,29 @@
                     "note": "Rimozione di tutti gli elementi esistenti",
                     "skus": [
                         {
-                            "sku": "DEM-006",
-                            "unit": "ps",
-                            "qty_formula": "1",
-                            "note": "Set sanitari completo"
-                        },
-                        {
                             "sku": "DEM-003",
                             "unit": "mq",
-                            "qty_formula": "mq * 2.2",
-                            "note": "Piastrelle pareti (h media 2.2m)"
+                            "qty_formula": "ml_perimetro * h_rivestimento",
+                            "note": "Piastrelle pareti"
                         },
                         {
                             "sku": "DEM-002",
                             "unit": "mq",
                             "qty_formula": "mq",
                             "note": "Pavimento + massetto"
+                        },
+                        {
+                            "sku": "DEM-007",
+                            "unit": "cad",
+                            "qty_formula": "1",
+                            "note": "Rimozione vasca da bagno",
+                            "conditional": "if_rimozione_vasca"
+                        },
+                        {
+                            "sku": "DEM-009",
+                            "unit": "ps",
+                            "qty_formula": "1",
+                            "note": "Smontaggio dei sanitari da conservare"
                         }
                     ]
                 },
@@ -71,7 +78,7 @@
                         {
                             "sku": "MUR-004",
                             "unit": "mq",
-                            "qty_formula": "mq * 2.2",
+                            "qty_formula": "ml_perimetro * h_rivestimento",
                             "note": "Intonaco pareti"
                         },
                         {
@@ -89,26 +96,38 @@
                         {
                             "sku": "PAV-001",
                             "unit": "mq",
-                            "qty_formula": "mq * 1.05",
-                            "note": "Gres pavimento (+5% scarti)"
+                            "qty_formula": "mq",
+                            "note": "Gres pavimento"
                         },
                         {
                             "sku": "BAG-RIV-001",
                             "unit": "mq",
-                            "qty_formula": "mq * 2.2 * 1.05",
-                            "note": "Rivestimento pareti (+5% scarti)"
+                            "qty_formula": "ml_perimetro * h_rivestimento",
+                            "note": "Rivestimento pareti"
                         },
                         {
-                            "sku": "BAG-SAN-001",
+                            "sku": "BAG-IMP-002",
                             "unit": "ps",
                             "qty_formula": "1",
-                            "note": "Set sanitari (fornitura e posa)"
+                            "note": "Impermeabilizzazione della zona doccia"
                         },
                         {
-                            "sku": "BAG-BOX-001",
+                            "sku": "BAG-PIATTO-001",
                             "unit": "cad",
                             "qty_formula": "1",
-                            "note": "Box doccia"
+                            "note": "Posa del piatto doccia e scarico",
+                            "unless": [
+                                "if_vasca_nuova"
+                            ]
+                        },
+                        {
+                            "sku": "BAG-POSA-001",
+                            "unit": "ps",
+                            "qty_formula": "1",
+                            "note": "Posa di sanitari, box doccia e rubinetteria",
+                            "unless": [
+                                "if_vasca_nuova"
+                            ]
                         }
                     ]
                 },
@@ -127,33 +146,38 @@
             ],
             "manual_items": [
                 {
-                    "work": "Rubinetteria (fornitura)",
-                    "note": "Nessuna voce di listino: da quotare a mano dal tecnico."
+                    "work": "Posa di vasca, sanitari e rubinetteria",
+                    "note": "La posa a corpo vale con la doccia: con la vasca va quotata a mano.",
+                    "conditional": "if_vasca_nuova",
+                    "admin_note": "Vasca nuova: quotare a mano la posa di vasca, sanitari e rubinetteria"
                 }
             ],
             "elements": [
                 {
                     "element": "sanitari",
                     "label": "Sanitari",
-                    "remove_skus": [
-                        "DEM-006"
-                    ],
+                    "remove_skus": [],
                     "supply_skus": [
-                        "BAG-SAN-001"
+                        "BAG-POSA-001"
                     ],
                     "supply_manual": [],
-                    "reuse_work": "Smontaggio con cura e rimontaggio dei sanitari esistenti",
+                    "reuse_work": "Rimontaggio dei sanitari esistenti",
                     "keep_conflicts_with": [
                         "DEM-002",
                         "DEM-003"
+                    ],
+                    "reuse_skus": [
+                        "DEM-009"
                     ]
                 },
                 {
                     "element": "box_doccia",
                     "label": "Box doccia",
-                    "remove_skus": [],
+                    "remove_skus": [
+                        "BAG-PIATTO-001"
+                    ],
                     "supply_skus": [
-                        "BAG-BOX-001"
+                        "BAG-POSA-001"
                     ],
                     "supply_manual": [],
                     "reuse_work": "Smontaggio e rimontaggio del box doccia esistente",
@@ -166,10 +190,10 @@
                     "element": "rubinetteria",
                     "label": "Rubinetteria",
                     "remove_skus": [],
-                    "supply_skus": [],
-                    "supply_manual": [
-                        "Rubinetteria (fornitura)"
+                    "supply_skus": [
+                        "BAG-POSA-001"
                     ],
+                    "supply_manual": [],
                     "reuse_work": "Rimontaggio della rubinetteria esistente",
                     "keep_conflicts_with": [
                         "DEM-003"
@@ -219,58 +243,26 @@
             "questions_required": [
                 "sanitari_tipologia"
             ],
-            "phases": [
-                {
-                    "phase": "Demolizioni",
-                    "skus": [
-                        {
-                            "sku": "DEM-006",
-                            "unit": "ps",
-                            "qty_formula": "1",
-                            "note": "Rimozione vecchi sanitari"
-                        }
-                    ]
-                },
-                {
-                    "phase": "Impianti",
-                    "skus": [
-                        {
-                            "sku": "IMP-ID-001",
-                            "unit": "cad",
-                            "qty_formula": "3",
-                            "note": "Adeguamento allacci dei sanitari"
-                        }
-                    ]
-                },
-                {
-                    "phase": "Finiture",
-                    "skus": [
-                        {
-                            "sku": "BAG-SAN-001",
-                            "unit": "ps",
-                            "qty_formula": "1",
-                            "note": "Nuovi sanitari"
-                        }
-                    ]
-                }
-            ],
+            "phases": [],
             "manual_items": [
                 {
-                    "work": "Rubinetteria (fornitura)",
-                    "note": "Nessuna voce di listino: da quotare a mano dal tecnico."
+                    "work": "Rimozione, posa e allacci dei sanitari",
+                    "note": "Da quotare a mano dal tecnico."
+                },
+                {
+                    "work": "Posa della rubinetteria",
+                    "note": "Da quotare a mano dal tecnico."
                 }
             ],
             "elements": [
                 {
                     "element": "sanitari",
                     "label": "Sanitari",
-                    "remove_skus": [
-                        "DEM-006"
+                    "remove_skus": [],
+                    "supply_skus": [],
+                    "supply_manual": [
+                        "Rimozione, posa e allacci dei sanitari"
                     ],
-                    "supply_skus": [
-                        "BAG-SAN-001"
-                    ],
-                    "supply_manual": [],
                     "reuse_work": "Smontaggio con cura e rimontaggio dei sanitari esistenti",
                     "keep_conflicts_with": []
                 },
@@ -280,11 +272,15 @@
                     "remove_skus": [],
                     "supply_skus": [],
                     "supply_manual": [
-                        "Rubinetteria (fornitura)"
+                        "Posa della rubinetteria"
                     ],
                     "reuse_work": "Rimontaggio della rubinetteria esistente",
                     "keep_conflicts_with": []
                 }
+            ],
+            "room_types": [
+                "bagno",
+                "altro"
             ]
         },
         {
@@ -312,7 +308,13 @@
                             "sku": "DEM-002",
                             "unit": "mq",
                             "qty_formula": "mq",
-                            "note": "Rimozione pavimento"
+                            "note": "Rimozione pavimento + massetto esistente",
+                            "conditional": "if_demolizione",
+                            "default_choice": true,
+                            "default_warning": "non si sa se il pavimento va demolito: prevista la demolizione",
+                            "unless": [
+                                "if_sopra_esistente"
+                            ]
                         },
                         {
                             "sku": "DEM-003",
@@ -323,13 +325,33 @@
                     ]
                 },
                 {
+                    "phase": "Cucina esistente",
+                    "note": "In una fase sua: nella fase del pavimento spegnerebbe la demolizione predefinita",
+                    "skus": [
+                        {
+                            "sku": "DEM-008",
+                            "unit": "cad",
+                            "qty_formula": "1",
+                            "note": "Rimozione della cucina da buttare",
+                            "conditional": "if_cucina_da_buttare"
+                        },
+                        {
+                            "sku": "DEM-010",
+                            "unit": "cad",
+                            "qty_formula": "1",
+                            "note": "Smontaggio e rimontaggio della cucina",
+                            "conditional": "if_cucina_da_rimontare"
+                        }
+                    ]
+                },
+                {
                     "phase": "Impianti",
                     "skus": [
                         {
-                            "sku": "IMP-ID-001",
+                            "sku": "CUC-ID-001",
                             "unit": "cad",
-                            "qty_formula": "2",
-                            "note": "Punti acqua: lavello, lavastoviglie"
+                            "qty_formula": "1",
+                            "note": "Punto acqua della cucina"
                         },
                         {
                             "sku": "IMP-EL-003",
@@ -343,6 +365,20 @@
                             "qty_formula": "1",
                             "note": "Allacciamento gas",
                             "conditional": "if_cottura_gas"
+                        },
+                        {
+                            "sku": "CUC-EL-001",
+                            "unit": "cad",
+                            "qty_formula": "1",
+                            "note": "Presa per il piano a induzione",
+                            "conditional": "if_induzione"
+                        },
+                        {
+                            "sku": "CUC-EL-002",
+                            "unit": "cad",
+                            "qty_formula": "1",
+                            "note": "Posa e collegamento della cappa",
+                            "conditional": "if_cappa"
                         }
                     ]
                 },
@@ -353,7 +389,10 @@
                             "sku": "PAV-004",
                             "unit": "mq",
                             "qty_formula": "mq",
-                            "note": "Massetto livellamento"
+                            "note": "Massetto livellamento",
+                            "unless": [
+                                "if_sopra_esistente"
+                            ]
                         },
                         {
                             "sku": "MUR-005",
@@ -369,8 +408,37 @@
                         {
                             "sku": "PAV-001",
                             "unit": "mq",
-                            "qty_formula": "mq * 1.05",
-                            "note": "Pavimento cucina"
+                            "qty_formula": "mq",
+                            "note": "Posa gres/ceramica",
+                            "conditional": "if_gres",
+                            "default_choice": true
+                        },
+                        {
+                            "sku": "PAV-002",
+                            "unit": "mq",
+                            "qty_formula": "mq",
+                            "note": "Posa parquet",
+                            "conditional": "if_parquet"
+                        },
+                        {
+                            "sku": "PAV-005",
+                            "unit": "mq",
+                            "qty_formula": "mq",
+                            "note": "Posa resina",
+                            "conditional": "if_resina"
+                        },
+                        {
+                            "sku": "PAV-003",
+                            "unit": "mq",
+                            "qty_formula": "mq",
+                            "note": "Posa grandi formati",
+                            "conditional": "if_grandi_formati"
+                        },
+                        {
+                            "sku": "CUC-RIV-001",
+                            "unit": "mq",
+                            "qty_formula": "ml_pensili * 0.6",
+                            "note": "Posa paraschizzi"
                         }
                     ]
                 },
@@ -381,17 +449,15 @@
                             "sku": "SMAL-001",
                             "unit": "cad",
                             "qty_formula": "mq * 0.6 / 7",
-                            "note": "Quota di container: circa 0,6 m³ di macerie per mq"
+                            "note": "Quota di container: circa 0,6 m³ di macerie per mq",
+                            "unless": [
+                                "if_sopra_esistente"
+                            ]
                         }
                     ]
                 }
             ],
-            "manual_items": [
-                {
-                    "work": "Posa rivestimento cucina (backsplash)",
-                    "note": "Nessuna voce di listino: da quotare a mano dal tecnico."
-                }
-            ],
+            "manual_items": [],
             "elements": [
                 {
                     "element": "pavimento",
@@ -401,7 +467,10 @@
                     ],
                     "supply_skus": [
                         "PAV-004",
-                        "PAV-001"
+                        "PAV-001",
+                        "PAV-002",
+                        "PAV-003",
+                        "PAV-005"
                     ],
                     "supply_manual": [],
                     "reuse_work": null,
@@ -441,20 +510,42 @@
                     ]
                 },
                 {
-                    "phase": "Opere Murarie",
+                    "phase": "Intonaco",
                     "skus": [
                         {
                             "sku": "MUR-004",
                             "unit": "mq",
                             "qty_formula": "mq_pareti",
-                            "note": "Intonaco pareti (se necessario)",
+                            "note": "Intonaco dove è caduto",
                             "conditional": "if_intonaco_ammalorato"
-                        },
+                        }
+                    ]
+                },
+                {
+                    "phase": "Opere Murarie",
+                    "skus": [
                         {
                             "sku": "MUR-005",
                             "unit": "mq",
                             "qty_formula": "mq_pareti",
-                            "note": "Rasatura pareti (lisciatura per verniciatura)"
+                            "note": "Rasatura con solo stucco",
+                            "conditional": "if_stucco",
+                            "default_choice": true,
+                            "default_warning": "il cliente non è sicuro dello stato delle pareti: prevista la rasatura con solo stucco",
+                            "unless": [
+                                "if_solo_pittura",
+                                "if_rasatura_zl"
+                            ]
+                        },
+                        {
+                            "sku": "MUR-008",
+                            "unit": "mq",
+                            "qty_formula": "mq_pareti",
+                            "note": "Rasatura con ZL e stucco",
+                            "conditional": "if_rasatura_zl",
+                            "unless": [
+                                "if_solo_pittura"
+                            ]
                         }
                     ]
                 },
@@ -470,12 +561,7 @@
                     ]
                 }
             ],
-            "manual_items": [
-                {
-                    "work": "Stuccatura angoli e cornici",
-                    "note": "Nessuna voce di listino: da quotare a mano dal tecnico."
-                }
-            ]
+            "manual_items": []
         },
         {
             "id": "ASM-SOFFITTO",
@@ -550,7 +636,13 @@
                             "sku": "DEM-002",
                             "unit": "mq",
                             "qty_formula": "mq",
-                            "note": "Rimozione pavimento + massetto esistente"
+                            "note": "Rimozione pavimento + massetto esistente",
+                            "conditional": "if_demolizione",
+                            "default_choice": true,
+                            "default_warning": "non si sa se il pavimento va demolito: prevista la demolizione",
+                            "unless": [
+                                "if_sopra_esistente"
+                            ]
                         }
                     ]
                 },
@@ -561,7 +653,10 @@
                             "sku": "PAV-004",
                             "unit": "mq",
                             "qty_formula": "mq",
-                            "note": "Massetto di livellamento"
+                            "note": "Massetto di livellamento",
+                            "unless": [
+                                "if_sopra_esistente"
+                            ]
                         }
                     ]
                 },
@@ -571,8 +666,40 @@
                         {
                             "sku": "PAV-001",
                             "unit": "mq",
-                            "qty_formula": "mq * 1.05",
-                            "note": "Posa gres/ceramica (+5% scarti)"
+                            "qty_formula": "mq",
+                            "note": "Posa gres/ceramica",
+                            "conditional": "if_gres",
+                            "default_choice": true
+                        },
+                        {
+                            "sku": "PAV-002",
+                            "unit": "mq",
+                            "qty_formula": "mq",
+                            "note": "Posa parquet",
+                            "conditional": "if_parquet"
+                        },
+                        {
+                            "sku": "PAV-005",
+                            "unit": "mq",
+                            "qty_formula": "mq",
+                            "note": "Posa resina",
+                            "conditional": "if_resina"
+                        },
+                        {
+                            "sku": "PAV-003",
+                            "unit": "mq",
+                            "qty_formula": "mq",
+                            "note": "Posa grandi formati",
+                            "conditional": "if_grandi_formati"
+                        },
+                        {
+                            "sku": "PAV-006",
+                            "unit": "ml",
+                            "qty_formula": "ml_perimetro",
+                            "note": "Battiscopa",
+                            "unless": [
+                                "if_parquet"
+                            ]
                         }
                     ]
                 },
@@ -583,17 +710,15 @@
                             "sku": "SMAL-001",
                             "unit": "cad",
                             "qty_formula": "mq * 0.4 / 7",
-                            "note": "Quota di container: circa 0,4 m³ di macerie per mq"
+                            "note": "Quota di container: circa 0,4 m³ di macerie per mq",
+                            "unless": [
+                                "if_sopra_esistente"
+                            ]
                         }
                     ]
                 }
             ],
-            "manual_items": [
-                {
-                    "work": "Battiscopa",
-                    "note": "Nessuna voce di listino: da quotare a mano dal tecnico."
-                }
-            ]
+            "manual_items": []
         },
         {
             "id": "ASM-INFISSI",
@@ -614,17 +739,6 @@
             ],
             "phases": [
                 {
-                    "phase": "Demolizioni",
-                    "skus": [
-                        {
-                            "sku": "DEM-004",
-                            "unit": "cad",
-                            "qty_formula": "n_finestre",
-                            "note": "Rimozione infissi esistenti con controtelaio"
-                        }
-                    ]
-                },
-                {
                     "phase": "Opere Murarie",
                     "skus": [
                         {
@@ -639,19 +753,10 @@
                     "phase": "Finiture",
                     "skus": [
                         {
-                            "sku": "INF-FIN-001",
+                            "sku": "INF-CTR-001",
                             "unit": "cad",
                             "qty_formula": "n_finestre",
-                            "note": "Fornitura e posa infissi in PVC",
-                            "conditional": "if_pvc",
-                            "default_choice": true
-                        },
-                        {
-                            "sku": "INF-FIN-002",
-                            "unit": "cad",
-                            "qty_formula": "n_finestre",
-                            "note": "Fornitura e posa infissi in alluminio",
-                            "conditional": "if_alluminio"
+                            "note": "Controtelaio"
                         },
                         {
                             "sku": "PIT-001",
@@ -664,7 +769,28 @@
             ],
             "manual_items": [
                 {
-                    "work": "Davanzale e controtelaio",
+                    "work": "Infissi in PVC forniti e montati, con smaltimento dei vecchi (mq da misurare)",
+                    "note": "Si quotano a mq: da quotare a mano dal tecnico.",
+                    "conditional": "if_pvc",
+                    "admin_note": "Infissi: prezzo unico di 400 €/mq, uguale per PVC e alluminio: misurare i mq"
+                },
+                {
+                    "work": "Infissi in alluminio forniti e montati, con smaltimento dei vecchi (mq da misurare)",
+                    "note": "Si quotano a mq: da quotare a mano dal tecnico.",
+                    "conditional": "if_alluminio",
+                    "admin_note": "Infissi: prezzo unico di 400 €/mq, uguale per PVC e alluminio: misurare i mq"
+                },
+                {
+                    "work": "Infissi forniti e montati, con smaltimento dei vecchi (mq da misurare)",
+                    "note": "Si quotano a mq: da quotare a mano dal tecnico.",
+                    "unless": [
+                        "if_pvc",
+                        "if_alluminio"
+                    ],
+                    "admin_note": "Infissi: prezzo unico di 400 €/mq, uguale per PVC e alluminio: misurare i mq"
+                },
+                {
+                    "work": "Davanzale",
                     "note": "Nessuna voce di listino: da quotare a mano dal tecnico."
                 }
             ]
@@ -699,10 +825,10 @@
                     "phase": "Finiture",
                     "skus": [
                         {
-                            "sku": "INF-POR-001",
+                            "sku": "INF-POR-004",
                             "unit": "cad",
                             "qty_formula": "n_porte",
-                            "note": "Fornitura e posa porte battenti",
+                            "note": "Montaggio porte battenti",
                             "conditional": "if_battente",
                             "default_choice": true
                         },
@@ -760,7 +886,8 @@
                 },
                 {
                     "work": "Impianto elettrico completo a mq (cavi, frutti, quadro)",
-                    "note": "Nessuna voce di listino: da quotare a mano dal tecnico."
+                    "note": "Nessuna voce di listino: da quotare a mano dal tecnico.",
+                    "admin_note": "Punti luce stimati a 0,15 per mq: verificare il numero"
                 }
             ]
         },
@@ -786,10 +913,18 @@
                     "phase": "Impianti",
                     "skus": [
                         {
-                            "sku": "TERM-CAL-001",
+                            "sku": "TERM-CAL-002",
                             "unit": "cad",
                             "qty_formula": "1",
-                            "note": "Caldaia a condensazione"
+                            "note": "Montaggio della caldaia e smaltimento della vecchia",
+                            "conditional": "if_cambio_caldaia"
+                        },
+                        {
+                            "sku": "TERM-CAL-003",
+                            "unit": "cad",
+                            "qty_formula": "1",
+                            "note": "Fornitura della caldaia a condensazione",
+                            "conditional": "if_cambio_caldaia"
                         },
                         {
                             "sku": "TERM-PAV-001",
@@ -799,10 +934,10 @@
                             "conditional": "if_pavimento_radiante"
                         },
                         {
-                            "sku": "TERM-RAD-001",
+                            "sku": "TERM-RAD-002",
                             "unit": "cad",
                             "qty_formula": "n_radiatori",
-                            "note": "Radiatori (alternativa)",
+                            "note": "Sostituzione dei termosifoni",
                             "conditional": "if_radiatori"
                         }
                     ]
@@ -934,17 +1069,22 @@
                             "sku": "ISO-TERM-001",
                             "unit": "mq",
                             "qty_formula": "mq_pareti",
-                            "note": "Cappotto termico (rasatura, rete e finitura incluse)"
+                            "note": "Cappotto termico esterno",
+                            "conditional": "if_esterno",
+                            "default_choice": true,
+                            "default_warning": "il cliente non ha detto se l'isolamento è interno o esterno: previsto il cappotto esterno"
+                        },
+                        {
+                            "sku": "ISO-TERM-002",
+                            "unit": "mq",
+                            "qty_formula": "mq_pareti",
+                            "note": "Isolamento interno",
+                            "conditional": "if_interno"
                         }
                     ]
                 }
             ],
-            "manual_items": [
-                {
-                    "work": "Pittura esterna ai silossani",
-                    "note": "Nessuna voce di listino: da quotare a mano dal tecnico."
-                }
-            ]
+            "manual_items": []
         }
     ],
     "dependency_rules": [
@@ -981,6 +1121,98 @@
             ],
             "requires_admin_flag": true,
             "admin_note": "ATTENZIONE: Segnalare all'admin per verifica strutturale obbligatoria prima dell'approvazione."
+        },
+        {
+            "rule": "Prezzo da confermare: BAG-MOB-001",
+            "triggers_sku": [
+                "BAG-MOB-001"
+            ],
+            "requires_admin_flag": true,
+            "admin_note": "Mobile bagno: il prezzo comprende la fornitura, non confermata dal tecnico"
+        },
+        {
+            "rule": "Prezzo da confermare: CLIM-001",
+            "triggers_sku": [
+                "CLIM-001"
+            ],
+            "requires_admin_flag": true,
+            "admin_note": "Climatizzatore: il prezzo comprende la fornitura, mai discussa con il tecnico"
+        },
+        {
+            "rule": "Prezzo da confermare: CUC-EL-001",
+            "triggers_sku": [
+                "CUC-EL-001"
+            ],
+            "requires_admin_flag": true,
+            "admin_note": "Presa per l'induzione: prezzo provvisorio, da confermare"
+        },
+        {
+            "rule": "Prezzo da confermare: DEM-005",
+            "triggers_sku": [
+                "DEM-005"
+            ],
+            "requires_admin_flag": true,
+            "admin_note": "Rimozione porta: contata a parte, da confermare che non sia già nel montaggio"
+        },
+        {
+            "rule": "Prezzo da confermare: DEM-007",
+            "triggers_sku": [
+                "DEM-007"
+            ],
+            "requires_admin_flag": true,
+            "admin_note": "Rimozione vasca: prezzo non discusso, verificare lo smaltimento"
+        },
+        {
+            "rule": "Prezzo da confermare: ISO-TERM-002",
+            "triggers_sku": [
+                "ISO-TERM-002"
+            ],
+            "requires_admin_flag": true,
+            "admin_note": "Isolamento interno: prezzo provvisorio, vale per le sole pareti"
+        },
+        {
+            "rule": "Prezzo da confermare: PAV-002",
+            "triggers_sku": [
+                "PAV-002"
+            ],
+            "requires_admin_flag": true,
+            "admin_note": "Parquet: il prezzo è la sola posa, da confermare se comprende il materiale"
+        },
+        {
+            "rule": "Prezzo da confermare: SC-001",
+            "triggers_sku": [
+                "SC-001"
+            ],
+            "requires_admin_flag": true,
+            "admin_note": "Ponteggio: prezzo mai discusso con il tecnico"
+        },
+        {
+            "rule": "Prezzo da confermare: SC-002",
+            "triggers_sku": [
+                "SC-002"
+            ],
+            "requires_admin_flag": true,
+            "admin_note": "Protezioni: prezzo mai discusso con il tecnico"
+        },
+        {
+            "rule": "Prezzo da confermare: TERM-PAV-001",
+            "triggers_sku": [
+                "TERM-PAV-001"
+            ],
+            "requires_admin_flag": true,
+            "admin_note": "Riscaldamento a pavimento: verificare che il prezzo comprenda il massetto"
+        },
+        {
+            "rule": "Fornitura non confermata dal tecnico: si quota a mano",
+            "triggers_sku": [
+                "BAG-SAN-002",
+                "INF-POR-002",
+                "INF-FIN-003",
+                "PAV-003",
+                "MUR-002",
+                "CS-002"
+            ],
+            "by_hand": true
         }
     ]
 }

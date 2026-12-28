@@ -3,6 +3,7 @@
 before the packages use the new codes."""
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from scripts import update_price_book as script
@@ -10,10 +11,22 @@ from src.schemas.assembly_library import AssemblyLibrary
 from src.schemas.price_book import PriceBookItem
 from src.services import price_book
 from tests.unit.firestore_fakes import FakeDb, FakeTransaction
+from tests.unit.new_price_book import old_book
 
 NOW = datetime(2026, 12, 27, 10, 0, tzinfo=UTC)
 PATH = ("app_config", "price_book")
 NO_PACKAGES = AssemblyLibrary(version="t", description="t", assemblies=[], dependency_rules=[])
+
+
+def _packages_using(sku: str) -> AssemblyLibrary:
+    """One package with one line on `sku`, a code sold at a lump sum."""
+    return AssemblyLibrary.model_validate({
+        "version": "t", "description": "t", "dependency_rules": [],
+        "assemblies": [{
+            "id": "ASM-T", "name": "Prova", "description": "t", "triggers": ["t"], "questions_required": [],
+            "phases": [{"phase": "Lavori", "skus": [{"sku": sku, "unit": "ps", "qty_formula": "1", "note": "n"}]}],
+        }],
+    })
 
 
 @pytest.fixture
@@ -35,15 +48,27 @@ def packages_updated(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 async def _saved(db: FakeDb, **edits: dict[str, Any]) -> None:
-    """The price book saved from /admin: the bundled one with the admin's `edits` by SKU."""
-    items = price_book.seed_items()
+    """The price book saved from /admin: the one before card L4 with the admin's `edits` by SKU."""
+    items = old_book()
     for sku, fields in edits.items():
         next(i for i in items if i["sku"] == sku.replace("_", "-")).update(fields)
-    await price_book.save(db, [PriceBookItem(**i) for i in items], 0, "admin-a", NOW)
+    # Saved while the packages still used its codes: today's would refuse it.
+    with patch.object(price_book, "load_library", lambda: NO_PACKAGES):
+        await price_book.save(db, [PriceBookItem(**i) for i in items], 0, "admin-a", NOW)
 
 
 def _stored(db: FakeDb) -> dict[str, dict[str, Any]]:
     return {i["sku"]: i for i in db.get_data(*PATH)["items"]}
+
+
+def test_the_bundled_price_book_is_the_script_s_result() -> None:
+    """The script, run on the price book of before card L4, gives the one that ships with the code."""
+    seed = price_book.seed_items()
+
+    plan = script.plan_update(old_book(), seed, script.load_update())
+
+    assert not plan.conflicts
+    assert plan.items == {item["sku"]: item for item in seed}
 
 
 async def test_the_script_changes_nothing_without_apply(db: FakeDb, capsys: pytest.CaptureFixture[str]) -> None:
@@ -108,8 +133,9 @@ async def test_publishing_writes_the_new_price_book_once(
 
 
 async def test_nothing_is_published_before_the_packages_use_the_new_codes(
-    db: FakeDb, capsys: pytest.CaptureFixture[str]
+    db: FakeDb, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    monkeypatch.setattr(script, "load_library", lambda: _packages_using("BAG-SAN-001"))
     await _saved(db)
     before = dict(db.docs)
 
@@ -132,7 +158,7 @@ async def test_without_a_saved_price_book_nothing_is_created(
 async def test_a_code_written_by_hand_and_other_hand_edits_are_reported(
     db: FakeDb, packages_updated: None, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    items = price_book.seed_items()
+    items = old_book()
     next(i for i in items if i["sku"] == "SC-002")["unit_price"] = 130.0
     items.append({"sku": "BAG-POSA-001", "description": "Posa a mano", "unit": "ps", "unit_price": 500.0,
                   "category": "Bagno"})
@@ -192,9 +218,9 @@ async def test_a_replaced_code_rewritten_by_hand_is_not_removed_silently(
 
 
 async def _two_versions(db: FakeDb) -> None:
-    """Version 1 is the bundled price book, version 2 has a new paint price."""
+    """Version 1 is the price book before card L4, version 2 has a new paint price."""
     await _saved(db)
-    items = [PriceBookItem(**i) for i in price_book.seed_items()]
+    items = [PriceBookItem(**i) for i in old_book()]
     items = [i.model_copy(update={"unit_price": 99.0}) if i.sku == "PIT-001" else i for i in items]
     await price_book.save(db, items, 1, "admin-a", NOW)
 
@@ -224,21 +250,12 @@ async def test_restore_is_refused_while_the_packages_need_the_new_codes(
 ) -> None:
     """Version 1 lacks a code the packages use: restoring it would take that code out."""
     await _saved(db)
-    with_new = [PriceBookItem(**i) for i in price_book.seed_items()]
+    with_new = [PriceBookItem(**i) for i in old_book()]
     with_new.append(PriceBookItem(
         sku="BAG-POSA-001", description="Posa dei sanitari", unit="ps", unit_price=650.0, category="Bagno",
     ))
     await price_book.save(db, with_new, 1, "admin-a", NOW)
-    library = AssemblyLibrary.model_validate({
-        "version": "t", "description": "t", "dependency_rules": [],
-        "assemblies": [{
-            "id": "ASM-T", "name": "Prova", "description": "t", "triggers": ["t"], "questions_required": [],
-            "phases": [{"phase": "Lavori", "skus": [
-                {"sku": "BAG-POSA-001", "unit": "ps", "qty_formula": "1", "note": "n"},
-            ]}],
-        }],
-    })
-    monkeypatch.setattr(price_book, "load_library", lambda: library)
+    monkeypatch.setattr(price_book, "load_library", lambda: _packages_using("BAG-POSA-001"))
     before = dict(db.docs)
 
     assert await script.restore(db, 1, apply=True) == 1

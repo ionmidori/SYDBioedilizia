@@ -15,6 +15,7 @@ from src.schemas.assembly_library import Assembly, AssemblyLibrary
 from src.schemas.intervention_spec import ClientRequest, PrezzarioLine, RoomInterventionSpec
 from src.schemas.quote import ManualWorkItem, QuoteItem, QuoteRoom
 from src.schemas.room import RoomSchema
+from src.services import assembly_library
 from src.services.insight_engine import ElementChoice, InsightAnalysis, PackageChoice, SKUItemSuggestion, SpecMeasure
 from src.services.intervention_expansion import ExpandedLine, Expansion, ExpansionWarning
 from src.services.quote_build import expand_stored_spec, price_book_units
@@ -26,9 +27,54 @@ from src.utils.datetime_utils import utc_now
 from tests.unit.test_quote_relay_proposal import RELAYED, WITH_THE_TEAM
 from tests.unit.test_room_quote import ROOMS, _earlier_call, _file, _project, _quote, _room, _s, _stored
 
+pytestmark = pytest.mark.usefixtures("price_book_with_old_codes")
+
 CAMERA = _room("camera1", "Camera", "camera")
 BAGNO = ROOMS[1]
 WINDOW, PAINT, FLOOR = "INF-FIN-001", "PIT-001", "PAV-001"
+
+# The window package as it priced the window before L4 (the library now quotes windows by hand):
+# these tests are about the quoted works, and need a package with a line for each window.
+def _sku(sku: str, unit: str, formula: str, **fields: Any) -> dict[str, Any]:
+    return {"sku": sku, "unit": unit, "qty_formula": formula, "note": sku, **fields}
+
+
+_PRICED_WINDOWS = Assembly.model_validate({
+    "id": "ASM-INFISSI", "name": "Sostituzione Finestre / Serramenti", "description": "Infissi prezzati a finestra",
+    "triggers": ["finestre"], "questions_required": [],
+    "phases": [
+        {"phase": "Demolizioni", "skus": [_sku("DEM-004", "cad", "n_finestre")]},
+        {"phase": "Opere Murarie", "skus": [_sku("MUR-004", "mq", "n_finestre * 0.5")]},
+        {"phase": "Finiture", "skus": [
+            _sku(WINDOW, "cad", "n_finestre", conditional="if_pvc", default_choice=True),
+            _sku("INF-FIN-002", "cad", "n_finestre", conditional="if_alluminio"),
+            _sku(PAINT, "mq", "n_finestre * 1.5"),
+        ]},
+    ],
+    "manual_items": [{"work": "Davanzale e controtelaio", "note": "Da quotare a mano."}],
+})
+
+
+def _use_package(monkeypatch: pytest.MonkeyPatch, package: Assembly) -> None:
+    """The bundled library with `package` in the place of its own."""
+    library = assembly_library.load_library()
+    assert library is not None
+    assemblies = [package if a.id == package.id else a for a in library.assemblies]
+    monkeypatch.setattr(assembly_library, "_cache", library.model_copy(update={"assemblies": assemblies}))
+
+
+@pytest.fixture(autouse=True)
+def _priced_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    _use_package(monkeypatch, _PRICED_WINDOWS)
+
+
+# The painting package before L4: its work by hand told it apart from the ceiling, which shares its lines.
+_WALLS_WITH_STUCCO = Assembly.model_validate({
+    "id": "ASM-PARETI-BIANCHE", "name": "Imbiancatura / Tinteggiatura Pareti", "description": "Pareti",
+    "triggers": ["pareti"], "questions_required": [],
+    "phases": [{"phase": "Finiture", "skus": [_sku("MUR-005", "mq", "mq_pareti"), _sku(PAINT, "mq", "mq_pareti")]}],
+    "manual_items": [{"work": "Stuccatura angoli e cornici", "note": "Da quotare a mano."}],
+})
 
 
 def _line(sku: str, qty: float = 1, room_id: str = "camera1", **fields: Any) -> QuoteItem:
@@ -114,9 +160,9 @@ async def test_new_works_are_added_to_the_quoted_ones(relay):
     works = _works(mocks["built"]())
     assert works[WINDOW] == 1 and works["DEM-004"] == 1
     assert works["MUR-005"] == 38 and works[PAINT] == 39.5 and works["MUR-004"] == 0.5
-    assert works["DEM-002"] == 13 and works[FLOOR] == 13.65
+    assert works["DEM-002"] == 13 and works[FLOOR] == 13 and works["PAV-006"] == 14.42
     assert {w.work for w in mocks["built"]().manual_work} == {
-        "Stuccatura angoli e cornici", "Davanzale e controtelaio", "Battiscopa"}
+        "Stuccatura angoli e cornici", "Davanzale e controtelaio"}
     if not relay:  # the card computes from the stored spec: it holds them all
         assert {p.assembly_id for p in mocks["store"].written["camera1"].packages} == {
             "ASM-PAVIMENTO", "ASM-PARETI-BIANCHE", "ASM-INFISSI"}
@@ -129,7 +175,7 @@ async def test_a_cleared_room_keeps_the_works_the_team_has():
         await _quote()
 
     works = _works(mocks["built"]())
-    assert works[WINDOW] == 1 and works["MUR-005"] == 38 and works[FLOOR] == 13.65
+    assert works[WINDOW] == 1 and works["MUR-005"] == 38 and works[FLOOR] == 13
 
 
 async def test_a_cleared_room_starts_again_in_the_client_draft():
@@ -218,7 +264,7 @@ async def test_a_quote_without_a_stored_spec_keeps_its_lines():
 
     built = mocks["built"]()
     works = _works(built)
-    assert works[WINDOW] == 1 and works[FLOOR] == 13.65
+    assert works[WINDOW] == 1 and works[FLOOR] == 13
     # A line the price book no longer has is quoted by hand, never lost.
     assert {"Davanzale e controtelaio", "Voce VOCE-RITIRATA (da valutare)"} <= {w.work for w in built.manual_work}
 
@@ -243,7 +289,9 @@ async def test_the_floor_of_a_quoted_whole_bathroom_is_not_counted_twice():
         await _quote()
 
     works = _works(mocks["built"](), "bagno1")
-    assert works["DEM-002"] == 5 and works["BAG-MOB-001"] == 1 and works["BAG-SAN-001"] == 1
+    assert works["DEM-002"] == 5 and works["BAG-MOB-001"] == 1
+    # The sanitary ware quoted on a retired code is now its fitting, under the new code.
+    assert works["BAG-POSA-001"] == 1 and "BAG-SAN-001" not in works
 
 
 async def test_a_quantity_the_kept_package_hides_reaches_the_team():
@@ -332,7 +380,7 @@ async def test_what_the_team_took_out_of_a_package_does_not_come_back(taken):
                            manual_work=QUOTED.manual_work, version=11)
     works = _works(await _proposal(NEW_FLOOR, current=current))
     assert not works.keys() & set(taken)
-    assert works["MUR-005"] == 38 and works[PAINT] == 39.5 and works[FLOOR] == 13.65
+    assert works["MUR-005"] == 38 and works[PAINT] == 39.5 and works[FLOOR] == 13
 
 
 async def test_a_quantity_hidden_by_a_kept_package_is_not_called_already_quoted():
@@ -351,8 +399,10 @@ async def test_an_element_the_client_keeps_is_a_removal_that_was_read():
                             spec=spec, current=quoted, words="Togli il box doccia, tengo il mio")
 
     before, after = _works(first, "bagno1"), _works(built, "bagno1")
-    assert "BAG-BOX-001" in before and "BAG-BOX-001" not in after
-    assert before.keys() - after.keys() == {"BAG-BOX-001"}
+    # The fitting at a lump sum leaves; the other elements are still to fit, by hand.
+    assert "BAG-POSA-001" in before and "BAG-POSA-001" not in after
+    assert before.keys() - after.keys() == {"BAG-POSA-001"}
+    assert "Posa di Sanitari e Rubinetteria (da valutare)" in {w.work for w in built.manual_work}
 
 
 async def test_only_an_element_choice_changes_the_quoted_package():
@@ -364,7 +414,8 @@ async def test_only_an_element_choice_changes_the_quoted_package():
     built = await _proposal(_analysis(choices={"sanitari": "reuse"}), room=BAGNO, spec=spec, current=quoted,
                             words="I sanitari li tengo, riutilizzate quelli")
 
-    assert "BAG-SAN-001" in _works(first, "bagno1") and "BAG-SAN-001" not in _works(built, "bagno1")
+    assert "BAG-POSA-001" in _works(first, "bagno1") and "BAG-POSA-001" not in _works(built, "bagno1")
+    assert _works(built, "bagno1")["DEM-009"] == 1
 
 
 async def test_a_line_the_team_edited_leaves_with_its_package():
@@ -466,7 +517,7 @@ async def test_the_kept_lines_survive_a_second_change_and_the_card():
     assert RoomInterventionSpec.from_stored(spec.model_dump()) == spec
     quoted = CurrentQuote(items=built.quote.items, rooms=built.quote.rooms, manual_work=built.manual_work, version=2)
     works = _works(await _proposal(NEW_FLOOR, current=quoted, spec=spec, relay=False))
-    assert works[PAINT] == 21.5 and works[WINDOW] == 1 and works[FLOOR] == 13.65
+    assert works[PAINT] == 21.5 and works[WINDOW] == 1 and works[FLOOR] == 13
 
 
 # ── Second review (25 Dec 2026) ───────────────────────────────────────────────
@@ -514,10 +565,10 @@ async def test_a_package_asked_again_is_not_doubled_when_the_team_took_out_a_lin
 
 
 async def test_a_smaller_floor_replaces_the_quoted_one():
-    current = _quoted(_line("DEM-002", 6), _line("PAV-004", 6), _line(FLOOR, 6.3), manual=("Battiscopa",))
+    current = _quoted(_line("DEM-002", 6), _line("PAV-004", 6), _line(FLOOR, 6))
     works = _works(await _proposal(_analysis("ASM-PAVIMENTO", measures={"mq": 5}), current=current, spec=None,
                                    words="Il pavimento è di 5 metri"))
-    assert (works["DEM-002"], works["PAV-004"], works[FLOOR]) == (5, 5, 5.25)
+    assert (works["DEM-002"], works["PAV-004"], works[FLOOR]) == (5, 5, 5)
 
 
 async def test_the_walls_asked_again_keep_the_touch_up_of_the_window():
@@ -526,7 +577,8 @@ async def test_the_walls_asked_again_keep_the_touch_up_of_the_window():
     assert works["MUR-005"] == 30 and works[PAINT] == 31.5 and works[WINDOW] == 1
 
 
-async def test_a_new_ceiling_adds_to_the_quoted_walls():
+async def test_a_new_ceiling_adds_to_the_quoted_walls(monkeypatch: pytest.MonkeyPatch):
+    _use_package(monkeypatch, _WALLS_WITH_STUCCO)
     current = _quoted(_line("MUR-005", 38), _line(PAINT, 38), manual=("Stuccatura angoli e cornici",))
     works = _works(await _proposal(_analysis("ASM-SOFFITTO", measures={"mq": 13}), current=current, spec=None,
                                    words="Anche il soffitto"))
@@ -920,6 +972,19 @@ def test_a_line_a_condition_or_a_reuse_decides_is_not_always_given() -> None:
     assert _always(package, project_wide=()) == {"FISSA"}
 
 
+def test_the_default_choice_of_a_package_tells_it_is_there() -> None:
+    """A line given when the client says nothing is a sign of the package, unlike the other choices."""
+    line = {"unit": "cad", "qty_formula": "1", "note": "n"}
+    package = Assembly.model_validate({
+        "id": "ASM-T", "name": "Prova", "description": "t", "triggers": ["t"], "questions_required": [],
+        "phases": [{"phase": "Lavori", "skus": [
+            {**line, "sku": "SOLITA", "conditional": "if_a", "default_choice": True, "unless": ["if_x"]},
+            {**line, "sku": "ALTRA", "conditional": "if_b"},
+        ]}],
+    })
+    assert _always(package, project_wide=()) == {"SOLITA"}
+
+
 def test_a_work_by_hand_leaves_with_its_package() -> None:
     library = AssemblyLibrary.model_validate({
         "version": "t", "description": "t",
@@ -944,3 +1009,84 @@ def test_a_work_by_hand_leaves_with_its_package() -> None:
     merged = add_quoted_works(_analysis(dropped=("ASM-PORTE",)), quoted, library, {}, lambda _: [])
 
     assert merged is not None and merged.analysis.unmapped_work_requests == []
+
+
+# ── Review of L4: a package asked again, after the library changed its lines ──
+
+_EMPTY = CurrentQuote(items=[], rooms=[], manual_work=[], version=1)
+_CUCINA = _room("cucina1", "Cucina", "cucina")
+_BATH_MEASURES = {"mq": 6, "ml_perimetro": 10, "h_rivestimento": 2.1}
+
+
+def _declared(package: str, measures: dict[str, float]) -> RoomInterventionSpec:
+    return _stored(
+        packages=[{"assembly_id": package}],
+        measures=[{"name": n, "value": v, "source": "declared"} for n, v in measures.items()],
+    )
+
+
+async def _quoted_by_us(analysis: InsightAnalysis, room: RoomSchema) -> CurrentQuote:
+    first = await _proposal(analysis, room=room, spec=None, current=_EMPTY, words="Rifacciamo la stanza")
+    return CurrentQuote(items=first.quote.items, rooms=first.quote.rooms, manual_work=first.manual_work, version=2)
+
+
+def _with_conditions(analysis: InsightAnalysis, *conditions: str) -> InsightAnalysis:
+    package = analysis.packages[0].model_copy(update={"conditions": list(conditions)})
+    return analysis.model_copy(update={"packages": [package]})
+
+
+@pytest.mark.parametrize(("package", "room", "measures"), [
+    ("ASM-BAGNO-FULL", BAGNO, _BATH_MEASURES),
+    ("ASM-CUCINA-FULL", _CUCINA, {"mq": 12, "ml_pensili": 4}),
+], ids=["bathroom", "kitchen"])
+async def test_the_floor_asked_again_in_a_whole_room_is_not_added(package, room, measures):
+    current = await _quoted_by_us(_analysis(package, measures=measures), room)
+
+    built = await _proposal(_analysis("ASM-PAVIMENTO", measures={"mq": measures["mq"]}), room=room,
+                            spec=_declared(package, measures), current=current, words="Il pavimento in gres")
+
+    assert _works(built, room.room_id) == {i.sku: i.qty for i in current.items if i.room_id == room.room_id}
+    assert any("è già compreso in" in w.message for w in built.ai_warnings)
+
+
+async def test_a_new_material_replaces_a_floor_no_spec_tells_of():
+    current = await _quoted_by_us(_analysis("ASM-PAVIMENTO", measures={"mq": 12}), CAMERA)
+    parquet = _with_conditions(_analysis("ASM-PAVIMENTO", measures={"mq": 12}), "if_parquet")
+
+    works = _works(await _proposal(parquet, current=current, spec=None, words="Meglio il parquet"))
+
+    assert works.keys() == {"DEM-002", "PAV-004", "PAV-002"}
+    assert works["PAV-002"] == 12
+
+
+async def test_a_ceiling_adds_to_walls_whose_spec_the_quote_no_longer_matches():
+    current = _quoted(_line("MUR-005", 38), _line(PAINT, 38))
+
+    works = _works(await _proposal(
+        _analysis("ASM-SOFFITTO", measures={"mq": 13}), current=current,
+        spec=_declared("ASM-PARETI-BIANCHE", {"mq_pareti": 40}), words="Anche il soffitto",
+    ))
+
+    assert (works["MUR-005"], works[PAINT]) == (51, 51)
+
+
+@pytest.mark.parametrize("walls", [37, 40])
+async def test_walls_only_painted_and_asked_again_are_not_painted_twice(walls):
+    again = _with_conditions(_analysis("ASM-PARETI-BIANCHE", measures={"mq_pareti": walls}), "if_solo_pittura")
+
+    works = _works(await _proposal(again, current=_quoted(_line(PAINT, 37)), spec=None, words="Le pareti"))
+
+    assert works == {PAINT: walls}
+
+
+@pytest.mark.parametrize("stored", [True, False], ids=["with_spec", "without_spec"])
+async def test_a_whole_bathroom_takes_the_hand_works_of_the_light_one(stored):
+    current = await _quoted_by_us(_analysis("ASM-BAGNO-LIGHT", measures=_BATH_MEASURES), BAGNO)
+
+    built = await _proposal(
+        _analysis("ASM-BAGNO-FULL", measures=_BATH_MEASURES), room=BAGNO, current=current,
+        spec=_declared("ASM-BAGNO-LIGHT", _BATH_MEASURES) if stored else None, words="Rifacciamo tutto il bagno",
+    )
+
+    assert "BAG-POSA-001" in _works(built, "bagno1")
+    assert not {w.work for w in built.manual_work} & {"Rimozione, posa e allacci dei sanitari", "Posa della rubinetteria"}

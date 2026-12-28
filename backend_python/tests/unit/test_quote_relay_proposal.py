@@ -5,9 +5,10 @@ from contextlib import contextmanager
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from src.core.money import line_total
 from src.schemas.quote import QuoteItem
-from src.services.insight_engine import InsightAnalysis, InsightEngineError
+from src.services.insight_engine import InsightAnalysis, InsightEngineError, SpecMeasure
 from src.services.quote_carry_over import CurrentQuote
 from src.services.quote_drafts import QuoteStatusView
 from src.services.quote_followup import ProposalStaged
@@ -16,6 +17,8 @@ from src.services.quote_step import SEND_BUTTON
 from src.tools import quote_tools
 from src.utils.datetime_utils import utc_now
 from tests.unit.test_room_quote import _FLAT_HISTORY, ANALYSES, _bathroom, _project, _quote, _s, _stored
+
+pytestmark = pytest.mark.usefixtures("price_book_with_old_codes")
 
 WITH_THE_TEAM = QuoteStatusView(
     status="in_review", delivery_status=None, quote_number="PRV-2026-0042", version=3, sent_before=False,
@@ -134,12 +137,16 @@ async def test_a_card_confirmation_during_the_run_still_reaches_the_draft():
 
     quote = mocks["saved"].await_args.args[2]
     bagno = {i.sku: i.qty for i in quote.items if i.room_id == "bagno1"}
-    assert bagno["BAG-RIV-001"] == 18.48 and bagno["MUR-004"] == 17.6  # 8 * 2.2 * 1.05, 8 * 2.2
+    assert bagno["BAG-RIV-001"] == bagno["MUR-004"] == 23.75  # 4 × √8 m of walls, tiles up to 2.10 m
 
 
 async def test_a_proposal_of_a_chat_without_rooms_keeps_the_team_s_line_when_more_is_asked():
-    """The team's 3 sqm stay; the 13.86 the client's words give reach the team as a check."""
-    with _relay(rooms=[], files=[], history=_FLAT_HISTORY, engine=AsyncMock(return_value=_bathroom()), specs={}) as mocks:
+    """The team's 3 sqm stay; the 21 the client's words give reach the team as a check."""
+    bathroom = _bathroom(measures=[  # every measure of the walls given: no estimate for the team to check
+        SpecMeasure(name=name, value=value, source="declared")
+        for name, value in (("mq", 6), ("ml_perimetro", 10), ("h_rivestimento", 2.1))
+    ])
+    with _relay(rooms=[], files=[], history=_FLAT_HISTORY, engine=AsyncMock(return_value=bathroom), specs={}) as mocks:
         await _quote()
         built = _proposal(mocks["relay"]).built.quote
     edited = [
@@ -147,7 +154,7 @@ async def test_a_proposal_of_a_chat_without_rooms_keeps_the_team_s_line_when_mor
         if i.sku == "BAG-RIV-001" else i for i in built.items
     ]
     current = CurrentQuote(items=edited, rooms=[], manual_work=[], version=3)
-    with _relay(rooms=[], files=[], history=_FLAT_HISTORY, engine=AsyncMock(return_value=_bathroom()), specs={}) as mocks, \
+    with _relay(rooms=[], files=[], history=_FLAT_HISTORY, engine=AsyncMock(return_value=bathroom), specs={}) as mocks, \
          patch.object(quote_tools, "read_current_quote", AsyncMock(return_value=current)):
         reply = await _quote()
 

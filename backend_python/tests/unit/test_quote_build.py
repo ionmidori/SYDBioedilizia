@@ -31,6 +31,8 @@ from src.services.quote_carry_over import (
 from src.services.quoted_works import team_line_note
 from src.utils.datetime_utils import utc_now
 
+pytestmark = pytest.mark.usefixtures("price_book_with_old_codes")
+
 # A guest's project id is an access token: never in the logs.
 PID = "guest-session-token-123"
 UID = "uid-1"
@@ -284,8 +286,11 @@ def test_a_carried_project_wide_line_joins_the_new_one_instead_of_doubling_it() 
         rest_of_home_quoted=False,
     )
 
-    debris = [i for i in built.quote.items if i.sku == "SMAL-001"]
-    assert [(i.room_id, i.qty) for i in debris] == [(DEFAULT_ROOM_ID, 2.0)]  # 0.69 + 0.5 = 1.19 → 2
+    debris = [i for i in built.quote.items if i.sku.startswith("SMAL")]
+    # 0.69 + 0.5 = 1.19 of a container: one and a trip.
+    assert [(i.sku, i.room_id, i.qty) for i in debris] == [
+        ("SMAL-001", DEFAULT_ROOM_ID, 1.0), ("SMAL-003", DEFAULT_ROOM_ID, 1.0),
+    ]
     assert LEGACY_SECTION_LABEL in (debris[0].ai_reasoning or "")
     assert "OLD-BAG" in {i.sku for i in built.quote.items if i.room_id == LEGACY_SECTION_ID}
     assert built.quote.financials.subtotal == sum(
@@ -338,8 +343,8 @@ def test_a_project_wide_line_the_team_edited_is_carried_as_it_is() -> None:
         rest_of_home_quoted=False,
     )
 
-    assert sorted((i.room_id, i.qty) for i in built.quote.items if i.sku == "SMAL-001") == [
-        (DEFAULT_ROOM_ID, 1.0), (LEGACY_SECTION_ID, 3.0),
+    assert sorted((i.sku, i.room_id, i.qty) for i in built.quote.items if i.sku.startswith("SMAL")) == [
+        ("SMAL-001", LEGACY_SECTION_ID, 3.0), ("SMAL-003", DEFAULT_ROOM_ID, 2.0),
     ]
 
 

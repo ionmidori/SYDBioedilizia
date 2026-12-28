@@ -25,7 +25,6 @@ from src.services.intervention_expansion import (
     MEASURE_QUESTIONS,
     Expansion,
     KeptItem,
-    ManualWork,
     MissingMeasure,
     calculated_notes,
     evaluate_formula,
@@ -76,7 +75,7 @@ def _manual(expansion: Expansion) -> list[tuple[str, str]]:
 
 
 _BATH = ("ASM-BAGNO-FULL", [])
-_REUSE_SANITARI = "Smontaggio con cura e rimontaggio dei sanitari esistenti"
+_REUSE_SANITARI = "Rimontaggio dei sanitari esistenti"
 
 
 def _qty(expansion: Expansion) -> dict[str, Decimal]:
@@ -108,16 +107,18 @@ def test_evaluate_formula_in_decimal() -> None:
 def test_full_bathroom_expands_every_line(library: AssemblyLibrary, units: dict[str, str]) -> None:
     result = _run(library, units, _analysis(("ASM-BAGNO-FULL", [])), mq="6")
     assert _qty(result) == {
-        "DEM-006": Decimal("1"), "DEM-003": Decimal("13.2"), "DEM-002": Decimal("6"),
-        "IMP-ID-001": Decimal("4"), "IMP-EL-001": Decimal("3"), "MUR-004": Decimal("13.2"),
-        "PAV-004": Decimal("6"), "PAV-001": Decimal("6.3"), "BAG-RIV-001": Decimal("13.86"),
-        "BAG-SAN-001": Decimal("1"), "BAG-BOX-001": Decimal("1"), "SMAL-001": Decimal("0.69"),
+        # No perimeter and no tile height given: a square room, tiles up to 2.10 m.
+        "DEM-003": Decimal("20.58"), "DEM-002": Decimal("6"),
+        "IMP-ID-001": Decimal("4"), "IMP-EL-001": Decimal("3"), "MUR-004": Decimal("20.58"),
+        "PAV-004": Decimal("6"), "PAV-001": Decimal("6"), "BAG-RIV-001": Decimal("20.58"),
+        "BAG-IMP-002": Decimal("1"), "BAG-PIATTO-001": Decimal("1"), "BAG-POSA-001": Decimal("1"),
+        "SMAL-001": Decimal("0.69"),
     }
-    assert result.manual_work == [ManualWork("Rubinetteria (fornitura)", "package")]
+    assert result.manual_work == []
     assert result.missing_measures == []
     assert all(line.origin == "package" and line.assembly_id == "ASM-BAGNO-FULL" for line in result.lines)
     riv = next(line for line in result.lines if line.sku == "BAG-RIV-001")
-    assert "mq * 2.2 * 1.05" in riv.reasoning and "mq=6" in riv.reasoning
+    assert "ml_perimetro * h_rivestimento con h_rivestimento=2.1, ml_perimetro=9.8" in riv.reasoning
 
 
 @pytest.mark.parametrize(("assembly", "condition", "sku", "qty", "measures"), [
@@ -133,18 +134,18 @@ def test_conditional_line_or_phase_only_when_chosen(
 
 
 def test_default_alternative_is_used_and_flagged(library: AssemblyLibrary, units: dict[str, str]) -> None:
-    unset = _run(library, units, _analysis(("ASM-INFISSI", [])), n_finestre="3")
-    assert _qty(unset)["INF-FIN-001"] == Decimal("3")
-    assert "INF-FIN-002" not in _qty(unset)
+    unset = _run(library, units, _analysis(("ASM-PARETI-BIANCHE", [])), mq_pareti="30")
+    assert _qty(unset)["MUR-005"] == Decimal("30")
+    assert "MUR-008" not in _qty(unset)
     assert [w.kind for w in unset.warnings] == ["choice_defaulted"]
-    chosen = _run(library, units, _analysis(("ASM-INFISSI", ["if_alluminio"])), n_finestre="3")
-    assert _qty(chosen)["INF-FIN-002"] == Decimal("3")
-    assert "INF-FIN-001" not in _qty(chosen)
+    chosen = _run(library, units, _analysis(("ASM-PARETI-BIANCHE", ["if_rasatura_zl"])), mq_pareti="30")
+    assert _qty(chosen)["MUR-008"] == Decimal("30")
+    assert "MUR-005" not in _qty(chosen)
     assert chosen.warnings == []
-    no_measure = _run(library, units, _analysis(("ASM-INFISSI", [])))
-    assert "INF-FIN-001" not in _qty(no_measure)
+    no_measure = _run(library, units, _analysis(("ASM-PARETI-BIANCHE", [])))
+    assert "MUR-005" not in _qty(no_measure)
     assert "choice_defaulted" not in _kinds(no_measure), "no warning for a line that is not there"
-    assert no_measure.missing_measures == ["n_finestre"]
+    assert no_measure.missing_measures == ["mq_pareti"]
 
 
 def test_quantity_rounding(library: AssemblyLibrary, units: dict[str, str]) -> None:
@@ -177,7 +178,7 @@ def test_unknown_package_or_condition_is_skipped_and_flagged(library: AssemblyLi
 
 def test_missing_measure_skips_the_line_and_asks(library: AssemblyLibrary, units: dict[str, str]) -> None:
     result = _run(library, units, _analysis(("ASM-BAGNO-FULL", [])))
-    assert set(_qty(result)) == {"DEM-006", "IMP-ID-001", "IMP-EL-001", "BAG-SAN-001", "BAG-BOX-001"}
+    assert set(_qty(result)) == {"IMP-ID-001", "IMP-EL-001", "BAG-IMP-002", "BAG-PIATTO-001", "BAG-POSA-001"}
     assert result.missing_measures == ["mq"]
     assert result.questions == [MEASURE_QUESTIONS["mq"]]
     assert set(MEASURE_QUESTIONS) == FORMULA_VARIABLES, "every formula variable has a question"
@@ -265,7 +266,7 @@ def test_spec_measure_validation() -> None:
 
 
 def test_quantity_over_bound_is_dropped(library: AssemblyLibrary, units: dict[str, str]) -> None:
-    result = _run(library, units, _analysis(("ASM-BAGNO-FULL", [])), mq="9000")
+    result = _run(library, units, _analysis(("ASM-BAGNO-FULL", [])), mq="9000", ml_perimetro="9000")
     assert "BAG-RIV-001" not in _qty(result)
     assert any(w.kind == "qty_out_of_bounds" and w.skus == ("BAG-RIV-001",) for w in result.warnings)
 
@@ -287,8 +288,8 @@ def test_package_chosen_twice_is_expanded_once_with_both_conditions(
 
 def test_reuse_sanitari_keeps_removal_and_drops_supply(library: AssemblyLibrary, units: dict[str, str]) -> None:
     result = _run(library, units, _analysis(_BATH, elements={"sanitari": "reuse"}), mq="6")
-    assert "DEM-006" in _qty(result)
-    assert "BAG-SAN-001" not in _qty(result)
+    assert "DEM-009" in _qty(result)
+    assert "BAG-POSA-001" not in _qty(result)
     assert (_REUSE_SANITARI, "reuse") in _manual(result)
     assert "element_kept_but_demolished" not in _kinds(result)
 
@@ -297,8 +298,8 @@ def test_keep_sanitari_while_demolishing_becomes_reuse_with_warning(
     library: AssemblyLibrary, units: dict[str, str]
 ) -> None:
     result = _run(library, units, _analysis(_BATH, elements={"sanitari": "keep"}), mq="6")
-    assert "DEM-006" in _qty(result), "they must come off before floor and walls are demolished"
-    assert "BAG-SAN-001" not in _qty(result)
+    assert "DEM-009" in _qty(result), "they must come off before floor and walls are demolished"
+    assert "BAG-POSA-001" not in _qty(result)
     assert (_REUSE_SANITARI, "reuse") in _manual(result)
     warning = next(w for w in result.warnings if w.kind == "element_kept_but_demolished")
     assert warning.skus == ("DEM-002", "DEM-003")
@@ -308,9 +309,9 @@ def test_keep_sanitari_while_demolishing_becomes_reuse_with_warning(
 
 def test_keep_sanitari_in_light_bathroom_drops_both(library: AssemblyLibrary, units: dict[str, str]) -> None:
     result = _run(library, units, _analysis(("ASM-BAGNO-LIGHT", []), elements={"sanitari": "keep"}))
-    assert set(_qty(result)) == {"IMP-ID-001"}
+    assert set(_qty(result)) == set()
     assert result.warnings == []
-    assert _REUSE_SANITARI not in [work for work, _ in _manual(result)]
+    assert _manual(result) == [("Posa della rubinetteria", "package")]
 
 
 @pytest.mark.parametrize(("choices", "gone_skus", "gone_work"), [
@@ -355,7 +356,7 @@ def test_extra_line_uses_the_model_quantity_within_bounds(library: AssemblyLibra
 def test_extra_duplicate_of_a_package_line_is_dropped(library: AssemblyLibrary, units: dict[str, str]) -> None:
     result = _run(library, units, _analysis(_BATH, extras=[("PAV-001", 40), ("PIT-001", 20)]), mq="6")
     pav = [line for line in result.lines if line.sku == "PAV-001"]
-    assert [(line.qty, line.origin) for line in pav] == [(Decimal("6.3"), "package")]
+    assert [(line.qty, line.origin) for line in pav] == [(Decimal("6"), "package")]
     assert _qty(result)["PIT-001"] == Decimal("20")
 
 
@@ -469,10 +470,11 @@ def _rules_library(rules: list[dict[str, object]]) -> AssemblyLibrary:
 def test_extra_cannot_bring_back_a_line_an_element_choice_removed(
     library: AssemblyLibrary, units: dict[str, str]
 ) -> None:
-    kept = _analysis(("ASM-BAGNO-LIGHT", []), elements={"sanitari": "keep"}, extras=[("BAG-SAN-001", 1), ("DEM-006", 1)])
-    assert not {"BAG-SAN-001", "DEM-006"} & set(_qty(_run(library, units, kept)))
-    reused = _analysis(_BATH, elements={"sanitari": "reuse"}, extras=[("BAG-SAN-001", 1)])
-    assert "BAG-SAN-001" not in _qty(_run(library, units, reused, mq="6"))
+    in_place: dict[str, ElementAction] = {"sanitari": "keep", "pavimento": "keep", "rivestimento_pareti": "keep"}
+    kept = _analysis(_BATH, elements=in_place, extras=[("BAG-POSA-001", 1), ("DEM-009", 1)])
+    assert not {"BAG-POSA-001", "DEM-009"} & set(_qty(_run(library, units, kept, mq="6")))
+    reused = _analysis(_BATH, elements={"sanitari": "reuse"}, extras=[("BAG-POSA-001", 1)])
+    assert "BAG-POSA-001" not in _qty(_run(library, units, reused, mq="6"))
 
 
 def test_kept_element_conflicting_with_another_package_is_reused(
@@ -480,7 +482,7 @@ def test_kept_element_conflicting_with_another_package_is_reused(
 ) -> None:
     choices: dict[str, ElementAction] = {"pavimento": "keep", "rivestimento_pareti": "keep", "sanitari": "keep"}
     result = _run(library, units, _analysis(_BATH, ("ASM-PAVIMENTO", []), elements=choices), mq="6")
-    assert "DEM-006" in _qty(result)
+    assert "DEM-009" in _qty(result)
     warning = next(w for w in result.warnings if w.kind == "element_kept_but_demolished")
     assert warning.skus == ("DEM-002",)
     assert "smontaggio e rimontaggio" in warning.message
@@ -539,7 +541,8 @@ def test_a_choice_on_an_element_of_several_packages_is_flagged(
     result = _run(library, units, analysis, mq="6", ml_pensili="4")
     warning = next(w for w in result.warnings if w.kind == "admin_check" and "Pavimento" in w.message)
     assert "Ristrutturazione Bagno Completa" in warning.message and "Ristrutturazione Cucina Completa" in warning.message
-    single = _run(library, units, _analysis(_BATH, elements={"pavimento": "keep"}), mq="6")
+    single = _run(library, units, _analysis(_BATH, elements={"pavimento": "keep"}),
+                  mq="6", ml_perimetro="10", h_rivestimento="2.1")
     assert "admin_check" not in _kinds(single), "one package: the choice is unambiguous"
 
 
@@ -547,8 +550,8 @@ def test_line_records_formula_measures(library: AssemblyLibrary, units: dict[str
     """Phase 140 step 3: each line says which measures its formula used (price range)."""
     result = _run(library, units, _analysis(("ASM-BAGNO-FULL", [])), mq="6")
     by_sku = {line.sku: line for line in result.lines}
-    assert by_sku["BAG-RIV-001"].measures == ("mq",)
-    assert by_sku["DEM-006"].measures == ()
+    assert by_sku["BAG-RIV-001"].measures == ("h_rivestimento", "ml_perimetro")
+    assert by_sku["IMP-ID-001"].measures == ()
     rule = _run(library, units, _analysis(extras=[("DEM-002", 20)]), mq="20")
     smal = next(line for line in rule.lines if line.sku == "SMAL-001")
     extra = next(line for line in rule.lines if line.sku == "DEM-002")
@@ -566,8 +569,38 @@ _PHOTO = RoomMeasurements(
 
 def test_resolve_measures_reads_the_photo() -> None:
     assert resolve_measures(InsightAnalysis(summary="s"), None, _PHOTO) == {
-        "mq": Decimal("6.0"), "mq_pareti": Decimal("20.0"), "ml_perimetro": Decimal("10.0"),
+        "mq": Decimal("6.0"), "mq_pareti": Decimal("24.00"), "ml_perimetro": Decimal("10.0"),
     }
+
+
+@pytest.mark.parametrize(("height", "walls"), [(2.4, "24.00"), (2.7, "27.00"), (0.0, "27.00")])
+def test_photo_walls_are_gross(height: float, walls: str) -> None:
+    """The photo's own area has doors and windows taken out: the walls are perimeter × height."""
+    photo = _PHOTO.model_copy(update={"estimated_height_m": height})
+    assert resolve_measures(InsightAnalysis(summary="s"), None, photo)["mq_pareti"] == Decimal(walls)
+
+
+def test_photo_walls_without_a_perimeter_stay_as_read() -> None:
+    photo = _PHOTO.model_copy(update={"estimated_perimeter_ml": 0.0})
+    assert resolve_measures(InsightAnalysis(summary="s"), None, photo)["mq_pareti"] == Decimal("20.0")
+
+
+def test_estimated_walls_are_computed_by_the_code() -> None:
+    def measures(*given: tuple[str, float, str]) -> dict[str, Decimal]:
+        analysis = InsightAnalysis(summary="s", measures=[SpecMeasure(name=n, value=v, source=s) for n, v, s in given])
+        return resolve_measures(analysis, None)
+
+    guess = ("mq_pareti", 40.0, "estimated")
+    assert measures(("mq", 16, "declared"), guess)["mq_pareti"] == Decimal("43.20")
+    assert measures(("mq", 14, "estimated"), guess)["mq_pareti"] == Decimal("40.42")
+    assert measures(guess)["mq_pareti"] == Decimal("40"), "no floor area to compute from"
+    assert "mq_pareti" not in measures(("mq", 16, "declared")), "none given: asked, as before"
+    assert measures(("mq", 16, "declared"), ("mq_pareti", 40, "declared"))["mq_pareti"] == Decimal("40")
+
+
+def test_a_3_by_5_room_has_43_2_mq_of_walls() -> None:
+    brief = RoomBrief(length_m=3, width_m=5)
+    assert resolve_measures(InsightAnalysis(summary="s"), brief)["mq_pareti"] == Decimal("43.20")
 
 
 def test_photo_beats_the_models_photo_copy_but_not_the_client() -> None:
@@ -615,7 +648,7 @@ def test_photo_does_not_settle_conflicting_client_values(library: AssemblyLibrar
     photo = _PHOTO.model_copy(update={"estimated_floor_mq": 5.0})
     measures = resolve_measures(analysis, None, photo)
     assert "mq" not in measures
-    assert measures["mq_pareti"] == Decimal("20.0"), "a measure the model did not contradict still comes from the photo"
+    assert measures["mq_pareti"] == Decimal("24.00"), "a measure the model did not contradict still comes from the photo"
     assert expand(analysis, library, units, measures).missing_measures == ["mq"]
 
 
@@ -948,3 +981,31 @@ def test_two_perimeters_without_the_floor_area_ask_which_perimeter(units: dict[s
     result = _run(_one_line_library("ml_perimetro"), units, _analysis(("ASM-T", []), measures=two))
 
     assert (result.lines, result.missing_measures) == ([], ["ml_perimetro"])
+
+
+# ── Review of L4 ──────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("old_kitchen", ["if_cucina_da_buttare", "if_cucina_da_rimontare"])
+def test_the_old_kitchen_does_not_keep_the_floor(library, units, old_kitchen):
+    analysis = _analysis(("ASM-CUCINA-FULL", [old_kitchen]))
+
+    expansion = _run(library, units, analysis, mq="12", ml_pensili="4")
+
+    assert "DEM-002" in {line.sku for line in expansion.lines}
+
+
+def test_the_zl_skim_coat_takes_the_filler(library, units):
+    analysis = _analysis(("ASM-PARETI-BIANCHE", ["if_stucco", "if_rasatura_zl"]))
+
+    expansion = _run(library, units, analysis, mq_pareti="37")
+
+    assert {line.sku for line in expansion.lines} == {"MUR-008", "PIT-001"}
+
+
+def test_a_kept_floor_has_no_warning_on_the_floor(library, units):
+    analysis = _analysis(("ASM-CUCINA-FULL", []), elements={"pavimento": "keep"})
+
+    expansion = _run(library, units, analysis, mq="12", ml_pensili="4")
+
+    assert not [w for w in expansion.warnings if w.kind == "choice_defaulted"]

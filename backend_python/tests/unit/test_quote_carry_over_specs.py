@@ -3,9 +3,9 @@
 Covers the 4 accounting invariants from Section 5 of the audit plan plus admin
 manual_override preservation and quote_tools wiring:
 - Case A: Bagno (SMAL-001 0.69 + TERM-CAL-001 1) + Cucina re-analysis (SMAL-001 0.86)
-  -> SMAL-001 = 2 containers (1.55 rounded once), TERM-CAL-001 preserved (qty=1).
-- Case B: Cucina re-analysis removing demolitions -> SMAL-001 drops to 1 container
-  (only Bagno's 0.69); removing all demolitions drops stale Generale SMAL-001.
+  -> 1.55 summed once: one container and two trips, TERM-CAL-001 preserved (qty=1).
+- Case B: Cucina re-analysis removing demolitions -> the debris drops to 1 container
+  (only Bagno's 0.69); removing all demolitions drops the stale debris of Generale.
 - Case C: Carried Bagno (30 mq PAV-001) + new Soggiorno (25 mq PAV-001)
   -> NO automatic volume discount: both rooms keep the price-book unit price
   (discounts are reserved for the future admin discount system).
@@ -54,6 +54,8 @@ from src.tools import quote_tools
 from src.utils.datetime_utils import utc_now
 from tests.unit.test_room_quote import _file, _project, _quote
 
+pytestmark = pytest.mark.usefixtures("price_book_with_old_codes")
+
 PID = "project-carry-over-specs-1"
 UID = "uid-carry-1"
 
@@ -95,7 +97,7 @@ def _spec(
         measures=measures or [],
         packages=packages or [],
         extra_items=extra_items or [],
-        library_version="2.1.0",
+        library_version="3.0.0",
         generated_at=utc_now(),
     )
 
@@ -115,9 +117,14 @@ def _book_price(sku: str) -> float:
     raise KeyError(sku)
 
 
+def _debris(built: BuiltDraft) -> list[tuple[str, str | None, float]]:
+    return [(i.sku, i.room_id, i.qty) for i in built.quote.items if i.sku.startswith("SMAL")]
+
+
 def test_case_a_smal_fractions_summed_and_singleton_preserved() -> None:
     """Case A: Bagno (SMAL-001 0.69 + TERM-CAL-001 1) carried + Cucina (SMAL-001 0.86) new
-    -> SMAL-001 = 2 containers (1.55 rounded once), TERM-CAL-001 preserved (qty=1)."""
+    -> 1.55 summed once: one container and two trips (each share rounded alone would pay two
+    containers), TERM-CAL-001 preserved (qty=1)."""
     bagno_spec = _spec(
         extra_items=[
             StoredExtraItem(sku="BAG-SAN-001", qty=1),
@@ -150,9 +157,8 @@ def test_case_a_smal_fractions_summed_and_singleton_preserved() -> None:
         stored_specs={"bagno1": bagno_spec},
     )
 
-    smal = [i for i in built.quote.items if i.sku == "SMAL-001"]
     caldaia = [i for i in built.quote.items if i.sku == "TERM-CAL-001"]
-    assert [(i.room_id, i.qty) for i in smal] == [(DEFAULT_ROOM_ID, 2.0)]
+    assert _debris(built) == [("SMAL-001", DEFAULT_ROOM_ID, 1.0), ("SMAL-003", DEFAULT_ROOM_ID, 2.0)]
     assert [(i.room_id, i.qty) for i in caldaia] == [(DEFAULT_ROOM_ID, 1.0)]
     assert any(i.sku == "BAG-SAN-001" and i.room_id == "bagno1" for i in built.quote.items)
     assert any(i.sku == "CUC-TOP-002" and i.room_id == "cucina1" for i in built.quote.items)
@@ -164,7 +170,7 @@ def test_case_a_smal_fractions_summed_and_singleton_preserved() -> None:
 
 def test_case_a_carried_room_with_only_project_wide_skus_preserved() -> None:
     """Even if Bagno only produced project-wide SKUs (so current only had 'generale'),
-    re-expanding its stored spec preserves both SMAL-001 share and TERM-CAL-001."""
+    re-expanding its stored spec preserves both the debris share and TERM-CAL-001."""
     bagno_spec = _spec(
         extra_items=[
             StoredExtraItem(sku="SMAL-001", qty=0.69),
@@ -195,13 +201,13 @@ def test_case_a_carried_room_with_only_project_wide_skus_preserved() -> None:
         stored_specs={"bagno1": bagno_spec},
     )
 
-    assert [(i.room_id, i.qty) for i in built.quote.items if i.sku == "SMAL-001"] == [(DEFAULT_ROOM_ID, 2.0)]
+    assert _debris(built) == [("SMAL-001", DEFAULT_ROOM_ID, 1.0), ("SMAL-003", DEFAULT_ROOM_ID, 2.0)]
     assert [(i.room_id, i.qty) for i in built.quote.items if i.sku == "TERM-CAL-001"] == [(DEFAULT_ROOM_ID, 1.0)]
 
 
 def test_case_b_removing_demolitions_lowers_smal_containers() -> None:
-    """Case B: Turn 1 had Bagno (0.69) + Cucina (0.86) = 2 containers.
-    Turn 2 re-analyses Cucina without demolitions -> SMAL-001 drops to 1 container."""
+    """Case B: Turn 1 had Bagno (0.69) + Cucina (0.86) = one container and two trips.
+    Turn 2 re-analyses Cucina without demolitions -> the debris drops to 1 container."""
     bagno_spec = _spec(
         extra_items=[
             StoredExtraItem(sku="BAG-SAN-001", qty=1),
@@ -227,7 +233,7 @@ def test_case_b_removing_demolitions_lowers_smal_containers() -> None:
         ],
         ROOMS, to_quote=True,
     )
-    assert [(i.room_id, i.qty) for i in turn1.quote.items if i.sku == "SMAL-001"] == [(DEFAULT_ROOM_ID, 2.0)]
+    assert _debris(turn1) == [("SMAL-001", DEFAULT_ROOM_ID, 1.0), ("SMAL-003", DEFAULT_ROOM_ID, 2.0)]
     current = _current_from(turn1)
 
     cucina_no_demo = _unit("cucina1", "Cucina", _line("CUC-TOP-002", "3", origin="extra"))
@@ -238,13 +244,13 @@ def test_case_b_removing_demolitions_lowers_smal_containers() -> None:
         stored_specs={"bagno1": bagno_spec},
     )
 
-    assert [(i.room_id, i.qty) for i in built.quote.items if i.sku == "SMAL-001"] == [(DEFAULT_ROOM_ID, 1.0)]
+    assert _debris(built) == [("SMAL-001", DEFAULT_ROOM_ID, 1.0)]
     assert [(i.room_id, i.qty) for i in built.quote.items if i.sku == "TERM-CAL-001"] == [(DEFAULT_ROOM_ID, 1.0)]
 
 
 def test_case_b_removing_all_demolitions_drops_stale_generale_smal() -> None:
-    """When no room produces SMAL-001 anymore and all rooms are accounted for via specs,
-    the stale AI SMAL-001 in Generale is removed."""
+    """When no room produces debris anymore and all rooms are accounted for via specs,
+    the stale AI debris line in Generale is removed."""
     bagno_spec = _spec(extra_items=[StoredExtraItem(sku="BAG-SAN-001", qty=1)])
     turn1 = build_draft(
         PID, UID,
@@ -258,7 +264,7 @@ def test_case_b_removing_all_demolitions_drops_stale_generale_smal() -> None:
         ],
         ROOMS, to_quote=True,
     )
-    assert any(i.sku == "SMAL-001" for i in turn1.quote.items)
+    assert _debris(turn1) == [("SMAL-003", DEFAULT_ROOM_ID, 2.0)]
     current = _current_from(turn1)
 
     cucina_no_demo = _unit("cucina1", "Cucina", _line("CUC-TOP-002", "3", origin="extra"))
@@ -269,7 +275,7 @@ def test_case_b_removing_all_demolitions_drops_stale_generale_smal() -> None:
         stored_specs={"bagno1": bagno_spec},
     )
 
-    assert [i for i in built.quote.items if i.sku == "SMAL-001"] == []
+    assert _debris(built) == []
     assert DEFAULT_ROOM_ID not in [r.room_id for r in built.quote.rooms]
 
 
@@ -428,7 +434,9 @@ async def test_quote_tools_passes_stored_specs_for_pre_aggregation_carry_over() 
         await _quote()
 
     quote = mocks["saved"].await_args.args[2]
-    assert [(i.room_id, i.qty) for i in quote.items if i.sku == "SMAL-001"] == [(DEFAULT_ROOM_ID, 2.0)]
+    assert [(i.sku, i.room_id, i.qty) for i in quote.items if i.sku.startswith("SMAL")] == [
+        ("SMAL-001", DEFAULT_ROOM_ID, 1.0), ("SMAL-003", DEFAULT_ROOM_ID, 2.0),
+    ]
     assert [(i.room_id, i.qty) for i in quote.items if i.sku == "TERM-CAL-001"] == [(DEFAULT_ROOM_ID, 1.0)]
 
 
@@ -523,7 +531,7 @@ def test_a_line_the_team_took_out_does_not_come_back_in_an_untouched_room() -> N
 
     assert _places(built, "BAG-RIV-001") == []
     assert built.quote.items == [i for i in untouched.quote.items if i.sku != "BAG-RIV-001"]
-    assert untouched.quote.financials.subtotal - built.quote.financials.subtotal == Decimal("526.68")
+    assert untouched.quote.financials.subtotal - built.quote.financials.subtotal == Decimal("1029.00")
 
 
 def test_a_line_the_team_replaced_leaves_only_the_new_one() -> None:
@@ -532,7 +540,7 @@ def test_a_line_the_team_replaced_leaves_only_the_new_one() -> None:
         for i in _bath_draft()
     ]
     built = _with_the_kitchen(items)
-    assert (_places(built, "BAG-RIV-001"), _places(built, "TEAM-RIV")) == ([], [("bagno1", 13.86)])
+    assert (_places(built, "BAG-RIV-001"), _places(built, "TEAM-RIV")) == ([], [("bagno1", 20.58)])
 
 
 @pytest.mark.parametrize("target", ["soggiorno1", DEFAULT_ROOM_ID])
@@ -584,7 +592,7 @@ def test_a_line_given_again_by_a_newer_analysis_stays_out_with_a_check() -> None
 def test_a_line_the_team_put_back_is_quoted_without_a_check() -> None:
     given_again = BATH.model_copy(update={"generated_at": utc_now() + timedelta(minutes=5)})
     built = _with_the_kitchen(_bath_draft(), given_again)
-    assert _places(built, "BAG-RIV-001") == [("bagno1", 13.86)]
+    assert _places(built, "BAG-RIV-001") == [("bagno1", 20.58)]
     assert not [w for w in built.ai_warnings if w.kind == TAKEN_OUT_AGAIN_KIND]
 
 

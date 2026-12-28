@@ -22,6 +22,8 @@ from tests.unit.firestore_fakes import FakeTransaction
 from tests.unit.test_quoted_works import _analysis
 from tests.unit.test_room_quote import _quote, _s
 
+pytestmark = pytest.mark.usefixtures("price_book_with_old_codes")
+
 CONTAINER, BOILER, PANEL = "SMAL-001", "TERM-CAL-001", "IMP-EL-002"
 CHANGES: dict[str, dict[str, Any]] = {"qty": {"qty": 2}, "price": {"unit_price": 450.0},
                                       "both": {"qty": 2, "unit_price": 450.0}}
@@ -63,7 +65,7 @@ async def _confirmed(items: list[QuoteItem], had: list[QuoteItem], mq: float = 6
     return quote, request.ai_warnings
 
 
-@pytest.mark.parametrize(("how", "subtotal"), [("qty", "4478.08"), ("price", "4168.08"), ("both", "4618.08")])
+@pytest.mark.parametrize(("how", "subtotal"), [("qty", "5650.10"), ("price", "5340.10"), ("both", "5790.10")])
 async def test_the_card_keeps_one_container_the_team_corrected(how: str, subtotal: str) -> None:
     items = await card._quoted_bath()
     edited = _edit(items, CONTAINER, how)
@@ -76,7 +78,7 @@ async def test_the_card_keeps_one_container_the_team_corrected(how: str, subtota
 
 
 @pytest.mark.parametrize("relay", [True, False], ids=["with_the_team", "client_draft"])
-@pytest.mark.parametrize(("how", "subtotal"), [("qty", "5318.08"), ("price", "5008.08"), ("both", "5458.08")])
+@pytest.mark.parametrize(("how", "subtotal"), [("qty", "6490.10"), ("price", "6180.10"), ("both", "6630.10")])
 async def test_the_chat_keeps_one_container_the_team_corrected(how: str, subtotal: str, relay: bool) -> None:
     items = chat._bath_lines()
     edited = _edit(items, CONTAINER, how)
@@ -88,10 +90,21 @@ async def test_the_chat_keeps_one_container_the_team_corrected(how: str, subtota
     assert quote.financials.subtotal == Decimal(subtotal)
 
 
-@pytest.mark.parametrize(("how", "mq", "subtotal", "checked"), [
-    ("price", 20, "7698.60", True), ("qty", 20, "8008.60", True), ("price", 6, "4168.08", False),
+# 20 mq give 2 containers and a trip: the trip is never added to the team's line, the team is told.
+TRIP_CHECK = (
+    "SMAL-001: riga modificata da SYD, lasciata com'è. La voce nuova che la sostituisce (SMAL-003) "
+    "non è aggiunta: verificare se resta qualcosa da quotare a mano"
+)
+
+
+@pytest.mark.parametrize(("how", "mq", "subtotal", "checks"), [
+    ("price", 20, "8494.15", [TRIP_CHECK, team_line_note(CONTAINER)]),
+    ("qty", 20, "8804.15", [TRIP_CHECK]),  # the team's 2 containers are the computed ones
+    ("price", 6, "5340.10", []),
 ], ids=["more-debris-price", "more-debris-qty", "only-the-price"])
-async def test_the_team_is_told_when_its_quantity_differs(how: str, mq: float, subtotal: str, checked: bool) -> None:
+async def test_the_team_is_told_when_its_quantity_differs(
+    how: str, mq: float, subtotal: str, checks: list[str]
+) -> None:
     """The corrected container stays when the debris grows; a price alone is no news."""
     items = await card._quoted_bath()
     edited = _edit(items, CONTAINER, how)
@@ -99,7 +112,7 @@ async def test_the_team_is_told_when_its_quantity_differs(how: str, mq: float, s
 
     assert _lines(quote.items) == _lines(edited)
     assert quote.financials.subtotal == Decimal(subtotal)
-    assert _home_checks(warnings) == ([team_line_note(CONTAINER)] if checked else [])
+    assert _home_checks(warnings) == checks
 
 
 async def test_a_line_the_team_added_stays_beside_the_computed_one() -> None:
@@ -159,7 +172,7 @@ async def _team_edits(how: str) -> Any:
     return db
 
 
-@pytest.mark.parametrize(("how", "subtotal"), [("qty", "5458.08"), ("price", "5148.08")])
+@pytest.mark.parametrize(("how", "subtotal"), [("qty", "6630.10"), ("price", "6320.10")])
 async def test_an_applied_proposal_keeps_one_container(how: str, subtotal: str) -> None:
     db = await _team_edits(how)
     spec = applied.WITH_POINTS
@@ -177,7 +190,7 @@ async def test_an_applied_proposal_keeps_one_container(how: str, subtotal: str) 
     assert built.quote.financials.subtotal == Decimal(subtotal)
 
 
-@pytest.mark.parametrize(("how", "subtotal"), [("qty", "5318.08"), ("price", "5008.08")])
+@pytest.mark.parametrize(("how", "subtotal"), [("qty", "6490.10"), ("price", "6180.10")])
 async def test_a_restored_revision_keeps_one_container(how: str, subtotal: str) -> None:
     db = await _team_edits(how)
     items = [QuoteItem.model_validate(i) for i in db.get_data(*applied.QUOTE)["items"]]

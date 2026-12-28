@@ -19,6 +19,7 @@ from src.services.quote_carry_over import CurrentQuote
 from src.services.quoted_works import QuotedWorks, add_quoted_works, quoted_works
 from src.utils.datetime_utils import utc_now
 from tests.unit.new_price_book import new_book as _new_book
+from tests.unit.new_price_book import old_book
 from tests.unit.test_quote_carry_over_specs import PID, ROOMS, UID, _line, _spec, _unit
 from tests.unit.test_quoted_works import _analysis
 
@@ -52,12 +53,12 @@ def _with_the_new_codes() -> Iterator[None]:
 
 
 def test_every_replaced_code_has_a_new_one() -> None:
-    seed = {i["sku"] for i in price_book.seed_items()}
     update = load_update()
     new = {n.item.sku for n in update.new_items}
+    every_code = {i["sku"] for i in _new_book()}
 
-    assert {old: set(successors(old)) for old in seed if successors(old)} == REPLACED
-    assert not new & seed
+    assert {old: set(successors(old)) for old in every_code if successors(old)} == REPLACED
+    assert new <= {i["sku"] for i in price_book.seed_items()}
     # IMP-ID-001 stays: the bathroom still uses it, only the kitchen has its own.
     assert set(update.retired) == set(REPLACED) - {"IMP-ID-001"}
 
@@ -72,13 +73,25 @@ def test_the_update_has_the_confirmed_prices() -> None:
 def test_what_the_update_says_it_replaces_is_the_bundled_price_book() -> None:
     """A wrong `was` would read as a hand edit of the admin. The seed takes the new values with L4."""
     seed = {i["sku"]: i for i in price_book.seed_items()}
+    old = {i["sku"]: i for i in old_book()}
     update = load_update()
     for change in update.price_changes:
         for field, was in change.was.model_dump(exclude_unset=True).items():
             assert seed[change.sku].get(field) in (was, getattr(change.now, field)), (change.sku, field)
     for sku, was in update.retired.items():
+        assert sku not in seed, sku
         for field, value in was.model_dump(exclude_unset=True).items():
-            assert sku not in seed or seed[sku].get(field) == value, (sku, field)
+            assert old[sku].get(field) == value, (sku, field)
+
+
+def test_the_bundled_price_book_has_the_new_codes_and_prices() -> None:
+    seed = {i["sku"]: i for i in price_book.seed_items()}
+    update = load_update()
+    for new in update.new_items:
+        assert seed.get(new.item.sku) == new.item.model_dump(exclude_none=True), new.item.sku
+    for change in update.price_changes:
+        for field, now in change.now.model_dump(exclude_unset=True).items():
+            assert seed[change.sku].get(field) == now, (change.sku, field)
 
 
 def test_the_new_price_book_can_be_saved() -> None:

@@ -23,6 +23,8 @@ from src.utils.datetime_utils import utc_now
 from tests.unit.test_quote_relay_proposal import RELAYED, WITH_THE_TEAM
 from tests.unit.test_room_quote import ANALYSES, ROOMS, _file, _project, _quote, _stored
 
+pytestmark = pytest.mark.usefixtures("price_book_with_old_codes")
+
 GENERALE, BAGNO, CUCINA = ROOMS
 NOTHING_NEW = InsightAnalysis(summary="Cucina già descritta", completeness_score=0.9)
 NO_KITCHEN_WORK = {"Cucina": NOTHING_NEW, "Generale": ANALYSES["Generale"]}

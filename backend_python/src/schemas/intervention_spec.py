@@ -166,7 +166,7 @@ class ClientRequest(BaseModel):
     intent: RequestIntent
     element: RequestElement = "altro"
     words: str
-    # What satisfies it according to the model: SKUs, packages, or the text of a manual work.
+    # What satisfies it according to the model: SKUs, packages, conditions, or the text of a manual work.
     covered_by: list[str] = Field(default_factory=list)
 
     @field_validator("element", mode="before")

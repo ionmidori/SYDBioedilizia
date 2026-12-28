@@ -6,7 +6,6 @@ import pytest
 from src.core.money import line_total
 from src.schemas.quote import QuoteItem, QuoteRoom
 from src.schemas.room import DEFAULT_ROOM_ID, RoomBrief, RoomSchema
-from src.services import price_book
 from src.services.room_aggregation import (
     RULES_PATH,
     AggregationRules,
@@ -17,6 +16,7 @@ from src.services.room_aggregation import (
     with_subtotals,
 )
 from src.utils.datetime_utils import utc_now
+from tests.unit.new_price_book import new_book
 
 
 def _item(sku: str, qty: float, room_id: str, unit_price: float = 100.0, unit: str = "cad") -> QuoteItem:
@@ -57,7 +57,7 @@ def _by_sku(items: list[QuoteItem]) -> dict[str, list[QuoteItem]]:
 def test_every_sku_of_the_rules_is_in_the_price_book():
     """A rule on a SKU the price book does not have would silently never apply."""
     rules = load_rules()
-    known = {item["sku"] for item in price_book.seed_items()}
+    known = {item["sku"] for item in new_book()}
     assert rules.named_skus(), "the bundled rules did not load"
     assert sorted(rules.named_skus() - known) == []
 
@@ -70,6 +70,16 @@ def test_the_bundled_rules_are_well_formed():
     # A SKU is either the home's or a room's: never both.
     assert not rules.project_wide_skus & rules.keep_separate_skus
     assert "volume_discounts" not in raw
+
+
+def test_the_bundled_rules_place_the_new_codes():
+    """One boiler per home (the old code too), debris by trips, the new bathroom lines per room."""
+    rules = load_rules()
+    assert {"TERM-CAL-001", "TERM-CAL-002", "TERM-CAL-003"} <= rules.singleton_skus
+    assert (rules.trip_sku, rules.trip_capacity_mc) == ("SMAL-003", Decimal(2))
+    assert {
+        "BAG-POSA-001", "BAG-PIATTO-001", "BAG-IMP-002", "DEM-009", "DEM-010", "CUC-ID-001", "CUC-RIV-001",
+    } <= rules.keep_separate_skus
 
 
 def test_unreadable_rules_merge_nothing(monkeypatch, tmp_path):

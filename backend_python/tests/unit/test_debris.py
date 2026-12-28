@@ -113,7 +113,7 @@ def test_without_the_trip_in_the_price_book_only_containers() -> None:
 
 def test_a_chat_without_rooms_pays_whole_containers(monkeypatch: pytest.MonkeyPatch) -> None:
     """The full bathroom of 6 mq with the bundled rules and price book: 0.69 of a container was
-    priced as such (3980.28 in total), now it is a container."""
+    priced as such, now it is a container."""
     for module in (quote_build, room_aggregation):
         monkeypatch.setattr(module, "load_rules", load_rules)
     PricingService.reset_price_book_cache()
@@ -126,7 +126,7 @@ def test_a_chat_without_rooms_pays_whole_containers(monkeypatch: pytest.MonkeyPa
     built = build_draft(PID, UID, [UnitBuild(None, None, expansion, None)], [], to_quote=False)
 
     assert [(i.qty, i.room_id) for i in built.quote.items if i.sku == CONTAINER] == [(1.0, None)]
-    assert built.quote.financials.subtotal == Decimal("4098.08")
+    assert built.quote.financials.subtotal == Decimal("5270.10")
 
 
 def test_a_chat_without_rooms_merges_containers_and_trips() -> None:

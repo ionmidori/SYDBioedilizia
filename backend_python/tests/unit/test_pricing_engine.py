@@ -33,11 +33,11 @@ class TestLoadPriceBook:
 
 class TestGetItemBySku:
     def test_known_sku_returns_correct_item(self):
-        """DEM-001 must be in the master price book at 25.00 €/unit."""
+        """DEM-001 must be in the master price book at 27.50 €/unit."""
         item = PricingService.get_item_by_sku("DEM-001")
         assert item is not None
         assert item["sku"] == "DEM-001"
-        assert item["unit_price"] == 25.0
+        assert item["unit_price"] == 27.5
 
     def test_unknown_sku_returns_none(self):
         """Lookups for non-existent SKUs must return None, not raise."""
@@ -96,8 +96,8 @@ class TestCreateQuoteFromSkus:
         quote = PricingService.create_quote_from_skus("proj1", "user1", sku_list)
         assert len(quote.items) == 1
         assert quote.items[0].sku == "DEM-001"
-        assert quote.items[0].total == 250.0  # 10 × 25.0
-        assert quote.financials.grand_total == pytest.approx(305.0, abs=0.01)  # + 22% VAT
+        assert quote.items[0].total == 275.0  # 10 × 27.5
+        assert quote.financials.grand_total == pytest.approx(335.5, abs=0.01)  # + 22% VAT
 
     def test_unknown_sku_in_list_is_skipped(self):
         """SKUs not in the price book must be silently skipped (no KeyError)."""

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from typing import Any
 
 from src.schemas.quote import ManualWorkItem, QuoteItem, RevisionChange
@@ -44,6 +44,21 @@ def only_drops(
     adds = bool(new - old) or bool(new_manual - old_manual)
     drops = bool(old - new) or bool(old_manual - new_manual)
     return drops and not adds
+
+
+def only_asked_goes(
+    before: Iterable[QuoteItem], after: Iterable[QuoteItem],
+    before_manual: Iterable[ManualWorkItem], after_manual: Iterable[ManualWorkItem],
+    asked: Collection[tuple[str | None, str]],
+) -> bool:
+    """The client asked to leave out a line `before` has (`asked`: room and SKU), and nothing
+    else leaves: no other line, no hand-quoted work. That line may be gone or still there."""
+    before = list(before)
+    if not {(item.room_id, item.sku) for item in before} & set(asked):
+        return False
+    if {(w.room_id, w.work) for w in before_manual} - {(w.room_id, w.work) for w in after_manual}:
+        return False
+    return all((room_id, sku) in asked for room_id, sku, _ in _works(before) - _works(after))
 
 
 def _room_works(

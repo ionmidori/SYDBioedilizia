@@ -61,6 +61,16 @@ def _price_book_without_firestore():
     PricingService.reset_price_book_cache()
 
 
+@pytest.fixture
+def price_book_with_old_codes(_price_book_without_firestore):
+    """The price book before `scripts/update_price_book.py` runs: the codes card L4
+    takes out of the bundled one are still priced."""
+    from src.services.pricing_service import PricingService
+    from tests.unit.new_price_book import new_book
+
+    PricingService.apply_price_book(new_book(), version=0)
+
+
 @pytest.fixture(autouse=True)
 def _company_info_without_firestore():
     """Tests serve the bundled company info: CompanyInfoService must not reach

@@ -101,6 +101,14 @@ class TestBuildSystemPrompt:
         assert "mai nelle `measures`, che restano nette" in prompt
         assert "nette e senza scarto" in prompt
 
+    def test_a_condition_the_client_asks_is_tied_to_their_words(self, engine: InsightEngine) -> None:
+        """A change for the team that only takes lines out passes only when the analysis says
+        which words of the client ask it (`client_requests.asked_out`)."""
+        prompt = engine._build_system_prompt(self._MOCK_PRICE, self._MOCK_ASSEMBLY)
+        phase = prompt.split("**FASE 3")[1].split("**FASE 4")[0]
+        assert "va nel `covered_by` di quella richiesta" in phase
+        assert "covered_by `if_sopra_esistente`" in phase
+
     def test_system_prompt_contains_instructions(self, engine: InsightEngine) -> None:
         prompt = engine._build_system_prompt(self._MOCK_PRICE, self._MOCK_ASSEMBLY)
         assert "Geometra" in prompt or "Quantity Surveyor" in prompt
@@ -153,7 +161,7 @@ class TestAssemblyPrompt:
         prompt = engine._build_assembly_prompt()
         for assembly in library.assemblies:
             assert assembly.id in prompt
-        assert "Rubinetteria (fornitura)" in prompt
+        assert "Posa della rubinetteria" in prompt
 
     def test_assembly_prompt_has_measures_conditions_elements_and_no_formulas(self, engine: InsightEngine) -> None:
         """The backend computes the quantities: the model gets what to give, never a formula."""
@@ -167,8 +175,25 @@ class TestAssemblyPrompt:
         assert f"`mq` = {MEASURE_LABELS['mq']}" in bath
         assert "`sanitari` (Sanitari)" in bath
         assert "`if_cottura_gas`" in prompt
+        doors = prompt.split("(`ASM-PORTE-INTERNE`)", 1)[1].split("###", 1)[0]
+        assert "il backend usa `if_battente`" in doors, "the default alternative is explained"
         windows = prompt.split("(`ASM-INFISSI`)", 1)[1].split("###", 1)[0]
-        assert "il backend usa `if_pvc`" in windows, "the default alternative is explained"
+        assert "`if_pvc`" in windows and "`if_alluminio`" in windows, "conditions of works by hand"
+
+    def test_the_prompt_asks_no_waste(self, engine: InsightEngine) -> None:
+        """The prices include the waste, and the walls are gross (L4, §000.3)."""
+        prompt = engine._build_system_prompt("", "")
+        assert "+5%" not in prompt
+        assert "aperture" not in prompt
+
+    def test_the_prompt_explains_the_new_choices_and_the_debris(self, engine: InsightEngine) -> None:
+        prompt = engine._build_system_prompt("", "")
+        for condition in (
+            "if_sopra_esistente", "if_vasca_nuova", "if_rimozione_vasca", "if_induzione", "if_cucina_da_rimontare",
+            "if_solo_pittura", "if_rasatura_zl", "if_cambio_caldaia", "if_interno",
+        ):
+            assert f"`{condition}`" in prompt
+        assert "`SMAL-003`" in prompt
 
     def test_every_package_and_element_named_in_the_system_prompt_exists(self, engine: InsightEngine) -> None:
         """Rules and few-shot name packages and elements: a stale name would teach a value the schema rejects."""
