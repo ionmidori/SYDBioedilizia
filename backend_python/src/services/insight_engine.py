@@ -83,7 +83,7 @@ MeasureSource = Literal["declared", "photo", "estimated"]
 
 class SpecMeasure(BaseModel):
     """A room measure a package formula uses, with where it comes from."""
-    name: str = Field(..., description="One of the formula measures (mq, mq_pareti, n_finestre...)")
+    name: str = Field(..., description="One of the formula measures (mq, mq_pareti, n_porte...)")
     # Same bound as RoomBrief: a home measure, never astronomic (le also rejects inf).
     value: float = Field(..., ge=0, le=10_000, description="Value of the measure (m², m or pieces)")
     source: MeasureSource = Field(
@@ -653,20 +653,21 @@ vasca; `if_induzione`, `if_cappa`, `if_cucina_da_rimontare` = la cucina di oggi 
 
 **FASE 2 — DAI LE MISURE**
 In `measures` dai ogni misura richiesta dai pacchetti scelti, un valore per misura, con la sua fonte.
-Se la conversazione descrive più stanze con valori diversi della stessa misura (es. bagno 5 mq e
-cucina 12 mq), dalli tutti: il backend chiede al cliente di separare le stanze.
+Se la chat descrive più stanze con valori diversi della stessa misura (es. bagno 5 mq e
+cucina 12 mq), dalli tutti: il backend chiede di separare le stanze.
 Se il cliente corregge una misura della stessa stanza (es. scheda stanza 5 mq, poi in chat "il bagno
 è 8 metri quadri"), vale l'ultimo valore detto dal cliente: la scheda stanza può essere più vecchia
-della conversazione. Dai quel valore, con fonte `declared`.
+della chat. Dai quel valore, con fonte `declared`.
 Le fonti:
 - `declared`: l'ha detta il cliente o è nella scheda stanza;
 - `photo`: viene dal blocco misure o dall'analisi della foto, nette e senza scarto;
 - `estimated`: stima su medie italiane, SOLO per `mq` (pavimento) e `mq_pareti` (pareti da trattare)
   quando conosci il tipo di stanza. Usa il centro della forbice: Bagno 6 mq | Cucina 12 mq |
   Camera 14 mq | Soggiorno 25 mq; pareti ≈ 4 × √mq × 2.7 (altezza media), porte e finestre comprese.
-  Con una superficie stimata il preventivo è indicativo: `completeness_score` al massimo 0.8.
-Tutte le altre misure (`mq_parete` = la parete da abbattere, `ml_*`, `n_*`) non si stimano: se il
-cliente non le ha dette e la foto non le mostra, omettile (il backend le chiede al cliente).
+  Con superficie stimata il preventivo è indicativo: `completeness_score` al massimo 0.8.
+Le altre (`mq_parete` = la parete da abbattere, `ml_*`, `n_*`) non si stimano: se non dette né in
+foto, omettile (il backend le chiede).
+Finestre: in `windows` solo ciò che il cliente ha detto, apertura compresa; mai mq.
 
 **FASE 3 — ELEMENTI DA TENERE E RICHIESTE**
 In `element_choices` metti solo gli elementi che il cliente NON vuole sostituire:

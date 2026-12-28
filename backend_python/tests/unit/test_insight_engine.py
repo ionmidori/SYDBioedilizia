@@ -188,6 +188,10 @@ class TestAssemblyPrompt:
         assert "if_infissi" not in prompt, "the code sets them"
         assert "n_finestre" not in prompt and "mq_finestre" not in prompt, "the code computes them"
 
+    def test_the_prompt_asks_only_what_the_client_said_about_windows(self, engine: InsightEngine) -> None:
+        prompt = engine._build_system_prompt("", "")
+        assert "in `windows` solo ciò che il cliente ha detto, apertura compresa; mai mq" in prompt
+
     def test_the_prompt_asks_no_waste(self, engine: InsightEngine) -> None:
         """The prices include the waste, and the walls are gross (L4, §000.3)."""
         prompt = engine._build_system_prompt("", "")
