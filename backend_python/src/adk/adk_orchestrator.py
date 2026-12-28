@@ -529,6 +529,13 @@ async def _media_label_part(ref: str, file_type: str, session_id: str, room_labe
     return types.Part(text=f"\n{_media_label_for(doc, file_type, room_labels)}\n")
 
 
+# The model stopped before any text (output cap, safety block, empty reply) and no
+# tool ran: without this the client sees nothing at all.
+NO_REPLY_MESSAGE = (
+    "Non sono riuscito a rispondere. Riprova, magari scrivendo la richiesta in modo diverso o più breve."
+)
+
+
 class _TurnText:
     """Visible assistant text of one turn, streamed token by token.
 
@@ -1086,6 +1093,9 @@ class ADKOrchestrator(BaseOrchestrator):
                         yield chunk
                     return
 
+                # An error or a question already reached the client.
+                answered_otherwise = False
+                model_error: str | None = None
                 try:
                     # 180s hard timeout (3 minutes) — image generation and agent logic can be slow.
                     # This ensures a clean error message reaches the client if it truly hangs.
@@ -1102,8 +1112,11 @@ class ADKOrchestrator(BaseOrchestrator):
                                     yield chunk
                                 continue
                             logger.debug(f"[ADK] Event: {getattr(event, 'event_type', 'content')}")
+                            if isinstance(code := getattr(event, "error_code", None), str):
+                                model_error = code
                             # ── Handle Interrupts (HITL) ──
                             if getattr(event, "event_type", None) == "interrupt":
+                                answered_otherwise = True
                                 payload = {
                                     "type": "interrupt",
                                     "payload": getattr(event, "payload", {})
@@ -1310,6 +1323,7 @@ class ADKOrchestrator(BaseOrchestrator):
                     await vertex_ai_breaker.on_success()
 
                 except TimeoutError:
+                    answered_otherwise = True
                     if turn is not None:
                         turn.set_outcome("timeout")
                     await vertex_ai_breaker.on_failure(
@@ -1332,6 +1346,15 @@ class ADKOrchestrator(BaseOrchestrator):
                     if turn is not None:
                         turn.add_persist((time.perf_counter() - waited) * 1000)
                 full_response = turn_text.text
+                if not (full_response or accumulated_tool_calls or answered_otherwise):
+                    logger.warning(
+                        "chat_turn_without_reply",
+                        extra={"event": "chat_turn_without_reply", "model_error": model_error},
+                    )
+                    if turn is not None:
+                        turn.set_outcome("no_reply")
+                    async for chunk in stream_error(NO_REPLY_MESSAGE):
+                        yield chunk
                 if full_response or accumulated_tool_calls:
                     persist_started = time.perf_counter()
                     try:

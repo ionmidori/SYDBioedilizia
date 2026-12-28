@@ -426,4 +426,4 @@ async def test_validate_looks_models_up_concurrently(clean_registry):
 
 def test_the_output_cap_is_on_by_default():
     """A looping answer is billed until the model's own limit (65k) without it."""
-    assert type(settings).model_fields["LLM_MAX_OUTPUT_TOKENS"].default == 4096
+    assert type(settings).model_fields["LLM_MAX_OUTPUT_TOKENS"].default == 8192

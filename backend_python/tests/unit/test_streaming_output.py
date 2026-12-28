@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from google.adk.agents.run_config import StreamingMode
-from src.adk.adk_orchestrator import _TurnText
+from src.adk.adk_orchestrator import NO_REPLY_MESSAGE, _TurnText
 from src.adk.filters import MASKED_REPLY, StreamingOutputGuard
 from src.adk.guardrails import model_armor_after_model
 from tests.unit.test_adk_orchestrator import (
@@ -241,3 +241,56 @@ async def test_saved_messages_follow_the_user_retention(
     calls = mock_get_repo.return_value.save_message.call_args_list
     assert [c.kwargs["role"] for c in calls] == ["tool", "assistant"]
     assert all(c.kwargs["is_guest"] is expected_guest for c in calls)
+
+
+# ── A turn that ends with nothing to show ───────────────────────────────────
+
+
+def _no_content_event(error_code: str | None):
+    """What ADK yields for a reply stopped before any text (output cap, safety block)."""
+    return SimpleNamespace(content=None, error_code=error_code, partial=False, actions=None, author="quote")
+
+
+def _cut_text_event(text: str):
+    """A reply cut mid-sentence: ADK's aggregated event keeps the text and names the cut."""
+    event = _make_text_event(text, partial=False)
+    event.error_code = "MAX_TOKENS"
+    return event
+
+
+async def _stream(events: list) -> list:
+    orch = _make_orchestrator_with_events(events)
+    req, user = _make_request_and_user()
+    return [p for p in _parse_sse(await _collect_chunks(orch.stream_chat(req, user))) if isinstance(p, dict)]
+
+
+@pytest.mark.parametrize("events", [
+    pytest.param([_no_content_event("MAX_TOKENS")], id="cut by the output cap"),
+    pytest.param([_no_content_event("SAFETY")], id="blocked"),
+    pytest.param([_no_content_event(None)], id="empty"),
+])
+@patch("src.core.config.settings")
+@patch("src.adk.adk_orchestrator.get_conversation_repository")
+@patch("src.adk.adk_orchestrator.get_session_service")
+async def test_a_turn_with_nothing_to_show_says_so(mock_get_session, mock_get_repo, mock_settings, events):
+    _setup_mocks(mock_get_session, mock_get_repo, mock_settings)
+
+    parsed = await _stream(events)
+
+    assert [p["errorText"] for p in parsed if p.get("type") == "error"] == [NO_REPLY_MESSAGE]
+
+
+@pytest.mark.parametrize("events", [
+    pytest.param([_make_text_event("Ecco.", partial=False)], id="text"),
+    pytest.param([_make_text_event("Ecco ", partial=True), _cut_text_event("Ecco ")], id="text then cut"),
+    pytest.param([_make_function_call_event("get_company_info"), _no_content_event("MAX_TOKENS")], id="a tool ran"),
+])
+@patch("src.core.config.settings")
+@patch("src.adk.adk_orchestrator.get_conversation_repository")
+@patch("src.adk.adk_orchestrator.get_session_service")
+async def test_a_turn_that_showed_something_adds_no_error(mock_get_session, mock_get_repo, mock_settings, events):
+    _setup_mocks(mock_get_session, mock_get_repo, mock_settings)
+
+    parsed = await _stream(events)
+
+    assert not [p for p in parsed if p.get("type") == "error"]
