@@ -23,6 +23,7 @@ from src.schemas.intervention_spec import (
 )
 from src.services.insight_engine import InsightAnalysis
 from src.services.intervention_expansion import ExpandedLine, Expansion, ExpansionWarning, requested_actions
+from src.utils.data_sanitizer import sanitize_line
 
 logger = logging.getLogger(__name__)
 
@@ -128,6 +129,36 @@ def merge_requests(stored: Sequence[ClientRequest], fresh: Sequence[ClientReques
             extra={"cut": len(merged) - CLIENT_REQUESTS_MAX},
         )
     return merged[:CLIENT_REQUESTS_MAX]
+
+
+_CONDITION = re.compile(r"\bif_\w+")
+
+
+def _plain(text: str) -> str:
+    """Words as they are compared: no case, no punctuation."""
+    return " ".join(re.sub(r"\W+", " ", sanitize_line(text).casefold()).split())
+
+
+def asked_out(analysis: InsightAnalysis, library: AssemblyLibrary, said: Iterable[str]) -> set[str]:
+    """The SKUs the client asked to leave out through a condition. All three hold: the package
+    says the condition takes the line out (`unless`), the analysis chose it for that package,
+    and a request names it (`covered_by`) with words the client wrote (`said`). A condition
+    read from a photo, or one only the stored spec has, asks nothing."""
+    messages = [f" {_plain(message)} " for message in said]
+    named = {
+        condition
+        for request in analysis.client_requests
+        if (words := _plain(request.words)) and any(f" {words} " in message for message in messages)
+        for reference in request.covered_by
+        for condition in _CONDITION.findall(reference)
+    }
+    by_id = {assembly.id: assembly for assembly in library.assemblies}
+    return {
+        item.sku
+        for choice in analysis.packages if choice.assembly_id in by_id
+        for phase in by_id[choice.assembly_id].phases
+        for item in phase.skus if named.intersection(choice.conditions, item.unless)
+    }
 
 
 def with_constraints(spec: RoomInterventionSpec, fresh: Sequence[ClientRequest]) -> RoomInterventionSpec:
@@ -275,7 +306,11 @@ class _Placed:
     def of(cls, expansion: Expansion, analysis: InsightAnalysis, library: AssemblyLibrary) -> "_Placed":
         chosen = {choice.assembly_id for choice in analysis.packages}
         packages = {a.id: a.name for a in library.assemblies if a.id in chosen}
-        works = [*(m.work for m in expansion.manual_work), *analysis.unmapped_work_requests, *packages.values()]
+        conditions = (condition for choice in analysis.packages for condition in choice.conditions)
+        works = [
+            *(m.work for m in expansion.manual_work), *analysis.unmapped_work_requests,
+            *packages.values(), *conditions,
+        ]
         return cls(
             codes=frozenset({
                 *packages, *(line.sku for line in expansion.lines),

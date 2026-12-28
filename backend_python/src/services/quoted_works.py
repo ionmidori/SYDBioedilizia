@@ -93,6 +93,7 @@ class QuotedWorks:
     general_extras: Mapping[str, Decimal]  # the room's own part of the lines in "Generale"
     team_general: frozenset[str]  # the room's own lines there that the team edited: they stay by themselves
     base: Callable[[Collection[str]], Expansion]  # the lines of some of the stored packages
+    extras: frozenset[str] = frozenset()  # the single lines of the stored spec
 
     @property
     def empty(self) -> bool:
@@ -227,6 +228,7 @@ def quoted_works(
         general_extras=general_extras,
         team_general=team_general,
         base=base,
+        extras=frozenset(e.sku for e in spec.extra_items) if spec is not None else frozenset(),
     )
 
 
@@ -428,11 +430,12 @@ def add_quoted_works(
     sources: Mapping[str, StoredMeasureSource],
     lines_of: LinesOf,
     prezzario: Sequence[PrezzarioLine] = (),
+    asked_out: Collection[str] = (),
 ) -> MergedWorks | None:
     """The analysis with the quoted works it neither repeats nor drops; the same work in both
     is the new one. None when it changes nothing: the room stays as it is
     (`build_draft_keeping`). `sources`: where the new measures come from; `lines_of`: the
-    lines an analysis gives."""
+    lines an analysis gives. `asked_out`: the codes the client takes out with a condition."""
     by_id = {a.id: a for a in library.assemblies} if library is not None else {}
     library_uses = Counter(sku for a in by_id.values() for sku in _skus(a))
     project_wide = load_rules().project_wide_skus
@@ -549,7 +552,11 @@ def add_quoted_works(
 
     new_requests = {work_key(r) for r in analysis.unmapped_work_requests}
     new_articles = {f"{PREZZARIO_SKU_PREFIX}{line.codice}" for line in prezzario}
-    left = {sku: qty for sku, qty in lines.items() if qty >= MIN_QTY and sku not in new_skus | new_articles}
+    taken_off = _still_quoted(quoted, by_id, new_ids, asked_out)
+    left = {
+        sku: qty for sku, qty in lines.items()
+        if qty >= MIN_QTY and sku not in new_skus | new_articles | taken_off
+    }
     from_prezzario = [
         line for sku, line in quoted.prezzario.items() if sku in left and work_key(line.work) not in new_requests
     ]
@@ -584,6 +591,21 @@ def add_quoted_works(
         kept=bool(kept or items or requests or team_lines),
         home_drops=frozenset(gone_skus & quoted.home_skus),
     )
+
+
+def _still_quoted(
+    quoted: QuotedWorks, by_id: Mapping[str, Assembly], new_ids: Collection[str], asked_out: Collection[str]
+) -> set[str]:
+    """The codes a repeated package's stored condition already takes out and the quote still has,
+    asked again: they go. A single line of the spec, or a code another quoted package gives, stays."""
+    stored = {
+        item.sku
+        for pid, package in quoted.packages.items() if pid in new_ids and pid in by_id
+        for phase in by_id[pid].phases
+        for item in phase.skus if set(package.conditions).intersection(item.unless)
+    }
+    others = {sku for pid in quoted.packages if pid not in new_ids for sku in quoted.shares[pid]}
+    return (stored & set(asked_out)) - quoted.extras - others
 
 
 def team_line_note(sku: str) -> str:

@@ -30,7 +30,13 @@ from src.schemas.quote import ManualWorkItem, QuoteAiWarning, QuoteItem, QuoteRe
 from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, ROOM_TYPES, PhotoEstimate, RoomSchema
 from src.services.assembly_library import load_library
 from src.services.card_event import CARD_EVENT_TEXTS
-from src.services.client_requests import constraints, merge_requests, with_constraints, without_requests
+from src.services.client_requests import (
+    asked_out,
+    constraints,
+    merge_requests,
+    with_constraints,
+    without_requests,
+)
 from src.services.insight_engine import InsightAnalysis, InsightEngineError, SKUItemSuggestion, get_insight_engine
 from src.services.intervention_expansion import (
     MAIN_MEASURES,
@@ -71,7 +77,7 @@ from src.services.quote_build import (
 )
 from src.services.quote_carry_over import CarriedSections, CurrentQuote, priced_labels
 from src.services.quote_change_check import QuoteChange, asks_quote_change
-from src.services.quote_diff import adds_works, only_drops
+from src.services.quote_diff import adds_works, drops_only_asked, only_drops
 from src.services.quote_dossier import gather_dossier_inputs
 from src.services.quote_drafts import DraftSaveOutcome, read_current_quote, read_quote_status, save_ai_draft
 from src.services.quote_followup import ProposalStaged, proposed_room_ids, stage_proposal
@@ -619,6 +625,7 @@ class _Analysed:
     keeps_works: bool = False
     home_drops: frozenset[str] = frozenset()  # its lines in "Generale" the client takes out
     quoted_skus: frozenset[str] | None = None  # what the quote has in its section (None: not known)
+    asked_out: frozenset[str] = frozenset()  # the codes the client takes out with a condition
 
 
 @dataclass(frozen=True)
@@ -1157,6 +1164,7 @@ async def _analyse(
     persist_specs: bool = True,
     priced: bool = False,
     quoted_skus: frozenset[str] | None = None,
+    said: Sequence[str] = (),
 ) -> _UnitResult:
     """InsightEngine on one unit, then SKU and quantity validation, then the
     expansion of the spec into lines by code, with what the client confirmed on
@@ -1165,7 +1173,7 @@ async def _analyse(
     for a room the quote prices (`priced`), one without works over the works stored:
     `_empty_the_card` does it when the client takes the room out). When it is not
     stored, only the client's new limits are added to the stored one. `quoted_skus`: what
-    the quote has in the unit's section (`section_skus`)."""
+    the quote has in the unit's section (`section_skus`). `said`: the client's messages."""
     # 7. Analyze with Insight Engine (uses Gemini response_schema structured output)
     room_type = unit.room.room_type if unit.room else None
     analysis = await get_insight_engine().analyze_project_for_quote(
@@ -1192,6 +1200,7 @@ async def _analyse(
     # The works the price book lacks, priced from the regional prezzario for the team's
     # draft: looked up once here and stored on the spec (re-expansions never search again).
     prezzario = tuple(await price_unmapped(validated.unmapped_work_requests, analysis.unmapped_work_estimates))
+    asked = frozenset(asked_out(validated, library, said)) if library is not None else frozenset()
     # The works the quote already has for the room join the new ones (never replaced in silence).
     merged = None
     if unit.quoted is not None:
@@ -1201,7 +1210,7 @@ async def _analyse(
         def lines_of(part: InsightAnalysis) -> list[ExpandedLine]:
             return _expansion(part, resolve_measures(part, brief, unit.photo), library, confirmed, room_type).lines
 
-        merged = add_quoted_works(validated, unit.quoted, library, sources, lines_of, prezzario)
+        merged = add_quoted_works(validated, unit.quoted, library, sources, lines_of, prezzario, asked)
     if merged is not None:
         validated, prezzario = merged.analysis, merged.prezzario
     work_notes = merged.notes if merged is not None else ()
@@ -1233,6 +1242,7 @@ async def _analyse(
         keeps_works=merged is not None and merged.kept,
         home_drops=merged.home_drops if merged is not None else frozenset(),
         quoted_skus=quoted_skus,
+        asked_out=asked,
     )
     expansion, spec = _checked(analysed, expansion, stored, spec)
     return _UnitResult(
@@ -1974,6 +1984,7 @@ async def suggest_quote_items_wrapper(
             read_current_quote(db, target_project_id),
         )
         words = _client_words(history)
+        said = [*_earlier_client_words(history), words]
         quote_number = current.quote_number if current is not None else None
         # A quote exists: a message that changes nothing ends here, before an analysis that
         # never gives the same lines twice (30 Nov 2026: two proposals for "aggiungi di
@@ -2058,7 +2069,7 @@ async def suggest_quote_items_wrapper(
                         )
                         return await _analyse(
                             unit, session_id, target_project_id, stored_specs, persist_specs=not relay,
-                            priced=room.room_id in priced_ids,
+                            priced=room.room_id in priced_ids, said=said,
                             quoted_skus=section_skus(current_quote, room.room_id, has_quote=current is not None),
                         )
 
@@ -2073,7 +2084,7 @@ async def suggest_quote_items_wrapper(
                 results = [
                     await _analyse(
                         unit, session_id, target_project_id, stored_specs, persist_specs=not relay,
-                        quoted_skus=section_skus(current_quote, None, has_quote=current is not None),
+                        quoted_skus=section_skus(current_quote, None, has_quote=current is not None), said=said,
                     )
                 ]
         except* (InsightEngineError, GoogleAPIError, ValidationError, ChatFrozen) as errors:
@@ -2267,13 +2278,26 @@ async def suggest_quote_items_wrapper(
             before_after = (current_quote.items, built.quote.items, current_quote.manual_work, built.manual_work)
             return not adds_works(*before_after) and not only_drops(*before_after)
 
+        def asked_lines() -> set[tuple[str | None, str]]:
+            """The lines, by room, the client's own words take out with a condition of a package."""
+            asked = {(r.unit.section_id, sku) for r in results for sku in r.analysed.asked_out}
+            # A room's debris is in "Generale", as containers or as trips.
+            return asked | {
+                (section, code)
+                for room_id, sku in asked if sku in debris
+                for section in (room_id, DEFAULT_ROOM_ID) for code in debris
+            }
+
         def model_slip() -> bool:
             """The proposal only drops lines of the team's quote and the client asked no
             removal, or it is the same only because the lines the model left out were kept:
-            the model's slip, not a request (30 Nov 2026, MUR-004)."""
+            the model's slip, not a request (30 Nov 2026, MUR-004). Lines the client asked to
+            leave out with a condition are a request (28 Dic 2026: "posatelo sopra")."""
             if current_quote is None or asks_more() or given_again():
                 return False
             before_after = (current_quote.items, built.quote.items, current_quote.manual_work, built.manual_work)
+            if drops_only_asked(*before_after, asked_lines()):
+                return False
             return only_drops(*before_after) or (
                 any(r.analysed.keeps_works for r in results) and not adds_works(*before_after)
             )

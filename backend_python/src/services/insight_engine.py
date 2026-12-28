@@ -646,6 +646,8 @@ In `client_requests` elenca ogni lavoro e ogni limite chiesto dal cliente per qu
 in `element_choices`: `intent` (`do` fare, `keep` tenere, `do_not_touch` non toccare né spostare, `only_part`
 solo una parte), `element` (`altro` se nessuno corrisponde), `words` (le sue parole, copiate) e `covered_by`
 (codici o testi della specifica che la soddisfano). Se cambia idea, solo l'ultima richiesta.
+Una condizione che toglie lavori su richiesta del cliente va nel `covered_by` di quella richiesta:
+"posatelo sopra quello esistente" → covered_by `if_sopra_esistente`.
 L'elenco registra e basta: pacchetti, voci e misure si scelgono come sempre.
 
 **FASE 4 — VOCI SINGOLE E RICHIESTE FUORI LISTINO**

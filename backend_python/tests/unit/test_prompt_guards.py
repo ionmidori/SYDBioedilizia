@@ -127,7 +127,8 @@ _PROMPT_CEILINGS = {"syd_orchestrator": 26_952, "triage": 23_352, "design": 29_3
 _ALL_PROMPTS_CEILING = 123_418
 _TOOLS_CEILINGS = {"syd_orchestrator": 4_866, "triage": 5_933, "design": 8_372, "quote": 7_195}
 # 27 Dec 2026 (L4): what the new package conditions mean, the model chooses them.
-_INSIGHT_RULES_CEILING = 12_312  # without the price book and the packages, which grow with the data
+# 28 Dec 2026: a condition the client asks goes in `covered_by`, or the change never reaches the team.
+_INSIGHT_RULES_CEILING = 12_480  # without the price book and the packages, which grow with the data
 
 
 def _declared_length(tool) -> int:

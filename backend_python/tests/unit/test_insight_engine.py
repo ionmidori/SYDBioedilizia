@@ -101,6 +101,14 @@ class TestBuildSystemPrompt:
         assert "mai nelle `measures`, che restano nette" in prompt
         assert "nette e senza scarto" in prompt
 
+    def test_a_condition_the_client_asks_is_tied_to_their_words(self, engine: InsightEngine) -> None:
+        """A change for the team that only takes lines out passes only when the analysis says
+        which words of the client ask it (`client_requests.asked_out`)."""
+        prompt = engine._build_system_prompt(self._MOCK_PRICE, self._MOCK_ASSEMBLY)
+        phase = prompt.split("**FASE 3")[1].split("**FASE 4")[0]
+        assert "va nel `covered_by` di quella richiesta" in phase
+        assert "covered_by `if_sopra_esistente`" in phase
+
     def test_system_prompt_contains_instructions(self, engine: InsightEngine) -> None:
         prompt = engine._build_system_prompt(self._MOCK_PRICE, self._MOCK_ASSEMBLY)
         assert "Geometra" in prompt or "Quantity Surveyor" in prompt
