@@ -15,7 +15,13 @@ from src.core.exceptions import AppException
 from src.core.money import line_total
 from src.repositories.spec_store import CHAT_SPEC_KEY
 from src.schemas.assembly_library import MEASURE_LABELS, ElementAction
-from src.schemas.confirmation import ConfirmationUpdate, ElementChoiceState, ElementOption, MeasureState
+from src.schemas.confirmation import (
+    ConfirmationUpdate,
+    ElementChoiceState,
+    ElementOption,
+    MeasureState,
+    WindowState,
+)
 from src.schemas.intervention_spec import (
     ClientRequest,
     RoomInterventionSpec,
@@ -27,6 +33,7 @@ from src.schemas.intervention_spec import (
 )
 from src.schemas.quote import QuoteItem, QuoteRoom, RevisionRoomSpec
 from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, RoomSchema
+from src.schemas.windows import StoredWindow
 from src.services import confirmation_service
 from src.services.confirmation_service import confirm_section, confirmation_state, recalculate_after_clear
 from src.services.intervention_expansion import ACTION_LABELS
@@ -943,3 +950,84 @@ async def test_a_room_quoted_only_by_hand_is_recalculated() -> None:
     request = mocks["saved"].await_args.args[3]
     assert [m.room_id for m in request.manual_work] == ["cucina1"]
     assert _saved_quote(mocks["saved"]).items == []
+
+
+# ── Windows (L5) ──────────────────────────────────────────────────────────────
+
+_TWO_WINDOWS = {"kind": "finestra", "count": 2, "width_m": 1.2, "height_m": 1.4, "opening": "battente"}
+
+
+def _with_windows(*rows: StoredWindow, package: str = "ASM-INFISSI") -> RoomInterventionSpec:
+    return _spec(package=package).model_copy(update={"windows": list(rows)})
+
+
+def _stored_window(**fields: Any) -> StoredWindow:
+    return StoredWindow.model_validate(
+        {**_TWO_WINDOWS, "size_source": "declared", "count_source": "declared", **fields}
+    )
+
+
+def _rows(*rows: dict[str, Any]) -> ConfirmationUpdate:
+    return ConfirmationUpdate.model_validate({"windows": list(rows)})
+
+
+async def test_windows_are_shown_and_never_pending() -> None:
+    unsized = _stored_window(width_m=None, height_m=None, size_source="reserve", opening=None)
+    with _project({"bagno1": _with_windows(_stored_window(), unsized)}, _draft()):
+        [section] = (await confirmation_state(PID)).sections
+
+    assert section.pending is False and section.measures == []
+    assert section.windows == [
+        WindowState(kind="finestra", count=2, width_m=1.2, height_m=1.4, opening="battente", source="declared"),
+        WindowState(kind="finestra", count=2, width_m=None, height_m=None, opening=None, source="reserve"),
+    ]
+
+
+async def test_a_package_with_no_stored_rows_shows_the_reserve_one() -> None:
+    with _project({"bagno1": _with_windows()}, _draft()):
+        [section] = (await confirmation_state(PID)).sections
+
+    assert [(w.count, w.width_m, w.source) for w in section.windows] == [(1, None, "reserve")]
+
+
+async def test_a_section_without_the_window_package_shows_no_rows() -> None:
+    """The rows stay on the spec (the package was dropped): the card has nothing to change."""
+    with _project({"bagno1": _with_windows(_stored_window(), package="ASM-BAGNO-FULL")}, _draft()):
+        [section] = (await confirmation_state(PID)).sections
+
+    assert section.windows == []
+
+
+async def test_confirmed_windows_recalculate_without_the_model() -> None:
+    """2 → 3 windows and back: 3.36 → 5.04 → 3.36 m2 of INF-FIN-003."""
+    with _project({"bagno1": _with_windows(_stored_window())}, _draft()) as mocks:
+        lines: list[float] = []
+        for count in (3, 2):
+            result = await confirm_section(PID, UID, "bagno1", _rows({**_TWO_WINDOWS, "count": count}))
+            assert result.recalculated
+            [line] = [i for i in _saved_quote(mocks["saved"]).items if i.sku == "INF-FIN-003"]
+            lines.append(line.qty)
+            assert [w.count for w in result.state.sections[0].windows] == [count]
+
+    assert lines == [5.04, 3.36]
+    [row] = mocks["stored"]["bagno1"].windows
+    assert (row.size_source, row.count_source) == ("declared", "confirmed")
+
+
+async def test_the_client_sets_the_opening_on_the_card() -> None:
+    with _project({"bagno1": _with_windows(_stored_window(opening=None))}, _draft()) as mocks:
+        await confirm_section(PID, UID, "bagno1", _rows({**_TWO_WINDOWS, "opening": None}))
+        before = [w.message for w in mocks["saved"].await_args.args[3].ai_warnings]
+        await confirm_section(PID, UID, "bagno1", _rows(_TWO_WINDOWS))
+        after = [w.message for w in mocks["saved"].await_args.args[3].ai_warnings]
+
+    assert any("Apertura delle finestre non indicata" in m for m in before)
+    assert not any("Apertura" in m for m in after)
+
+
+async def test_windows_without_the_window_package_are_rejected() -> None:
+    with _project({"bagno1": BAGNO}, _draft()) as mocks, pytest.raises(AppException) as error:
+        await confirm_section(PID, UID, "bagno1", _rows(_TWO_WINDOWS))
+
+    assert error.value.status_code == 422
+    mocks["store"].update.assert_not_awaited()
