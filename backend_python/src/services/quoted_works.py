@@ -297,6 +297,28 @@ def _always(assembly: Assembly, project_wide: Collection[str]) -> set[str]:
     }
 
 
+def _fixed(assembly: Assembly, project_wide: Collection[str]) -> set[str]:
+    """The ones of `_always` no choice of the client switches off: walls can be only painted."""
+    switchable = {item.sku for phase in assembly.phases for item in phase.skus if item.conditional or item.unless}
+    return _always(assembly, project_wide) - switchable
+
+
+def _priced_by(whole: Assembly | None, part: Assembly | None) -> set[str]:
+    """The works by hand of `part` for the elements `whole` gives a price to."""
+    if whole is None or part is None:
+        return set()
+    priced = {element.element for element in whole.elements if element.supply_skus}
+    return {work_key(w) for element in part.elements if element.element in priced for w in element.supply_manual}
+
+
+def _switched_off(assembly: Assembly, conditions: Collection[str]) -> set[str]:
+    """The alternatives of a choice the client made that it does not pick."""
+    return {
+        item.sku for phase in assembly.phases if any(i.conditional in conditions for i in phase.skus)
+        for item in phase.skus if item.conditional and item.conditional not in conditions
+    }
+
+
 class _Unexplained:
     """The quoted lines of a package no spec tells of (an old quote, an applied proposal, a package
     the team changed), when the client asks it again. The library tells which ones are its own; of a
@@ -327,10 +349,12 @@ class _Unexplained:
         """A line or a hand-quoted work of its own is in the quote."""
         return bool(self._own(pid)) or any(self._by_hand[w] == {pid} for w in _by_hand(self._by_id[pid]) & self._manual)
 
-    def replaced(self, pid: str, changed: Collection[str]) -> tuple[set[str], set[str], set[str]] | None:
+    def replaced(
+        self, pid: str, changed: Collection[str], conditions: Collection[str]
+    ) -> tuple[set[str], set[str], set[str]] | None:
         """The quoted lines the new `pid` replaces, the ones it only takes its part of, and its
         works by hand. None: the quote has nothing of it. `changed`: the stored packages the
-        quote does not have whole."""
+        quote does not have whole; `conditions`: the new request's."""
         if pid not in self._by_id:
             return None
         lines, shared, manual = set[str](), set[str](), set[str]()
@@ -340,17 +364,24 @@ class _Unexplained:
             if part != pid and found and pid in self._whole_rooms:
                 break  # the whole room itself is asked again: its lines are all taken already
             around = {p for p in self._whole_rooms | set(changed) if part in _TAKEN_IN.get(p, ()) and p != pid}
-            always = _always(self._by_id[part], self._project_wide)
+            signs = [f(self._by_id[part], self._project_wide) for f in (_always, _fixed)]
+            # A stored package the quote no longer has whole is there all the same.
             others = {p for p in self._by_id if p not in {pid, part} | inside and self._shown(p)} | around
-            explained = {s for s in always if self._uses[s] & others}
+            others |= set(changed) - {pid, part} - inside
             shown = self._shown(part)
-            if not (shown or around or (always and always <= self._quoted and always != explained)):
+            # All the lines of a sign are quoted, and not all of them are another package's.
+            if not (shown or around or any(
+                sign <= self._quoted and any(not self._uses[s] & others for s in sign) for sign in signs
+            )):
                 continue
             found = True
             its = _skus(self._by_id[part]) & _skus(self._by_id[pid]) if part != pid else _skus(self._by_id[pid])
             own = self._own(part) & its
             # Without a line of its own, a line no other quoted package gives is taken as its.
             own = own or {s for s in its & self._quoted if not self._uses[s] & others}
+            # So is the material the client's new choice leaves out.
+            left_out = _switched_off(self._by_id[part], conditions) & its & self._quoted
+            own |= {s for s in left_out if not self._uses[s] & others}
             lines |= own
             shared |= its & self._quoted - own
             by_hand = _by_hand(self._by_id[part])
@@ -431,6 +462,10 @@ def add_quoted_works(
     lines = {sku: qty - base_lines.get(sku, Decimal(0)) for sku, qty in quoted.lines.items() if sku not in gone_skus}
     manual = {key: w for key, w in quoted.manual.items() if key not in base_manual | gone_manual}
     general = dict(quoted.general_extras)
+    # Stored or not: a package with only works by hand has no line to be stored by.
+    for taken, whole in whole_room.items():
+        for key in _priced_by(by_id.get(whole), by_id.get(taken)):
+            manual.pop(key, None)
 
     # The lines of the packages that are repeated, dropped or taken in by the whole room.
     for pid in quoted.packages.keys() - kept:
@@ -458,8 +493,9 @@ def add_quoted_works(
     new_packages: list[PackageChoice] = []
     for choice in analysis.packages:
         pid, owner = choice.assembly_id, quoted_whole.get(choice.assembly_id)
-        # All its lines are the quoted whole room's (not a floor the client had chosen to keep).
-        if owner is not None and _skus(by_id.get(pid)) <= _skus(by_id.get(owner)) and not (
+        # The quoted whole room gives its lines (not a floor the client had chosen to keep):
+        # a material or a skirting the client did not ask for does not make it new work.
+        if owner is not None and _always(by_id[pid], project_wide) <= _skus(by_id.get(owner)) and not (
             pid == _FLOOR_PACKAGE and floor_kept
         ):
             notes.append(
@@ -479,7 +515,9 @@ def add_quoted_works(
     before = dict(lines)
     for choice in new_packages:
         pid = choice.assembly_id
-        taken = None if pid in quoted.packages else unexplained.replaced(pid, quoted.packages.keys() - kept - gone)
+        taken = None if pid in quoted.packages else unexplained.replaced(
+            pid, quoted.packages.keys() - kept - gone, choice.conditions
+        )
         if taken is None:
             continue
         replaced, shared, by_hand = taken

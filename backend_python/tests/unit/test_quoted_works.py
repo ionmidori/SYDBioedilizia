@@ -1009,3 +1009,84 @@ def test_a_work_by_hand_leaves_with_its_package() -> None:
     merged = add_quoted_works(_analysis(dropped=("ASM-PORTE",)), quoted, library, {}, lambda _: [])
 
     assert merged is not None and merged.analysis.unmapped_work_requests == []
+
+
+# ── Review of L4: a package asked again, after the library changed its lines ──
+
+_EMPTY = CurrentQuote(items=[], rooms=[], manual_work=[], version=1)
+_CUCINA = _room("cucina1", "Cucina", "cucina")
+_BATH_MEASURES = {"mq": 6, "ml_perimetro": 10, "h_rivestimento": 2.1}
+
+
+def _declared(package: str, measures: dict[str, float]) -> RoomInterventionSpec:
+    return _stored(
+        packages=[{"assembly_id": package}],
+        measures=[{"name": n, "value": v, "source": "declared"} for n, v in measures.items()],
+    )
+
+
+async def _quoted_by_us(analysis: InsightAnalysis, room: RoomSchema) -> CurrentQuote:
+    first = await _proposal(analysis, room=room, spec=None, current=_EMPTY, words="Rifacciamo la stanza")
+    return CurrentQuote(items=first.quote.items, rooms=first.quote.rooms, manual_work=first.manual_work, version=2)
+
+
+def _with_conditions(analysis: InsightAnalysis, *conditions: str) -> InsightAnalysis:
+    package = analysis.packages[0].model_copy(update={"conditions": list(conditions)})
+    return analysis.model_copy(update={"packages": [package]})
+
+
+@pytest.mark.parametrize(("package", "room", "measures"), [
+    ("ASM-BAGNO-FULL", BAGNO, _BATH_MEASURES),
+    ("ASM-CUCINA-FULL", _CUCINA, {"mq": 12, "ml_pensili": 4}),
+], ids=["bathroom", "kitchen"])
+async def test_the_floor_asked_again_in_a_whole_room_is_not_added(package, room, measures):
+    current = await _quoted_by_us(_analysis(package, measures=measures), room)
+
+    built = await _proposal(_analysis("ASM-PAVIMENTO", measures={"mq": measures["mq"]}), room=room,
+                            spec=_declared(package, measures), current=current, words="Il pavimento in gres")
+
+    assert _works(built, room.room_id) == {i.sku: i.qty for i in current.items if i.room_id == room.room_id}
+    assert any("è già compreso in" in w.message for w in built.ai_warnings)
+
+
+async def test_a_new_material_replaces_a_floor_no_spec_tells_of():
+    current = await _quoted_by_us(_analysis("ASM-PAVIMENTO", measures={"mq": 12}), CAMERA)
+    parquet = _with_conditions(_analysis("ASM-PAVIMENTO", measures={"mq": 12}), "if_parquet")
+
+    works = _works(await _proposal(parquet, current=current, spec=None, words="Meglio il parquet"))
+
+    assert works.keys() == {"DEM-002", "PAV-004", "PAV-002"}
+    assert works["PAV-002"] == 12
+
+
+async def test_a_ceiling_adds_to_walls_whose_spec_the_quote_no_longer_matches():
+    current = _quoted(_line("MUR-005", 38), _line(PAINT, 38))
+
+    works = _works(await _proposal(
+        _analysis("ASM-SOFFITTO", measures={"mq": 13}), current=current,
+        spec=_declared("ASM-PARETI-BIANCHE", {"mq_pareti": 40}), words="Anche il soffitto",
+    ))
+
+    assert (works["MUR-005"], works[PAINT]) == (51, 51)
+
+
+@pytest.mark.parametrize("walls", [37, 40])
+async def test_walls_only_painted_and_asked_again_are_not_painted_twice(walls):
+    again = _with_conditions(_analysis("ASM-PARETI-BIANCHE", measures={"mq_pareti": walls}), "if_solo_pittura")
+
+    works = _works(await _proposal(again, current=_quoted(_line(PAINT, 37)), spec=None, words="Le pareti"))
+
+    assert works == {PAINT: walls}
+
+
+@pytest.mark.parametrize("stored", [True, False], ids=["with_spec", "without_spec"])
+async def test_a_whole_bathroom_takes_the_hand_works_of_the_light_one(stored):
+    current = await _quoted_by_us(_analysis("ASM-BAGNO-LIGHT", measures=_BATH_MEASURES), BAGNO)
+
+    built = await _proposal(
+        _analysis("ASM-BAGNO-FULL", measures=_BATH_MEASURES), room=BAGNO, current=current,
+        spec=_declared("ASM-BAGNO-LIGHT", _BATH_MEASURES) if stored else None, words="Rifacciamo tutto il bagno",
+    )
+
+    assert "BAG-POSA-001" in _works(built, "bagno1")
+    assert not {w.work for w in built.manual_work} & {"Rimozione, posa e allacci dei sanitari", "Posa della rubinetteria"}

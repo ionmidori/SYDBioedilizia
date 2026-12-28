@@ -981,3 +981,31 @@ def test_two_perimeters_without_the_floor_area_ask_which_perimeter(units: dict[s
     result = _run(_one_line_library("ml_perimetro"), units, _analysis(("ASM-T", []), measures=two))
 
     assert (result.lines, result.missing_measures) == ([], ["ml_perimetro"])
+
+
+# ── Review of L4 ──────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("old_kitchen", ["if_cucina_da_buttare", "if_cucina_da_rimontare"])
+def test_the_old_kitchen_does_not_keep_the_floor(library, units, old_kitchen):
+    analysis = _analysis(("ASM-CUCINA-FULL", [old_kitchen]))
+
+    expansion = _run(library, units, analysis, mq="12", ml_pensili="4")
+
+    assert "DEM-002" in {line.sku for line in expansion.lines}
+
+
+def test_the_zl_skim_coat_takes_the_filler(library, units):
+    analysis = _analysis(("ASM-PARETI-BIANCHE", ["if_stucco", "if_rasatura_zl"]))
+
+    expansion = _run(library, units, analysis, mq_pareti="37")
+
+    assert {line.sku for line in expansion.lines} == {"MUR-008", "PIT-001"}
+
+
+def test_a_kept_floor_has_no_warning_on_the_floor(library, units):
+    analysis = _analysis(("ASM-CUCINA-FULL", []), elements={"pavimento": "keep"})
+
+    expansion = _run(library, units, analysis, mq="12", ml_pensili="4")
+
+    assert not [w for w in expansion.warnings if w.kind == "choice_defaulted"]

@@ -321,7 +321,13 @@
                             "unit": "mq",
                             "qty_formula": "ml_pensili * 0.6",
                             "note": "Rimozione rivestimento backsplash"
-                        },
+                        }
+                    ]
+                },
+                {
+                    "phase": "Cucina esistente",
+                    "note": "In una fase sua: nella fase del pavimento spegnerebbe la demolizione predefinita",
+                    "skus": [
                         {
                             "sku": "DEM-008",
                             "unit": "cad",
@@ -527,7 +533,8 @@
                             "default_choice": true,
                             "default_warning": "il cliente non è sicuro dello stato delle pareti: prevista la rasatura con solo stucco",
                             "unless": [
-                                "if_solo_pittura"
+                                "if_solo_pittura",
+                                "if_rasatura_zl"
                             ]
                         },
                         {

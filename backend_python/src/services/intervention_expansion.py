@@ -636,6 +636,9 @@ def _apply_elements(decisions: Sequence[_ElementDecision], draft: _Draft) -> Non
     dropped_manual = {work for d in decisions for work in d.dropped_manual()}
     draft.lines = [line for line in draft.lines if (line.assembly_id, line.sku) not in dropped]
     draft.manual_work = [m for m in draft.manual_work if not (m.origin == "package" and m.work in dropped_manual)]
+    # A line the client's choice took out asks nothing about that choice.
+    gone = {sku for _, sku in dropped} - {line.sku for line in draft.lines}
+    draft.warnings = [w for w in draft.warnings if not (w.kind == "choice_defaulted" and gone.issuperset(w.skus))]
     for decision in decisions:
         if decision.action == "reuse" and decision.element.reuse_work is not None:
             draft.add_manual(decision.element.reuse_work, "reuse")
