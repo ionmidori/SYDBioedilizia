@@ -1075,6 +1075,7 @@ describe('ConfirmationCard — the windows', () => {
       measures: [],
       element_choices: [],
       windows: [{ ...sent(PHOTO), count: 3 }, sent(UNSIZED)],
+      windows_before: [sent(PHOTO), sent(UNSIZED)],
     });
   });
 
@@ -1124,6 +1125,7 @@ describe('ConfirmationCard — the windows', () => {
       sent(PHOTO),
       { kind: 'finestra', count: 1, width_m: null, height_m: null, opening: null },
     ]);
+    expect(sentRows().windows_before).toEqual([sent(PHOTO)]);
   });
 
   it('takes a row out, and never the last one', async () => {
@@ -1136,6 +1138,7 @@ describe('ConfirmationCard — the windows', () => {
 
     await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
     expect(sentRows().windows).toEqual([sent(PHOTO)]);
+    expect(sentRows().windows_before).toEqual([sent(PHOTO), sent(UNSIZED)]);
   });
 
   it('offers no way to take out the only row', async () => {
@@ -1146,6 +1149,86 @@ describe('ConfirmationCard — the windows', () => {
     await user.click(await screen.findByRole('button', { name: 'Modifica 2 finestre' }));
 
     expect(screen.queryByRole('button', { name: 'Togli questa riga' })).not.toBeInTheDocument();
+  });
+
+  const ADDED: WindowState = { kind: 'porta_finestra', count: 1, width_m: 0.9, height_m: 2.3, opening: null, source: 'declared' };
+  const CHANGED = {
+    error_code: 'WINDOWS_CHANGED',
+    message: 'Le finestre sono cambiate nel frattempo: controlla le righe aggiornate e conferma di nuovo.',
+  };
+  /** The server refuses the first save: by then the chat had left these rows. */
+  const changedMeanwhile = (windows: WindowState[]) =>
+    confirm.mockImplementationOnce(() => {
+      show(windows);
+      return Promise.reject(CHANGED);
+    });
+
+  it('after a refused save shows the row saved meanwhile, and a second "Conferma" keeps it', async () => {
+    show([PHOTO]);
+    changedMeanwhile([PHOTO, ADDED]);
+    const user = userEvent.setup();
+    renderCard();
+
+    await user.click(await screen.findByRole('button', { name: 'Modifica 2 finestre' }));
+    const count = screen.getByRole('textbox', { name: 'Quante' });
+    await user.clear(count);
+    await user.type(count, '3');
+    await user.click(screen.getByRole('button', { name: 'Conferma' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(CHANGED.message);
+    expect(screen.getByText('1 porta-finestra')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Conferma' }));
+
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(2));
+    expect(confirm.mock.calls[1][2]).toMatchObject({
+      windows: [{ ...sent(PHOTO), count: 3 }, sent(ADDED)],
+      windows_before: [sent(PHOTO), sent(ADDED)],
+    });
+  });
+
+  it('closes the editor when its place now holds another row: a second click cannot take that one out', async () => {
+    show([PHOTO, UNSIZED, ADDED]);
+    changedMeanwhile([UNSIZED, ADDED]);
+    const user = userEvent.setup();
+    renderCard();
+
+    await user.click(await screen.findByRole('button', { name: 'Modifica 1 porta-finestra, riga 2' }));
+    await user.click(screen.getByRole('button', { name: 'Togli questa riga' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(CHANGED.message);
+    expect(screen.queryByRole('button', { name: 'Togli questa riga' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Modifica 1 porta-finestra, riga 2' })).toBeEnabled();
+  });
+
+  it('keeps the editor open, still saving, while the card is read again after a save', async () => {
+    show([PHOTO]);
+    confirm.mockImplementationOnce(() => {
+      show([{ ...PHOTO, count: 3, source: 'confirmed' }, UNSIZED]);
+      // The house quote is never read again here: the save stays in flight with the new rows on the card.
+      (quotesApi.getQuote as jest.Mock).mockReturnValue(new Promise(() => {}));
+      return Promise.resolve({ recalculated: true, blocked_sections: [], state: state({ sections: [windowsOnly()] }) });
+    });
+    const user = userEvent.setup();
+    renderCard();
+
+    await user.click(await screen.findByRole('button', { name: 'Modifica 2 finestre' }));
+    await user.click(screen.getByRole('button', { name: 'Conferma' }));
+
+    expect(await screen.findByText('1 porta-finestra')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Salvo…' })).toBeInTheDocument();
+  });
+
+  it('keeps saying why when the windows are gone altogether', async () => {
+    show([PHOTO]);
+    changedMeanwhile([]);
+    const user = userEvent.setup();
+    renderCard();
+
+    await user.click(await screen.findByRole('button', { name: 'Modifica 2 finestre' }));
+    await user.click(screen.getByRole('button', { name: 'Conferma' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(CHANGED.message);
+    expect(screen.queryByText('2 finestre')).not.toBeInTheDocument();
   });
 
   it('changes nothing once the quote is with the team', async () => {

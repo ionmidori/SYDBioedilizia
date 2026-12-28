@@ -163,8 +163,11 @@ export const confirmationUpdateSchema = z
     element_choices: z.array(choiceConfirmationSchema).max(MAX_CHOICES).default([]),
     // Every row of the section. No default: a body that does not touch them has no key.
     windows: z.array(windowRowSchema).min(1).max(WINDOWS_MAX).optional(),
+    // The rows the card was showing: the backend refuses (WINDOWS_CHANGED) to replace rows saved since.
+    windows_before: z.array(windowRowSchema).min(1).max(WINDOWS_MAX).optional(),
   })
   .refine((u) => u.measures.length + u.element_choices.length > 0 || u.windows !== undefined, 'nothing to confirm')
+  .refine((u) => u.windows_before === undefined || u.windows !== undefined, 'the rows shown without the new ones')
   .refine(
     (u) => unique(u.measures.map((m) => m.name)) && unique(u.element_choices.map((c) => c.element)),
     'a measure or an element confirmed twice',

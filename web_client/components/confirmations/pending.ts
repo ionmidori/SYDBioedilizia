@@ -22,6 +22,14 @@ export const windowVoice = (index: number) => `window:${index}`;
 /** The row the client is adding. */
 export const NEW_WINDOW_VOICE = windowVoice(-1);
 
+/**
+ * What the row of a window voice holds; `''` for any other voice. A row is known by its place:
+ * an editor whose place holds something else since it was opened would change, or take out,
+ * another row than the one the client chose.
+ */
+export const voiceContent = (section: SectionState, voice: string): string =>
+  JSON.stringify(section.windows.find((_, index) => windowVoice(index) === voice)) ?? '';
+
 /** A row can be added to the windows the section has, up to what a section keeps. */
 export const canAddWindow = (section: SectionState) =>
   section.windows.length > 0 && section.windows.length < WINDOWS_MAX;

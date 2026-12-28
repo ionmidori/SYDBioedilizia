@@ -64,9 +64,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Quote notifications switch in the profile**: it saved a choice that no email took into account.
 
 ### Fixed
-- **Windows on the confirmation card (backend)**: a save that would replace rows the client never saw
-  (added by the chat or from another device meanwhile) is refused and nothing is written. It takes
-  effect once the site sends the rows it was showing.
+- **Windows on the confirmation card**: saving from a card that is no longer up to date no longer
+  erases the rows the client never saw (added by the chat or from another device meanwhile). Nothing
+  is written, the card is read again and asks to check the rows and confirm again.
 - **Quote**: a line of the whole home (debris container, electrical panel, boiler) that the
   technician corrected, moved or took out is no longer counted again or brought back when the
   quote is recalculated.

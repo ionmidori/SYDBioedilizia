@@ -5,7 +5,7 @@ import { useConfirmationMutation } from '@/hooks/use-confirmations';
 import { describeApiError } from '@/lib/api-client';
 import type { ConfirmationUpdate, SectionState } from '@/types/confirmation';
 import { ConfirmationSection } from './ConfirmationSection';
-import { type SaveOrigin, voiceConfirmed } from './pending';
+import { type SaveOrigin, voiceConfirmed, voiceContent } from './pending';
 
 /**
  * One section of the summary on its own (the room sheet, card-recap PR C): "Da completare" with its
@@ -22,14 +22,22 @@ export function SectionEditor({
   editable: boolean;
 }) {
   const mutation = useConfirmationMutation(projectId);
-  const [editing, setEditing] = useState<string | null>(null);
+  // With what the voice's row held when it was opened (`voiceContent`).
+  const [editing, setEditing] = useState<{ voice: string; was: string } | null>(null);
   // The voice just closed: its "Modifica" gets the focus back.
   const [closed, setClosed] = useState<string | null>(null);
   const [origin, setOrigin] = useState<SaveOrigin | null>(null);
   const [announcement, setAnnouncement] = useState('');
 
-  // A voice the chat changed meanwhile (now to complete, or gone) does not stay open.
-  const open = editing && editable && voiceConfirmed(section, editing) ? editing : null;
+  // A voice the chat changed meanwhile (now to complete, gone, or another row in its place) does
+  // not stay open; a row is compared once the save in flight (which changes it) is over.
+  const open =
+    editing &&
+    editable &&
+    voiceConfirmed(section, editing.voice) &&
+    (mutation.isPending || voiceContent(section, editing.voice) === editing.was)
+      ? editing.voice
+      : null;
   if (editing && !open) setEditing(null);
 
   const confirm = (update: ConfirmationUpdate, voice: string | null) => {
@@ -63,7 +71,7 @@ export function SectionEditor({
         onRestored={() => setClosed(null)}
         onEdit={(voice) => {
           setClosed(null);
-          setEditing(voice);
+          setEditing({ voice, was: voiceContent(section, voice) });
         }}
         onCancelEdit={() => {
           mutation.reset();

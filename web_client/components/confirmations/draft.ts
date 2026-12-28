@@ -97,6 +97,6 @@ export function parseWindow(text: WindowText): { row: WindowRow } | { problem: W
   return { row: { kind: text.kind, count, width_m: width.side, height_m: height.side, opening: text.opening } };
 }
 
-/** The body that saves the windows: every row of the section, nothing else. */
-export const windowsUpdate = (rows: readonly WindowRow[]): ConfirmationUpdate =>
-  confirmationUpdateSchema.parse({ windows: rows });
+/** The body that saves the windows: every row of the section, and the rows the card was showing. */
+export const windowsUpdate = (rows: readonly WindowRow[], shown: readonly WindowRow[]): ConfirmationUpdate =>
+  confirmationUpdateSchema.parse({ windows: rows, windows_before: shown });

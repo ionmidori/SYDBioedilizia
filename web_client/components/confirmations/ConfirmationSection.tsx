@@ -233,8 +233,7 @@ export function ConfirmationSection({
         const name = section.windows.length > 1 ? `${label}, riga ${index + 1}` : label;
         return editingVoice === voice ? (
           <WindowRowEditor
-            // A row changed by the chat meanwhile starts again from what it is now.
-            key={`${voice}:${JSON.stringify(row)}`}
+            key={voice}
             rows={section.windows}
             index={index}
             label={name}
