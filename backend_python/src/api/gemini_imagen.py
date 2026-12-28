@@ -1,11 +1,13 @@
 import asyncio
 import base64
 import logging
+import time
 from typing import Any, cast
 
 from google import genai
 from google.api_core import exceptions as google_exceptions
 from google.genai import types
+from src.core.chat_timing import record_genai_usage
 from src.core.models import ModelRole, get_genai_client, get_model_id
 
 logger = logging.getLogger(__name__)
@@ -57,6 +59,7 @@ async def generate_image_t2i(
         logger.info(f"Generating T2I image with prompt length: {len(full_prompt)} chars")
 
         # Generate content with new SDK (Async)
+        started = time.perf_counter()
         try:
             response = await asyncio.wait_for(
                 client.aio.models.generate_content(
@@ -73,6 +76,8 @@ async def generate_image_t2i(
         except TimeoutError as e:
             logger.error(f"[Gemini] ❌ T2I Request timed out after {T2I_TIMEOUT_SECONDS}s")
             raise Exception("La generazione dell'immagine ha impiegato troppo tempo. Riprova.") from e
+
+        record_genai_usage("render_t2i", model, (time.perf_counter() - started) * 1000, response)
 
         # Extract image from response
         content = response.candidates[0].content if response.candidates else None
@@ -179,6 +184,7 @@ async def generate_image_i2i(
         logger.info(f"[Gemini] ⏳ Sending I2I request line... model={model}")
 
         # Call API Async with explicit configuration and timeout
+        started = time.perf_counter()
         try:
             response = await asyncio.wait_for(
                 client.aio.models.generate_content(
@@ -199,6 +205,7 @@ async def generate_image_i2i(
             raise Exception("La generazione dell'immagine ha impiegato troppo tempo. Riprova.") from e
 
         logger.info("[Gemini] ✅ API Response received!")
+        record_genai_usage("render_i2i", model, (time.perf_counter() - started) * 1000, response)
 
         if not response.candidates:
              raise Exception("No candidates returned from API")

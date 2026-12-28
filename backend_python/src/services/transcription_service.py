@@ -17,6 +17,7 @@ from google.auth.exceptions import GoogleAuthError
 from google.genai import errors as genai_errors
 from google.genai import types
 
+from src.core.chat_timing import record_genai_usage
 from src.core.config import settings
 from src.core.exceptions import (
     AudioEmptyError,
@@ -102,6 +103,7 @@ async def transcribe_audio(
                 contents=[audio_part],
                 config=config,
             )
+        record_genai_usage("transcription", model_id, (time.perf_counter() - started_at) * 1000, response)
         transcript = (response.text or "").strip()
         outcome = "ok" if transcript else "empty"
         latency_ms = max(0, round((time.perf_counter() - started_at) * 1000))

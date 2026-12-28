@@ -9,7 +9,11 @@ from unittest.mock import AsyncMock
 
 import pytest
 from google.genai import errors as genai_errors
+from google.genai import types
+from src.api import gemini_imagen
 from src.core import chat_timing
+from src.core.config import settings
+from src.services import transcription_service
 from src.tools import quote_tools
 from src.vision import architect, photo_difference
 
@@ -90,3 +94,87 @@ async def test_a_failed_render_comparison_does_not_stop_the_quote(
 ) -> None:
     monkeypatch.setattr(quote_tools, "get_genai_client", lambda: _client(AsyncMock(side_effect=error)))
     assert await _delta() == ""
+
+
+# ── Renders and voice dictation ──────────────────────────────────────────────
+
+def _image_response(*, usage: types.GenerateContentResponseUsageMetadata | None) -> types.GenerateContentResponse:
+    image = types.Part(inline_data=types.Blob(mime_type="image/jpeg", data=b"jpeg"))
+    return types.GenerateContentResponse(
+        candidates=[types.Candidate(content=types.Content(role="model", parts=[image]))], usage_metadata=usage,
+    )
+
+
+RENDER_USAGE = types.GenerateContentResponseUsageMetadata(
+    prompt_token_count=1000, thoughts_token_count=100, candidates_token_count=1140,
+    candidates_tokens_details=[
+        types.ModalityTokenCount(modality=types.MediaModality.TEXT, token_count=20),
+        types.ModalityTokenCount(modality=types.MediaModality.IMAGE, token_count=1120),
+    ],
+)
+
+
+async def _t2i() -> dict:
+    return await gemini_imagen.generate_image_t2i(prompt="cucina")
+
+
+async def _i2i() -> dict:
+    return await gemini_imagen.generate_image_i2i(source_image_bytes=b"jpeg", prompt="cucina")
+
+
+def _usage_lines(caplog: pytest.LogCaptureFixture) -> list[dict]:
+    return [r.__dict__ for r in caplog.records if r.__dict__.get("event") == "internal_llm_call_timing"]
+
+
+@pytest.mark.parametrize(("call", "service"), [(_t2i, "render_t2i"), (_i2i, "render_i2i")])
+async def test_a_render_logs_the_cost_of_its_image(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+    call: Callable[[], Awaitable[dict]], service: str,
+) -> None:
+    monkeypatch.setattr(settings, "MODEL_IMAGE", "gemini-3.1-flash-image")
+    monkeypatch.setattr(
+        gemini_imagen, "_get_client", lambda: _client(AsyncMock(return_value=_image_response(usage=RENDER_USAGE)))
+    )
+    with caplog.at_level(logging.INFO, logger=chat_timing.__name__):
+        assert (await call())["success"]
+    (record,) = _usage_lines(caplog)
+    assert (record["agent"], record["output_tokens"]) == (service, 1140)
+    # 1000 in @ $0.50, 100 thoughts + 20 text @ $3, 1120 image tokens @ $60 (per 1M).
+    assert record["estimated_cost_usd"] == pytest.approx(0.0005 + 0.00036 + 0.0672, abs=1e-6)
+
+
+async def test_a_render_with_no_token_breakdown_is_priced_as_an_image(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Without the per-modality detail the text rate would hide 95% of the price."""
+    usage = types.GenerateContentResponseUsageMetadata(prompt_token_count=1000, candidates_token_count=1120)
+    monkeypatch.setattr(settings, "MODEL_IMAGE", "gemini-3.1-flash-image")
+    monkeypatch.setattr(
+        gemini_imagen, "_get_client", lambda: _client(AsyncMock(return_value=_image_response(usage=usage)))
+    )
+    with caplog.at_level(logging.INFO, logger=chat_timing.__name__):
+        await _t2i()
+    (record,) = _usage_lines(caplog)
+    assert record["estimated_cost_usd"] == pytest.approx(0.0005 + 0.0672, abs=1e-6)
+
+
+@pytest.mark.parametrize("call", [_t2i, _i2i])
+async def test_a_render_without_usage_is_still_delivered(
+    monkeypatch: pytest.MonkeyPatch, call: Callable[[], Awaitable[dict]]
+) -> None:
+    monkeypatch.setattr(gemini_imagen, "_get_client", lambda: _client(AsyncMock(return_value=_image_response(usage=None))))
+    assert (await call())["success"]
+
+
+async def test_a_dictation_logs_its_cost_and_never_its_text(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    generate = AsyncMock(return_value=_response("rifare il massetto"))
+    monkeypatch.setattr(settings, "MODEL_TRANSCRIBE", "gemini-3.5-transcribe")
+    monkeypatch.setattr(transcription_service, "get_transcribe_client", lambda: _client(generate))
+    with caplog.at_level(logging.INFO):
+        await transcription_service.transcribe_audio(b"webm-bytes", "audio/webm")
+    (record,) = _usage_lines(caplog)
+    assert record["agent"] == "transcription"
+    assert record["estimated_cost_usd"] == pytest.approx((900 * 2.0 + 100 * 12.0) / 1_000_000, abs=1e-6)
+    assert not [r for r in caplog.records if "massetto" in str(r.__dict__)]
