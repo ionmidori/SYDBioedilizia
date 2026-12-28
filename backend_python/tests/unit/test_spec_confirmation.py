@@ -486,5 +486,13 @@ def test_confirmed_windows_count_among_the_confirmations() -> None:
     assert not same_confirmations(confirmed, _windows_of("declared"))
     assert same_confirmations(_windows_of("photo"), _windows_of("declared"))
     only = confirmations_only(_windows_of("declared", "confirmed"))
-    assert only is not None and [w.size_source for w in only.windows] == ["confirmed"]
+    assert only is not None and [w.size_source for w in only.windows] == ["declared", "confirmed"]
     assert confirmations_only(_windows_of("declared")) is None
+
+
+def test_one_confirmed_row_keeps_the_whole_group_over_a_new_analysis() -> None:
+    stored = _windows_of("declared", "confirmed", "reserve")
+    merged = apply_confirmations(_windows_of("declared"), stored)[0]
+    assert merged.windows == stored.windows
+    only = confirmations_only(stored)
+    assert only is not None and only.windows == stored.windows

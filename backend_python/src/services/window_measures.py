@@ -78,6 +78,13 @@ def _one_reserve_window() -> StoredWindow:
     return StoredWindow(kind="finestra", count=1, size_source="reserve", count_source="reserve")
 
 
+def confirmed_group(rows: Sequence[StoredWindow]) -> list[StoredWindow]:
+    """Every row once the client confirmed any of them on the card (confirming some and
+    losing the others would be worse than keeping one they never touched); else none."""
+    confirmed = any("confirmed" in (row.size_source, row.count_source) for row in rows)
+    return list(rows) if confirmed else []
+
+
 def resolve_windows(
     said: Sequence[WindowSaid], photo: Sequence[StoredWindow], confirmed: Sequence[StoredWindow]
 ) -> list[StoredWindow]:
@@ -104,11 +111,11 @@ def unit_windows(
     said: Sequence[WindowSaid], stored: Sequence[StoredWindow], photo: Sequence[StoredWindow] = ()
 ) -> list[StoredWindow]:
     """The rows of a unit that has a stored spec: its own stay when the new analysis
-    says nothing about windows; the ones the client confirmed stay whatever it says. A
+    says nothing about windows; once the client confirmed any, all stay whatever it says. A
     number or size the chat no longer repeats comes from the photo, else from the stored row."""
     if stored and not said and not photo:
         return list(stored)
-    confirmed = [row for row in stored if "confirmed" in (row.size_source, row.count_source)]
+    confirmed = confirmed_group(stored)
     known = [row for row in stored if row.width_m is not None or row.count_source != "reserve"]
     return resolve_windows(said, photo or known, confirmed)
 

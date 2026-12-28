@@ -32,6 +32,7 @@ from src.services.intervention_expansion import (
     conflict_check,
     requested_actions,
 )
+from src.services.window_measures import confirmed_group
 
 # A measure label ends with its unit: "pavimento della stanza (m²)".
 _LABEL_UNIT = re.compile(r"(.+) \(([^()]+)\)")
@@ -172,8 +173,7 @@ def team_checks(spec: RoomInterventionSpec) -> list[str]:
 
 
 def _confirmed_windows(spec: RoomInterventionSpec | None) -> list[StoredWindow]:
-    rows = spec.windows if spec is not None else []
-    return [row for row in rows if "confirmed" in (row.size_source, row.count_source)]
+    return confirmed_group(spec.windows) if spec is not None else []
 
 
 def apply_confirmations(
