@@ -37,6 +37,7 @@ from src.services.spec_confirmation import (
     spec_measures,
     team_checks,
     unassigned_note,
+    window_check_items,
 )
 
 T0 = datetime(2026, 11, 12, 9, 0, tzinfo=UTC)
@@ -570,3 +571,40 @@ def test_a_confirmation_without_windows_leaves_them() -> None:
     update = ConfirmationUpdate(measures=[MeasureConfirmation(name="mq", value=6)])
 
     assert confirm(_with_windows(stored), update).windows == [stored]
+
+
+_CARD = _with_windows(
+    _window(count=2, width=1.2, height=1.4, size="confirmed", number="confirmed", opening="battente"),
+    _window(count=1, width=0.8, height=1.0, size="confirmed", number="confirmed", opening="battente"),
+)
+
+
+def _says(*windows: dict[str, object]) -> InsightAnalysis:
+    return InsightAnalysis.model_validate({"summary": "", "windows": list(windows)})
+
+
+@pytest.mark.parametrize("said", [
+    pytest.param({}, id="nothing-about-them"),
+    pytest.param({"count": 2}, id="one-group-s-number"),
+    pytest.param({"count": 3}, id="all-of-them"),
+    pytest.param({"width_m": 0.8, "height_m": 1.0, "opening": "battente"}, id="one-row-s-size"),
+])
+def test_a_chat_that_agrees_with_the_card_is_no_news(said: dict[str, object]) -> None:
+    assert window_check_items(_says({"kind": "finestra", **said}), _CARD) == []
+
+
+@pytest.mark.parametrize("said", [
+    pytest.param({"kind": "finestra", "count": 4}, id="another-number"),
+    pytest.param({"kind": "finestra", "width_m": 1.0, "height_m": 1.0}, id="another-size"),
+    pytest.param({"kind": "finestra", "opening": "scorrevole"}, id="another-opening"),
+    pytest.param({"kind": "porta_finestra"}, id="a-kind-not-on-the-card"),
+])
+def test_a_chat_that_contradicts_the_card_is_a_check(said: dict[str, object]) -> None:
+    [check] = window_check_items(_says(said), _CARD)
+
+    assert check.measure == "n_finestre" and "Usata la scheda" in check.message
+
+
+def test_unconfirmed_windows_follow_the_chat_without_a_check() -> None:
+    assert window_check_items(_says({"kind": "finestra", "count": 4}), _with_windows(_window(count=2))) == []
+    assert window_check_items(_says({"kind": "finestra", "count": 4}), None) == []

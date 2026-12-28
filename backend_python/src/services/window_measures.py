@@ -137,6 +137,35 @@ def unit_windows(
     return resolve_windows(said, photo or known, confirmed)
 
 
+def _matches(entry: WindowSaid, rows: Sequence[StoredWindow]) -> bool:
+    """Whether the card's rows already say what the client said: every detail given fits
+    some row of the kind, the number being that row's or the kind's total."""
+    alike = [
+        row for row in rows
+        if row.kind == entry.kind
+        and entry.width_m in (None, row.width_m) and entry.height_m in (None, row.height_m)
+        and entry.opening in (None, row.opening)
+    ]
+    counts = {row.count for row in alike} | {sum(row.count for row in alike)}
+    return bool(alike) and (entry.count is None or entry.count in counts)
+
+
+def _said_text(entry: WindowSaid) -> str:
+    noun = (_SINGULAR if entry.count == 1 else PLURAL)[entry.kind].lower()
+    text = f"{entry.count} {noun}" if entry.count is not None else noun
+    if sides := [metres(side) for side in (entry.width_m, entry.height_m) if side is not None]:
+        text += f" {' × '.join(sides)} m"
+    return f"{text}, apertura {entry.opening}" if entry.opening else text
+
+
+def card_disagreements(said: Sequence[WindowSaid], rows: Sequence[StoredWindow]) -> list[str]:
+    """What the chat says that the rows the client confirmed do not: the card wins."""
+    return [
+        f"Finestre confermate sulla scheda, la chat dice altro ({_said_text(entry)}). Usata la scheda"
+        for entry in said if not _matches(entry, rows)
+    ]
+
+
 def groups_note(said: Sequence[WindowSaid]) -> list[str]:
     """The team's check when the client described more groups than a spec keeps."""
     if len(said) <= WINDOWS_MAX:

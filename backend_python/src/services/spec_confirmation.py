@@ -32,7 +32,7 @@ from src.services.intervention_expansion import (
     conflict_check,
     requested_actions,
 )
-from src.services.window_measures import card_rows, confirmed_group
+from src.services.window_measures import card_disagreements, card_rows, confirmed_group
 
 # The measure a check on the windows is filed under: saving the rows answers it.
 _WINDOWS_CHECK = "n_finestre"
@@ -235,6 +235,15 @@ def choice_check_items(analysis: InsightAnalysis, stored: RoomInterventionSpec |
         for element, kept in _confirmed_choices(stored).items()
         if element in model and model[element] != kept.action
     ]
+
+
+def window_check_items(analysis: InsightAnalysis, stored: RoomInterventionSpec | None) -> list[StoredAdminCheck]:
+    """The team's checks for what the analysis says against the windows confirmed on the
+    card; saving the rows again answers them."""
+    return [
+        StoredAdminCheck(message=message, measure=_WINDOWS_CHECK)
+        for message in card_disagreements(analysis.windows, rows)
+    ] if (rows := _confirmed_windows(stored)) else []
 
 
 def unassigned_note(spec: RoomInterventionSpec) -> str:
