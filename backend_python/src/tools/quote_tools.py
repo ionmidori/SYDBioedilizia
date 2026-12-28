@@ -77,7 +77,7 @@ from src.services.quote_build import (
 )
 from src.services.quote_carry_over import CarriedSections, CurrentQuote, priced_labels
 from src.services.quote_change_check import QuoteChange, asks_quote_change
-from src.services.quote_diff import adds_works, drops_only_asked, only_drops
+from src.services.quote_diff import adds_works, only_asked_goes, only_drops
 from src.services.quote_dossier import gather_dossier_inputs
 from src.services.quote_drafts import DraftSaveOutcome, read_current_quote, read_quote_status, save_ai_draft
 from src.services.quote_followup import ProposalStaged, proposed_room_ids, stage_proposal
@@ -589,6 +589,8 @@ class _QuoteUnit:
     photo: RoomMeasurements | None = None
     # What the current quote holds for the room (None: nothing to keep).
     quoted: QuotedWorks | None = None
+    # The client's messages the analysis reads.
+    said: Sequence[str] = ()
 
     @property
     def section_id(self) -> str | None:
@@ -626,6 +628,7 @@ class _Analysed:
     home_drops: frozenset[str] = frozenset()  # its lines in "Generale" the client takes out
     quoted_skus: frozenset[str] | None = None  # what the quote has in its section (None: not known)
     asked_out: frozenset[str] = frozenset()  # the codes the client takes out with a condition
+    asked_notes: tuple[str, ...] = ()  # the team's checks on the ones still quoted
 
 
 @dataclass(frozen=True)
@@ -746,7 +749,8 @@ async def _single_unit(history: list[dict[str, Any]], session_id: str) -> _Quote
         + build_chat_summary(history)
     )
     return _QuoteUnit(
-        room=None, context=context, media=media_urls[-_QUOTE_MEDIA_MAX:], photo=measured.measurements
+        room=None, context=context, media=media_urls[-_QUOTE_MEDIA_MAX:], photo=measured.measurements,
+        said=_client_messages(history),
     )
 
 
@@ -894,7 +898,7 @@ async def _room_unit(
     )
     return _QuoteUnit(
         room=room, context=context, media=[_file_ref(f) for f in reversed(media)], photo=measured.measurements,
-        quoted=quoted,
+        quoted=quoted, said=_client_messages([*room_messages, *general]),
     )
 
 
@@ -1164,7 +1168,6 @@ async def _analyse(
     persist_specs: bool = True,
     priced: bool = False,
     quoted_skus: frozenset[str] | None = None,
-    said: Sequence[str] = (),
 ) -> _UnitResult:
     """InsightEngine on one unit, then SKU and quantity validation, then the
     expansion of the spec into lines by code, with what the client confirmed on
@@ -1173,7 +1176,7 @@ async def _analyse(
     for a room the quote prices (`priced`), one without works over the works stored:
     `_empty_the_card` does it when the client takes the room out). When it is not
     stored, only the client's new limits are added to the stored one. `quoted_skus`: what
-    the quote has in the unit's section (`section_skus`). `said`: the client's messages."""
+    the quote has in the unit's section (`section_skus`)."""
     # 7. Analyze with Insight Engine (uses Gemini response_schema structured output)
     room_type = unit.room.room_type if unit.room else None
     analysis = await get_insight_engine().analyze_project_for_quote(
@@ -1200,7 +1203,7 @@ async def _analyse(
     # The works the price book lacks, priced from the regional prezzario for the team's
     # draft: looked up once here and stored on the spec (re-expansions never search again).
     prezzario = tuple(await price_unmapped(validated.unmapped_work_requests, analysis.unmapped_work_estimates))
-    asked = frozenset(asked_out(validated, library, said)) if library is not None else frozenset()
+    asked = frozenset(asked_out(validated, library, unit.said)) if library is not None else frozenset()
     # The works the quote already has for the room join the new ones (never replaced in silence).
     merged = None
     if unit.quoted is not None:
@@ -1214,6 +1217,7 @@ async def _analyse(
     if merged is not None:
         validated, prezzario = merged.analysis, merged.prezzario
     work_notes = merged.notes if merged is not None else ()
+    asked_notes = merged.asked_notes if merged is not None else ()
     # "Generale" has no brief of its own measures: its floor is not the rest of the home's.
     measures = resolve_measures(validated, unit.room.brief if unit.room else None, unit.photo)
     stored = before = stored_specs.get(unit.spec_key) if stored_specs is not None else None
@@ -1221,7 +1225,9 @@ async def _analyse(
     brief = unit.room.brief if unit.room else None
     calculation = calculated_notes(validated, brief, stored, photo=unit.photo)
     # Built from the model's values: one that differs from a confirmed value is a proposal.
-    fresh = _build_spec(unit, validated, measures, library, expansion, calculation, prezzario, work_notes)
+    fresh = _build_spec(
+        unit, validated, measures, library, expansion, calculation, prezzario, (*work_notes, *asked_notes),
+    )
     spec: RoomInterventionSpec | None = None
     keeps_stored = fresh is not None and priced and _loses_the_works(fresh, stored)
     if fresh is not None and stored is not None and (keeps_stored or not persist_specs):
@@ -1242,7 +1248,7 @@ async def _analyse(
         keeps_works=merged is not None and merged.kept,
         home_drops=merged.home_drops if merged is not None else frozenset(),
         quoted_skus=quoted_skus,
-        asked_out=asked,
+        asked_out=asked, asked_notes=asked_notes,
     )
     expansion, spec = _checked(analysed, expansion, stored, spec)
     return _UnitResult(
@@ -1257,7 +1263,10 @@ def _checked(
     """The lines with the team's checks on what the model and the client's
     confirmations (`stored`) disagree on, and the unit's spec: the one written, else
     the merge of the model's with the confirmations."""
-    notes = [*analysed.calculation_notes, *analysed.work_notes, *choice_checks(analysed.validated, stored)]
+    notes = [
+        *analysed.calculation_notes, *analysed.work_notes, *analysed.asked_notes,
+        *choice_checks(analysed.validated, stored),
+    ]
     spec = written
     if analysed.fresh is not None:
         measure_notes = apply_confirmations(analysed.fresh, stored)[1]
@@ -1522,6 +1531,10 @@ async def _reserve_analysis(user_id: str | None) -> QuotaReservation | str:
     except (QuotaExceededError, QuotaNotAvailableError, QuotaUnavailableError) as denial:
         logger.warning(f"[QuoteTool] Analysis refused: quota {denial.error_code}")
         return denial.message
+
+
+def _client_messages(messages: Sequence[Mapping[str, Any]]) -> list[str]:
+    return [str(m.get("content") or "") for m in messages if m.get("role") == "user"]
 
 
 def _client_words(history: list[dict[str, Any]]) -> str:
@@ -1984,7 +1997,6 @@ async def suggest_quote_items_wrapper(
             read_current_quote(db, target_project_id),
         )
         words = _client_words(history)
-        said = [*_earlier_client_words(history), words]
         quote_number = current.quote_number if current is not None else None
         # A quote exists: a message that changes nothing ends here, before an analysis that
         # never gives the same lines twice (30 Nov 2026: two proposals for "aggiungi di
@@ -2069,7 +2081,7 @@ async def suggest_quote_items_wrapper(
                         )
                         return await _analyse(
                             unit, session_id, target_project_id, stored_specs, persist_specs=not relay,
-                            priced=room.room_id in priced_ids, said=said,
+                            priced=room.room_id in priced_ids,
                             quoted_skus=section_skus(current_quote, room.room_id, has_quote=current is not None),
                         )
 
@@ -2084,7 +2096,7 @@ async def suggest_quote_items_wrapper(
                 results = [
                     await _analyse(
                         unit, session_id, target_project_id, stored_specs, persist_specs=not relay,
-                        quoted_skus=section_skus(current_quote, None, has_quote=current is not None), said=said,
+                        quoted_skus=section_skus(current_quote, None, has_quote=current is not None),
                     )
                 ]
         except* (InsightEngineError, GoogleAPIError, ValidationError, ChatFrozen) as errors:
@@ -2296,7 +2308,7 @@ async def suggest_quote_items_wrapper(
             if current_quote is None or asks_more() or given_again():
                 return False
             before_after = (current_quote.items, built.quote.items, current_quote.manual_work, built.manual_work)
-            if drops_only_asked(*before_after, asked_lines()):
+            if only_asked_goes(*before_after, asked_lines()):
                 return False
             return only_drops(*before_after) or (
                 any(r.analysed.keeps_works for r in results) and not adds_works(*before_after)

@@ -6,11 +6,16 @@ client was told the work was already in the quote (28 Dic 2026). The package say
 lines a condition takes out (`unless`); the analysis ties the condition to the client's
 own words (`client_requests`). Without both, the slip check holds (30 Nov 2026)."""
 from dataclasses import replace
+from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from src.schemas.intervention_spec import ClientRequest
+from src.services.assembly_library import load_library
+from src.services.client_requests import request_warnings
 from src.services.insight_engine import InsightAnalysis, PackageChoice, SKUItemSuggestion, SpecMeasure
+from src.services.intervention_expansion import expand
+from src.services.quote_build import price_book_units
 from src.services.quote_carry_over import CurrentQuote
 from src.services.quote_drafts import DraftSaveOutcome, DraftSaveResult
 from src.tools import quote_tools
@@ -69,6 +74,11 @@ def _engine_of(analysis: InsightAnalysis) -> AsyncMock:
 
 def _quoting(current: CurrentQuote):
     return patch.object(quote_tools, "read_current_quote", AsyncMock(return_value=current))
+
+
+def _asked_checks(built) -> list[str]:
+    """The codes the team is told the client asks out, though the draft keeps them."""
+    return [w.message.split(":")[0] for w in built.ai_warnings if "il cliente chiede di non farla" in w.message]
 
 
 def _skus(current) -> set[str]:
@@ -131,6 +141,36 @@ async def test_a_line_nobody_asked_still_stops_the_change_next_to_an_asked_one()
     relay.assert_not_awaited()
 
 
+async def test_words_of_another_room_s_chat_ask_nothing_here():
+    """The kitchen's analysis never read what was said about the bathroom."""
+    current, _ = await _drafted({_WALLS: []})
+    analyses = {
+        **_rooms(_analysis({_WALLS: ["if_solo_pittura"]}, _request("if_solo_pittura", WALL_WORDS))),
+        "Bagno": InsightAnalysis(summary="Bagno", completeness_score=0.9),
+    }
+    chat = _kitchen_chat("Alle pareti cambiate il colore")
+    chat["history"] = [{"role": "user", "content": WALL_WORDS, "room_id": "bagno1"}, *chat["history"]]
+
+    with _with(current, relay=True, analyses=analyses, **chat) as mocks:
+        await _quote()
+
+    mocks["relay"].assert_not_awaited()
+
+
+def test_a_condition_places_only_the_request_that_names_it():
+    """"pittura" is inside `if_solo_pittura`: it is no name of it."""
+    library = load_library()
+    analysis = _analysis({_WALLS: ["if_solo_pittura"]})
+    expansion = expand(analysis, library, price_book_units(), {"mq_pareti": Decimal(40)})
+
+    def warned(reference: str) -> list[str]:
+        request = ClientRequest(intent="do", words="una richiesta", covered_by=[reference])
+        return [w.kind for w in request_warnings([request], expansion, analysis, library, price_book_units())]
+
+    assert warned("if_solo_pittura") == []
+    assert warned("pittura") == ["request_unplaced"]
+
+
 # ── The room that has the condition stored ────────────────────────────────────
 
 async def test_a_stored_condition_alone_takes_nothing_out_of_the_team_s_quote():
@@ -151,7 +191,32 @@ async def test_a_stored_condition_said_again_reaches_the_team():
 
     _, relay = await _asked_to_team(current, analysis, WALL_WORDS, painted_specs)
 
-    assert _skus(relay.await_args.kwargs["proposal"].built.quote) == _skus(current) - {"MUR-005"}
+    built = relay.await_args.kwargs["proposal"].built
+    assert _skus(built.quote) == _skus(current)  # no quantity is guessed
+    assert _asked_checks(built) == ["MUR-005"]
+
+
+async def test_without_a_stored_spec_the_screed_the_code_cannot_place_is_flagged():
+    """Other packages give the screed too: with no spec it stays, and the team reads why."""
+    current, _ = await _drafted({_FLOOR: []})
+    analysis = _analysis({_FLOOR: ["if_sopra_esistente"]}, _request("if_sopra_esistente", FLOOR_WORDS))
+
+    _, relay = await _asked_to_team(current, analysis, FLOOR_WORDS)
+
+    built = relay.await_args.kwargs["proposal"].built
+    assert "DEM-002" not in _skus(built.quote)
+    assert _asked_checks(built) == ["PAV-004"]
+
+
+async def test_a_line_shared_with_the_ceiling_still_reaches_the_team():
+    """Walls stored as painted only, the quote's smoothing is walls and ceiling together."""
+    current, _ = await _drafted({_WALLS: [], _CEILING: []})
+    _, specs = await _drafted({_WALLS: ["if_solo_pittura"], _CEILING: []})
+    analysis = _analysis({_WALLS: ["if_solo_pittura"]}, _request("if_solo_pittura", WALL_WORDS))
+
+    _, relay = await _asked_to_team(current, analysis, WALL_WORDS, specs)
+
+    assert _asked_checks(relay.await_args.kwargs["proposal"].built) == ["MUR-005"]
 
 
 async def test_a_quote_already_without_the_lines_loses_and_doubles_nothing():
@@ -195,17 +260,17 @@ async def test_the_ceiling_s_smoothing_stays_when_the_walls_are_only_painted():
     assert [i.qty for i in lines if i.sku == "MUR-005"] == [12]
 
 
-async def test_a_smoothing_the_spec_does_not_know_stays_when_the_walls_are_only_painted():
-    """The quote has a ceiling the walls' spec knows nothing of (an applied proposal): the walls
-    were not stored as painted only, so only their own smoothing goes."""
-    current, _ = await _drafted({_WALLS: [], _CEILING: []})
-    _, walls_specs = await _drafted({_WALLS: []})
+@pytest.mark.parametrize("walls", [[], ["if_solo_pittura"]], ids=["stored-smoothed", "stored-painted"])
+async def test_a_smoothing_the_spec_does_not_know_is_never_guessed_away(walls: list[str]):
+    """The quote has a ceiling the walls' spec knows nothing of (an applied proposal)."""
+    current, _ = await _drafted({_WALLS: walls, _CEILING: []})
+    _, walls_specs = await _drafted({_WALLS: walls})
     analysis = _analysis({_WALLS: ["if_solo_pittura"]}, _request("if_solo_pittura", WALL_WORDS))
 
     _, relay = await _asked_to_team(current, analysis, WALL_WORDS, walls_specs)
 
     built = relay.await_args.kwargs["proposal"].built
-    assert sum(i.qty for i in built.quote.items if i.sku == "MUR-005") == 14
+    assert sum(i.qty for i in built.quote.items if i.sku == "MUR-005") >= 14
 
 
 # ── The other ways to the team ────────────────────────────────────────────────

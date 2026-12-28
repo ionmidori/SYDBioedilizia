@@ -301,22 +301,20 @@ class _Placed:
     """What the draft holds, as `ClientRequest.covered_by` may name it."""
     codes: frozenset[str]
     texts: frozenset[str]
+    conditions: frozenset[str]
 
     @classmethod
     def of(cls, expansion: Expansion, analysis: InsightAnalysis, library: AssemblyLibrary) -> "_Placed":
         chosen = {choice.assembly_id for choice in analysis.packages}
         packages = {a.id: a.name for a in library.assemblies if a.id in chosen}
-        conditions = (condition for choice in analysis.packages for condition in choice.conditions)
-        works = [
-            *(m.work for m in expansion.manual_work), *analysis.unmapped_work_requests,
-            *packages.values(), *conditions,
-        ]
+        works = [*(m.work for m in expansion.manual_work), *analysis.unmapped_work_requests, *packages.values()]
         return cls(
             codes=frozenset({
                 *packages, *(line.sku for line in expansion.lines),
                 *(sku for warning in expansion.warnings for sku in warning.skus),
             }),
             texts=frozenset(work_key(work) for work in works) - {""},
+            conditions=frozenset(condition for choice in analysis.packages for condition in choice.conditions),
         )
 
     def names(self, covered_by: Iterable[str]) -> bool:
@@ -325,6 +323,8 @@ class _Placed:
 
     def _has(self, reference: str) -> bool:
         if not self.codes.isdisjoint(_codes_in(reference)):
+            return True
+        if not self.conditions.isdisjoint(_CONDITION.findall(reference)):
             return True
         named = work_key(reference)
         return bool(named) and any(named in text or text in named for text in self.texts)

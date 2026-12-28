@@ -46,15 +46,15 @@ def only_drops(
     return drops and not adds
 
 
-def drops_only_asked(
+def only_asked_goes(
     before: Iterable[QuoteItem], after: Iterable[QuoteItem],
     before_manual: Iterable[ManualWorkItem], after_manual: Iterable[ManualWorkItem],
     asked: Collection[tuple[str | None, str]],
 ) -> bool:
-    """`after` only drops (`only_drops`), and every line it drops is one the client asked to
-    leave out (`asked`: room and SKU). A hand-quoted work that goes away is not one."""
-    before, after, before_manual, after_manual = list(before), list(after), list(before_manual), list(after_manual)
-    if not only_drops(before, after, before_manual, after_manual):
+    """The client asked to leave out a line `before` has (`asked`: room and SKU), and nothing
+    else leaves: no other line, no hand-quoted work. That line may be gone or still there."""
+    before = list(before)
+    if not {(item.room_id, item.sku) for item in before} & set(asked):
         return False
     if {(w.room_id, w.work) for w in before_manual} - {(w.room_id, w.work) for w in after_manual}:
         return False
