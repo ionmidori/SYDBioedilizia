@@ -22,7 +22,10 @@ from typing import Final, Literal
 from src.core.logger import get_logger
 from src.core.money import round_half_up, sum_quantities, to_decimal
 from src.schemas.assembly_library import (
+    CODE_CONDITIONS,
+    COMPUTED_MEASURES,
     MEASURE_LABELS,
+    WINDOW_AREAS,
     Assembly,
     AssemblyElement,
     AssemblyLibrary,
@@ -46,8 +49,9 @@ from src.schemas.intervention_spec import (
 )
 from src.schemas.quote import ManualWorkOriginType
 from src.schemas.room import RoomBrief
+from src.schemas.windows import StoredWindow
 from src.services.assembly_library import referenced_skus
-from src.services.insight_engine import InsightAnalysis, PackageChoice, SKUItemSuggestion, SpecMeasure
+from src.services.insight_engine import InsightAnalysis, PackageChoice, SKUItemSuggestion, SpecMeasure, WindowSaid
 from src.services.price_book_update import load_update, successors
 from src.services.room_geometry import (
     DEFAULT_HEIGHT_M,
@@ -58,6 +62,15 @@ from src.services.room_geometry import (
     wall_area,
 )
 from src.services.room_sku_domain import assembly_allowed, sku_allowed, sku_domain
+from src.services.window_measures import (
+    MATERIALS,
+    code_conditions,
+    groups_note,
+    price_notes,
+    resolve_windows,
+    window_measures,
+    window_notes,
+)
 from src.vision.measure_room import RoomMeasurements
 
 logger = get_logger(__name__)
@@ -77,7 +90,6 @@ MEASURE_QUESTIONS: Mapping[str, str] = {
     "ml_parete": "Quanti metri è lunga la parete interessata?",
     "ml_perimetro": "Quanti metri misura il perimetro della stanza?",
     "ml_pensili": "Quanti metri lineari di pensili ha la cucina?",
-    "n_finestre": "Quante finestre vanno sostituite?",
     "n_porte": "Quante porte interne vanno sostituite?",
     "n_radiatori": "Quanti radiatori servono?",
     "h_rivestimento": "A che altezza arrivano le piastrelle a parete, in metri?",
@@ -129,6 +141,8 @@ class ExpandedLine:
     unit: PrezzarioUnit | None = None
     description: str | None = None
     price_source: str | None = None
+    # Share the upper bound of the price range rises by (a `RangeCondition` of the package).
+    range_high_extra: Decimal = Decimal(0)
 
 
 @dataclass(frozen=True)
@@ -179,6 +193,8 @@ class Expansion:
     missing_measures: list[str] = field(default_factory=list)
     # Measure → the different values the model gave (several rooms in one unit?).
     conflicts: dict[str, tuple[Decimal, ...]] = field(default_factory=dict)
+    # The windows the window package was computed from (empty: no such package).
+    windows: list[StoredWindow] = field(default_factory=list)
 
     @property
     def questions(self) -> list[str]:
@@ -415,6 +431,7 @@ class _Draft:
     manual_work: list[ManualWork] = field(default_factory=list)
     warnings: list[ExpansionWarning] = field(default_factory=list)
     missing_measures: list[str] = field(default_factory=list)
+    windows: list[StoredWindow] = field(default_factory=list)
     # Measures given with two values: no other measure can stand for them.
     open_values: frozenset[str] = frozenset()
 
@@ -427,7 +444,10 @@ class _Draft:
             self.missing_measures.append(variable)
 
     def freeze(self) -> Expansion:
-        return Expansion(list(self.lines), list(self.manual_work), list(self.warnings), list(self.missing_measures))
+        return Expansion(
+            list(self.lines), list(self.manual_work), list(self.warnings), list(self.missing_measures),
+            windows=list(self.windows),
+        )
 
 
 def _formula_measures(formula: str) -> tuple[str, ...]:
@@ -497,6 +517,11 @@ def _expand_package(
         draft.warnings.append(ExpansionWarning(
             "unknown_condition", f"{assembly.name}: condizioni ignorate {', '.join(unknown)}",
         ))
+    extra_range: dict[str, Decimal] = {}
+    for condition in assembly.range_conditions:
+        if condition.conditional in conditions:
+            draft.warnings.append(ExpansionWarning("admin_check", condition.warning))
+            extra_range |= dict.fromkeys(condition.skus, condition.high_share)
     for item, defaulted in _chosen_items(assembly, conditions):
         qty = _line_quantity(item.qty_formula, measures, item.sku, draft)
         if qty is None:
@@ -513,6 +538,7 @@ def _expand_package(
             assembly_id=assembly.id,
             note=item.note,
             measures=_formula_measures(item.qty_formula),
+            range_high_extra=extra_range.get(item.sku, Decimal(0)),
         ))
     for manual in assembly.manual_items:
         wanted = manual.conditional is None or manual.conditional in conditions
@@ -526,6 +552,72 @@ def _merged_choices(packages: Sequence[PackageChoice]) -> dict[str, set[str]]:
     for choice in packages:
         merged.setdefault(choice.assembly_id, set()).update(choice.conditions)
     return merged
+
+
+# ── Windows: rows, computed measures, the team's notes ──
+
+
+def _window_skus(assembly: Assembly) -> list[str]:
+    """The lines of a package priced by the windows' square metres."""
+    return [
+        item.sku for phase in assembly.phases for item in phase.skus
+        if formula_variables(item.qty_formula) & WINDOW_AREAS
+    ]
+
+
+def _uses_windows(assembly: Assembly) -> bool:
+    """A package with a formula on the windows' computed measures."""
+    return any(
+        formula_variables(item.qty_formula) & COMPUTED_MEASURES for phase in assembly.phases for item in phase.skus
+    )
+
+
+def prices_windows(analysis: InsightAnalysis, library: AssemblyLibrary, quoted_skus: Collection[str] = ()) -> bool:
+    """Whether the unit has the window package, chosen now or already in its quote."""
+    packages = [a for a in library.assemblies if _window_skus(a)]
+    chosen = {choice.assembly_id for choice in analysis.packages}
+    return any(a.id in chosen or set(_window_skus(a)) & set(quoted_skus) for a in packages)
+
+
+def as_window_package(analysis: InsightAnalysis, library: AssemblyLibrary) -> InsightAnalysis:
+    """A window line the model asks on its own is the window package: the code computes its
+    square metres, the model's quantity never becomes a price. A line of the quote stays.
+    With no window described, each line asked stands for its own kind (a French window)."""
+    package = next((a for a in library.assemblies if _window_skus(a)), None)
+    if package is None:
+        return analysis
+    priced = {
+        item.sku: "porta_finestra" if "mq_porte_finestre_battente" in formula_variables(item.qty_formula)
+        else "finestra"
+        for phase in package.phases for item in phase.skus if item.sku in _window_skus(package)
+    }
+    others = [s for s in analysis.suggestions if isinstance(s, KeptItem) or s.sku not in priced]
+    if len(others) == len(analysis.suggestions):
+        return analysis
+    asked = dict.fromkeys(priced[s.sku] for s in analysis.suggestions if s not in others)
+    windows = analysis.windows or [WindowSaid.model_validate({"kind": kind}) for kind in asked]
+    packages = list(analysis.packages)
+    if all(choice.assembly_id != package.id for choice in packages):
+        packages.append(PackageChoice(assembly_id=package.id, conditions=[], reasoning=""))
+    return analysis.model_copy(update={"suggestions": others, "packages": packages, "windows": windows})
+
+
+def _expand_windows(
+    assembly: Assembly, conditions: set[str], measures: Mapping[str, Decimal], rows: Sequence[StoredWindow],
+    draft: _Draft,
+) -> None:
+    """The window package: its measures and the conditions of the code come from the rows."""
+    computed = {name: value for name, (value, _) in window_measures(rows).items()}
+    _expand_package(assembly, conditions | code_conditions(conditions, rows), {**measures, **computed}, draft)
+    draft.windows = list(rows)
+    draft.warnings.extend(ExpansionWarning("admin_check", note) for note in window_notes(rows))
+    draft.warnings.extend(ExpansionWarning("admin_check", note) for note in price_notes(conditions, rows))
+    casement = computed["mq_finestre_battente"] + computed["mq_porte_finestre_battente"]
+    if not casement and not conditions & MATERIALS.keys():
+        # No priced line to carry the warning of the default material.
+        draft.warnings.append(ExpansionWarning(
+            "choice_defaulted", "Materiale degli infissi non indicato: previsto PVC", tuple(_window_skus(assembly)),
+        ))
 
 
 # ── Elements: replace (default), reuse, keep in place ─────────────────────────
@@ -889,6 +981,7 @@ def expand(
     room_type: str | None = None,
     prezzario: Sequence[PrezzarioLine] = (),
     unsettled: Collection[str] = (),
+    windows: Sequence[StoredWindow] = (),
 ) -> Expansion:
     """The quote lines of a spec, computed from the library formulas.
 
@@ -899,7 +992,10 @@ def expand(
     `prezzario`: the requests the regional prezzario priced (looked up once, by
     `prezzario_fallback`, and stored on the spec) become priced lines, not manual work.
     A perimeter or tile height nobody gave is estimated (`fallback_measures`), never stored;
-    not when it was given with two values (in `analysis`, or `unsettled` in a stored spec)."""
+    not when it was given with two values (in `analysis`, or `unsettled` in a stored spec).
+    `windows`: the rows the window package is computed from (none: what the analysis says)."""
+    analysis = as_window_package(analysis, library)
+    measures = {name: value for name, value in measures.items() if name not in COMPUTED_MEASURES}
     conflicts = conflicting_measures(analysis)
     open_values = frozenset(conflicts) | frozenset(unsettled)
     draft = _Draft(open_values=open_values)
@@ -928,7 +1024,13 @@ def expand(
         if assembly_id in repeated:
             draft.warnings.append(ExpansionWarning("admin_check", repeated[assembly_id]))
         chosen.append(assembly)
-        _expand_package(assembly, conditions, measures, draft)
+        conditions = conditions - CODE_CONDITIONS
+        if _uses_windows(assembly):
+            rows = windows or resolve_windows(analysis.windows, (), ())
+            _expand_windows(assembly, conditions, measures, rows, draft)
+            draft.warnings.extend(ExpansionWarning("admin_check", note) for note in groups_note(analysis.windows))
+        else:
+            _expand_package(assembly, conditions, measures, draft)
     covered = {line.sku for line in draft.lines}
     actions = requested_actions(analysis)
     _flag_shared_choices(chosen, actions, draft)

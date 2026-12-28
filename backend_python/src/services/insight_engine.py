@@ -24,6 +24,8 @@ from src.core.chat_timing import current_trace_id, record_genai_usage
 from src.core.config import settings
 from src.core.models import ModelRole, build_thinking_config, get_genai_client, get_model_id, get_model_profile
 from src.schemas.assembly_library import (
+    CODE_CONDITIONS,
+    COMPUTED_MEASURES,
     FORMULA_VARIABLES,
     MEASURE_LABELS,
     Assembly,
@@ -348,10 +350,10 @@ def response_schema_for(
 # ── Prompt helpers ─────────────────────────────────────────────────────────────
 
 def _package_measures(assembly: Assembly) -> list[str]:
-    """The measures the package formulas use, sorted."""
+    """The measures the model gives for the package formulas, sorted (not the computed ones)."""
     return sorted({
         name for phase in assembly.phases for item in phase.skus for name in formula_variables(item.qty_formula)
-    })
+    } - COMPUTED_MEASURES)
 
 
 def _package_conditions(assembly: Assembly) -> list[str]:
@@ -384,8 +386,10 @@ def _package_conditions(assembly: Assembly) -> list[str]:
         for name in work.unless:
             others.setdefault(name, []).append(f"senza {work.work}")
     parts.extend(
-        f"`{name}` ({', '.join(dict.fromkeys(texts))})" for name, texts in others.items() if name not in described
+        f"`{name}` ({', '.join(dict.fromkeys(texts))})"
+        for name, texts in others.items() if name not in described | CODE_CONDITIONS
     )
+    parts.extend(f"`{condition.conditional}` ({condition.label})" for condition in assembly.range_conditions)
     return list(dict.fromkeys(parts))
 
 

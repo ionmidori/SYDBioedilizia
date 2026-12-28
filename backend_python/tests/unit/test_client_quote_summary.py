@@ -171,3 +171,22 @@ def test_the_pdf_sections_are_the_rooms_with_lines():
     sections = quote_sections([_line("PIT-001", 10.0, "bagno1")], rooms)
     assert [(room["room_label"], [line["sku"] for line in lines]) for room, lines in sections] == [("Bagno", ["PIT-001"])]
     assert quote_sections([_line("PIT-001")], []) == []
+
+
+def test_windows_and_french_windows_read_apart() -> None:
+    view = client_view([_line("INF-FIN-003", 1344), _line("INF-PFI-001", 960)], [])
+
+    assert [(item["description"], item["total"]) for item in view.items] == [
+        ("Finestre in PVC a battente, fornite e montate, con smaltimento delle vecchie", 1344),
+        ("Porte-finestre in PVC a battente, fornite e montate, con smaltimento delle vecchie", 960),
+    ]
+
+
+def test_the_client_never_reads_the_reference() -> None:
+    from tests.unit.test_package_content import _windows
+
+    expansion = _windows("if_legno")
+
+    assert any("Riferimento" in w.message for w in expansion.warnings)
+    seen = [*(work.work for work in expansion.manual_work), *(line.reasoning for line in expansion.lines)]
+    assert not any("Riferimento" in text or "€" in text for text in seen)

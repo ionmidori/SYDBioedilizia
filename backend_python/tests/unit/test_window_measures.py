@@ -1,7 +1,10 @@
 """The windows of a quote unit: square metres, reserves and the team's notes, by code (L5)."""
 from decimal import Decimal
 
+import pytest
+from src.schemas.intervention_spec import RoomInterventionSpec
 from src.schemas.windows import StoredWindow, WindowKind, WindowOpening, WindowSource
+from src.services import window_measures as module
 from src.services.insight_engine import InsightAnalysis, WindowSaid
 from src.services.window_measures import (
     reference_note,
@@ -161,3 +164,71 @@ def test_the_team_reads_the_regional_reference() -> None:
 def test_no_reference_when_the_price_list_has_none() -> None:
     assert reference_note("legno", "finestra", "scorrevole") is None
     assert reference_note("PVC", "finestra", "battente") is None
+
+
+def test_the_reference_never_enters_the_total(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests.unit.test_package_content import _windows
+
+    with_reference = _windows("if_legno")
+    monkeypatch.setattr(module, "reference_note", lambda *_: None)
+    without = _windows("if_legno")
+
+    assert with_reference.lines == without.lines
+    assert with_reference.manual_work == without.manual_work
+    assert with_reference.warnings != without.warnings
+
+
+def _stored_data(**fields: object) -> dict[str, object]:
+    return {"library_version": "3.0.0", "generated_at": "2026-12-28T10:00:00Z", "photo_net": True, **fields}
+
+
+@pytest.mark.parametrize(("source", "count_source"), [
+    ("confirmed", "declared"), ("declared", "declared"), ("photo", "photo"), ("estimated", "reserve"),
+])
+def test_an_old_window_count_becomes_the_rows(source: str, count_source: str) -> None:
+    """A spec of before this change stored the number as a measure: the card would send it
+    back and be refused. A confirmed number stays the client's, not a confirmed size."""
+    spec = RoomInterventionSpec.from_stored(_stored_data(
+        measures=[{"name": "n_finestre", "value": 2, "source": source}, {"name": "mq", "value": 12, "source": "declared"}],
+        missing_measures=["n_finestre", "mq_pareti"], conflicts={"n_finestre": [1, 2]},
+    ))
+
+    assert [m.name for m in spec.measures] == ["mq"]
+    assert spec.missing_measures == ["mq_pareti"] and spec.conflicts == {}
+    [row] = spec.windows
+    assert (row.kind, row.count, row.width_m, row.opening) == ("finestra", 2, None, None)
+    assert (row.size_source, row.count_source) == ("reserve", count_source)
+
+
+def test_the_stored_rows_are_not_replaced_by_an_old_count() -> None:
+    row = {"kind": "porta_finestra", "count": 1, "size_source": "declared", "count_source": "declared",
+           "width_m": 1.2, "height_m": 2.3}
+    spec = RoomInterventionSpec.from_stored(_stored_data(
+        measures=[{"name": "n_finestre", "value": 4, "source": "declared"}], windows=[row],
+    ))
+
+    assert spec.measures == [] and [(w.kind, w.count) for w in spec.windows] == [("porta_finestra", 1)]
+
+
+def test_a_count_that_is_no_number_of_windows_is_dropped() -> None:
+    spec = RoomInterventionSpec.from_stored(_stored_data(
+        measures=[{"name": "n_finestre", "value": 80, "source": "estimated"}],
+    ))
+
+    assert spec.measures == [] and spec.windows == []
+
+
+def test_more_than_ten_groups_are_told_to_the_team() -> None:
+    assert module.groups_note([_said(1)] * 10) == []
+    assert module.groups_note([_said(1)] * 11) == [
+        "Più di 10 gruppi di finestre: calcolati i primi 10, verificare gli altri"
+    ]
+
+
+def test_a_request_about_windows_is_told_from_one_about_their_accessories() -> None:
+    windows = ["Finestre in legno", "Infissi scorrevoli", "nuovi serramenti con zanzariere", "Porta-finestra in PVC",
+               "Vetri delle finestre"]
+    others = ["Zanzariere per le finestre", "Persiane nuove", "Tapparelle delle porte-finestre", "Cancello in ferro",
+              "Davanzali delle finestre", "Grate alle finestre"]
+
+    assert [text for text in [*windows, *others] if module.about_windows(text)] == windows

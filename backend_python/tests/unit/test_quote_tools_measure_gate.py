@@ -3,10 +3,13 @@ room's measures are not already given by the client: the quote is not made to wa
 a photo estimate nobody needs, and the client is not asked twice for a value."""
 import hashlib
 from datetime import UTC, datetime
+from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from src.schemas.intervention_spec import RoomInterventionSpec, StoredMeasure, StoredMeasureSource
 from src.schemas.room import PhotoEstimate, RoomBrief, RoomSchema
+from src.schemas.windows import StoredWindow
 from src.services.insight_engine import InsightAnalysis, PackageChoice
 from src.tools import quote_tools
 from src.utils.datetime_utils import utc_now
@@ -206,3 +209,93 @@ async def test_a_gross_stored_estimate_is_measured_again_in_the_background(net: 
     with _project(rooms=[room], files=files, history=history, analyses={"Bagno": ANALYSES["Bagno"]}) as mocks:
         await _quote()
     assert [c.args[1] for c in mocks["schedule"].call_args_list] == ([] if net else ["bagno1"])
+
+
+# ── Windows: computed by the code, they never stop the draft ──
+
+
+_FLOOR_SIZE = [{"name": "mq", "value": 6, "source": "declared"}]
+
+
+def _windows_analysis(*packages: str, **fields: Any) -> InsightAnalysis:
+    return InsightAnalysis.model_validate({
+        "summary": "Finestre",
+        "packages": [{"assembly_id": p, "conditions": []} for p in packages or ("ASM-INFISSI",)], **fields,
+    })
+
+
+async def _window_quote(analysis: InsightAnalysis, spec: RoomInterventionSpec | None = None) -> dict[str, Any]:
+    history = [m for m in HISTORY if m.get("room_id") == "bagno1"]
+    files = [f for f in FILES if f["roomId"] == "bagno1"]
+    with _project(rooms=[_bagno(spec=spec)], files=files, history=history, analyses={"Bagno": analysis},
+                  specs={"bagno1": spec} if spec else None) as mocks:
+        await _quote()
+    assert mocks["saved"].await_count == 1, "the draft was stopped"
+    quote, request = mocks["saved"].await_args.args[2:4]
+    return {
+        "qty": {i.sku: i.qty for i in quote.items if i.room_id == "bagno1"}, "request": request,
+        "spec": mocks["store"].written["bagno1"],
+    }
+
+
+async def test_unknown_windows_do_not_stop_the_draft() -> None:
+    built = await _window_quote(_windows_analysis())
+
+    assert built["qty"]["INF-FIN-003"] == 1.4
+    spec = built["spec"]
+    assert spec.missing_measures == [] and not any(m.name == "n_finestre" for m in spec.measures)
+    assert [(w.kind, w.count, w.size_source) for w in spec.windows] == [("finestra", 1, "reserve")]
+
+
+async def test_the_rows_of_the_chat_are_stored_and_priced() -> None:
+    built = await _window_quote(_windows_analysis(windows=[{"kind": "finestra", "count": 2, "width_m": 1.2,
+                                                           "height_m": 1.4, "opening": "battente"}]))
+
+    assert built["qty"]["INF-FIN-003"] == 3.36
+    assert [(w.count, w.width_m, w.size_source) for w in built["spec"].windows] == [(2, 1.2, "declared")]
+
+
+async def test_the_stored_rows_hold_when_the_analysis_says_nothing() -> None:
+    row = StoredWindow(kind="finestra", count=2, width_m=1.2, height_m=1.4, opening="battente",
+                       size_source="declared", count_source="declared")
+    spec = RoomInterventionSpec(windows=[row], library_version="3.1.0", generated_at=NOW)
+
+    built = await _window_quote(_windows_analysis(), spec)
+
+    assert built["qty"]["INF-FIN-003"] == 3.36 and built["spec"].windows == [row]
+
+
+async def test_a_room_without_the_window_package_stores_no_rows() -> None:
+    built = await _window_quote(_windows_analysis("ASM-PAVIMENTO", measures=_FLOOR_SIZE,
+                                                  windows=[{"kind": "finestra", "count": 2}]))
+
+    assert built["spec"].windows == []
+
+
+async def test_more_window_groups_than_the_spec_keeps_stay_a_check_on_the_card() -> None:
+    groups = [{"kind": "finestra", "count": 1, "width_m": 1 + i / 10, "height_m": 1.4} for i in range(11)]
+
+    built = await _window_quote(_windows_analysis(windows=groups))
+
+    note = "Più di 10 gruppi di finestre: calcolati i primi 10, verificare gli altri"
+    assert note in [check.message for check in built["spec"].admin_checks]
+    assert [w.message for w in built["request"].ai_warnings].count(note) == 1
+
+
+_REQUESTS = ["Finestre in legno", "Zanzariere per le finestre", "Cancello in ferro"]
+
+
+@pytest.mark.parametrize(("package", "searched"), [
+    ("ASM-INFISSI", _REQUESTS[1:]), ("ASM-PAVIMENTO", _REQUESTS),
+], ids=["with_the_window_package", "without"])
+async def test_window_works_are_not_priced_from_the_prezzario(
+    monkeypatch: pytest.MonkeyPatch, package: str, searched: list[str]
+) -> None:
+    """The package already has them: the regional price would be summed a second time."""
+    search = AsyncMock(return_value=[])
+    monkeypatch.setattr(quote_tools, "price_unmapped", search)
+
+    built = await _window_quote(_windows_analysis(package, measures=_FLOOR_SIZE, unmapped_work_requests=_REQUESTS))
+
+    assert search.await_args.args[0] == searched
+    assert set(_REQUESTS) <= {w.work for w in built["request"].manual_work}, "still works for the technician"

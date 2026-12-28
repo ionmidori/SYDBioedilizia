@@ -35,12 +35,14 @@ from src.schemas.intervention_spec import (
 )
 from src.schemas.quote import REDUCED_WORKS_KIND, ManualWorkItem, QuoteAiWarning, QuoteItem
 from src.schemas.room import DEFAULT_ROOM_ID
+from src.schemas.windows import StoredWindow
 from src.services.insight_engine import ElementChoice, InsightAnalysis, PackageChoice, SpecMeasure
 from src.services.intervention_expansion import MIN_QTY, ExpandedLine, Expansion, ExpansionWarning, KeptItem
 from src.services.price_book_update import successors
 from src.services.pricing_service import PricingService
 from src.services.quote_carry_over import CurrentQuote
 from src.services.room_aggregation import load_rules
+from src.services.window_measures import unit_windows
 from src.utils.data_sanitizer import sanitize_line
 
 # A whole-room package takes in these: together they would count the same works twice
@@ -90,6 +92,7 @@ class QuotedWorks:
     by_hand: Mapping[str, frozenset[str]]  # package → its works for the codes quoted by hand
     element_choices: Sequence[StoredElementChoice]
     measures: Sequence[StoredMeasure]
+    windows: Sequence[StoredWindow]  # the rows the quoted window package was computed from
     general_extras: Mapping[str, Decimal]  # the room's own part of the lines in "Generale"
     team_general: frozenset[str]  # the room's own lines there that the team edited: they stay by themselves
     base: Callable[[Collection[str]], Expansion]  # the lines of some of the stored packages
@@ -224,6 +227,7 @@ def quoted_works(
         by_hand=by_hand,
         element_choices=spec.element_choices if spec is not None else (),
         measures=spec.measures if spec is not None else (),
+        windows=spec.windows if spec is not None else (),
         general_extras=general_extras,
         team_general=team_general,
         base=base,
@@ -399,12 +403,24 @@ def _part_of(new: Sequence[ExpandedLine], replaced: Collection[str], quoted: Map
     return _quantities((line.sku, line.qty * scale.get(line.measures, Decimal(1))) for line in new)
 
 
+def _new_windows(analysis: InsightAnalysis, quoted: QuotedWorks) -> bool:
+    """The client describes the quoted windows with another kind, number, size or opening."""
+    if not (analysis.windows and quoted.windows):
+        return False
+
+    def shapes(rows: Sequence[StoredWindow]) -> list[tuple[object, ...]]:
+        return [(row.kind, row.count, row.width_m, row.height_m, row.opening) for row in rows]
+
+    return shapes(unit_windows(analysis.windows, quoted.windows)) != shapes(quoted.windows)
+
+
 def _changes_the_room(analysis: InsightAnalysis, quoted: QuotedWorks) -> bool:
-    """The client keeps or reuses an element, or gives a measure, the quoted packages do not know."""
+    """The client keeps or reuses an element, or gives a measure or windows, the quoted packages do not know."""
     choices = {(c.element, c.action) for c in quoted.element_choices}
     known = {m.name: _cents(m.value) for m in quoted.measures}
     return bool(quoted.packages) and (
-        any((c.element, c.action) not in choices for c in analysis.element_choices)
+        _new_windows(analysis, quoted)
+        or any((c.element, c.action) not in choices for c in analysis.element_choices)
         or any(m.source == "declared" and m.value > 0 and known.get(m.name) not in (None, _cents(m.value))
                for m in analysis.measures)
     )

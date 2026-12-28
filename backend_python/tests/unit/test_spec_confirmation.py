@@ -20,6 +20,7 @@ from src.schemas.intervention_spec import (
     StoredMeasureSource,
     StoredPackage,
 )
+from src.schemas.windows import StoredWindow
 from src.services.insight_engine import ElementChoice, InsightAnalysis, SpecMeasure
 from src.services.spec_confirmation import (
     analysis_from_spec,
@@ -331,10 +332,10 @@ def test_a_proposal_the_client_has_not_answered_is_unconfirmed() -> None:
 def test_a_proposal_note_without_a_unit_shows_the_bare_count():
     spec = RoomInterventionSpec.model_validate({
         "library_version": "2.1.0", "generated_at": datetime(2026, 11, 13, tzinfo=UTC),
-        "measures": [{"name": "n_finestre", "value": 2, "source": "confirmed", "proposed": 3}],
+        "measures": [{"name": "n_porte", "value": 2, "source": "confirmed", "proposed": 3}],
     })
     assert proposal_notes(spec) == [
-        "numero di finestre da sostituire: calcolato su 2, il valore confermato da te. "
+        "numero di porte interne da sostituire: calcolato su 2, il valore confermato da te. "
         "Il nuovo valore 3 è nella scheda qui sotto: confermalo lì per usarlo."
     ]
 
@@ -464,3 +465,26 @@ def test_a_spec_without_checks_is_stored_without_the_field() -> None:
     assert _checked(StoredAdminCheck(message="x")).model_dump()["admin_checks"] == [
         {"message": "x", "measure": None, "element": None}
     ]
+
+
+def _windows_of(*sources: str) -> RoomInterventionSpec:
+    return _spec().model_copy(update={"windows": [
+        StoredWindow.model_validate({"kind": "finestra", "count": i + 1, "size_source": source, "count_source": source})
+        for i, source in enumerate(sources)
+    ]})
+
+
+def test_the_confirmed_windows_stay_over_a_new_analysis() -> None:
+    merged = apply_confirmations(_windows_of("declared"), _windows_of("confirmed"))[0]
+    assert [w.size_source for w in merged.windows] == ["confirmed"]
+    kept = apply_confirmations(_windows_of("declared"), _windows_of("photo", "reserve"))[0]
+    assert [w.size_source for w in kept.windows] == ["declared"]
+
+
+def test_confirmed_windows_count_among_the_confirmations() -> None:
+    confirmed = _windows_of("confirmed")
+    assert not same_confirmations(confirmed, _windows_of("declared"))
+    assert same_confirmations(_windows_of("photo"), _windows_of("declared"))
+    only = confirmations_only(_windows_of("declared", "confirmed"))
+    assert only is not None and [w.size_source for w in only.windows] == ["confirmed"]
+    assert confirmations_only(_windows_of("declared")) is None

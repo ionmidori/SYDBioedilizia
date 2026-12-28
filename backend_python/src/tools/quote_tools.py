@@ -46,11 +46,13 @@ from src.services.intervention_expansion import (
     ExpandedLine,
     Expansion,
     ExpansionWarning,
+    as_window_package,
     brief_measures,
     calculated_notes,
     conflicting_measures,
     main_measures_covered,
     measure_sources,
+    prices_windows,
     repeated_packages,
     resolve_measures,
     spec_from_analysis,
@@ -118,6 +120,7 @@ from src.services.spec_confirmation import (
     same_confirmations,
     unassigned_note,
 )
+from src.services.window_measures import about_windows, groups_note, unit_windows
 from src.tools.message_photos import rooms_by_media_path, rooms_of_media
 from src.tools.quota import (
     QuotaExceededError,
@@ -1004,8 +1007,11 @@ def _build_spec(
     calculated = [StoredAdminCheck(message=note, measure="mq_pareti") for note in calculation_notes]
     return fresh.model_copy(update={
         "missing_measures": list(expansion.missing_measures), "conflicts": conflicts,
+        "windows": list(expansion.windows),
         "admin_checks": capped_checks([
             *calculated, *repeated, *(StoredAdminCheck(message=note) for note in work_notes),
+            # The card recomputes from the rows the spec keeps: what was left out stays said.
+            *(StoredAdminCheck(message=note) for note in groups_note(analysis.windows) if expansion.windows),
         ]),
     })
 
@@ -1143,10 +1149,13 @@ def _expansion(
     the client's requests, the stored ones included: the analysis may not repeat a limit, and
     its spec is not always saved. `quoted_skus`: see `expand_checked`."""
     for_expansion, used = expansion_inputs(analysis, measures, stored)
+    rows = stored.windows if stored is not None else []
+    # Nothing said and nothing stored: `expand` takes the reserve.
+    windows = unit_windows(for_expansion.windows, rows) if for_expansion.windows or rows else []
     requests = merge_requests(stored.client_requests if stored is not None else [], analysis.client_requests)
     return expand_checked(
         for_expansion, library or _NO_LIBRARY, price_book_units(), used, requests,
-        quoted_skus=quoted_skus, room_type=room_type, prezzario=prezzario,
+        quoted_skus=quoted_skus, room_type=room_type, prezzario=prezzario, windows=windows,
     )
 
 
@@ -1202,7 +1211,13 @@ async def _analyse(
     library = load_library()
     # The works the price book lacks, priced from the regional prezzario for the team's
     # draft: looked up once here and stored on the spec (re-expansions never search again).
-    prezzario = tuple(await price_unmapped(validated.unmapped_work_requests, analysis.unmapped_work_estimates))
+    searched = validated.unmapped_work_requests
+    if library is not None:
+        validated = as_window_package(validated, library)
+        # The window package already has the windows: a regional price would be summed twice.
+        if prices_windows(validated, library, quoted_skus or ()):
+            searched = [request for request in searched if not about_windows(request)]
+    prezzario = tuple(await price_unmapped(searched, analysis.unmapped_work_estimates))
     asked = frozenset(asked_out(validated, library, unit.said)) if library is not None else frozenset()
     # The works the quote already has for the room join the new ones (never replaced in silence).
     merged = None

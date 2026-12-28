@@ -1,5 +1,5 @@
 {
-    "version": "3.0.0",
+    "version": "3.1.0",
     "description": "Renovation Assembly Library for SYD Bioedilizia. Maps user desires (natural language intents) to structured Work Breakdown Structure (WBS) phases, each composed of required SKUs from the master_price_book. Used by InsightEngine to expand implicit user requests into complete technical BOQ.",
     "assemblies": [
         {
@@ -765,33 +765,109 @@
                             "note": "Ritocco pittura attorno al vano"
                         }
                     ]
+                },
+                {
+                    "phase": "Finestre",
+                    "skus": [
+                        {
+                            "sku": "INF-FIN-003",
+                            "unit": "mq",
+                            "qty_formula": "mq_finestre_battente",
+                            "note": "Finestre in PVC a battente",
+                            "conditional": "if_pvc",
+                            "default_choice": true,
+                            "default_warning": "Materiale degli infissi non indicato: previsto PVC",
+                            "unless": [
+                                "if_alluminio",
+                                "if_legno"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "phase": "Porte-finestre",
+                    "skus": [
+                        {
+                            "sku": "INF-PFI-001",
+                            "unit": "mq",
+                            "qty_formula": "mq_porte_finestre_battente",
+                            "note": "Porte-finestre in PVC a battente",
+                            "conditional": "if_pvc",
+                            "default_choice": true,
+                            "default_warning": "Materiale delle porte-finestre non indicato: previsto PVC",
+                            "unless": [
+                                "if_alluminio",
+                                "if_legno"
+                            ]
+                        }
+                    ]
                 }
             ],
             "manual_items": [
                 {
-                    "work": "Infissi in PVC forniti e montati, con smaltimento dei vecchi (mq da misurare)",
-                    "note": "Si quotano a mq: da quotare a mano dal tecnico.",
-                    "conditional": "if_pvc",
-                    "admin_note": "Infissi: prezzo unico di 400 €/mq, uguale per PVC e alluminio: misurare i mq"
-                },
-                {
                     "work": "Infissi in alluminio forniti e montati, con smaltimento dei vecchi (mq da misurare)",
-                    "note": "Si quotano a mq: da quotare a mano dal tecnico.",
+                    "note": "Prezzo in attesa dal tecnico: da quotare a mano.",
                     "conditional": "if_alluminio",
-                    "admin_note": "Infissi: prezzo unico di 400 €/mq, uguale per PVC e alluminio: misurare i mq"
+                    "unless": [
+                        "if_infissi_pvc_alluminio",
+                        "if_infissi_alluminio_legno",
+                        "if_infissi_pvc_alluminio_legno"
+                    ]
                 },
                 {
-                    "work": "Infissi forniti e montati, con smaltimento dei vecchi (mq da misurare)",
-                    "note": "Si quotano a mq: da quotare a mano dal tecnico.",
+                    "work": "Infissi in legno forniti e montati, con smaltimento dei vecchi (mq da misurare)",
+                    "note": "Prezzo in attesa dal tecnico: da quotare a mano.",
+                    "conditional": "if_legno",
                     "unless": [
-                        "if_pvc",
-                        "if_alluminio"
-                    ],
-                    "admin_note": "Infissi: prezzo unico di 400 €/mq, uguale per PVC e alluminio: misurare i mq"
+                        "if_infissi_pvc_legno",
+                        "if_infissi_alluminio_legno",
+                        "if_infissi_pvc_alluminio_legno"
+                    ]
+                },
+                {
+                    "work": "Infissi scorrevoli in PVC forniti e montati, con smaltimento dei vecchi (mq da misurare)",
+                    "note": "Prezzo in attesa dal tecnico: da quotare a mano.",
+                    "conditional": "if_infissi_scorrevoli",
+                    "unless": [
+                        "if_alluminio",
+                        "if_legno"
+                    ]
+                },
+                {
+                    "work": "Infissi in PVC e alluminio forniti e montati, con smaltimento dei vecchi (mq da misurare)",
+                    "note": "Prezzo in attesa dal tecnico: da quotare a mano.",
+                    "conditional": "if_infissi_pvc_alluminio"
+                },
+                {
+                    "work": "Infissi in PVC e legno forniti e montati, con smaltimento dei vecchi (mq da misurare)",
+                    "note": "Prezzo in attesa dal tecnico: da quotare a mano.",
+                    "conditional": "if_infissi_pvc_legno"
+                },
+                {
+                    "work": "Infissi in alluminio e legno forniti e montati, con smaltimento dei vecchi (mq da misurare)",
+                    "note": "Prezzo in attesa dal tecnico: da quotare a mano.",
+                    "conditional": "if_infissi_alluminio_legno"
+                },
+                {
+                    "work": "Infissi in PVC, alluminio e legno forniti e montati, con smaltimento dei vecchi (mq da misurare)",
+                    "note": "Prezzo in attesa dal tecnico: da quotare a mano.",
+                    "conditional": "if_infissi_pvc_alluminio_legno"
                 },
                 {
                     "work": "Davanzale",
                     "note": "Nessuna voce di listino: da quotare a mano dal tecnico."
+                }
+            ],
+            "range_conditions": [
+                {
+                    "conditional": "if_colore_non_standard",
+                    "label": "colore diverso da bianco (PVC, alluminio) o marrone (legno)",
+                    "skus": [
+                        "INF-FIN-003",
+                        "INF-PFI-001"
+                    ],
+                    "high_share": 0.3,
+                    "warning": "Infissi in colore non standard: il prezzo può salire fino al 30%, da verificare"
                 }
             ]
         },
@@ -1207,7 +1283,6 @@
             "triggers_sku": [
                 "BAG-SAN-002",
                 "INF-POR-002",
-                "INF-FIN-003",
                 "PAV-003",
                 "MUR-002",
                 "CS-002"

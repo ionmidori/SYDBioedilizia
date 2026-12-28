@@ -4,7 +4,8 @@ The model gives only what the client said (`WindowSaid`); size, count and area c
 from here. Row by row: the card, then the chat, then the photo, then the reserve.
 Pure but for the regional references, read once from their data file.
 """
-from collections.abc import Sequence
+import re
+from collections.abc import Collection, Sequence
 from decimal import Decimal
 from functools import cache
 from pathlib import Path
@@ -21,6 +22,18 @@ REFERENCES_PATH = Path(__file__).resolve().parent.parent / "data" / "window_pric
 # What a window nobody sized counts for (decision D2, 28 Dec 2026).
 RESERVE_MQ: dict[WindowKind, Decimal] = {"finestra": Decimal("1.40"), "porta_finestra": Decimal("2.40")}
 ROWS_MAX = 10  # as many as a stored spec keeps (`RoomInterventionSpec.windows`)
+# The conditions of the window package that name a material, as the team reads it.
+MATERIALS: dict[str, str] = {"if_pvc": "PVC", "if_alluminio": "alluminio", "if_legno": "legno"}
+_PRICED_MATERIAL = "PVC"  # the only one with a price, and only casement (decision C7)
+PRICED_WINDOW_SKUS: frozenset[str] = frozenset({"INF-FIN-003", "INF-PFI-001"})  # supply, fitting, disposal
+# A request is about windows when it names them before any of their accessories.
+_WINDOW_REQUEST = re.compile(
+    r"(?P<window>finestr|infiss|serrament)|\b(?:zanzarier|tapparell|persian|avvolgibil|inferriat|davanzal)"
+    r"|\b(?:scur[io]|grat[ae]|tend[ae])\b",
+    re.IGNORECASE,
+)
+_OPENINGS: tuple[WindowOpening, ...] = ("battente", "scorrevole")
+_OPENING_WORDS: dict[WindowOpening, str] = {"battente": "a battente", "scorrevole": "scorrevoli"}
 # A side the client gave outside these is kept and flagged.
 _USUAL_SIDE_M = (0.40, 3.00)
 _KINDS: tuple[WindowKind, ...] = ("finestra", "porta_finestra")
@@ -89,11 +102,26 @@ def unit_windows(
     said: Sequence[WindowSaid], stored: Sequence[StoredWindow], photo: Sequence[StoredWindow] = ()
 ) -> list[StoredWindow]:
     """The rows of a unit that has a stored spec: its own stay when the new analysis
-    says nothing about windows; the ones the client confirmed stay whatever it says."""
+    says nothing about windows; the ones the client confirmed stay whatever it says. A
+    size the chat no longer repeats comes from the stored row, else from the photo."""
     if stored and not said and not photo:
         return list(stored)
     confirmed = [row for row in stored if "confirmed" in (row.size_source, row.count_source)]
-    return resolve_windows(said, photo, confirmed)
+    return resolve_windows(said, photo or [row for row in stored if row.width_m is not None], confirmed)
+
+
+def groups_note(said: Sequence[WindowSaid]) -> list[str]:
+    """The team's check when the client described more groups than a spec keeps."""
+    if len(said) <= ROWS_MAX:
+        return []
+    return [f"Più di {ROWS_MAX} gruppi di finestre: calcolati i primi {ROWS_MAX}, verificare gli altri"]
+
+
+def about_windows(request: str) -> bool:
+    """A work outside the price book that asks for windows themselves, not an accessory:
+    the window package has it already, a regional price would be summed a second time."""
+    found = _WINDOW_REQUEST.search(request)
+    return found is not None and found.group("window") is not None
 
 
 # ── Square metres ─────────────────────────────────────────────────────────────
@@ -107,18 +135,22 @@ def row_mq(row: StoredWindow) -> Decimal:
     return one * row.count
 
 
+def _least_trusted(sources: Sequence[StoredMeasureSource]) -> StoredMeasureSource:
+    return max(sources, key=_TRUST.index) if sources else "declared"
+
+
 def _total(rows: Sequence[StoredWindow]) -> tuple[Decimal, StoredMeasureSource]:
-    sources = [_AS_MEASURE[source] for row in rows for source in (row.size_source, row.count_source)]
-    return sum_quantities(row_mq(row) for row in rows), max(sources, key=_TRUST.index, default="declared")
+    sources: list[StoredMeasureSource] = [_AS_MEASURE[source] for row in rows for source in (row.size_source, row.count_source)]
+    return sum_quantities(row_mq(row) for row in rows), _least_trusted(sources)
 
 
 def window_measures(rows: Sequence[StoredWindow]) -> WindowMeasures:
     """The measures the window package's formulas read (`COMPUTED_MEASURES`): an opening
     nobody gave counts as casement, a sliding window apart (it has its own price)."""
     casement = [row for row in rows if row.opening != "scorrevole"]
-    counted = [_AS_MEASURE[row.count_source] for row in rows]
+    counted: list[StoredMeasureSource] = [_AS_MEASURE[row.count_source] for row in rows]
     return {
-        "n_finestre": (Decimal(sum(row.count for row in rows)), max(counted, key=_TRUST.index, default="declared")),
+        "n_finestre": (Decimal(sum(row.count for row in rows)), _least_trusted(counted)),
         "mq_finestre_battente": _total([row for row in casement if row.kind == "finestra"]),
         "mq_porte_finestre_battente": _total([row for row in casement if row.kind == "porta_finestra"]),
         "mq_infissi_scorrevole": _total([row for row in rows if row.opening == "scorrevole"]),
@@ -157,6 +189,36 @@ def window_notes(rows: Sequence[StoredWindow]) -> list[str]:
         notes.append("Apertura delle finestre non indicata: calcolate a battente, il prezzo cambia se scorrevoli")
     if sum_quantities(row_mq(row) for row in rows) < 1:
         notes.append("Infissi sotto 1 mq: verificare il minimo di fornitura")
+    return notes
+
+
+def code_conditions(conditions: Collection[str], rows: Sequence[StoredWindow]) -> set[str]:
+    """The package conditions only the code sets: a sliding window, more materials than one."""
+    found = {"if_infissi_scorrevoli"} if any(row.opening == "scorrevole" for row in rows) else set()
+    if len(materials := [name.lower() for key, name in MATERIALS.items() if key in conditions]) > 1:
+        found.add("if_infissi_" + "_".join(materials))
+    return found
+
+
+def price_notes(conditions: Collection[str], rows: Sequence[StoredWindow]) -> list[str]:
+    """For the windows no price-book line prices: their m2, with the regional range when the
+    price list has one. With several materials nothing tells which window is which."""
+    materials = [name for key, name in MATERIALS.items() if key in conditions]
+    if len(materials) > 1:
+        names = ", ".join(materials[:-1]) + " e " + materials[-1]
+        total = metres(sum_quantities(row_mq(row) for row in rows))
+        return [f"Infissi in {names}, {total} mq in tutto: dividere per materiale"]
+    material = materials[0] if materials else _PRICED_MATERIAL
+    notes: list[str] = []
+    for kind in _KINDS:
+        for opening in _OPENINGS:
+            group = [row for row in rows if row.kind == kind and (row.opening or "battente") == opening]
+            if not group or (material == _PRICED_MATERIAL and opening == "battente"):
+                continue
+            area = metres(sum_quantities(row_mq(row) for row in group))
+            note = f"{PLURAL[kind]} {_OPENING_WORDS[opening]} in {material}, {area} mq: prezzo in attesa dal tecnico"
+            reference = reference_note(material, kind, opening)
+            notes.append(f"{note}. {reference}" if reference else note)
     return notes
 
 
