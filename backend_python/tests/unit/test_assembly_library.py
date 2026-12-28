@@ -8,6 +8,8 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 from src.schemas.assembly_library import (
+    COMPUTED_MEASURES,
+    FORMULA_VARIABLES,
     Assembly,
     AssemblyLibrary,
     AssemblyProblem,
@@ -206,7 +208,7 @@ def test_conditions_and_element_names_are_sorted_and_unique() -> None:
 def test_bundled_library_v2_1_has_bathroom_elements() -> None:
     library = assembly_library.load_library()
     assert library is not None
-    assert library.version == "3.0.0"
+    assert library.version == "3.1.0"
     found = {
         (a.id, e.element): (e.remove_skus, e.supply_skus, e.supply_manual, e.reuse_work, e.keep_conflicts_with)
         for a in library.assemblies
@@ -255,5 +257,27 @@ def test_bundled_defaults_and_rule_quantity() -> None:
     defaults = {
         item.sku for a in library.assemblies for p in a.phases for item in p.skus if item.default_choice
     }
-    assert defaults == {"INF-POR-004", "MUR-005", "ISO-TERM-001", "DEM-002", "PAV-001"}
+    assert defaults == {"INF-POR-004", "MUR-005", "ISO-TERM-001", "DEM-002", "PAV-001", "INF-FIN-003", "INF-PFI-001"}
     assert library.dependency_rules[0].requires_qty_formula == "mq * 0.4 / 7"
+
+
+def test_a_range_condition_names_only_skus_of_its_package() -> None:
+    library = assembly_library.load_library()
+    assert library is not None
+    windows = next(a for a in library.assemblies if a.id == "ASM-INFISSI")
+    assert "if_colore_non_standard" in windows.condition_names()
+    data = windows.model_dump()
+    for wrong in ({"skus": ["PIT-999"]}, {"skus": []}, {"high_share": "0"}, {"high_share": "1.5"}):
+        broken = {**data, "range_conditions": [{**data["range_conditions"][0], **wrong}]}
+        with pytest.raises(ValidationError):
+            Assembly.model_validate(broken)
+
+
+def test_computed_measures_are_for_formulas_only() -> None:
+    """The model never writes them, and never chooses the conditions the code sets."""
+    assert "n_finestre" in COMPUTED_MEASURES and not COMPUTED_MEASURES & FORMULA_VARIABLES
+    assert formula_variables("mq_finestre_battente") == {"mq_finestre_battente"}
+    library = assembly_library.load_library()
+    assert library is not None
+    assert "if_infissi_scorrevoli" not in library.conditions()
+    assert "if_colore_non_standard" in library.conditions()

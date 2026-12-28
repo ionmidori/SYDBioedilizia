@@ -69,7 +69,7 @@ ELEMENT_CODES: Mapping[RequestElement, ElementCodes] = {
     "sanitari": _codes("sanitari", "DEM-006 DEM-009 BAG-SAN-001 BAG-SAN-002 BAG-POSA-001"),
     "box_doccia": _codes("box doccia", "DEM-007 BAG-BOX-001 IMP-ID-002 BAG-PIATTO-001 BAG-POSA-001"),
     "rubinetteria": _codes("rubinetteria", "IMP-ID-004 BAG-POSA-001"),
-    "infissi": _codes("infissi", "DEM-004 INF-FIN-001 INF-FIN-002 INF-FIN-003 INF-CTR-001 PIT-004"),
+    "infissi": _codes("infissi", "DEM-004 INF-FIN-001 INF-FIN-002 INF-FIN-003 INF-PFI-001 INF-CTR-001 PIT-004"),
     "porte": _codes("porte", "DEM-005 INF-POR-001 INF-POR-002 INF-POR-003 INF-POR-004 INF-SOG-001"),
     "impianto_elettrico": _codes(
         "impianto elettrico", "IMP-EL-001 IMP-EL-002 IMP-EL-003 IMP-EL-004 IMP-EL-005 IMP-EL-006",

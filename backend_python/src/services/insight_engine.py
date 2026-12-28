@@ -24,6 +24,8 @@ from src.core.chat_timing import current_trace_id, record_genai_usage
 from src.core.config import settings
 from src.core.models import ModelRole, build_thinking_config, get_genai_client, get_model_id, get_model_profile
 from src.schemas.assembly_library import (
+    CODE_CONDITIONS,
+    COMPUTED_MEASURES,
     FORMULA_VARIABLES,
     MEASURE_LABELS,
     Assembly,
@@ -32,6 +34,7 @@ from src.schemas.assembly_library import (
     formula_variables,
 )
 from src.schemas.intervention_spec import ClientRequest, PrezzarioUnit, readable_requests
+from src.schemas.windows import WindowKind, WindowOpening
 from src.services.assembly_library import load_library
 from src.services.pricing_service import PricingService
 from src.services.room_sku_domain import allowed_skus, assembly_allowed, sku_allowed
@@ -80,7 +83,7 @@ MeasureSource = Literal["declared", "photo", "estimated"]
 
 class SpecMeasure(BaseModel):
     """A room measure a package formula uses, with where it comes from."""
-    name: str = Field(..., description="One of the formula measures (mq, mq_pareti, n_finestre...)")
+    name: str = Field(..., description="One of the formula measures (mq, mq_pareti, n_porte...)")
     # Same bound as RoomBrief: a home measure, never astronomic (le also rejects inf).
     value: float = Field(..., ge=0, le=10_000, description="Value of the measure (m², m or pieces)")
     source: MeasureSource = Field(
@@ -111,6 +114,17 @@ class UnmappedWorkEstimate(BaseModel):
     unit: PrezzarioUnit | None = Field(None, description="mq, ml (metri lineari), cad (pezzi), mc or kg")
 
 
+class WindowSaid(BaseModel):
+    """A group of equal windows as the client described it: only what they said, never square
+    metres (the code computes them, `window_measures`). Sides as `WindowRow`, one without the
+    other is no size."""
+    kind: WindowKind = Field(..., description="finestra o porta_finestra")
+    count: int | None = Field(None, ge=1, le=50, description="Quante, solo se detto")
+    width_m: float | None = Field(None, ge=0.2, le=6, description="Larghezza in metri, solo se detta")
+    height_m: float | None = Field(None, ge=0.2, le=6, description="Altezza in metri, solo se detta")
+    opening: WindowOpening | None = Field(None, description="battente o scorrevole, solo se detto")
+
+
 class InsightAnalysis(BaseModel):
     """Structured output produced by InsightEngine.analyze_project_for_quote()."""
     # NO extra="forbid" — see SKUItemSuggestion (used as Gemini response_schema).
@@ -123,6 +137,9 @@ class InsightAnalysis(BaseModel):
     )
     packages: list[PackageChoice] = Field(default_factory=list, description="Packages the room needs")
     measures: list[SpecMeasure] = Field(default_factory=list, description="Measures the chosen packages need")
+    windows: list[WindowSaid] = Field(
+        default_factory=list, description="Windows to change, only what the client said about them"
+    )
     element_choices: list[ElementChoice] = Field(
         default_factory=list, description="Only the elements the client wants to keep or reuse"
     )
@@ -180,6 +197,29 @@ class InsightAnalysis(BaseModel):
                 kept.append(SpecMeasure.model_validate(entry))
             except ValidationError:
                 logger.info("[InsightEngine] Invalid measure dropped.")
+        return kept
+
+    @field_validator("windows", mode="before")
+    @classmethod
+    def _valid_windows(cls, value: object) -> object:
+        """A wrong field (sides in centimetres) is left out, the windows stay. An entry of
+        another kind, or of none of them (`count` below 1), is dropped like a measure."""
+        if not isinstance(value, list):
+            return value
+        kept: list[WindowSaid] = []
+        for entry in value:
+            try:
+                kept.append(WindowSaid.model_validate(entry))
+                continue
+            except ValidationError as exc:
+                wrong = {str(error["loc"][0]) for error in exc.errors() if error["loc"]}
+            count = entry.get("count") if isinstance(entry, dict) else None
+            none_of_them = isinstance(count, int | float) and count < 1
+            if not isinstance(entry, dict) or not wrong or "kind" in wrong or none_of_them:
+                logger.info("[InsightEngine] Invalid window entry dropped.")
+                continue
+            logger.info("[InsightEngine] Invalid window fields left out.")
+            kept.append(WindowSaid.model_validate({name: v for name, v in entry.items() if name not in wrong}))
         return kept
 
     @field_validator("unmapped_work_estimates", mode="before")
@@ -319,10 +359,10 @@ def response_schema_for(
 # ── Prompt helpers ─────────────────────────────────────────────────────────────
 
 def _package_measures(assembly: Assembly) -> list[str]:
-    """The measures the package formulas use, sorted."""
+    """The measures the model gives for the package formulas, sorted (not the computed ones)."""
     return sorted({
         name for phase in assembly.phases for item in phase.skus for name in formula_variables(item.qty_formula)
-    })
+    } - COMPUTED_MEASURES)
 
 
 def _package_conditions(assembly: Assembly) -> list[str]:
@@ -355,8 +395,10 @@ def _package_conditions(assembly: Assembly) -> list[str]:
         for name in work.unless:
             others.setdefault(name, []).append(f"senza {work.work}")
     parts.extend(
-        f"`{name}` ({', '.join(dict.fromkeys(texts))})" for name, texts in others.items() if name not in described
+        f"`{name}` ({', '.join(dict.fromkeys(texts))})"
+        for name, texts in others.items() if name not in described | CODE_CONDITIONS
     )
+    parts.extend(f"`{condition.conditional}` ({condition.label})" for condition in assembly.range_conditions)
     return list(dict.fromkeys(parts))
 
 
@@ -620,20 +662,21 @@ vasca; `if_induzione`, `if_cappa`, `if_cucina_da_rimontare` = la cucina di oggi 
 
 **FASE 2 — DAI LE MISURE**
 In `measures` dai ogni misura richiesta dai pacchetti scelti, un valore per misura, con la sua fonte.
-Se la conversazione descrive più stanze con valori diversi della stessa misura (es. bagno 5 mq e
-cucina 12 mq), dalli tutti: il backend chiede al cliente di separare le stanze.
+Se la chat descrive più stanze con valori diversi della stessa misura (es. bagno 5 mq e
+cucina 12 mq), dalli tutti: il backend chiede di separare le stanze.
 Se il cliente corregge una misura della stessa stanza (es. scheda stanza 5 mq, poi in chat "il bagno
 è 8 metri quadri"), vale l'ultimo valore detto dal cliente: la scheda stanza può essere più vecchia
-della conversazione. Dai quel valore, con fonte `declared`.
+della chat. Dai quel valore, con fonte `declared`.
 Le fonti:
 - `declared`: l'ha detta il cliente o è nella scheda stanza;
 - `photo`: viene dal blocco misure o dall'analisi della foto, nette e senza scarto;
 - `estimated`: stima su medie italiane, SOLO per `mq` (pavimento) e `mq_pareti` (pareti da trattare)
   quando conosci il tipo di stanza. Usa il centro della forbice: Bagno 6 mq | Cucina 12 mq |
   Camera 14 mq | Soggiorno 25 mq; pareti ≈ 4 × √mq × 2.7 (altezza media), porte e finestre comprese.
-  Con una superficie stimata il preventivo è indicativo: `completeness_score` al massimo 0.8.
-Tutte le altre misure (`mq_parete` = la parete da abbattere, `ml_*`, `n_*`) non si stimano: se il
-cliente non le ha dette e la foto non le mostra, omettile (il backend le chiede al cliente).
+  Con superficie stimata il preventivo è indicativo: `completeness_score` al massimo 0.8.
+Le altre (`mq_parete` = la parete da abbattere, `ml_*`, `n_*`) non si stimano: se non dette né in
+foto, omettile (il backend le chiede).
+Finestre: in `windows` solo ciò che il cliente ha detto, apertura compresa; mai mq.
 
 **FASE 3 — ELEMENTI DA TENERE E RICHIESTE**
 In `element_choices` metti solo gli elementi che il cliente NON vuole sostituire:

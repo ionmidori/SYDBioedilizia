@@ -16,7 +16,14 @@ from src.schemas.intervention_spec import ClientRequest, PrezzarioLine, RoomInte
 from src.schemas.quote import ManualWorkItem, QuoteItem, QuoteRoom
 from src.schemas.room import RoomSchema
 from src.services import assembly_library
-from src.services.insight_engine import ElementChoice, InsightAnalysis, PackageChoice, SKUItemSuggestion, SpecMeasure
+from src.services.insight_engine import (
+    ElementChoice,
+    InsightAnalysis,
+    PackageChoice,
+    SKUItemSuggestion,
+    SpecMeasure,
+    WindowSaid,
+)
 from src.services.intervention_expansion import ExpandedLine, Expansion, ExpansionWarning
 from src.services.quote_build import expand_stored_spec, price_book_units
 from src.services.quote_carry_over import CurrentQuote
@@ -28,6 +35,9 @@ from tests.unit.test_quote_relay_proposal import RELAYED, WITH_THE_TEAM
 from tests.unit.test_room_quote import ROOMS, _earlier_call, _file, _project, _quote, _room, _s, _stored
 
 pytestmark = pytest.mark.usefixtures("price_book_with_old_codes")
+
+# The bundled window package, priced by the square metre: read before the fixture below replaces it.
+_REAL_WINDOWS = next(a for a in assembly_library.load_library().assemblies if a.id == "ASM-INFISSI")
 
 CAMERA = _room("camera1", "Camera", "camera")
 BAGNO = ROOMS[1]
@@ -96,18 +106,22 @@ QUOTED = _quoted(_line("MUR-005", 38), _line(PAINT, 39.5), _line("DEM-004"), _li
 SPEC = _stored(
     packages=[{"assembly_id": "ASM-PARETI-BIANCHE"}, {"assembly_id": "ASM-INFISSI", "conditions": ["if_pvc"]}],
     measures=[{"name": "mq", "value": 13, "source": "confirmed"},
-              {"name": "mq_pareti", "value": 38, "source": "confirmed"},
-              {"name": "n_finestre", "value": 1, "source": "confirmed"}],
+              {"name": "mq_pareti", "value": 38, "source": "confirmed"}],
+    windows=[{"kind": "finestra", "count": 1, "size_source": "reserve", "count_source": "declared"}],
 )
 
 
 def _analysis(*packages: str, suggestions: tuple[SKUItemSuggestion, ...] = (), measures: dict[str, float] | None = None,
               dropped: tuple[str, ...] = (), requests: tuple[str, ...] = (),
               choices: dict[str, Any] | None = None, asked: tuple[ClientRequest, ...] = ()) -> InsightAnalysis:
+    measures = dict(measures or {})
+    count = measures.pop("n_finestre", None)  # the number of windows is not a measure the model gives
     return InsightAnalysis(
         summary="Pavimento nuovo", completeness_score=0.9,
+        windows=[] if count is None else [WindowSaid(kind="finestra", count=int(count), width_m=None,
+                                                     height_m=None, opening=None)],
         packages=[PackageChoice(assembly_id=p) for p in packages], suggestions=list(suggestions),
-        measures=[SpecMeasure(name=n, value=v, source="declared") for n, v in (measures or {}).items()],
+        measures=[SpecMeasure(name=n, value=v, source="declared") for n, v in measures.items()],
         dropped_works=list(dropped), unmapped_work_requests=list(requests),
         element_choices=[ElementChoice(element=e, action=a) for e, a in (choices or {}).items()],
         client_requests=list(asked),
@@ -219,8 +233,8 @@ async def test_a_replaced_line_leaves_and_the_new_one_comes_in():
 
 async def test_the_same_work_asked_again_uses_the_new_values():
     with _asked(_analysis("ASM-INFISSI", measures={"n_finestre": 2}), spec=_stored(
-        packages=SPEC.packages, measures=[{"name": "mq_pareti", "value": 38, "source": "declared"},
-                                          {"name": "n_finestre", "value": 1, "source": "declared"}]),
+        packages=SPEC.packages, windows=SPEC.windows,
+        measures=[{"name": "mq_pareti", "value": 38, "source": "declared"}]),
                 words="Le finestre sono due") as mocks:
         await _quote()
 
@@ -353,7 +367,7 @@ async def _proposal(analysis: InsightAnalysis, **chat: Any) -> Any:
 
 WINDOW_ONLY = _quoted(_line("DEM-004"), _line("MUR-004", 0.5), _line(WINDOW), _line(PAINT, 1.5),
                       manual=("Davanzale e controtelaio",))
-WINDOW_SPEC = _stored(packages=SPEC.packages[1:], measures=SPEC.measures)
+WINDOW_SPEC = _stored(packages=SPEC.packages[1:], measures=SPEC.measures, windows=SPEC.windows)
 
 
 async def test_the_only_work_of_a_room_can_be_taken_out():
@@ -1090,3 +1104,119 @@ async def test_a_whole_bathroom_takes_the_hand_works_of_the_light_one(stored):
 
     assert "BAG-POSA-001" in _works(built, "bagno1")
     assert not {w.work for w in built.manual_work} & {"Rimozione, posa e allacci dei sanitari", "Posa della rubinetteria"}
+
+
+# ── Windows priced by the square metre (L5) ──────────────────────────────────
+
+
+@pytest.fixture
+def real_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    _use_package(monkeypatch, _REAL_WINDOWS)
+
+
+_ROW = {"kind": "finestra", "count": 2, "width_m": 1.2, "height_m": 1.4, "opening": "battente",
+        "size_source": "declared", "count_source": "declared"}
+
+
+def _new_windows() -> CurrentQuote:
+    return _quoted(_line("INF-FIN-003", 3.36), _line("INF-CTR-001", 2), _line("MUR-004", 1), _line(PAINT, 3))
+
+
+def _new_windows_spec(*conditions: str) -> RoomInterventionSpec:
+    return _stored(packages=[{"assembly_id": "ASM-INFISSI", "conditions": list(conditions)}], windows=[_ROW])
+
+
+async def test_new_window_sizes_recompute_the_quoted_package(real_windows):
+    """The client says three windows now, without asking for any new work."""
+    analysis = _analysis().model_copy(update={"windows": [WindowSaid(
+        kind="finestra", count=3, width_m=1.2, height_m=1.4, opening="battente",
+    )]})
+
+    built = await _proposal(analysis, current=_new_windows(), spec=_new_windows_spec("if_pvc"),
+                            words="Le finestre sono 3")
+
+    works = _works(built)
+    assert (works["INF-FIN-003"], works["INF-CTR-001"], works[PAINT]) == (5.04, 3, 4.5)
+
+
+async def test_new_works_keep_the_quoted_windows_as_they_are(real_windows):
+    built = await _proposal(NEW_FLOOR, current=_new_windows(), spec=_new_windows_spec("if_pvc"))
+
+    assert _works(built)["INF-FIN-003"] == 3.36 and _works(built)[FLOOR] == 13
+
+
+async def test_a_new_material_takes_the_quoted_windows_out(real_windows):
+    """No spec tells of the quoted lines: the PVC one leaves, the aluminium work comes in."""
+    analysis = _analysis("ASM-INFISSI", measures={"n_finestre": 2}).model_copy(update={
+        "packages": [PackageChoice(assembly_id="ASM-INFISSI", conditions=["if_alluminio"])],
+    })
+
+    built = await _proposal(analysis, current=_new_windows(), spec=None, words="Le voglio in alluminio")
+
+    assert "INF-FIN-003" not in _works(built)
+    assert any("alluminio" in w.work for w in built.manual_work)
+
+
+async def test_a_corrected_old_window_line_counts_for_the_new_code(real_windows):
+    current = _quoted(_line("INF-FIN-001", 2, manual_override=True))
+
+    built = await _proposal(_analysis("ASM-INFISSI", measures={"n_finestre": 2}), current=current, spec=None,
+                            words="Due finestre nuove in PVC")
+
+    works = _works(built)
+    assert works["INF-FIN-001"] == 2 and "INF-FIN-003" not in works and works["INF-CTR-001"] == 2
+    assert _warned(built, "INF-FIN-001", "non è aggiunta")
+
+
+_DISPOSAL = "Lo smaltimento degli infissi è già nel prezzo a mq: verificare"
+
+
+@pytest.mark.parametrize("edited", [True, False], ids=["by_the_team", "computed"])
+async def test_disposal_beside_the_window_price_is_flagged(real_windows, edited):
+    current = _quoted(*_new_windows().items, _line("DEM-004", 2, manual_override=edited))
+
+    built = await _proposal(NEW_FLOOR, current=current, spec=_new_windows_spec("if_pvc"))
+
+    assert _works(built)["DEM-004"] == 2
+    assert [w.message for w in built.ai_warnings].count(_DISPOSAL) == 1
+
+
+async def test_a_window_work_beside_quoted_windows_is_not_priced_from_the_prezzario(real_windows, monkeypatch):
+    search = AsyncMock(return_value=[])
+    monkeypatch.setattr(quote_tools, "price_unmapped", search)
+
+    await _proposal(_analysis(requests=("Finestre in legno", "Cancello in ferro")), current=_new_windows(),
+                    spec=_new_windows_spec("if_pvc"), words="Aggiungi un cancello")
+
+    assert search.await_args.args[0] == ["Cancello in ferro"]
+
+
+_ALUMINIUM = "Infissi in alluminio forniti e montati, con smaltimento dei vecchi (mq da misurare)"
+
+
+def _aluminium_windows() -> CurrentQuote:
+    """Windows the team prices by hand: the quote has only the works around them."""
+    return _quoted(_line("INF-CTR-001", 2), _line("MUR-004", 1), _line(PAINT, 3), manual=(_ALUMINIUM,))
+
+
+async def test_a_change_of_colour_keeps_the_quoted_material(real_windows):
+    analysis = _analysis().model_copy(update={
+        "packages": [PackageChoice(assembly_id="ASM-INFISSI", conditions=["if_colore_non_standard"])],
+    })
+
+    built = await _proposal(analysis, current=_aluminium_windows(), spec=_new_windows_spec("if_alluminio"),
+                            words="Le voglio grigie")
+
+    assert "INF-FIN-003" not in _works(built)
+    assert _ALUMINIUM in {w.work for w in built.manual_work}
+    assert any("colore non standard" in w.message for w in built.ai_warnings)
+
+
+async def test_a_window_work_beside_hand_quoted_windows_is_not_priced_from_the_prezzario(real_windows, monkeypatch):
+    search = AsyncMock(return_value=[])
+    monkeypatch.setattr(quote_tools, "price_unmapped", search)
+
+    await _proposal(_analysis(requests=("Infissi in alluminio", "Cancello in ferro")), current=_aluminium_windows(),
+                    spec=_new_windows_spec("if_alluminio"), words="Aggiungi un cancello")
+
+    assert search.await_args.args[0] == ["Cancello in ferro"]

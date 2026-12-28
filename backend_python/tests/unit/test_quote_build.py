@@ -11,6 +11,7 @@ from src.core.money import line_total, to_cents
 from src.schemas.intervention_spec import PrezzarioLine, RoomInterventionSpec, StoredMeasure, StoredMeasureSource
 from src.schemas.quote import ManualWorkItem, QuoteAiWarning, QuoteItem, QuoteRoom, RevisionRoomSpec
 from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, RoomSchema
+from src.schemas.windows import StoredWindow, WindowSource
 from src.services.assembly_library import load_library
 from src.services.intervention_expansion import ExpandedLine, Expansion, ExpansionWarning, LineOrigin, ManualWork
 from src.services.quote_build import (
@@ -525,3 +526,46 @@ def test_a_home_line_of_the_team_has_no_hand_quoted_twin_in_a_room() -> None:
     boiler = Expansion(manual_work=[ManualWork("Caldaia (da valutare)", "price_book", sku="TERM-CAL-001")])
 
     assert without_removed(boiler, _spec("declared"), current, "bagno1").manual_work == []
+
+
+def _window_spec(source: WindowSource) -> RoomInterventionSpec:
+    row = StoredWindow(kind="finestra", count=2, width_m=1.2, height_m=1.4, opening="battente",
+                       size_source=source, count_source=source)
+    return RoomInterventionSpec.model_validate({
+        "packages": [{"assembly_id": "ASM-INFISSI"}], "windows": [row.model_dump()],
+        "library_version": "3.1.0", "generated_at": utc_now(),
+    })
+
+
+def test_the_card_recomputes_the_windows_from_the_stored_rows() -> None:
+    library = load_library()
+    assert library is not None
+
+    expansion = expand_stored_spec(_window_spec("declared"), library, price_book_units())
+
+    assert {line.sku: line.qty for line in expansion.lines}["INF-FIN-003"] == Decimal("3.36")
+
+
+def test_the_range_of_the_windows_follows_where_their_size_comes_from() -> None:
+    library = load_library()
+    assert library is not None
+    spread = {}
+    for source in ("confirmed", "reserve"):
+        spec = _window_spec(source)
+        expansion = expand_stored_spec(spec, library, price_book_units())
+        built = build_draft(PID, UID, [UnitBuild(section_id="bagno1", label="Bagno", expansion=expansion, spec=spec)],
+                            ROOMS, to_quote=True)
+        estimate = built.quote.estimate
+        assert estimate is not None
+        spread[source] = estimate.precision
+
+    assert spread == {"confirmed": 90, "reserve": 70}  # the sill, quoted by hand, widens both
+
+
+def test_disposal_in_a_room_without_new_windows_is_not_flagged() -> None:
+    built = build_draft(PID, UID, [
+        _unit("bagno1", "Bagno", _line("DEM-004", "1", origin="extra")),
+        _unit("cucina1", "Cucina", _line("INF-FIN-003", "1.40")),
+    ], ROOMS, to_quote=True)
+
+    assert not any("smaltimento degli infissi" in w.message for w in built.ai_warnings)

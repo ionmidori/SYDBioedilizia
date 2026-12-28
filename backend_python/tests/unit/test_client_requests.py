@@ -489,10 +489,15 @@ def test_a_limit_on_the_fixtures_sees_the_new_codes(element: RequestElement, sku
     assert (warning.kind, warning.skus) == ("constraint_violated", (sku,))
 
 
+def test_a_limit_on_the_windows_sees_the_french_window_line() -> None:
+    [warning] = _warned(_works(items={"INF-PFI-001": 1}), _request("keep", "infissi"))
+    assert warning.kind == "constraint_violated" and "INF-PFI-001" in warning.skus
+
+
 def test_a_limit_sees_a_code_quoted_by_hand() -> None:
-    [warning] = _warned(_works(items={"INF-FIN-003": 1}), _request("keep", "infissi"))
+    [warning] = _warned(_works(items={"INF-POR-002": 1}), _request("keep", "porte"))
     assert warning.kind == "constraint_violated"
-    assert "(INF-FIN-003)" in warning.message and "da quotare a mano" in warning.message
+    assert "(INF-POR-002)" in warning.message and "da quotare a mano" in warning.message
 
 
 def test_every_request_has_an_outcome() -> None:

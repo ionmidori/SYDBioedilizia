@@ -26,10 +26,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   verificare" says so. A line already in the quote is never taken out.
 
 ### Changed
+- **Windows priced by the square metre**: the code computes their area from what the client said,
+  else from a fixed size, so an unknown number or size no longer stops the draft. PVC casement
+  windows and French windows are priced (library 3.1.0); sliding, aluminium, wood and mixed ones are
+  quoted by the team, which reads their area and the regional price range. A colour other than
+  white or brown only raises the top of the price range. Window works are no longer also priced
+  from the regional price list.
 - **The technician's prices and works in the quote**: bathroom, kitchen, floor, walls, heating,
   insulation and doors use the confirmed prices, with no waste added. The client's supplies
-  (bathroom fixtures, shower tray, radiators, doors, tiles) are not included, and windows are
-  quoted by the team. The bundled price book drops the replaced codes and the library is 3.0.0:
+  (bathroom fixtures, shower tray, radiators, doors, tiles) are not included. The bundled price book
+  drops the replaced codes and the library is 3.0.0:
   quotes already sent do not change, open drafts take the new prices when computed again.
 - **The client's quote in plain words**: the PDF and the site describe each work with its total,
   give an amount per room, what is not included and a note that prices are indicative. Quantities,

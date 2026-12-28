@@ -3,6 +3,7 @@
 A line's uncertainty is the one of its least reliable measure; manual work widens
 only the upper bound; the client is shown the precision, never the amounts.
 """
+from dataclasses import replace
 from decimal import Decimal
 from typing import get_args
 
@@ -150,3 +151,14 @@ def test_policy_needs_every_source_and_fractions(policy: PriceRangePolicy) -> No
         PriceRangePolicy.model_validate({**data, "model_qty": "1.5"})
     with pytest.raises(ValidationError):
         PriceRangePolicy.model_validate({**data, "precision_step": 0})
+
+
+def test_a_special_colour_raises_only_the_upper_bound(policy: PriceRangePolicy) -> None:
+    sources: dict[str, StoredMeasureSource] = {"mq": "confirmed"}
+    plain = _one(_line("mq"), sources, policy)
+    special = _one(replace(_line("mq"), range_high_extra=Decimal("0.30")), sources, policy)
+
+    assert plain is not None and special is not None
+    assert special.low == plain.low
+    assert special.high == Decimal("1365.00")  # 1000 x 1.05 x 1.30
+    assert special.precision < plain.precision

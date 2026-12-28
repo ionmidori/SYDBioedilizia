@@ -20,7 +20,14 @@ from src.schemas.intervention_spec import (
 )
 from src.schemas.room import RoomBrief
 from src.services import assembly_library, price_book
-from src.services.insight_engine import ElementChoice, InsightAnalysis, PackageChoice, SKUItemSuggestion, SpecMeasure
+from src.services.insight_engine import (
+    ElementChoice,
+    InsightAnalysis,
+    PackageChoice,
+    SKUItemSuggestion,
+    SpecMeasure,
+    WindowSaid,
+)
 from src.services.intervention_expansion import (
     MEASURE_QUESTIONS,
     Expansion,
@@ -1009,3 +1016,26 @@ def test_a_kept_floor_has_no_warning_on_the_floor(library, units):
     expansion = _run(library, units, analysis, mq="12", ml_pensili="4")
 
     assert not [w for w in expansion.warnings if w.kind == "choice_defaulted"]
+
+
+@pytest.mark.parametrize(("sku", "mq"), [("INF-FIN-003", "1.40"), ("INF-PFI-001", "2.40")])
+def test_a_single_window_line_becomes_the_package(
+    library: AssemblyLibrary, units: dict[str, str], sku: str, mq: str
+) -> None:
+    """The model's quantity never becomes a price: the code computes the windows, and a
+    French window asked on its own stays a French window."""
+    expansion = _run(library, units, _analysis(extras=[(sku, 9)]))
+
+    assert {s: q for s, q in _qty(expansion).items() if s in ("INF-FIN-003", "INF-PFI-001")} == {sku: Decimal(mq)}
+    assert {line.assembly_id for line in expansion.lines} == {"ASM-INFISSI"}
+
+
+def test_a_french_window_asked_on_its_own_joins_the_windows_described(
+    library: AssemblyLibrary, units: dict[str, str]
+) -> None:
+    described = WindowSaid(kind="finestra", count=2, width_m=None, height_m=None, opening=None)
+    analysis = _analysis(extras=[("INF-PFI-001", 1)]).model_copy(update={"windows": [described]})
+
+    qty = _qty(_run(library, units, analysis))
+
+    assert (qty["INF-FIN-003"], qty["INF-PFI-001"]) == (Decimal("2.80"), Decimal("2.40"))

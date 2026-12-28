@@ -29,6 +29,7 @@ from src.schemas.quote import (
     RevisionRoomSpec,
 )
 from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, RoomSchema
+from src.schemas.windows import StoredWindow
 from src.services.assembly_library import load_library
 from src.services.client_requests import request_warnings, without_forbidden
 from src.services.insight_engine import InsightAnalysis
@@ -59,6 +60,7 @@ from src.services.room_aggregation import (
     with_subtotals,
 )
 from src.services.spec_confirmation import analysis_from_spec, spec_measures, team_checks
+from src.services.window_measures import PRICED_WINDOW_SKUS, window_measures
 
 logger = get_logger(__name__)
 
@@ -95,7 +97,11 @@ def stored_prezzario(spec: RoomInterventionSpec) -> list[PrezzarioLine]:
 
 
 def _sources(spec: RoomInterventionSpec | None) -> dict[str, StoredMeasureSource]:
-    return {m.name: m.source for m in spec.measures} if spec is not None else {}
+    """Where each measure of the spec comes from, the windows' computed ones included."""
+    if spec is None:
+        return {}
+    computed = window_measures(spec.windows) if spec.windows else {}
+    return {**{name: source for name, (_, source) in computed.items()}, **{m.name: m.source for m in spec.measures}}
 
 
 def _manual_work(units: Sequence[UnitBuild]) -> list[ManualWorkItem]:
@@ -200,6 +206,7 @@ def expand_checked(
     room_type: str | None = None,
     prezzario: Sequence[PrezzarioLine] = (),
     unsettled: Collection[str] = (),
+    windows: Sequence[StoredWindow] = (),
 ) -> Expansion:
     """`expand`, with the draft checked against the register of the client's `requests`: every
     path to a quote's lines goes through here. The outcome is never stored, it is computed each
@@ -210,7 +217,8 @@ def expand_checked(
     except _CHECK_ERRORS as exc:
         allowed, found = analysis, [_check_failed(exc)]
     expansion = expand(
-        allowed, library, book_units, measures, room_type=room_type, prezzario=prezzario, unsettled=unsettled
+        allowed, library, book_units, measures, room_type=room_type, prezzario=prezzario, unsettled=unsettled,
+        windows=windows,
     )
     try:
         found += request_warnings(requests, expansion, allowed, library, book_units)
@@ -244,6 +252,7 @@ def expand_stored_spec(
     expansion = expand_checked(
         analysis_from_spec(spec, ""), library, book_units, spec_measures(spec), spec.client_requests,
         quoted_skus=quoted_skus, room_type=room_type, prezzario=stored_prezzario(spec), unsettled=spec.conflicts,
+        windows=spec.windows,
     )
     shown = {w.message for w in expansion.warnings if w.kind == "admin_check"}
     notes = [*team_checks(spec), *([_OLDER_LIBRARY] if _older_library(spec.library_version, library.version) else [])]
@@ -405,6 +414,28 @@ def _without_superseded(
     return kept, warnings
 
 
+_DISPOSAL_SKU = "DEM-004"
+_DISPOSAL_BESIDE_WINDOWS = "Lo smaltimento degli infissi è già nel prezzo a mq: verificare"
+
+
+def _disposal_beside_windows(
+    items: Sequence[QuoteItem], labels: Mapping[str, str], said: Sequence[QuoteAiWarning]
+) -> list[QuoteAiWarning]:
+    """The window prices include taking the old ones away: a disposal line in a room that has
+    one of them, asked by the model or corrected by the team, may count it twice. Only
+    flagged: it may be an outside door."""
+    with_windows = {i.room_id for i in items if i.sku in PRICED_WINDOW_SKUS}
+    rooms = dict.fromkeys(i.room_id for i in items if i.sku == _DISPOSAL_SKU and i.room_id in with_windows)
+    already = {(w.room_id, w.message) for w in said}
+    return [
+        QuoteAiWarning(
+            kind="admin_check", message=_DISPOSAL_BESIDE_WINDOWS, room_id=room,
+            room_label=labels.get(room) if room else None, skus=[_DISPOSAL_SKU],
+        )
+        for room in rooms if (room, _DISPOSAL_BESIDE_WINDOWS) not in already
+    ]
+
+
 def _apply_manual_overrides(
     items: list[QuoteItem], overrides: Sequence[QuoteItem], beside: Collection[tuple[str | None, str]] = ()
 ) -> list[QuoteItem]:
@@ -549,7 +580,10 @@ def build_draft(
     return BuiltDraft(
         quote=quote,
         manual_work=manual_work,
-        ai_warnings=[*_ai_warnings(units), *carried.warnings, *superseded],
+        ai_warnings=[
+            *_ai_warnings(units), *carried.warnings, *superseded,
+            *_disposal_beside_windows(quote.items, {r.room_id: r.label for r in rooms}, carried.warnings),
+        ],
         specs=[RevisionRoomSpec(room_id=u.section_id, spec=u.spec) for u in units if u.spec is not None],
     )
 

@@ -76,7 +76,10 @@ def estimate(
         return None
     shares = [(p.amount, line_uncertainty(p.line, p.sources, policy)) for p in priced]
     low = sum_amounts(amount * (_ONE - share) for amount, share in shares)
-    high = sum_amounts(amount * (_ONE + share) for amount, share in shares)
+    high = sum_amounts(
+        amount * (_ONE + share) * (_ONE + priced_line.line.range_high_extra)
+        for priced_line, (amount, share) in zip(priced, shares, strict=True)
+    )
     high *= _ONE + min(manual_count * policy.manual_work_high, policy.manual_work_cap)
     vat = _RATIO.divide(grand_total, subtotal)
     low, high = to_cents(low * vat), to_cents(high * vat)

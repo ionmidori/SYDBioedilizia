@@ -19,7 +19,7 @@ from typing import Annotated, Literal, get_args
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from src.core.money import Money
-from src.schemas.assembly_library import MEASURE_LABELS, ElementAction
+from src.schemas.assembly_library import COMPUTED_MEASURES, MEASURE_LABELS, ElementAction
 from src.schemas.windows import StoredWindow
 from src.utils.data_sanitizer import sanitize_line
 
@@ -269,15 +269,55 @@ def _comma(value: Decimal) -> str:
     return f"{value:.2f}".replace(".", ",")
 
 
+# The count of a measure's source, on a window row. A confirmed number is kept as the
+# client's, not as a confirmed row: nobody confirmed a size.
+_COUNT_SOURCE: dict[str, str] = {"photo": "photo", "estimated": "reserve"}
+
+
+def _windows_from_count(data: dict[str, object]) -> dict[str, object]:
+    """Before L5 the number of windows was a measure the model gave and the card asked: it
+    becomes a row, and no computed measure stays where the card would send it back."""
+    measures = data.get("measures")
+    missing = data.get("missing_measures")
+    conflicts = data.get("conflicts")
+    stored = measures if isinstance(measures, list) else []
+    old = [m for m in stored if isinstance(m, dict) and m.get("name") in COMPUTED_MEASURES]
+    if not (
+        old
+        or (isinstance(missing, list) and COMPUTED_MEASURES.intersection(map(str, missing)))
+        or (isinstance(conflicts, dict) and COMPUTED_MEASURES.intersection(conflicts))
+    ):
+        return data
+    updated = {**data, "measures": [m for m in stored if m not in old]}
+    if isinstance(missing, list):
+        updated["missing_measures"] = [name for name in missing if name not in COMPUTED_MEASURES]
+    if isinstance(conflicts, dict):
+        updated["conflicts"] = {name: v for name, v in conflicts.items() if name not in COMPUTED_MEASURES}
+    for measure in old:
+        value, source = measure.get("value"), str(measure.get("source"))
+        if measure.get("name") == "n_finestre" and not data.get("windows") and isinstance(value, int | float):
+            if 1 <= round(value) <= 50:
+                updated["windows"] = [{
+                    "kind": "finestra", "count": round(value), "size_source": "reserve",
+                    "count_source": _COUNT_SOURCE.get(source, "declared"),
+                }]
+    return updated
+
+
 def net_stored_spec(data: object) -> object:
-    """A stored spec with net photo measures. One written before P0.3 (no `photo_net`)
+    """A stored spec as this code reads it: the number of windows in the rows
+    (`_windows_from_count`) and net photo measures. One written before P0.3 (no `photo_net`)
     has its photo measures with +5%: they lose it once, each with a check for the team
     (confirming the measure answers it). Anything else is returned as it is."""
-    if not isinstance(data, dict) or "photo_net" in data:
+    if not isinstance(data, dict):
+        return data
+    data = _windows_from_count(data)
+    if "photo_net" in data:
         return data
     measures: list[object] = []
     checks: list[dict[str, object]] = []
-    for measure in data.get("measures") or []:
+    stored_measures = data.get("measures")
+    for measure in stored_measures if isinstance(stored_measures, list) else []:
         value = measure.get("value") if isinstance(measure, dict) else None
         if isinstance(measure, dict) and measure.get("source") == "photo" and isinstance(value, int | float):
             old = Decimal(str(value))

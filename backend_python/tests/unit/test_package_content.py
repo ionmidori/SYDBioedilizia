@@ -5,8 +5,10 @@ from decimal import Decimal
 import pytest
 from src.schemas.assembly_library import ElementAction
 from src.schemas.intervention_spec import StoredMeasure, StoredPackage
+from src.schemas.windows import WindowKind, WindowOpening
 from src.services import price_book
 from src.services.assembly_library import load_library
+from src.services.insight_engine import WindowSaid
 from src.services.intervention_expansion import Expansion, expand
 from src.services.pricing_service import PricingService
 from src.services.quote_build import UnitBuild, build_draft, build_draft_keeping, price_book_units
@@ -236,7 +238,6 @@ _WALLS, _HEATING, _INSULATION = "ASM-PARETI-BIANCHE", "ASM-RISCALDAMENTO", "ASM-
 _DOORS, _WINDOWS, _ELECTRICS = "ASM-PORTE-INTERNE", "ASM-INFISSI", "ASM-IMPIANTO-ELETTRICO"
 _UNSURE_ABOUT_WALLS = "il cliente non è sicuro dello stato delle pareti: prevista la rasatura con solo stucco"
 _UNSURE_ABOUT_INSULATION = "il cliente non ha detto se l'isolamento è interno o esterno: previsto il cappotto esterno"
-_WINDOW_WORK = "Infissi{} forniti e montati, con smaltimento dei vecchi (mq da misurare)"
 
 
 def _messages(expansion: Expansion) -> list[str]:
@@ -307,7 +308,7 @@ def test_the_doors_are_fitted_without_the_door() -> None:
     assert "DEM-005" in _skus(_doors())
 
 
-@pytest.mark.parametrize("sku", ["BAG-SAN-002", "INF-POR-002", "INF-FIN-003", "PAV-003", "MUR-002", "CS-002"])
+@pytest.mark.parametrize("sku", ["BAG-SAN-002", "INF-POR-002", "PAV-003", "MUR-002", "CS-002"])
 def test_a_supply_nobody_confirmed_goes_by_hand(sku: str) -> None:
     expansion = _expanded(_WALLS, "if_solo_pittura", extras=[(sku, 2)], room_type="altro", mq_pareti="40")
 
@@ -347,14 +348,160 @@ def test_a_sliding_door_already_in_a_draft_goes_by_hand(corrected: bool) -> None
     assert len(by_hand) == (0 if corrected else 1)
 
 
-@pytest.mark.parametrize("conditions", [(), ("if_pvc",), ("if_alluminio",)], ids=["unsaid", "pvc", "aluminium"])
-def test_new_windows_are_quoted_by_hand(conditions: tuple[str, ...]) -> None:
-    expansion = _expanded(_WINDOWS, *conditions, room_type="altro", n_finestre="3")
-    material = {(): "", ("if_pvc",): " in PVC", ("if_alluminio",): " in alluminio"}[conditions]
+_CASEMENT = "Finestre in PVC a battente"
+_COLOUR = "if_colore_non_standard"
+_COLOUR_WARNING = "Infissi in colore non standard: il prezzo può salire fino al 30%, da verificare"
+_PENDING = "prezzo in attesa dal tecnico"
+_SILL = "Davanzale"
 
-    assert _qty(expansion) == {"INF-CTR-001": Decimal(3), "MUR-004": Decimal("1.50"), "PIT-001": Decimal("4.50")}
-    assert _works(expansion) == [_WINDOW_WORK.format(material), "Davanzale"]
-    assert any("400 €/mq" in check for check in _checks(expansion))
+
+def _work(material: str) -> str:
+    return f"Infissi {material} forniti e montati, con smaltimento dei vecchi (mq da misurare)"
+
+
+def _window(
+    count: int | None = 2, width: float | None = 1.20, height: float | None = 1.40,
+    kind: WindowKind = "finestra", opening: WindowOpening | None = "battente",
+) -> WindowSaid:
+    return WindowSaid(kind=kind, count=count, width_m=width, height_m=height, opening=opening)
+
+
+_FRENCH = _window(1, None, None, kind="porta_finestra")
+_SLIDING = _window(opening="scorrevole")
+
+
+def _windows(*conditions: str, rows: tuple[WindowSaid, ...] = (_window(),)) -> Expansion:
+    library = load_library()
+    assert library is not None
+    analysis = _analysis((_WINDOWS, list(conditions))).model_copy(update={"windows": list(rows)})
+    return expand(analysis, library, price_book_units(), {}, room_type="altro")
+
+
+@pytest.mark.parametrize("conditions", [(), ("if_pvc",)], ids=["unsaid", "pvc"])
+def test_new_windows_are_priced_by_the_square_metre(conditions: tuple[str, ...]) -> None:
+    expansion = _windows(*conditions)
+
+    assert _qty(expansion) == {
+        "INF-FIN-003": Decimal("3.36"), "INF-CTR-001": Decimal(2), "MUR-004": Decimal("1.00"),
+        "PIT-001": Decimal("3.00"),
+    }
+    assert _works(expansion) == [_SILL]
+    defaulted = [w.message for w in expansion.warnings if w.kind == "choice_defaulted"]
+    assert defaulted == ([] if conditions else ["Materiale degli infissi non indicato: previsto PVC"])
+    assert not any("400 €/mq" in check for check in _checks(expansion))
+
+
+@pytest.mark.parametrize(("condition", "material", "prices"), [
+    ("if_alluminio", "alluminio", "914-933"), ("if_legno", "legno", "1264-1568"),
+])
+def test_aluminium_and_wood_wait_for_their_price(condition: str, material: str, prices: str) -> None:
+    expansion = _windows(condition)
+
+    assert "INF-FIN-003" not in _skus(expansion)
+    assert _works(expansion) == [_work(f"in {material}"), _SILL]
+    [note] = [check for check in _checks(expansion) if _PENDING in check]
+    assert note == (
+        f"Finestre a battente in {material}, 3,36 mq: {_PENDING}. Riferimento Prezzario Lazio 2023: "
+        f"{prices} €/mq, controtelaio e smontaggio esclusi, minimo 1,50 mq"
+    )
+
+
+def test_sliding_pvc_windows_wait_for_their_price() -> None:
+    expansion = _windows(rows=(_SLIDING,))
+
+    assert "INF-FIN-003" not in _skus(expansion)
+    assert _works(expansion) == [_work("scorrevoli in PVC"), _SILL]
+    [note] = [check for check in _checks(expansion) if _PENDING in check]
+    assert note.startswith(f"Finestre scorrevoli in PVC, 3,36 mq: {_PENDING}. Riferimento")
+    assert "659-944 €/mq" in note
+    assert [w.message for w in expansion.warnings if w.kind == "choice_defaulted"] == [
+        "Materiale degli infissi non indicato: previsto PVC"
+    ]
+
+
+def test_french_windows_have_their_own_line() -> None:
+    expansion = _windows("if_pvc", rows=(_window(), _FRENCH))
+
+    qty = _qty(expansion)
+    assert (qty["INF-FIN-003"], qty["INF-PFI-001"]) == (Decimal("3.36"), Decimal("2.40"))
+    assert [line.sku for line in expansion.lines].count("INF-PFI-001") == 1
+
+
+def test_no_french_windows_no_line() -> None:
+    expansion = _windows()
+
+    assert "INF-PFI-001" not in _skus(expansion)
+    assert not any("INF-PFI-001" in w.message or "orte-finestre" in w.message for w in expansion.warnings)
+
+
+def test_only_the_casement_windows_are_priced() -> None:
+    door = _window(1, None, None, kind="porta_finestra", opening="scorrevole")
+
+    expansion = _windows("if_pvc", rows=(_window(), door))
+
+    assert _qty(expansion)["INF-FIN-003"] == Decimal("3.36")
+    assert "INF-PFI-001" not in _skus(expansion)
+    assert _works(expansion) == [_work("scorrevoli in PVC"), _SILL]
+    [note] = [check for check in _checks(expansion) if _PENDING in check]
+    assert note.startswith("Porte-finestre scorrevoli in PVC, 2,40 mq:")
+
+
+def test_sliding_wood_windows_are_one_manual_work() -> None:
+    expansion = _windows("if_legno", rows=(_SLIDING,))
+
+    assert _works(expansion) == [_work("in legno"), _SILL]
+    assert [check for check in _checks(expansion) if _PENDING in check] == [
+        f"Finestre scorrevoli in legno, 3,36 mq: {_PENDING}"
+    ]
+
+
+def test_the_reserve_of_a_sliding_window_keeps_its_opening() -> None:
+    expansion = _windows(rows=(_window(1, None, None, opening="scorrevole"),))
+
+    assert "INF-FIN-003" not in _skus(expansion)
+    assert any("Finestre scorrevoli in PVC, 1,40 mq" in check for check in _checks(expansion))
+    assert "Finestre: misura non indicata, usata la riserva di 1,40 mq l'una" in _checks(expansion)
+
+
+def test_priced_casement_windows_have_no_reference() -> None:
+    assert not any("Riferimento" in check for check in _checks(_windows("if_pvc", rows=(_window(), _FRENCH))))
+
+
+def test_mixed_materials_are_quoted_by_hand() -> None:
+    expansion = _windows("if_pvc", "if_legno", rows=(_window(), _SLIDING))
+
+    assert not {"INF-FIN-003", "INF-PFI-001"} & _skus(expansion)
+    assert _works(expansion) == [_work("in PVC e legno"), _SILL]
+    assert "Infissi in PVC e legno, 6,72 mq in tutto: dividere per materiale" in _checks(expansion)
+    assert not any("Riferimento" in check for check in _checks(expansion))
+
+
+def test_the_model_cannot_set_the_conditions_of_the_code() -> None:
+    expansion = _windows("if_infissi_scorrevoli", "if_infissi_pvc_legno")
+
+    assert _works(expansion) == [_SILL]
+    assert "INF-FIN-003" in _skus(expansion)
+
+
+def test_a_special_colour_is_flagged_and_keeps_the_quantities() -> None:
+    plain = _windows("if_pvc", rows=(_window(), _FRENCH))
+    special = _windows("if_pvc", _COLOUR, rows=(_window(), _FRENCH))
+
+    assert _qty(special) == _qty(plain)
+    raised = {line.sku for line in special.lines if line.range_high_extra}
+    assert raised == {"INF-FIN-003", "INF-PFI-001"}
+    assert {line.range_high_extra for line in special.lines} == {Decimal(0), Decimal("0.30")}
+    assert _COLOUR_WARNING in _checks(special)
+    assert _COLOUR_WARNING not in _checks(plain)
+    assert not any(line.range_high_extra for line in plain.lines)
+
+
+def test_a_special_colour_on_wood_windows_is_only_a_warning() -> None:
+    expansion = _windows("if_legno", _COLOUR)
+
+    assert _COLOUR_WARNING in _checks(expansion)
+    assert not any(line.range_high_extra for line in expansion.lines)
+    assert _works(expansion) == [_work("in legno"), _SILL]
 
 
 def test_the_light_points_of_a_new_system_are_to_check() -> None:

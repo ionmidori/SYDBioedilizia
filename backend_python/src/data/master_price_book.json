@@ -1154,8 +1154,27 @@
       "range_max": 1400.0
     },
     {
+      "sku": "INF-PFI-001",
+      "description": "Porte-finestre in PVC a battente, fornite e montate, con smaltimento delle vecchie",
+      "unit": "mq",
+      "unit_price": 400.0,
+      "category": "Infissi",
+      "subcategory": "Finestre",
+      "vat_agevolata": true,
+      "min_qty": 1.0,
+      "max_qty": 100.0,
+      "tags": [
+        "infisso",
+        "porta-finestra",
+        "fornitura",
+        "posa"
+      ],
+      "range_min": 400.0,
+      "range_max": 400.0
+    },
+    {
       "sku": "INF-FIN-003",
-      "description": "Infissi forniti e montati, con smaltimento dei vecchi",
+      "description": "Finestre in PVC a battente, fornite e montate, con smaltimento delle vecchie",
       "unit": "mq",
       "unit_price": 400.0,
       "category": "Infissi",

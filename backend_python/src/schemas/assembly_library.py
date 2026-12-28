@@ -14,14 +14,28 @@ from __future__ import annotations
 import ast
 import math
 from collections.abc import Mapping
+from decimal import Decimal
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-# The measures a formula may use (those the library already uses).
+# The measures of a room a formula may use: the model and the card give them.
 FORMULA_VARIABLES: frozenset[str] = frozenset({
     "mq", "mq_pareti", "mq_parete", "ml_parete", "ml_perimetro", "ml_pensili",
-    "n_finestre", "n_porte", "n_radiatori", "h_rivestimento",
+    "n_porte", "n_radiatori", "h_rivestimento",
+})
+
+# Measures the code computes from the windows (`services/window_measures.py`): a formula may use
+# them, the model never writes them and they are never stored or asked.
+WINDOW_AREAS: frozenset[str] = frozenset({
+    "mq_finestre_battente", "mq_porte_finestre_battente", "mq_infissi_scorrevole",
+})
+COMPUTED_MEASURES: frozenset[str] = WINDOW_AREAS | {"n_finestre"}
+
+# Conditions the code sets from the windows: the model is never offered them.
+CODE_CONDITIONS: frozenset[str] = frozenset({
+    "if_infissi_scorrevoli", "if_infissi_pvc_alluminio", "if_infissi_pvc_legno",
+    "if_infissi_alluminio_legno", "if_infissi_pvc_alluminio_legno",
 })
 
 # What each measure is, for the model (InsightEngine prompt).
@@ -32,7 +46,6 @@ MEASURE_LABELS: Mapping[str, str] = {
     "ml_parete": "lunghezza della parete interessata (m)",
     "ml_perimetro": "perimetro della stanza (m)",
     "ml_pensili": "metri lineari di pensili della cucina (m)",
-    "n_finestre": "numero di finestre da sostituire",
     "n_porte": "numero di porte interne da sostituire",
     "n_radiatori": "numero di radiatori",
     "h_rivestimento": "altezza delle piastrelle a parete (m)",
@@ -56,7 +69,7 @@ def _is_arithmetic(node: ast.AST) -> bool:
         value = node.value
         return type(value) in (int, float) and isinstance(value, int | float) and math.isfinite(value)
     if isinstance(node, ast.Name):
-        return node.id in FORMULA_VARIABLES
+        return node.id in FORMULA_VARIABLES | COMPUTED_MEASURES
     return False
 
 
@@ -174,6 +187,18 @@ class AssemblyElement(BaseModel):
         return self
 
 
+class RangeCondition(BaseModel):
+    """A condition that raises only the upper bound of some lines of the package: no line,
+    no quantity and no total changes."""
+    model_config = ConfigDict(extra="forbid")
+
+    conditional: str
+    label: str = Field(..., min_length=1, description="What the condition means, for the model")
+    skus: list[str] = Field(..., min_length=1)
+    high_share: Decimal = Field(..., gt=0, le=1)
+    warning: str = Field(..., min_length=1, description="The team's check, with or without a priced line")
+
+
 class Assembly(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -185,6 +210,7 @@ class Assembly(BaseModel):
     phases: list[AssemblyPhase]
     manual_items: list[ManualItem] = Field(default_factory=list)
     elements: list[AssemblyElement] = Field(default_factory=list)
+    range_conditions: list[RangeCondition] = Field(default_factory=list)
     room_types: list[str] | None = Field(default=None, description="The only room types the package fits")
 
     def condition_names(self) -> set[str]:
@@ -195,7 +221,16 @@ class Assembly(BaseModel):
                 names |= {item.conditional, *item.unless}
         for work in self.manual_items:
             names |= {work.conditional, *work.unless}
+        names |= {condition.conditional for condition in self.range_conditions}
         return {name for name in names if name}
+
+    @model_validator(mode="after")
+    def _range_lines(self) -> Assembly:
+        skus = {item.sku for phase in self.phases for item in phase.skus}
+        for condition in self.range_conditions:
+            if unknown := sorted(set(condition.skus) - skus):
+                raise ValueError(f"{self.id}/{condition.conditional}: {', '.join(unknown)} non è del pacchetto.")
+        return self
 
     @model_validator(mode="after")
     def _elements(self) -> Assembly:
@@ -253,8 +288,10 @@ class AssemblyLibrary(BaseModel):
     dependency_rules: list[DependencyRule]
 
     def conditions(self) -> list[str]:
-        """Every condition name a package reads, sorted, without duplicates."""
-        return sorted({name for assembly in self.assemblies for name in assembly.condition_names()})
+        """Every condition a package leaves to the model, sorted, without duplicates."""
+        return sorted(
+            {name for assembly in self.assemblies for name in assembly.condition_names()} - CODE_CONDITIONS
+        )
 
     def element_names(self) -> list[str]:
         """Every element name used by a package, sorted, without duplicates."""

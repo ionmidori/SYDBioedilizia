@@ -180,6 +180,18 @@ class TestAssemblyPrompt:
         windows = prompt.split("(`ASM-INFISSI`)", 1)[1].split("###", 1)[0]
         assert "`if_pvc`" in windows and "`if_alluminio`" in windows, "conditions of works by hand"
 
+    def test_the_colour_condition_is_offered_to_the_model(self, engine: InsightEngine) -> None:
+        prompt = engine._build_assembly_prompt()
+        windows = prompt.split("(`ASM-INFISSI`)", 1)[1].split("###", 1)[0]
+        assert "`if_colore_non_standard`" in windows and "marrone" in windows
+        assert "`if_legno`" in windows
+        assert "if_infissi" not in prompt, "the code sets them"
+        assert "n_finestre" not in prompt and "mq_finestre" not in prompt, "the code computes them"
+
+    def test_the_prompt_asks_only_what_the_client_said_about_windows(self, engine: InsightEngine) -> None:
+        prompt = engine._build_system_prompt("", "")
+        assert "in `windows` solo ciò che il cliente ha detto, apertura compresa; mai mq" in prompt
+
     def test_the_prompt_asks_no_waste(self, engine: InsightEngine) -> None:
         """The prices include the waste, and the walls are gross (L4, §000.3)."""
         prompt = engine._build_system_prompt("", "")

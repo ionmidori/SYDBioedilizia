@@ -22,6 +22,7 @@ from src.schemas.intervention_spec import (
     StoredMeasure,
     StoredMeasureSource,
 )
+from src.schemas.windows import StoredWindow
 from src.services.client_requests import merge_requests, without_lifted_limits
 from src.services.insight_engine import ElementChoice, InsightAnalysis, SKUItemSuggestion
 from src.services.intervention_expansion import (
@@ -170,6 +171,11 @@ def team_checks(spec: RoomInterventionSpec) -> list[str]:
     return [*proposal_checks(spec), *conflicts, *(check.message for check in spec.admin_checks)]
 
 
+def _confirmed_windows(spec: RoomInterventionSpec | None) -> list[StoredWindow]:
+    rows = spec.windows if spec is not None else []
+    return [row for row in rows if "confirmed" in (row.size_source, row.count_source)]
+
+
 def apply_confirmations(
     fresh: RoomInterventionSpec, stored: RoomInterventionSpec | None
 ) -> tuple[RoomInterventionSpec, list[str]]:
@@ -198,6 +204,7 @@ def apply_confirmations(
     choices = [*chosen.values(), *(c for c in fresh.element_choices if c.element not in chosen)]
     merged = fresh.model_copy(update={
         "measures": measures, "element_choices": choices,
+        "windows": _confirmed_windows(stored) or fresh.windows,
         "admin_checks": capped_checks([*fresh.admin_checks, *conflict_checks]),
         "client_requests": merge_requests(stored.client_requests, fresh.client_requests),
     })
@@ -248,10 +255,11 @@ def confirmations_only(spec: RoomInterventionSpec | None) -> RoomInterventionSpe
         return None
     measures = list(_confirmed_measures(spec).values())
     choices = list(_confirmed_choices(spec).values())
-    if not measures and not choices:
+    windows = _confirmed_windows(spec)
+    if not (measures or choices or windows):
         return None
     return spec.model_copy(update={
-        "measures": measures, "element_choices": choices, "packages": [], "extra_items": [],
+        "measures": measures, "element_choices": choices, "windows": windows, "packages": [], "extra_items": [],
         "unmapped_work_requests": [], "prezzario_lines": [], "missing_measures": [], "conflicts": {},
         "admin_checks": [], "client_requests": [],
     })
@@ -290,7 +298,7 @@ def _confirmed_values(spec: RoomInterventionSpec | None) -> tuple[dict[str, floa
 
 def same_confirmations(a: RoomInterventionSpec | None, b: RoomInterventionSpec | None) -> bool:
     """Whether the client confirmed the same values in both (proposals and the rest aside)."""
-    return _confirmed_values(a) == _confirmed_values(b)
+    return _confirmed_values(a) == _confirmed_values(b) and _confirmed_windows(a) == _confirmed_windows(b)
 
 
 def confirm(spec: RoomInterventionSpec, update: ConfirmationUpdate) -> RoomInterventionSpec:
