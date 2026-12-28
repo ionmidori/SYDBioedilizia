@@ -7,14 +7,16 @@ Token streaming with output guardrails (chat latency plan, Phase 3).
   run_async called with SSE streaming.
 - Model Armor output callback skips partial chunks.
 """
+import logging
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
 from google.adk.agents.run_config import StreamingMode
-from src.adk.adk_orchestrator import NO_REPLY_MESSAGE, _TurnText
+from src.adk.adk_orchestrator import NO_REPLY_AFTER_SIGNAL_MESSAGE, NO_REPLY_MESSAGE, _TurnText
 from src.adk.filters import MASKED_REPLY, StreamingOutputGuard
 from src.adk.guardrails import model_armor_after_model
+from src.services.card_event import CARD_CONFIRMED_EVENT
 from tests.unit.test_adk_orchestrator import (
     _collect_chunks,
     _make_function_call_event,
@@ -294,3 +296,47 @@ async def test_a_turn_that_showed_something_adds_no_error(mock_get_session, mock
     parsed = await _stream(events)
 
     assert not [p for p in parsed if p.get("type") == "error"]
+
+
+@patch("src.core.config.settings")
+@patch("src.adk.adk_orchestrator.get_conversation_repository")
+@patch("src.adk.adk_orchestrator.get_session_service")
+async def test_a_reply_of_blank_lines_is_no_reply(mock_get_session, mock_get_repo, mock_settings):
+    _setup_mocks(mock_get_session, mock_get_repo, mock_settings)
+
+    parsed = await _stream([_cut_text_event("\n\n ")])
+
+    assert [p["errorText"] for p in parsed if p.get("type") == "error"] == [NO_REPLY_MESSAGE]
+    mock_get_repo.return_value.save_message.assert_not_called()
+
+
+@patch("src.core.config.settings")
+@patch("src.adk.adk_orchestrator.get_conversation_repository")
+@patch("src.adk.adk_orchestrator.get_session_service")
+async def test_a_card_signal_is_not_asked_to_be_rephrased(mock_get_session, mock_get_repo, mock_settings):
+    """The client wrote nothing: there is no request of theirs to change."""
+    _setup_mocks(mock_get_session, mock_get_repo, mock_settings)
+    orch = _make_orchestrator_with_events([_no_content_event("MAX_TOKENS")])
+    req, user = _make_request_and_user()
+    req.event = CARD_CONFIRMED_EVENT
+
+    parsed = _parse_sse(await _collect_chunks(orch.stream_chat(req, user)))
+
+    errors = [p["errorText"] for p in parsed if isinstance(p, dict) and p.get("type") == "error"]
+    assert errors == [NO_REPLY_AFTER_SIGNAL_MESSAGE]
+
+
+@patch("src.core.config.settings")
+@patch("src.adk.adk_orchestrator.get_conversation_repository")
+@patch("src.adk.adk_orchestrator.get_session_service")
+async def test_a_tool_without_a_reply_is_logged(
+    mock_get_session, mock_get_repo, mock_settings, caplog: pytest.LogCaptureFixture
+):
+    """No error there (a second try would run the tool again), but it must be seen."""
+    _setup_mocks(mock_get_session, mock_get_repo, mock_settings)
+
+    with caplog.at_level(logging.WARNING):
+        await _stream([_make_function_call_event("get_company_info"), _no_content_event("MAX_TOKENS")])
+
+    [record] = [r.__dict__ for r in caplog.records if r.__dict__.get("event") == "chat_turn_without_reply"]
+    assert (record["model_error"], record["tools_ran"]) == ("MAX_TOKENS", True)

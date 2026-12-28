@@ -534,6 +534,7 @@ async def _media_label_part(ref: str, file_type: str, session_id: str, room_labe
 NO_REPLY_MESSAGE = (
     "Non sono riuscito a rispondere. Riprova, magari scrivendo la richiesta in modo diverso o più breve."
 )
+NO_REPLY_AFTER_SIGNAL_MESSAGE = "Non sono riuscito a rispondere. Riprova."  # a card signal: nothing was typed
 
 
 class _TurnText:
@@ -1346,16 +1347,21 @@ class ADKOrchestrator(BaseOrchestrator):
                     if turn is not None:
                         turn.add_persist((time.perf_counter() - waited) * 1000)
                 full_response = turn_text.text
-                if not (full_response or accumulated_tool_calls or answered_otherwise):
+                wrote = bool(full_response.strip())
+                if not (wrote or answered_otherwise):
+                    tools_ran = bool(accumulated_tool_calls)
                     logger.warning(
                         "chat_turn_without_reply",
-                        extra={"event": "chat_turn_without_reply", "model_error": model_error},
+                        extra={"event": "chat_turn_without_reply", "model_error": model_error, "tools_ran": tools_ran},
                     )
-                    if turn is not None:
-                        turn.set_outcome("no_reply")
-                    async for chunk in stream_error(NO_REPLY_MESSAGE):
-                        yield chunk
-                if full_response or accumulated_tool_calls:
+                    # With a tool already run, "Riprova" would run it again: logged only.
+                    if not tools_ran:
+                        if turn is not None:
+                            turn.set_outcome("no_reply")
+                        signal = getattr(request, "event", None) in CARD_EVENT_TEXTS
+                        async for chunk in stream_error(NO_REPLY_AFTER_SIGNAL_MESSAGE if signal else NO_REPLY_MESSAGE):
+                            yield chunk
+                if wrote or accumulated_tool_calls:
                     persist_started = time.perf_counter()
                     try:
                         repo = get_conversation_repository()
