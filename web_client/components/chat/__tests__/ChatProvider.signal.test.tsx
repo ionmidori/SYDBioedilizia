@@ -228,4 +228,54 @@ describe('ChatProvider.sendSignal (the card confirmed: the agent restarts by its
 
         expect(mockSdkSendMessage.mock.calls[0][1]).toEqual({ body: { event: 'card_confirmed', roomId: 'r-bagno' } });
     });
+
+    test('"Riprova" after a signal sent from no room says so, so the chip cannot add one', async () => {
+        const getCtx = mount();
+        await act(async () => {
+            await getCtx().sendSignal('card_confirmed');
+        });
+        mockActiveRoom.current = 'r-cucina';
+        getCtx.rerender();
+        mockSdkSendMessage.mockClear();
+
+        await act(async () => {
+            await getCtx().reload();
+        });
+
+        const { body } = mockSdkSendMessage.mock.calls[0][1];
+        expect(body).toHaveProperty('roomId', undefined);
+    });
+
+    test.each(['submitted', 'streaming'])('"Riprova" does nothing while a reply is %s (never two at once)', async (status) => {
+        const getCtx = mount();
+        await act(async () => {
+            await getCtx().sendSignal('card_confirmed');
+        });
+        mockStatus.current = status;
+        getCtx.rerender();
+        mockSdkSendMessage.mockClear();
+
+        await act(async () => {
+            await getCtx().reload();
+        });
+
+        expect(mockSdkSendMessage).not.toHaveBeenCalled();
+        expect(mockRegenerate).not.toHaveBeenCalled();
+    });
+
+    test('"Riprova" never puts the failed turn\'s files on a newer message', async () => {
+        const getCtx = mount();
+        await act(async () => {
+            await getCtx().sendMessage('Rifai il bagno', ['https://x/foto.jpg'], { mediaUrls: ['https://x/foto.jpg'] });
+        });
+        // Written from another device meanwhile, and synced in as the last message.
+        mockSdkMessages.current = [{ id: 'pc', role: 'user', parts: [{ type: 'text', text: 'E la cucina?' }] }];
+        getCtx.rerender();
+
+        await act(async () => {
+            await getCtx().reload();
+        });
+
+        expect(mockRegenerate).toHaveBeenCalledWith(undefined);
+    });
 });

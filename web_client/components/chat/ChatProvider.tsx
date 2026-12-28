@@ -24,7 +24,7 @@ import { chatClearApi } from '@/lib/chat-clear-api';
 import { markChatFinish, markChatFirstText, markChatSend } from '@/lib/chat/latency';
 import { isChatFrozenError } from '@/lib/chat/chat-moved';
 import { hasVisibleText } from '@/lib/chat/message-text';
-import { WELCOME_MESSAGE } from '@/lib/chat/messages';
+import { getMessageText, WELCOME_MESSAGE } from '@/lib/chat/messages';
 import { HIDDEN_METADATA, SIGNAL_TEXT, withoutHidden, type ChatEvent } from '@/lib/chat/hidden-message';
 import { ChatSwitchError } from '@/lib/chat/chat-switch-error';
 import type { ClearChatResponse } from '@/types/chat-clear';
@@ -325,7 +325,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         markChatSend();
         await sdkSendMessage(
             { text: SIGNAL_TEXT, metadata: HIDDEN_METADATA },
-            { body: { event, ...(room ? { roomId: room } : {}) } },
+            // The key is there even with no room: the transport then adds none of its own.
+            { body: { event, roomId: room ?? undefined } },
         );
     }, [sessionId, activeRoomId, sdkSendMessage]);
     const sendSignal = useCallback(async (event: ChatEvent) => {
@@ -401,15 +402,20 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
             await refreshUserChat().catch(() => undefined);
             return;
         }
+        // A reply is on its way (an older banner can still be tapped): never two at once.
+        if (status === 'streaming' || status === 'submitted') return;
         // The last turn was a signal: send it again, not the client's previous message.
         if (lastSignalRef.current) {
             await sendSignalNow(lastSignalRef.current, lastRoomRef.current);
             return;
         }
         // With the body of the first send: the server reads the photos, videos and room only from it.
+        // Only for the message it belongs to: a newer one, synced from another device, is regenerated as it is.
         const turn = lastTurnRef.current;
-        await regenerate(turn ? { body: { ...turn.data, roomId: lastRoomRef.current ?? undefined } } : undefined);
-    }, [chatIdError, visibleError, refreshUserChat, regenerate, sendSignalNow]);
+        const asked = [...visibleMessages].reverse().find((message) => message.role === 'user');
+        const same = turn && (!asked || getMessageText(asked) === turn.content);
+        await regenerate(same ? { body: { ...turn.data, roomId: lastRoomRef.current ?? undefined } } : undefined);
+    }, [chatIdError, visibleError, status, visibleMessages, refreshUserChat, regenerate, sendSignalNow]);
 
     // Unified submit handler
     const handleSubmit = useCallback(async (e?: FormEvent) => {
