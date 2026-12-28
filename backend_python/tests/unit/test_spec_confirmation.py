@@ -534,7 +534,7 @@ def test_an_untouched_reserve_or_photo_size_is_not_confirmed() -> None:
     pytest.param({"width_m": 1.0}, "confirmed", id="a-new-side"),
     pytest.param({"width_m": None, "height_m": None}, "reserve", id="sides-erased"),
     pytest.param({"opening": "scorrevole"}, "declared", id="only-the-opening"),
-    pytest.param({"kind": "porta_finestra"}, "confirmed", id="another-kind"),
+    pytest.param({"kind": "porta_finestra"}, "declared", id="only-the-kind"),
 ])
 def test_a_size_is_the_client_s_only_when_they_change_it(change: dict[str, object], size_source: str) -> None:
     stored = _window(count=2, width=1.2, height=1.4, size="declared")
@@ -617,3 +617,27 @@ def test_the_unassigned_note_names_the_windows() -> None:
     )
 
     assert "2 finestre 1,20 × 1,40 m; 1 porta-finestra" in unassigned_note(chat)
+
+
+def test_a_photo_size_stays_the_photo_s_when_only_the_kind_changes() -> None:
+    photo = _window(width=0.9, height=2.2, size="photo", number="photo")
+
+    [row] = confirm(_with_windows(photo), _from_the_card(photo, kind="porta_finestra")).windows
+
+    assert row.size_source == "photo"
+
+
+def test_the_untouched_row_keeps_its_source_when_another_is_given_its_size() -> None:
+    typed = _window(width=1.0, height=1.0, size="declared")
+    photo = _window(count=4, width=1.2, height=1.4, size="photo")
+
+    rows = confirm(_with_windows(typed, photo), _from_the_card(typed, photo, width_m=1.2, height_m=1.4)).windows
+
+    assert [r.size_source for r in rows] == ["confirmed", "photo"]
+
+
+def test_equal_groups_of_the_chat_that_the_card_has_in_one_row_are_no_news() -> None:
+    card = _with_windows(_window(count=2, width=1.2, height=1.4, size="confirmed", number="confirmed"))
+    one = {"kind": "finestra", "count": 1, "width_m": 1.2, "height_m": 1.4}
+
+    assert window_check_items(_says(one, one), card) == []

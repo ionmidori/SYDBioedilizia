@@ -84,22 +84,37 @@ def confirmed_group(rows: Sequence[StoredWindow]) -> list[StoredWindow]:
     return list(rows) if confirmed else []
 
 
+def _sizes_kept(sent: Sequence[WindowRow], stored: Sequence[StoredWindow]) -> dict[int, WindowSource]:
+    """By place in `sent`, the source of each size the client did not change. Untouched rows
+    are paired first, so a row given another one's size never takes its source; then rows
+    with another number or opening, then of another kind."""
+    left = list(stored)
+    found: dict[int, WindowSource] = {}
+    for fields in (("kind", "count", "opening"), ("kind",), ()):
+        keys = (*fields, "width_m", "height_m")
+        for place, row in enumerate(sent):
+            if place in found or row.width_m is None:
+                continue
+            same = next((s for s in left if all(getattr(s, key) == getattr(row, key) for key in keys)), None)
+            if same is not None:
+                left.remove(same)
+                found[place] = same.size_source
+    return found
+
+
 def card_rows(sent: Sequence[WindowRow], stored: Sequence[StoredWindow]) -> list[StoredWindow]:
     """The rows the client saved on the card. Every count is theirs (they saw them all), so
     the group stays over a new analysis even when only an opening changed. A size is theirs
     only when changed: one still as the chat, the photo or the reserve gave it keeps its
     source, and with it the team's warning and the width of the price range."""
-    left = list(stored)
-    rows: list[StoredWindow] = []
-    for row in sent:
-        size_source: WindowSource = "reserve"
-        if row.width_m is not None:
-            same = next((s for s in left if (s.kind, s.width_m, s.height_m) == (row.kind, row.width_m, row.height_m)), None)
-            if same is not None:
-                left.remove(same)
-            size_source = same.size_source if same is not None else "confirmed"
-        rows.append(StoredWindow(**row.model_dump(), size_source=size_source, count_source="confirmed"))
-    return rows
+    kept = _sizes_kept(sent, stored)
+    return [
+        StoredWindow(
+            **row.model_dump(), count_source="confirmed",
+            size_source="reserve" if row.width_m is None else kept.get(place, "confirmed"),
+        )
+        for place, row in enumerate(sent)
+    ]
 
 
 def resolve_windows(
@@ -159,11 +174,23 @@ def window_text(entry: WindowSaid | WindowRow) -> str:
     return f"{text}, apertura {entry.opening}" if entry.opening else text
 
 
+def _together(said: Sequence[WindowSaid]) -> list[WindowSaid]:
+    """Equal groups as one, their numbers summed: the card may keep them in one row."""
+    groups: dict[tuple[object, ...], WindowSaid] = {}
+    for entry in said:
+        key = (entry.kind, entry.width_m, entry.height_m, entry.opening, entry.count is None)
+        if (first := groups.get(key)) is None:
+            groups[key] = entry
+        elif first.count is not None and entry.count is not None:
+            groups[key] = first.model_copy(update={"count": first.count + entry.count})
+    return list(groups.values())
+
+
 def card_disagreements(said: Sequence[WindowSaid], rows: Sequence[StoredWindow]) -> list[str]:
     """What the chat says that the rows the client confirmed do not: the card wins."""
     return [
         f"Finestre confermate sulla scheda, la chat dice altro ({window_text(entry)}). Usata la scheda"
-        for entry in said if not _matches(entry, rows)
+        for entry in _together(said) if not _matches(entry, rows)
     ]
 
 

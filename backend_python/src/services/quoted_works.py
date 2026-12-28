@@ -42,7 +42,7 @@ from src.services.price_book_update import successors
 from src.services.pricing_service import PricingService
 from src.services.quote_carry_over import CurrentQuote
 from src.services.room_aggregation import load_rules
-from src.services.window_measures import unit_windows
+from src.services.window_measures import card_disagreements, confirmed_group, unit_windows
 from src.utils.data_sanitizer import sanitize_line
 
 # A whole-room package takes in these: together they would count the same works twice
@@ -404,9 +404,12 @@ def _part_of(new: Sequence[ExpandedLine], replaced: Collection[str], quoted: Map
 
 
 def _new_windows(analysis: InsightAnalysis, quoted: QuotedWorks) -> bool:
-    """The client describes the quoted windows with another kind, number, size or opening."""
+    """The client describes the quoted windows with another kind, number, size or opening. Ones
+    confirmed on the card stay whatever the chat says: the change is what the team must hear."""
     if not (analysis.windows and quoted.windows):
         return False
+    if confirmed := confirmed_group(quoted.windows):
+        return bool(card_disagreements(analysis.windows, confirmed))
 
     def shapes(rows: Sequence[StoredWindow]) -> list[tuple[object, ...]]:
         return [(row.kind, row.count, row.width_m, row.height_m, row.opening) for row in rows]

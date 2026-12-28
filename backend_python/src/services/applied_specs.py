@@ -22,7 +22,7 @@ from src.schemas.quote import RevisionRoomSpec
 from src.services.client_requests import constraints, merge_requests
 from src.services.quote_drafts import read_recent_revisions
 from src.services.quote_proposal import PROPOSAL_APPLIED_REASON
-from src.services.spec_confirmation import confirm
+from src.services.spec_confirmation import WINDOWS_CHECK, confirm
 from src.services.window_measures import confirmed_group
 
 
@@ -88,8 +88,10 @@ def _back_to(spec: RoomInterventionSpec, stored: RoomInterventionSpec) -> RoomIn
     if measures or choices:
         spec = confirm(spec, ConfirmationUpdate(measures=measures, element_choices=choices))
     # The rows saved on the card, as they are (`confirm` would settle their sources again).
-    if windows := confirmed_group(stored.windows):
-        spec = spec.model_copy(update={"windows": windows})
+    if (windows := confirmed_group(stored.windows)) and windows != spec.windows:
+        # The earlier spec's check on its windows was about other rows.
+        checks = [c for c in spec.admin_checks if c.measure != WINDOWS_CHECK]
+        spec = spec.model_copy(update={"windows": windows, "admin_checks": checks})
     # The stored limits are all of them, but the ones the client lifted since.
     works = [r for r in spec.client_requests if r.intent == "do"]
     requests = merge_requests([], [*constraints(stored.client_requests), *works])

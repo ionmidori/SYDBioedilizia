@@ -18,6 +18,7 @@ from src.schemas.admin_quote import QuoteProposal
 from src.schemas.intervention_spec import (
     ClientRequest,
     RoomInterventionSpec,
+    StoredAdminCheck,
     StoredExtraItem,
     StoredMeasure,
     StoredPackage,
@@ -272,6 +273,21 @@ async def test_restoring_a_version_keeps_the_confirmed_windows() -> None:
     await _restore(db, 1, expected=2)
 
     assert (await _specs(db))["bagno1"].windows == card
+
+
+async def test_restoring_a_version_drops_the_check_on_its_old_windows() -> None:
+    """That revision's chat said otherwise than the rows it had: the card's rows are others now."""
+    old = FIRST.model_copy(update={"admin_checks": [
+        StoredAdminCheck(message="la chat dice altro", measure="n_finestre"), StoredAdminCheck(message="altra nota"),
+    ]})
+    db = _home()
+    db.put(*QUOTE, "revisions", "1", {
+        **db.get_data(*QUOTE, "revisions", "1"), "specs": [{"room_id": "bagno1", "spec": old.model_dump()}],
+    })
+    await _apply(db, WITH_POINTS.model_copy(update={"windows": [_window("confirmed", 3)]}))
+    await _restore(db, 1, expected=2)
+
+    assert [c.message for c in (await _specs(db))["bagno1"].admin_checks] == ["altra nota"]
 
 
 async def test_a_room_without_works_drops_unconfirmed_windows() -> None:

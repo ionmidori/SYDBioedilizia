@@ -35,7 +35,7 @@ from src.services.intervention_expansion import (
 from src.services.window_measures import card_disagreements, card_rows, confirmed_group, window_text
 
 # The measure a check on the windows is filed under: saving the rows answers it.
-_WINDOWS_CHECK = "n_finestre"
+WINDOWS_CHECK = "n_finestre"
 # A measure label ends with its unit: "pavimento della stanza (m²)".
 _LABEL_UNIT = re.compile(r"(.+) \(([^()]+)\)")
 # Values nobody gave: a photo reading, the model's estimate. The client confirms them on the card.
@@ -241,7 +241,7 @@ def window_check_items(analysis: InsightAnalysis, stored: RoomInterventionSpec |
     """The team's checks for what the analysis says against the windows confirmed on the
     card; saving the rows again answers them."""
     return [
-        StoredAdminCheck(message=message, measure=_WINDOWS_CHECK)
+        StoredAdminCheck(message=message, measure=WINDOWS_CHECK)
         for message in card_disagreements(analysis.windows, rows)
     ] if (rows := _confirmed_windows(stored)) else []
 
@@ -337,7 +337,7 @@ def confirm(spec: RoomInterventionSpec, update: ConfirmationUpdate) -> RoomInter
     if update.windows is not None:
         windows = card_rows(update.windows, spec.windows)
         if windows != _confirmed_windows(spec):
-            answered_measures.add(_WINDOWS_CHECK)
+            answered_measures.add(WINDOWS_CHECK)
     return _settled(spec.model_copy(update={
         "windows": windows,
         "client_requests": without_lifted_limits(spec.client_requests, replaced),
