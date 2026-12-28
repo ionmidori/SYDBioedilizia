@@ -5,6 +5,7 @@ from here. Row by row: the card, then the chat, then the photo, then the reserve
 Pure but for the regional references, read once from their data file.
 """
 import re
+from collections import Counter
 from collections.abc import Collection, Sequence
 from decimal import Decimal
 from functools import cache
@@ -82,6 +83,16 @@ def confirmed_group(rows: Sequence[StoredWindow]) -> list[StoredWindow]:
     losing the others would be worse than keeping one they never touched); else none."""
     confirmed = any("confirmed" in (row.size_source, row.count_source) for row in rows)
     return list(rows) if confirmed else []
+
+
+def same_rows(one: Sequence[WindowRow], other: Sequence[WindowRow]) -> bool:
+    """Whether two lists hold the same groups of windows. Sources and order aside: rows
+    that only moved, or whose size now comes from elsewhere, are no loss."""
+
+    def detail(row: WindowRow) -> tuple[object, ...]:
+        return row.kind, row.count, row.width_m, row.height_m, row.opening
+
+    return Counter(map(detail, one)) == Counter(map(detail, other))
 
 
 def _sizes_kept(sent: Sequence[WindowRow], stored: Sequence[StoredWindow]) -> dict[int, WindowSource]:

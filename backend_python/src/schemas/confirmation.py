@@ -40,17 +40,21 @@ class ChoiceConfirmation(BaseModel):
 class ConfirmationUpdate(BaseModel):
     """What the client confirms for one section: at least one measure, choice or the windows.
     `windows` replaces every row of the section (absent: left as they are); the client sends
-    no source, the code settles it (`card_rows`)."""
+    no source, the code settles it (`card_rows`). `windows_before`: the rows the card was
+    showing, so rows saved since are never replaced unseen (absent: no check, an older site)."""
     model_config = ConfigDict(extra="forbid")
 
     measures: list[MeasureConfirmation] = Field(default_factory=list, max_length=len(FORMULA_VARIABLES))
     element_choices: list[ChoiceConfirmation] = Field(default_factory=list, max_length=_MAX_CHOICES)
     windows: list[WindowRow] | None = Field(default=None, min_length=1, max_length=WINDOWS_MAX)
+    windows_before: list[WindowRow] | None = Field(default=None, min_length=1, max_length=WINDOWS_MAX)
 
     @model_validator(mode="after")
     def _something_once(self) -> Self:
         if not self.measures and not self.element_choices and self.windows is None:
             raise ValueError("nothing to confirm")
+        if self.windows_before is not None and self.windows is None:
+            raise ValueError("the rows shown without the new ones")
         names = [m.name for m in self.measures]
         elements = [c.element for c in self.element_choices]
         if len(set(names)) != len(names) or len(set(elements)) != len(elements):

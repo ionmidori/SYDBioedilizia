@@ -483,6 +483,17 @@ class QuoteNotEditableError(AppException):
     message = "Il preventivo è già stato inviato: per cambiare qualcosa scrivi in chat."
 
 
+class WindowsChangedError(AppException):
+    """The section's windows are no longer the ones the card showed (the chat or another
+    device saved since): replacing them would drop rows the client never saw."""
+    status_code = 409
+    error_code = "WINDOWS_CHANGED"
+    message = "Le finestre sono cambiate nel frattempo: controlla le righe aggiornate e conferma di nuovo."
+
+    def __init__(self, section_key: str) -> None:
+        super().__init__(detail={"section_key": section_key})
+
+
 # Every PDF refusal tells the client what to do and to contact SYD for help
 # (owner, 20 Dec 2026). These defaults name no contact detail: callers append
 # the current phone and email (src/services/support_contact.py).

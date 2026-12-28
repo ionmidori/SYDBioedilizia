@@ -82,12 +82,13 @@ def _project(specs: dict[str, RoomInterventionSpec], status: QuoteStatusView | N
              rooms: list[RoomSchema] | None = None) -> Iterator[dict[str, Any]]:
     """A project whose writers run their guards in a fake transaction: `status_in_transaction`
     is the quote the guards read (the team may take it after the first read), and each
-    `meanwhile` hook runs just before a draft save (another writer's spec)."""
+    `meanwhile` hook runs just before a draft save (another writer's spec);
+    `before_spec_write` just before the card's own spec write (after its first read)."""
     stored = dict(specs)
     transaction = object()
     mocks: dict[str, Any] = {
         "stored": stored, "status": status, "status_in_transaction": status, "meanwhile": [], "outcome": outcome,
-        "pending_proposal": False,
+        "pending_proposal": False, "before_spec_write": [],
     }
     store = MagicMock()
     store.load_all = AsyncMock(side_effect=lambda pid, transaction=None: dict(stored))
@@ -96,6 +97,8 @@ def _project(specs: dict[str, RoomInterventionSpec], status: QuoteStatusView | N
         assert project_id == PID
         if guard is not None:
             await guard(transaction)
+        if mocks["before_spec_write"]:
+            mocks["before_spec_write"].pop(0)()
         stored[section_key] = change(stored.get(section_key))
         return stored[section_key]
 
@@ -1031,3 +1034,98 @@ async def test_windows_without_the_window_package_are_rejected() -> None:
 
     assert error.value.status_code == 422
     mocks["store"].update.assert_not_awaited()
+
+
+_DOOR = {"kind": "porta_finestra", "count": 1, "width_m": None, "height_m": None, "opening": None}
+
+
+def _saving(rows: list[dict[str, Any]], shown: list[dict[str, Any]]) -> ConfirmationUpdate:
+    return ConfirmationUpdate.model_validate({"windows": rows, "windows_before": shown})
+
+
+def _as_sent(windows: list[WindowState]) -> list[dict[str, Any]]:
+    """The rows as the card sends them back: what it shows, without the source."""
+    return [window.model_dump(exclude={"source"}) for window in windows]
+
+
+async def test_a_row_the_chat_saved_meanwhile_is_not_erased_by_the_card() -> None:
+    added = _with_windows(_stored_window(), _stored_window(**_DOOR))
+    with _project({"bagno1": _with_windows(_stored_window())}, _draft()) as mocks:
+        mocks["before_spec_write"].append(lambda: mocks["stored"].update(bagno1=added))
+        with pytest.raises(AppException) as error:
+            await confirm_section(
+                PID, UID, "bagno1", _saving([{**_TWO_WINDOWS, "count": 3}], [_TWO_WINDOWS])
+            )
+
+    assert (error.value.status_code, error.value.error_code) == (409, "WINDOWS_CHANGED")
+    assert mocks["stored"]["bagno1"] == added
+    mocks["saved"].assert_not_awaited()
+
+
+async def test_a_card_whose_window_package_is_gone_writes_nothing() -> None:
+    with _project({"bagno1": _with_windows(_stored_window())}, _draft()) as mocks:
+        mocks["before_spec_write"].append(lambda: mocks["stored"].update(bagno1=BAGNO))
+        with pytest.raises(AppException) as error:
+            await confirm_section(PID, UID, "bagno1", _saving([_TWO_WINDOWS], [{**_TWO_WINDOWS, "count": 1}]))
+
+    assert error.value.error_code == "WINDOWS_CHANGED"
+    assert mocks["stored"]["bagno1"] == BAGNO
+
+
+async def test_the_same_send_twice_is_no_conflict() -> None:
+    """The reply got lost: the card still shows the old rows and sends the same new ones."""
+    update = _saving([{**_TWO_WINDOWS, "count": 3}], [_TWO_WINDOWS])
+    with _project({"bagno1": _with_windows(_stored_window())}, _draft()) as mocks:
+        await confirm_section(PID, UID, "bagno1", update)
+        await confirm_section(PID, UID, "bagno1", update)
+
+    assert [row.count for row in mocks["stored"]["bagno1"].windows] == [3]
+
+
+async def test_two_saves_in_a_row_from_the_card_are_no_conflict() -> None:
+    with _project({"bagno1": _with_windows(_stored_window())}, _draft()) as mocks:
+        [section] = (await confirmation_state(PID)).sections
+        first = await confirm_section(
+            PID, UID, "bagno1", _saving([{**_TWO_WINDOWS, "count": 3}], _as_sent(section.windows))
+        )
+        await confirm_section(
+            PID, UID, "bagno1",
+            _saving([{**_TWO_WINDOWS, "count": 3}, _DOOR], _as_sent(first.state.sections[0].windows)),
+        )
+
+    assert [row.count for row in mocks["stored"]["bagno1"].windows] == [3, 1]
+
+
+async def test_the_reserve_row_the_card_showed_is_not_a_change() -> None:
+    """A spec with no rows: the card shows the one the code computes, not the stored list."""
+    with _project({"bagno1": _with_windows()}, _draft()) as mocks:
+        [section] = (await confirmation_state(PID)).sections
+        await confirm_section(PID, UID, "bagno1", _saving([_TWO_WINDOWS], _as_sent(section.windows)))
+
+    assert [row.count for row in mocks["stored"]["bagno1"].windows] == [2]
+
+
+async def test_rows_that_only_moved_or_changed_source_are_no_conflict() -> None:
+    door = _stored_window(**_DOOR, size_source="reserve")
+    stored = _with_windows(_stored_window(size_source="photo", count_source="confirmed"), door)
+    with _project({"bagno1": stored}, _draft()) as mocks:
+        await confirm_section(PID, UID, "bagno1", _saving([_TWO_WINDOWS], [_DOOR, _TWO_WINDOWS]))
+
+    assert [row.kind for row in mocks["stored"]["bagno1"].windows] == ["finestra"]
+
+
+async def test_an_older_site_that_sends_no_shown_rows_saves_as_before() -> None:
+    added = _with_windows(_stored_window(), _stored_window(**_DOOR))
+    with _project({"bagno1": added}, _draft()) as mocks:
+        await confirm_section(PID, UID, "bagno1", _rows(_TWO_WINDOWS))
+
+    assert len(mocks["stored"]["bagno1"].windows) == 1
+
+
+async def test_a_card_older_than_the_removal_of_the_windows_is_told_they_changed() -> None:
+    """The chat dropped the window package before the card's save: its rows are not today's."""
+    with _project({"bagno1": BAGNO}, _draft()) as mocks, pytest.raises(AppException) as error:
+        await confirm_section(PID, UID, "bagno1", _saving([_TWO_WINDOWS], [_TWO_WINDOWS]))
+
+    assert (error.value.status_code, error.value.error_code) == (409, "WINDOWS_CHANGED")
+    assert mocks["stored"]["bagno1"] == BAGNO
