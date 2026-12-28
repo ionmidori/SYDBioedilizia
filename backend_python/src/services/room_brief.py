@@ -41,7 +41,12 @@ from src.adk.background import run_in_background
 from src.core.chat_timing import record_genai_usage
 from src.core.config import settings
 from src.core.models import ModelRole, build_thinking_config, get_genai_client, get_model_id
-from src.prompts.components.room_brief import GENERAL_SCOPE, ROOM_BRIEF_PROMPT, ROOM_SCOPE
+from src.prompts.components.room_brief import (
+    GENERAL_SCOPE,
+    ROOM_BRIEF_INSTRUCTION,
+    ROOM_BRIEF_PROMPT,
+    ROOM_SCOPE,
+)
 from src.repositories.conversation_repository import get_conversation_repository
 from src.repositories.room_repository import get_room_repository
 from src.schemas.room import DEFAULT_ROOM_ID, RoomBrief, RoomSchema
@@ -304,6 +309,7 @@ async def _ask_model(room: RoomSchema, messages: list[dict[str, Any]]) -> _Brief
         model=model,
         contents=prompt,
         config=types.GenerateContentConfig(
+            system_instruction=ROOM_BRIEF_INSTRUCTION,
             temperature=0.1,
             response_mime_type="application/json",
             response_schema=_BriefUpdate,
