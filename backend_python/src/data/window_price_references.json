@@ -1,0 +1,14 @@
+{
+  "edition": "Prezzario Lazio 2023",
+  "note": "controtelaio e smontaggio esclusi, minimo 1,50 mq",
+  "references": [
+    {"material": "PVC", "kind": "finestra", "opening": "scorrevole", "min_eur_mq": 659.48, "max_eur_mq": 944.30, "articles": "A 16.02.1.f, A 16.02.2.f, A 16.02.3.f"},
+    {"material": "PVC", "kind": "porta_finestra", "opening": "scorrevole", "min_eur_mq": 514.15, "max_eur_mq": 756.96, "articles": "A 16.02.1.g, A 16.02.2.g, A 16.02.3.g", "extra": "alzante 792-1007 €/mq"},
+    {"material": "alluminio", "kind": "finestra", "opening": "battente", "min_eur_mq": 914.42, "max_eur_mq": 933.26, "articles": "A 17.03.1.a, A 17.03.1.b"},
+    {"material": "alluminio", "kind": "porta_finestra", "opening": "battente", "min_eur_mq": 714.18, "max_eur_mq": 780.13, "articles": "A 17.03.1.c, A 17.03.1.d"},
+    {"material": "alluminio", "kind": "finestra", "opening": "scorrevole", "min_eur_mq": 735.37, "max_eur_mq": 735.37, "articles": "A 17.03.1.h"},
+    {"material": "alluminio", "kind": "porta_finestra", "opening": "scorrevole", "min_eur_mq": 735.37, "max_eur_mq": 735.37, "articles": "A 17.03.1.h"},
+    {"material": "legno", "kind": "finestra", "opening": "battente", "min_eur_mq": 1263.69, "max_eur_mq": 1567.64, "articles": "A 16.01.9.1.b-c, f-g, l-m"},
+    {"material": "legno", "kind": "porta_finestra", "opening": "battente", "min_eur_mq": 1261.99, "max_eur_mq": 1422.27, "articles": "A 16.01.9.1.d, h, n"}
+  ]
+}

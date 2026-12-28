@@ -32,6 +32,7 @@ from src.schemas.assembly_library import (
     formula_variables,
 )
 from src.schemas.intervention_spec import ClientRequest, PrezzarioUnit, readable_requests
+from src.schemas.windows import WindowKind, WindowOpening
 from src.services.assembly_library import load_library
 from src.services.pricing_service import PricingService
 from src.services.room_sku_domain import allowed_skus, assembly_allowed, sku_allowed
@@ -111,6 +112,17 @@ class UnmappedWorkEstimate(BaseModel):
     unit: PrezzarioUnit | None = Field(None, description="mq, ml (metri lineari), cad (pezzi), mc or kg")
 
 
+class WindowSaid(BaseModel):
+    """A group of equal windows as the client described it: only what they said, never square
+    metres (the code computes them, `window_measures`). Sides as `WindowRow`, one without the
+    other is no size."""
+    kind: WindowKind = Field(..., description="finestra o porta_finestra")
+    count: int | None = Field(None, ge=1, le=50, description="Quante, solo se detto")
+    width_m: float | None = Field(None, ge=0.2, le=6, description="Larghezza in metri, solo se detta")
+    height_m: float | None = Field(None, ge=0.2, le=6, description="Altezza in metri, solo se detta")
+    opening: WindowOpening | None = Field(None, description="battente o scorrevole, solo se detto")
+
+
 class InsightAnalysis(BaseModel):
     """Structured output produced by InsightEngine.analyze_project_for_quote()."""
     # NO extra="forbid" — see SKUItemSuggestion (used as Gemini response_schema).
@@ -123,6 +135,9 @@ class InsightAnalysis(BaseModel):
     )
     packages: list[PackageChoice] = Field(default_factory=list, description="Packages the room needs")
     measures: list[SpecMeasure] = Field(default_factory=list, description="Measures the chosen packages need")
+    windows: list[WindowSaid] = Field(
+        default_factory=list, description="Windows to change, only what the client said about them"
+    )
     element_choices: list[ElementChoice] = Field(
         default_factory=list, description="Only the elements the client wants to keep or reuse"
     )
@@ -180,6 +195,20 @@ class InsightAnalysis(BaseModel):
                 kept.append(SpecMeasure.model_validate(entry))
             except ValidationError:
                 logger.info("[InsightEngine] Invalid measure dropped.")
+        return kept
+
+    @field_validator("windows", mode="before")
+    @classmethod
+    def _valid_windows(cls, value: object) -> object:
+        """A window entry out of bounds or of another kind is dropped, like a measure."""
+        if not isinstance(value, list):
+            return value
+        kept: list[WindowSaid] = []
+        for entry in value:
+            try:
+                kept.append(WindowSaid.model_validate(entry))
+            except ValidationError:
+                logger.info("[InsightEngine] Invalid window entry dropped.")
         return kept
 
     @field_validator("unmapped_work_estimates", mode="before")
