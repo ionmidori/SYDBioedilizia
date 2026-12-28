@@ -82,9 +82,9 @@ export function useChatTransport({
                 messages,
                 ...extra,
                 sessionId,
-                // A room set by the caller wins: buildMediaPayload sends the room the
-                // photos of this turn were filed in.
-                roomId: extra.roomId ?? activeRoomId ?? undefined,
+                // A room set by the caller wins, "no room" included (a turn tried again):
+                // buildMediaPayload sends the room the photos of this turn were filed in.
+                roomId: 'roomId' in extra ? (extra.roomId ?? undefined) : (activeRoomId ?? undefined),
             };
 
             const msgs = body.messages as Message[];

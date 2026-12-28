@@ -178,4 +178,54 @@ describe('ChatProvider.sendSignal (the card confirmed: the agent restarts by its
 
         expect(mockRegenerate).toHaveBeenCalledTimes(1);
     });
+
+    test('"Riprova" sends the photos and videos of the turn again (the server reads them from the body)', async () => {
+        const data = { mediaUrls: ['https://x/foto.jpg'], mediaTypes: ['image/jpeg'], roomId: 'r-bagno' };
+        const getCtx = mount();
+        await act(async () => {
+            await getCtx().sendMessage('Rifai il bagno', data.mediaUrls, data);
+        });
+
+        await act(async () => {
+            await getCtx().reload();
+        });
+
+        expect(mockRegenerate).toHaveBeenCalledWith({ body: data });
+    });
+
+    test.each([
+        ['a room', 'r-bagno'],
+        ['no room', null],
+    ])('"Riprova" stays in the room the turn was sent from (%s), whatever the chip says now', async (_name, room) => {
+        mockActiveRoom.current = room;
+        const getCtx = mount();
+        await act(async () => {
+            await getCtx().sendMessage('Rifai il bagno');
+        });
+        mockActiveRoom.current = 'r-cucina';
+        getCtx.rerender();
+
+        await act(async () => {
+            await getCtx().reload();
+        });
+
+        expect(mockRegenerate).toHaveBeenCalledWith({ body: { roomId: room ?? undefined } });
+    });
+
+    test('"Riprova" after a signal stays in the signal\'s room', async () => {
+        mockActiveRoom.current = 'r-bagno';
+        const getCtx = mount();
+        await act(async () => {
+            await getCtx().sendSignal('card_confirmed');
+        });
+        mockActiveRoom.current = 'r-cucina';
+        getCtx.rerender();
+        mockSdkSendMessage.mockClear();
+
+        await act(async () => {
+            await getCtx().reload();
+        });
+
+        expect(mockSdkSendMessage.mock.calls[0][1]).toEqual({ body: { event: 'card_confirmed', roomId: 'r-bagno' } });
+    });
 });

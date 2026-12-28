@@ -208,3 +208,19 @@ describe('useChatTransport — room of the turn (Phase 138)', () => {
         expect(body.roomId).toBeUndefined();
     });
 });
+
+describe('useChatTransport — the room of a turn', () => {
+    const roomSent = (body?: Record<string, unknown>) => {
+        const { result } = renderHook(() => useChatTransport({ sessionId: 's1', activeRoomId: 'r-now' }));
+        const { prepareSendMessagesRequest } = (result.current as unknown as { options: TransportOptions }).options;
+        return prepareSendMessagesRequest({ id: 's1', messages: [], body }).body.roomId;
+    };
+
+    it('takes the chip when the caller says nothing about the room', () => {
+        expect(roomSent()).toBe('r-now');
+    });
+
+    it('keeps "no room" when the caller says so (a turn tried again)', () => {
+        expect(roomSent({ roomId: undefined })).toBeUndefined();
+    });
+});
