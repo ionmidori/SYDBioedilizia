@@ -424,3 +424,32 @@ async def test_a_photo_sent_with_an_ok_in_a_new_room_is_talk_about_it():
         {"role": "user", "content": "Ok", "room_id": "cucina1", "attachments": [{"url": "https://x.example/f.jpg"}]},
     )
     mocks["analyze"].assert_awaited()
+
+
+# ── Answered without the model ───────────────────────────────────────────────
+
+@pytest.mark.parametrize("words", ["grazie", "Grazie!", " GRAZIE MILLE. "])
+async def test_thanks_alone_change_nothing_without_asking_the_model(words):
+    client = _client('{"reason": "", "verdict": "change"}')
+    assert await _check(client, words) is QuoteChange.NO_CHANGE
+    client.aio.models.generate_content.assert_not_awaited()
+
+
+@pytest.mark.parametrize("words", ["ok", "sì", "grazie, aggiungi il bagno", "grazie ma il colore?"])
+async def test_more_than_thanks_is_still_read_by_the_model(words):
+    """"sì" may answer a question of SYD's: only the model reads it with the reply."""
+    client = _client('{"reason": "", "verdict": "change"}')
+    assert await _check(client, words) is QuoteChange.CHANGE
+    client.aio.models.generate_content.assert_awaited_once()
+
+
+async def test_works_in_a_room_not_quoted_are_analysed_without_asking_the_model():
+    project = _kitchen_chat("") | {"history": [_KITCHEN_TALK, {"role": "user", "content": "Grazie"}]}
+    check = AsyncMock(return_value=QuoteChange.NO_CHANGE)
+    with _with(BATHROOM_QUOTED, relay=True, **({"analyses": KITCHEN_WORK} | project)) as mocks, \
+         patch.object(quote_tools, "proposed_room_ids", AsyncMock(return_value=frozenset())), \
+         patch.object(quote_tools, "asks_quote_change", check):
+        await _quote()
+
+    check.assert_not_awaited()
+    mocks["analyze"].assert_awaited()

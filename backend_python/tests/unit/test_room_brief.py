@@ -15,7 +15,7 @@ from google.api_core.exceptions import FailedPrecondition, ServiceUnavailable
 from google.genai import _transformers as genai_transformers
 from google.genai import errors as genai_errors
 from src.core.config import settings
-from src.prompts.components.room_brief import ROOM_BRIEF_PROMPT
+from src.prompts.components.room_brief import ROOM_BRIEF_INSTRUCTION
 from src.schemas.room import DEFAULT_ROOM_ID, RoomBrief, RoomSchema
 from src.services import room_brief
 from src.services.room_brief import BriefTurn, _BriefUpdate, schedule_room_brief_refresh
@@ -560,4 +560,20 @@ def test_an_impossible_length_or_width_is_dropped_not_fatal() -> None:
 
 
 def test_the_brief_prompt_asks_for_length_and_width() -> None:
-    assert "length_m" in ROOM_BRIEF_PROMPT and "width_m" in ROOM_BRIEF_PROMPT
+    assert "length_m" in ROOM_BRIEF_INSTRUCTION and "width_m" in ROOM_BRIEF_INSTRUCTION
+
+
+async def test_the_fixed_rules_are_the_brief_models_system_instruction() -> None:
+    """Nothing the client wrote, room name included, may reach the instruction."""
+    now = datetime(2026, 12, 1, tzinfo=UTC)
+    room = RoomSchema(room_id="r_bagno", label="Bagno di Zoe", room_type="bagno", created_at=now, updated_at=now)
+    client = MagicMock()
+    client.aio.models.generate_content = AsyncMock(side_effect=RuntimeError("stop"))
+    with patch("src.services.room_brief.get_genai_client", return_value=client), pytest.raises(RuntimeError):
+        await room_brief._ask_model(room, [{"role": "user", "content": "vasca color salvia"}])
+
+    kwargs = client.aio.models.generate_content.await_args.kwargs
+    system, contents = kwargs["config"].system_instruction, kwargs["contents"]
+    assert system == ROOM_BRIEF_INSTRUCTION
+    assert "Zoe" not in system and "salvia" not in system
+    assert "Bagno di Zoe" in contents and "salvia" in contents and "REGOLE" not in contents

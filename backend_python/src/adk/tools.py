@@ -12,6 +12,7 @@ import logging
 import re
 from collections.abc import Sequence
 from typing import Any
+from urllib.parse import urlsplit
 
 from google.adk.events.ui_widget import UiWidget
 from google.adk.tools import FunctionTool
@@ -214,12 +215,19 @@ async def _render_source_photo(session_id: str, active_room_id: object) -> tuple
 
 async def _render_artifact_name(tool_context: Any, room_id: str | None) -> str:
     """`render_{room_id}_{n}.png`, n = the room's next render: renders of
-    different rooms (or a second one of the same room) never overwrite each other."""
+    different rooms (or a second one of the same room) never overwrite each other.
+    The name is an id: ".png" stays on a JPEG render, whose type is in the artifact."""
     prefix = f"render_{room_id or 'progetto'}_"
     # Exact match: the renders of room "camera" are not those of "camera_2".
     pattern = re.compile(rf"^{re.escape(prefix)}(\d+)\.png$")
     numbers = [int(m.group(1)) for name in await tool_context.list_artifacts() if (m := pattern.match(name))]
     return f"{prefix}{max(numbers, default=0) + 1}.png"
+
+
+def _render_mime_type(image_url: str) -> str:
+    """The type of a stored render, from the extension its upload gave it."""
+    path = urlsplit(image_url).path.lower()
+    return "image/jpeg" if path.endswith((".jpg", ".jpeg")) else "image/png"
 
 
 @instrumented_tool("generate_render")
@@ -351,7 +359,7 @@ async def generate_render(
                 artifact = genai_types.Part(
                     file_data=genai_types.FileData(
                         file_uri=image_url,
-                        mime_type="image/png",
+                        mime_type=_render_mime_type(image_url),
                     )
                 )
                 version = await tool_context.save_artifact(artifact_filename, artifact)

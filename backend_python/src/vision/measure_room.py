@@ -15,7 +15,7 @@ import time
 from google.genai import types
 from pydantic import BaseModel, Field
 from src.core.chat_timing import record_genai_usage
-from src.core.models import ModelRole, get_genai_client, get_model_id
+from src.core.models import ModelRole, build_thinking_config, get_genai_client, get_model_id
 from src.schemas.windows import WindowKind
 from src.utils.data_sanitizer import sanitize_line
 from src.utils.json_parser import extract_json_response
@@ -225,6 +225,7 @@ async def measure_room_from_photo(
         ],
         config=types.GenerateContentConfig(
             temperature=0.1,
+            thinking_config=build_thinking_config(ModelRole.VISION),
         ),
     )
     record_genai_usage("measure_room", model, (time.perf_counter() - started) * 1000, response)

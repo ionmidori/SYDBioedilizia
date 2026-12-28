@@ -8,7 +8,7 @@ import time
 
 from google.genai import types
 from src.core.chat_timing import record_genai_usage
-from src.core.models import ModelRole, get_genai_client, get_model_id
+from src.core.models import ModelRole, build_thinking_config, get_genai_client, get_model_id
 from src.prompts.components.photo_difference import NOTHING_NEW, PHOTO_DIFFERENCE_PROMPT
 
 # One note per photo, short enough for the room's estimate (`PhotoEstimate.notes`).
@@ -28,7 +28,9 @@ async def photo_difference(reference: bytes, reference_mime: str, other: bytes, 
             types.Part(inline_data=types.Blob(mime_type=reference_mime, data=reference)),
             types.Part(inline_data=types.Blob(mime_type=other_mime, data=other)),
         ]),
-        config=types.GenerateContentConfig(temperature=0.1),
+        config=types.GenerateContentConfig(
+            temperature=0.1, thinking_config=build_thinking_config(ModelRole.VISION)
+        ),
     )
     record_genai_usage("photo_difference", model, (time.perf_counter() - started) * 1000, response)
     text = " ".join((response.text or "").split())

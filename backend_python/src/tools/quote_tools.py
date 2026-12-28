@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field, ValidationError
 from src.core.chat_timing import record_genai_usage
 from src.core.config import settings
 from src.core.exceptions import ChatFrozen
-from src.core.models import ModelRole, get_genai_client, get_model_id
+from src.core.models import ModelRole, build_thinking_config, get_genai_client, get_model_id
 from src.core.money import to_decimal
 from src.db.firebase_client import get_async_firestore_client
 from src.repositories.conversation_repository import ConversationRepository
@@ -514,7 +514,9 @@ async def _compare_with_render(photo_ref: str, render_ref: str, session_id: str)
                 ),
             ]
         ),
-        config=genai_types.GenerateContentConfig(temperature=0.1),
+        config=genai_types.GenerateContentConfig(
+            temperature=0.1, thinking_config=build_thinking_config(ModelRole.VISION)
+        ),
     )
     record_genai_usage("structural_delta", model, (time.perf_counter() - started) * 1000, response)
 
@@ -2023,14 +2025,22 @@ async def suggest_quote_items_wrapper(
         # In doubt the client is asked what to change: no analysis, no proposal (decision of 30 Nov 2026).
         if current_quote is not None and not asks_removal(words):
             chip_room = _turn_room(history, all_rooms)
-            verdict = await asks_quote_change(
-                words, _last_reply(history), current_quote.items, current_quote.rooms, current_quote.manual_work,
-                recent=_earlier_client_words(history), room=chip_room,
-            )
-            if verdict is not QuoteChange.CHANGE and await _new_room_asked(
-                db, target_project_id, history, all_rooms, to_quote, current_quote, verdict, relay=relay
+            # Works already asked for a room the quote lacks are analysed whatever the latest
+            # message says, so no model reads it. An "unclear" latest message counts too,
+            # and can only add rooms: checked again after the verdict.
+            if await _new_room_asked(
+                db, target_project_id, history, all_rooms, to_quote, current_quote, QuoteChange.NO_CHANGE, relay=relay
             ):
                 verdict = QuoteChange.CHANGE
+            else:
+                verdict = await asks_quote_change(
+                    words, _last_reply(history), current_quote.items, current_quote.rooms, current_quote.manual_work,
+                    recent=_earlier_client_words(history), room=chip_room,
+                )
+                if verdict is QuoteChange.UNCLEAR and await _new_room_asked(
+                    db, target_project_id, history, all_rooms, to_quote, current_quote, verdict, relay=relay
+                ):
+                    verdict = QuoteChange.CHANGE
             priced = _priced_labels(current_quote)
             # "aggiungila" in the Cucina chip names the chip's room, when the quote prices it.
             rooms_named = _mentioned(priced, words) or [label for label in priced if label == chip_room]

@@ -267,6 +267,7 @@ class TurnTiming:
         cached_tokens: int | None = None,
         thoughts_tokens: int | None = None,
         output_tokens: int | None = None,
+        image_output_tokens: int | None = None,
     ) -> None:
         """Record an internal (off-agent) Gemini call's latency, tokens, and cost on this turn."""
         cost = estimate_llm_cost_usd(
@@ -275,6 +276,7 @@ class TurnTiming:
             cached_tokens=cached_tokens,
             thoughts_tokens=thoughts_tokens,
             output_tokens=output_tokens,
+            image_output_tokens=image_output_tokens,
         )
         trace_id = self.trace_id or _span_trace_id(trace.get_current_span())
         if self.trace_id is None and trace_id is not None:
@@ -432,6 +434,15 @@ def _safe_int(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
+def _image_output_tokens(usage: object, output_tokens: int | None) -> int | None:
+    """Output tokens not listed as anything but picture; None without a breakdown."""
+    details = getattr(usage, "candidates_tokens_details", None)
+    if not isinstance(details, list) or output_tokens is None:
+        return None
+    # MediaModality is a str enum: no need to import google-genai here.
+    return output_tokens - sum(_safe_int(d.token_count) or 0 for d in details if d.modality != "IMAGE")
+
+
 def record_genai_usage(service: str, model: str, duration_ms: float, response: object) -> None:
     """Record token usage & cost from a google-genai response on the active turn (or log directly off-turn)."""
     usage = getattr(response, "usage_metadata", None)
@@ -439,6 +450,7 @@ def record_genai_usage(service: str, model: str, duration_ms: float, response: o
     cached_tokens = _safe_int(getattr(usage, "cached_content_token_count", None))
     thoughts_tokens = _safe_int(getattr(usage, "thoughts_token_count", None))
     output_tokens = _safe_int(getattr(usage, "candidates_token_count", None))
+    image_output_tokens = _image_output_tokens(usage, output_tokens)
     turn = current_turn()
     if turn is not None:
         turn.add_internal_llm(
@@ -449,6 +461,7 @@ def record_genai_usage(service: str, model: str, duration_ms: float, response: o
             cached_tokens=cached_tokens,
             thoughts_tokens=thoughts_tokens,
             output_tokens=output_tokens,
+            image_output_tokens=image_output_tokens,
         )
         return
     cost = estimate_llm_cost_usd(
@@ -457,6 +470,7 @@ def record_genai_usage(service: str, model: str, duration_ms: float, response: o
         cached_tokens=cached_tokens,
         thoughts_tokens=thoughts_tokens,
         output_tokens=output_tokens,
+        image_output_tokens=image_output_tokens,
     )
     call = LlmCallTiming(
         agent=service,

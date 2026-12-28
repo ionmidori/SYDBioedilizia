@@ -34,6 +34,7 @@ from src.core.media_policy import (
     MAX_VIDEO_SIZE,
     MIN_VIDEO_SECONDS,
     VIDEO_EXTENSION_MIMES,
+    VIDEO_FPS,
     VIDEO_MIME_EXTENSIONS,
 )
 from src.schemas.video_clip import VideoClip
@@ -134,7 +135,7 @@ def _watched_part(clip: VideoClip | None) -> types.VideoMetadata:
     start = clip.start_seconds if clip else 0.0
     limit = start + MAX_VIDEO_SECONDS
     end = max(min(clip.end_seconds, limit), start + MIN_VIDEO_SECONDS) if clip else limit
-    return types.VideoMetadata(start_offset=f"{start:.3f}s", end_offset=f"{end:.3f}s")
+    return types.VideoMetadata(start_offset=f"{start:.3f}s", end_offset=f"{end:.3f}s", fps=VIDEO_FPS)
 
 
 async def _check(uri: str, path: str, bucket_name: str, watched: types.VideoMetadata) -> types.Part | SkippedVideo:

@@ -11,6 +11,9 @@ MAX_VIDEO_SIZE = 100 * 1024 * 1024  # 100MB
 # the file size. Golden Sync: MAX_VIDEO_SECONDS in web_client/lib/chat/video-clip.ts.
 MAX_VIDEO_SECONDS = 60
 MIN_VIDEO_SECONDS = 1
+# Frames per second the model samples from a chat video (default 1): a room walk-through
+# does not change within two seconds, and video is billed per frame.
+VIDEO_FPS = 0.5
 MAX_AUDIO_SIZE = 5 * 1024 * 1024    # 5MB (voice dictation, max 60s Opus/AAC)
 MIN_AUDIO_BYTES = 12                # Minimum bytes required to inspect container headers
 # PDFs up to 15 MB (owner 20 Dec 2026). Model Armor scans at most 4 MB (decimal,

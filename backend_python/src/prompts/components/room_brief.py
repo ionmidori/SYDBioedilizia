@@ -7,7 +7,9 @@ from its current content and the room's new messages. The brief feeds the room
 index of the session block, `get_room_context`, the per-room quote and the
 restore of a session after a restart.
 
-`ROOM_BRIEF_PROMPT` is filled with `str.format`: its placeholders are
+`ROOM_BRIEF_INSTRUCTION` holds the fixed rules and is sent as the system
+instruction: nothing the client wrote goes there. `ROOM_BRIEF_PROMPT` carries
+the room's data and is filled with `str.format`: its placeholders are
 `room_label`, `room_type`, `scope`, `current_brief` and `messages`.
 """
 
@@ -24,10 +26,8 @@ GENERAL_SCOPE = (
     "<lavori e misure>\". Ignora i fatti che riguardano solo una stanza già creata."
 )
 
-ROOM_BRIEF_PROMPT = """Sei il sistema di memoria di SYD, consulente per ristrutturazioni.
-Aggiorna la scheda della stanza "{room_label}" (tipo: {room_type}) con i fatti nuovi dei messaggi qui sotto.
-
-{scope}
+ROOM_BRIEF_INSTRUCTION = """Sei il sistema di memoria di SYD, consulente per ristrutturazioni.
+Aggiorna la scheda di una stanza con i fatti dei MESSAGGI NUOVI che ricevi.
 
 REGOLE
 1. Usa solo fatti detti dal cliente o analisi di SYD che il cliente non ha smentito. Le misure date dal
@@ -41,6 +41,11 @@ REGOLE
 6. Niente prezzi o importi: la scheda descrive la stanza, non il preventivo.
 7. summary: una riga in italiano (al massimo 200 caratteri) che sintetizza la stanza per l'indice delle stanze.
 8. changed: false se i messaggi non aggiungono né correggono nulla; in quel caso riscrivi la scheda attuale.
+"""
+
+ROOM_BRIEF_PROMPT = """Aggiorna la scheda della stanza "{room_label}" (tipo: {room_type}).
+
+{scope}
 
 SCHEDA ATTUALE (JSON)
 {current_brief}
