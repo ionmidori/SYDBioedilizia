@@ -1,11 +1,13 @@
 """Unit tests for LatencyPlugin: streaming usage, failed calls and repeated attempts."""
 import asyncio
+import logging
 from types import SimpleNamespace
 
 import httpx
 import pytest
 from google.adk.models.llm_request import LlmRequest
 from google.genai import errors, types
+from src.adk import latency_plugin
 from src.adk.latency_plugin import LatencyPlugin
 from src.adk.model_factory import build_adk_model
 from src.core import chat_timing
@@ -150,3 +152,24 @@ async def test_attempts_repeated_by_the_sdk_are_counted(monkeypatch: pytest.Monk
 
     assert replies[-1].content is not None
     assert turn.llm_calls[0].as_log()["attempts"] == 2
+
+
+@pytest.mark.parametrize(("finish_reason", "expected"), [
+    (types.FinishReason.MAX_TOKENS, [("quote", "gemini-x", 4000, 96)]),
+    (types.FinishReason.STOP, []),
+    (None, []),
+])
+async def test_an_answer_cut_by_the_output_cap_is_reported(
+    caplog: pytest.LogCaptureFixture, finish_reason: types.FinishReason | None, expected: list
+) -> None:
+    ctx = SimpleNamespace(agent_name="quote", invocation_id="inv-cut")
+    usage = SimpleNamespace(
+        prompt_token_count=10, cached_content_token_count=0, thoughts_token_count=4000, candidates_token_count=96
+    )
+    response = SimpleNamespace(partial=False, usage_metadata=usage, finish_reason=finish_reason, model_version="gemini-x")
+
+    with caplog.at_level(logging.WARNING, logger=latency_plugin.__name__):
+        await LatencyPlugin().after_model_callback(callback_context=ctx, llm_response=response)
+
+    records = [r.__dict__ for r in caplog.records if r.__dict__.get("event") == "llm_output_truncated"]
+    assert [(r["agent"], r["model"], r["thoughts_tokens"], r["output_tokens"]) for r in records] == expected

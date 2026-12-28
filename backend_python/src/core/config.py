@@ -216,8 +216,10 @@ class Settings(BaseSettings):
     LLM_TIMEOUT_SECONDS_QUOTE: float | None = Field(
         default=30.0, gt=0, description="Per model-call HTTP timeout for the quote agent."
     )
+    # Thinking counts against it. Chat calls stayed under 1,300 tokens in 30 days of
+    # production logs (Dec 2026); a cut answer is logged as `llm_output_truncated`.
     LLM_MAX_OUTPUT_TOKENS: int | None = Field(
-        default=None, description="Max output tokens for chat agents."
+        default=4096, description="Max output tokens for chat agents."
     )
     # Gemini backend: AI Studio (API key) by default, Vertex AI when true. The
     # google-genai client (and ADK) read the same env vars directly.
