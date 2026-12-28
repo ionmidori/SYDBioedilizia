@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field, ValidationError
 from src.core.chat_timing import record_genai_usage
 from src.core.config import settings
 from src.core.exceptions import ChatFrozen
-from src.core.models import ModelRole, get_genai_client, get_model_id
+from src.core.models import ModelRole, build_thinking_config, get_genai_client, get_model_id
 from src.core.money import to_decimal
 from src.db.firebase_client import get_async_firestore_client
 from src.repositories.conversation_repository import ConversationRepository
@@ -514,7 +514,9 @@ async def _compare_with_render(photo_ref: str, render_ref: str, session_id: str)
                 ),
             ]
         ),
-        config=genai_types.GenerateContentConfig(temperature=0.1),
+        config=genai_types.GenerateContentConfig(
+            temperature=0.1, thinking_config=build_thinking_config(ModelRole.VISION)
+        ),
     )
     record_genai_usage("structural_delta", model, (time.perf_counter() - started) * 1000, response)
 

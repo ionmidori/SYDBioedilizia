@@ -15,7 +15,7 @@ from src.core import chat_timing
 from src.core.config import settings
 from src.services import transcription_service
 from src.tools import quote_tools
-from src.vision import architect, photo_difference
+from src.vision import architect, measure_room, photo_difference
 
 PLAN = {"structuralSkeleton": "a", "materialPlan": "b", "furnishingStrategy": "c", "technicalNotes": "d"}
 
@@ -45,6 +45,10 @@ async def _difference() -> str:
 
 async def _architect() -> object:
     return await architect.generate_architectural_prompt(b"jpeg", "Moderno")
+
+
+async def _measure() -> object:
+    return await measure_room.measure_room_from_photo(b"jpeg", "image/jpeg")
 
 
 @pytest.fixture(autouse=True)
@@ -94,6 +98,37 @@ async def test_a_failed_render_comparison_does_not_stop_the_quote(
 ) -> None:
     monkeypatch.setattr(quote_tools, "get_genai_client", lambda: _client(AsyncMock(side_effect=error)))
     assert await _delta() == ""
+
+
+# ── Thinking on the photo helpers ────────────────────────────────────────────
+
+MEASURES = json.dumps({
+    "room_type": "bagno", "estimated_floor_mq": 5, "estimated_walls_mq": 20,
+    "estimated_ceiling_mq": 5, "estimated_perimeter_ml": 9,
+})
+
+
+@pytest.mark.parametrize(("module", "call", "text"), [
+    (measure_room, _measure, MEASURES),
+    (photo_difference, _difference, "una finestra"),
+    (quote_tools, _delta, "- Posa pavimento"),
+])
+@pytest.mark.parametrize(("level", "expected"), [
+    ("low", types.ThinkingConfig(thinking_level=types.ThinkingLevel.LOW)),
+    (None, None),
+])
+async def test_the_photo_helpers_think_as_configured(
+    monkeypatch: pytest.MonkeyPatch, module: object, call: Callable[[], Awaitable[object]], text: str,
+    level: str | None, expected: types.ThinkingConfig | None,
+) -> None:
+    """Without a level the model thinks at its own default (medium), billed as output:
+    2,825 thinking tokens for a two-token answer (production logs, Dec 2026)."""
+    monkeypatch.setattr(settings, "THINKING_LEVEL_VISION", level)
+    generate = AsyncMock(return_value=_response(text))
+    monkeypatch.setattr(module, "get_genai_client", lambda: _client(generate))
+    assert await call()
+    assert generate.await_args is not None
+    assert generate.await_args.kwargs["config"].thinking_config == expected
 
 
 # ── Renders and voice dictation ──────────────────────────────────────────────
