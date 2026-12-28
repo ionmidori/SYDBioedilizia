@@ -52,6 +52,8 @@ const bagno = (patch: Partial<SectionState> = {}): SectionState => ({
       ],
     },
   ],
+  package_choices: [],
+  windows: [],
   ...patch,
 });
 
@@ -74,6 +76,8 @@ const cucina = (patch: Partial<SectionState> = {}): SectionState => ({
       ],
     },
   ],
+  package_choices: [],
+  windows: [],
   ...patch,
 });
 

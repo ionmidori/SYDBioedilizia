@@ -56,6 +56,8 @@ const summary = (patch: Partial<SectionState> = {}): SectionState => ({
     { name: 'mq_pareti', label: 'pareti (m²)', value: 20, source: 'calculated', proposed: null, candidates: [] },
   ],
   element_choices: [VASCA],
+  package_choices: [],
+  windows: [],
   ...patch,
 });
 
