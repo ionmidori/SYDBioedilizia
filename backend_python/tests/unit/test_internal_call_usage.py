@@ -178,11 +178,24 @@ async def test_a_render_logs_the_cost_of_its_image(
     assert record["estimated_cost_usd"] == pytest.approx(0.0005 + 0.00036 + 0.0672, abs=1e-6)
 
 
-async def test_a_render_with_no_token_breakdown_is_priced_as_an_image(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+def _listed(modality: types.MediaModality, tokens: int) -> types.ModalityTokenCount:
+    return types.ModalityTokenCount(modality=modality, token_count=tokens)
+
+
+@pytest.mark.parametrize(("details", "cost"), [
+    pytest.param(None, 0.0672, id="no breakdown"),
+    pytest.param([], 0.0672, id="empty breakdown"),
+    pytest.param([_listed(types.MediaModality.TEXT, 20)], 0.06606, id="only the text listed"),
+    pytest.param([_listed(types.MediaModality.TEXT, 1120)], 0.00336, id="a refusal, all text"),
+])
+async def test_output_not_listed_as_something_else_is_priced_as_picture(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+    details: list[types.ModalityTokenCount] | None, cost: float,
 ) -> None:
-    """Without the per-modality detail the text rate would hide 95% of the price."""
-    usage = types.GenerateContentResponseUsageMetadata(prompt_token_count=1000, candidates_token_count=1120)
+    """With the detail missing, the text rate would hide 95% of the price."""
+    usage = types.GenerateContentResponseUsageMetadata(
+        prompt_token_count=1000, candidates_token_count=1120, candidates_tokens_details=details
+    )
     monkeypatch.setattr(settings, "MODEL_IMAGE", "gemini-3.1-flash-image")
     monkeypatch.setattr(
         gemini_imagen, "_get_client", lambda: _client(AsyncMock(return_value=_image_response(usage=usage)))
@@ -190,7 +203,7 @@ async def test_a_render_with_no_token_breakdown_is_priced_as_an_image(
     with caplog.at_level(logging.INFO, logger=chat_timing.__name__):
         await _t2i()
     (record,) = _usage_lines(caplog)
-    assert record["estimated_cost_usd"] == pytest.approx(0.0005 + 0.0672, abs=1e-6)
+    assert record["estimated_cost_usd"] == pytest.approx(0.0005 + cost, abs=1e-6)
 
 
 @pytest.mark.parametrize("call", [_t2i, _i2i])

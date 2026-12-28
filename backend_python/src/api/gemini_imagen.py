@@ -63,7 +63,7 @@ async def _generate_image(
     except genai_errors.ClientError as e:
         if e.code != 400:
             raise
-        logger.warning("[Gemini] render refused as JPEG (400), asking again without a format")
+        logger.warning(f"[Gemini] render refused (400: {e.message}), asking again without an output format")
         return await ask(jpeg=False)
 
 

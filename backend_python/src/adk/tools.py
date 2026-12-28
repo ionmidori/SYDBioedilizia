@@ -215,7 +215,8 @@ async def _render_source_photo(session_id: str, active_room_id: object) -> tuple
 
 async def _render_artifact_name(tool_context: Any, room_id: str | None) -> str:
     """`render_{room_id}_{n}.png`, n = the room's next render: renders of
-    different rooms (or a second one of the same room) never overwrite each other."""
+    different rooms (or a second one of the same room) never overwrite each other.
+    The name is an id: ".png" stays on a JPEG render, whose type is in the artifact."""
     prefix = f"render_{room_id or 'progetto'}_"
     # Exact match: the renders of room "camera" are not those of "camera_2".
     pattern = re.compile(rf"^{re.escape(prefix)}(\d+)\.png$")

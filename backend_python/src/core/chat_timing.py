@@ -434,13 +434,13 @@ def _safe_int(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
-def _image_output_tokens(usage: object) -> int | None:
-    """Picture tokens among the output ones; None when the response does not break them down."""
+def _image_output_tokens(usage: object, output_tokens: int | None) -> int | None:
+    """Output tokens not listed as anything but picture; None without a breakdown."""
     details = getattr(usage, "candidates_tokens_details", None)
-    if not isinstance(details, list):
+    if not isinstance(details, list) or output_tokens is None:
         return None
     # MediaModality is a str enum: no need to import google-genai here.
-    return sum(_safe_int(d.token_count) or 0 for d in details if d.modality == "IMAGE")
+    return output_tokens - sum(_safe_int(d.token_count) or 0 for d in details if d.modality != "IMAGE")
 
 
 def record_genai_usage(service: str, model: str, duration_ms: float, response: object) -> None:
@@ -450,7 +450,7 @@ def record_genai_usage(service: str, model: str, duration_ms: float, response: o
     cached_tokens = _safe_int(getattr(usage, "cached_content_token_count", None))
     thoughts_tokens = _safe_int(getattr(usage, "thoughts_token_count", None))
     output_tokens = _safe_int(getattr(usage, "candidates_token_count", None))
-    image_output_tokens = _image_output_tokens(usage)
+    image_output_tokens = _image_output_tokens(usage, output_tokens)
     turn = current_turn()
     if turn is not None:
         turn.add_internal_llm(

@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   verificare" says so. A line already in the quote is never taken out.
 
 ### Changed
+- **Cheaper AI calls**: renders are generated at 1K as JPEG, chat videos are read at one frame every
+  two seconds, a plain "grazie" about a quote is answered without a model call and chat answers have
+  an output limit. The cost of renders and voice dictation is now logged.
 - **Windows priced by the square metre**: the code computes their area from what the client said,
   else from a fixed size, so an unknown number or size no longer stops the draft. PVC casement
   windows and French windows are priced (library 3.1.0); sliding, aluminium, wood and mixed ones are

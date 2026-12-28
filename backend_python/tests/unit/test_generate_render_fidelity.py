@@ -365,7 +365,8 @@ _PLAIN_1K = ("4:3", "1K", None, None)
 
 
 def _refused(code: int) -> genai_errors.ClientError:
-    return genai_errors.ClientError(code, {"error": {"code": code, "message": "x", "status": "X"}})
+    error = {"code": code, "message": "output_mime_type is not supported", "status": "X"}
+    return genai_errors.ClientError(code, {"error": error})
 
 
 @pytest.mark.parametrize("call", [_t2i_call, _i2i_call])
@@ -380,12 +381,17 @@ async def test_a_render_is_asked_at_1k_and_as_jpeg_on_vertex(call, vertex: bool,
 
 
 @pytest.mark.parametrize("call", [_t2i_call, _i2i_call])
-async def test_a_model_that_refuses_jpeg_is_asked_once_more_without(call) -> None:
+async def test_a_model_that_refuses_jpeg_is_asked_once_more_without(
+    call, caplog: pytest.LogCaptureFixture
+) -> None:
     generate = AsyncMock(side_effect=[_refused(400), _PICTURE])
     with _image_model(generate, vertex=True):
         assert (await call())["success"]
 
     assert _image_configs(generate) == [_JPEG_1K, _PLAIN_1K]
+    # A 400 may be about something else (the photo, the prompt): the log keeps the model's reason.
+    [warning] = [r for r in caplog.records if r.levelname == "WARNING" and "400" in r.getMessage()]
+    assert "output_mime_type" in warning.getMessage()
 
 
 @pytest.mark.parametrize("call", [_t2i_call, _i2i_call])
