@@ -421,12 +421,11 @@ _DISPOSAL_BESIDE_WINDOWS = "Lo smaltimento degli infissi è già nel prezzo a mq
 def _disposal_beside_windows(
     items: Sequence[QuoteItem], labels: Mapping[str, str], said: Sequence[QuoteAiWarning]
 ) -> list[QuoteAiWarning]:
-    """The window prices include taking the old ones away: a disposal line the team
-    corrected, in a room that has one of them, may count it twice."""
+    """The window prices include taking the old ones away: a disposal line in a room that has
+    one of them, asked by the model or corrected by the team, may count it twice. Only
+    flagged: it may be an outside door."""
     with_windows = {i.room_id for i in items if i.sku in PRICED_WINDOW_SKUS}
-    rooms = dict.fromkeys(
-        i.room_id for i in items if i.sku == _DISPOSAL_SKU and i.manual_override and i.room_id in with_windows
-    )
+    rooms = dict.fromkeys(i.room_id for i in items if i.sku == _DISPOSAL_SKU and i.room_id in with_windows)
     already = {(w.room_id, w.message) for w in said}
     return [
         QuoteAiWarning(

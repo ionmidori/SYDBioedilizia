@@ -560,3 +560,12 @@ def test_the_range_of_the_windows_follows_where_their_size_comes_from() -> None:
         spread[source] = estimate.precision
 
     assert spread == {"confirmed": 90, "reserve": 70}  # the sill, quoted by hand, widens both
+
+
+def test_disposal_in_a_room_without_new_windows_is_not_flagged() -> None:
+    built = build_draft(PID, UID, [
+        _unit("bagno1", "Bagno", _line("DEM-004", "1", origin="extra")),
+        _unit("cucina1", "Cucina", _line("INF-FIN-003", "1.40")),
+    ], ROOMS, to_quote=True)
+
+    assert not any("smaltimento degli infissi" in w.message for w in built.ai_warnings)

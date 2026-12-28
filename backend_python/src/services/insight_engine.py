@@ -202,15 +202,24 @@ class InsightAnalysis(BaseModel):
     @field_validator("windows", mode="before")
     @classmethod
     def _valid_windows(cls, value: object) -> object:
-        """A window entry out of bounds or of another kind is dropped, like a measure."""
+        """A wrong field (sides in centimetres) is left out, the windows stay. An entry of
+        another kind, or of none of them (`count` below 1), is dropped like a measure."""
         if not isinstance(value, list):
             return value
         kept: list[WindowSaid] = []
         for entry in value:
             try:
                 kept.append(WindowSaid.model_validate(entry))
-            except ValidationError:
+                continue
+            except ValidationError as exc:
+                wrong = {str(error["loc"][0]) for error in exc.errors() if error["loc"]}
+            count = entry.get("count") if isinstance(entry, dict) else None
+            none_of_them = isinstance(count, int | float) and count < 1
+            if not isinstance(entry, dict) or not wrong or "kind" in wrong or none_of_them:
                 logger.info("[InsightEngine] Invalid window entry dropped.")
+                continue
+            logger.info("[InsightEngine] Invalid window fields left out.")
+            kept.append(WindowSaid.model_validate({name: v for name, v in entry.items() if name not in wrong}))
         return kept
 
     @field_validator("unmapped_work_estimates", mode="before")

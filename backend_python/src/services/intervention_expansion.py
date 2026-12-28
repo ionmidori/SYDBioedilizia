@@ -574,15 +574,20 @@ def _uses_windows(assembly: Assembly) -> bool:
 
 def prices_windows(analysis: InsightAnalysis, library: AssemblyLibrary, quoted_skus: Collection[str] = ()) -> bool:
     """Whether the unit has the window package, chosen now or already in its quote."""
-    packages = [a for a in library.assemblies if _window_skus(a)]
     chosen = {choice.assembly_id for choice in analysis.packages}
-    return any(a.id in chosen or set(_window_skus(a)) & set(quoted_skus) for a in packages)
+    for package in (a for a in library.assemblies if _window_skus(a)):
+        elsewhere = {i.sku for a in library.assemblies if a.id != package.id for ph in a.phases for i in ph.skus}
+        # The frame tells of windows the team prices by hand: no other package gives it.
+        own = {item.sku for phase in package.phases for item in phase.skus} - elsewhere
+        if package.id in chosen or own & set(quoted_skus):
+            return True
+    return False
 
 
 def as_window_package(analysis: InsightAnalysis, library: AssemblyLibrary) -> InsightAnalysis:
     """A window line the model asks on its own is the window package: the code computes its
     square metres, the model's quantity never becomes a price. A line of the quote stays.
-    With no window described, each line asked stands for its own kind (a French window)."""
+    A kind asked as a line and not described stands for one window of it (a French window)."""
     package = next((a for a in library.assemblies if _window_skus(a)), None)
     if package is None:
         return analysis
@@ -595,7 +600,8 @@ def as_window_package(analysis: InsightAnalysis, library: AssemblyLibrary) -> In
     if len(others) == len(analysis.suggestions):
         return analysis
     asked = dict.fromkeys(priced[s.sku] for s in analysis.suggestions if s not in others)
-    windows = analysis.windows or [WindowSaid.model_validate({"kind": kind}) for kind in asked]
+    described = {window.kind for window in analysis.windows}
+    windows = [*analysis.windows, *(WindowSaid.model_validate({"kind": k}) for k in asked if k not in described)]
     packages = list(analysis.packages)
     if all(choice.assembly_id != package.id for choice in packages):
         packages.append(PackageChoice(assembly_id=package.id, conditions=[], reasoning=""))

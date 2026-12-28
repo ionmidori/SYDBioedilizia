@@ -1171,14 +1171,14 @@ async def test_a_corrected_old_window_line_counts_for_the_new_code(real_windows)
 _DISPOSAL = "Lo smaltimento degli infissi è già nel prezzo a mq: verificare"
 
 
-@pytest.mark.parametrize(("edited", "flagged"), [(True, True), (False, False)], ids=["by_the_team", "computed"])
-async def test_disposal_beside_the_window_price_is_flagged(real_windows, edited, flagged):
+@pytest.mark.parametrize("edited", [True, False], ids=["by_the_team", "computed"])
+async def test_disposal_beside_the_window_price_is_flagged(real_windows, edited):
     current = _quoted(*_new_windows().items, _line("DEM-004", 2, manual_override=edited))
 
     built = await _proposal(NEW_FLOOR, current=current, spec=_new_windows_spec("if_pvc"))
 
     assert _works(built)["DEM-004"] == 2
-    assert any(w.message == _DISPOSAL for w in built.ai_warnings) is flagged
+    assert [w.message for w in built.ai_warnings].count(_DISPOSAL) == 1
 
 
 async def test_a_window_work_beside_quoted_windows_is_not_priced_from_the_prezzario(real_windows, monkeypatch):
@@ -1187,5 +1187,36 @@ async def test_a_window_work_beside_quoted_windows_is_not_priced_from_the_prezza
 
     await _proposal(_analysis(requests=("Finestre in legno", "Cancello in ferro")), current=_new_windows(),
                     spec=_new_windows_spec("if_pvc"), words="Aggiungi un cancello")
+
+    assert search.await_args.args[0] == ["Cancello in ferro"]
+
+
+_ALUMINIUM = "Infissi in alluminio forniti e montati, con smaltimento dei vecchi (mq da misurare)"
+
+
+def _aluminium_windows() -> CurrentQuote:
+    """Windows the team prices by hand: the quote has only the works around them."""
+    return _quoted(_line("INF-CTR-001", 2), _line("MUR-004", 1), _line(PAINT, 3), manual=(_ALUMINIUM,))
+
+
+async def test_a_change_of_colour_keeps_the_quoted_material(real_windows):
+    analysis = _analysis().model_copy(update={
+        "packages": [PackageChoice(assembly_id="ASM-INFISSI", conditions=["if_colore_non_standard"])],
+    })
+
+    built = await _proposal(analysis, current=_aluminium_windows(), spec=_new_windows_spec("if_alluminio"),
+                            words="Le voglio grigie")
+
+    assert "INF-FIN-003" not in _works(built)
+    assert _ALUMINIUM in {w.work for w in built.manual_work}
+    assert any("colore non standard" in w.message for w in built.ai_warnings)
+
+
+async def test_a_window_work_beside_hand_quoted_windows_is_not_priced_from_the_prezzario(real_windows, monkeypatch):
+    search = AsyncMock(return_value=[])
+    monkeypatch.setattr(quote_tools, "price_unmapped", search)
+
+    await _proposal(_analysis(requests=("Infissi in alluminio", "Cancello in ferro")), current=_aluminium_windows(),
+                    spec=_new_windows_spec("if_alluminio"), words="Aggiungi un cancello")
 
     assert search.await_args.args[0] == ["Cancello in ferro"]

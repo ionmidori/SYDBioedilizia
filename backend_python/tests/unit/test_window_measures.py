@@ -229,6 +229,31 @@ def test_a_request_about_windows_is_told_from_one_about_their_accessories() -> N
     windows = ["Finestre in legno", "Infissi scorrevoli", "nuovi serramenti con zanzariere", "Porta-finestra in PVC",
                "Vetri delle finestre"]
     others = ["Zanzariere per le finestre", "Persiane nuove", "Tapparelle delle porte-finestre", "Cancello in ferro",
-              "Davanzali delle finestre", "Grate alle finestre"]
+              "Davanzali delle finestre", "Grate alle finestre", "Scuri in legno per le finestre",
+              "Nuovi scuri alle finestre"]
+    windows += ["Colore grigio scuro per gli infissi", "Vetri scuri alle finestre"]
 
     assert [text for text in [*windows, *others] if module.about_windows(text)] == windows
+
+
+def test_a_number_of_windows_without_sizes_is_not_forgotten() -> None:
+    """A later turn names the windows again without saying how many."""
+    stored = resolve_windows([_said(3)], [], [])
+
+    [row] = unit_windows([_said()], stored)
+
+    assert (row.count, row.count_source, row.size_source) == (3, "declared", "reserve")
+
+
+@pytest.mark.parametrize(("entry", "count", "sides"), [
+    ({"count": 4, "width_m": 120, "height_m": 140}, 4, (None, None)),
+    ({"count": 80, "width_m": 1.2, "height_m": 1.4}, None, (1.2, 1.4)),
+    ({"count": 2, "width_m": 0, "height_m": 0, "opening": "vasistas"}, 2, (None, None)),
+])
+def test_a_wrong_field_does_not_take_the_windows_with_it(
+    entry: dict[str, object], count: int | None, sides: tuple[float | None, float | None]
+) -> None:
+    analysis = InsightAnalysis.model_validate({"summary": "s", "windows": [{"kind": "finestra", **entry}]})
+
+    [window] = analysis.windows
+    assert (window.count, (window.width_m, window.height_m), window.opening) == (count, sides, None)

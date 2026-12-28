@@ -29,7 +29,9 @@ PRICED_WINDOW_SKUS: frozenset[str] = frozenset({"INF-FIN-003", "INF-PFI-001"})  
 # A request is about windows when it names them before any of their accessories.
 _WINDOW_REQUEST = re.compile(
     r"(?P<window>finestr|infiss|serrament)|\b(?:zanzarier|tapparell|persian|avvolgibil|inferriat|davanzal)"
-    r"|\b(?:scur[io]|grat[ae]|tend[ae])\b",
+    r"|\b(?:grat[ae]|tend[ae])\b"
+    # "scuri" (shutters), not the colour "scuro": only where a noun would be.
+    r"|(?:^|\b(?:nuovi|gli|degli|agli|due|tre|sostituire|sostituzione)\s+)scuri\b",
     re.IGNORECASE,
 )
 _OPENINGS: tuple[WindowOpening, ...] = ("battente", "scorrevole")
@@ -103,11 +105,12 @@ def unit_windows(
 ) -> list[StoredWindow]:
     """The rows of a unit that has a stored spec: its own stay when the new analysis
     says nothing about windows; the ones the client confirmed stay whatever it says. A
-    size the chat no longer repeats comes from the stored row, else from the photo."""
+    number or size the chat no longer repeats comes from the photo, else from the stored row."""
     if stored and not said and not photo:
         return list(stored)
     confirmed = [row for row in stored if "confirmed" in (row.size_source, row.count_source)]
-    return resolve_windows(said, photo or [row for row in stored if row.width_m is not None], confirmed)
+    known = [row for row in stored if row.width_m is not None or row.count_source != "reserve"]
+    return resolve_windows(said, photo or known, confirmed)
 
 
 def groups_note(said: Sequence[WindowSaid]) -> list[str]:

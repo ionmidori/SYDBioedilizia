@@ -524,10 +524,13 @@ def add_quoted_works(
                 "verificare se il cliente vuole una variante"
             )
             continue
-        # Repeated without its conditions (an aluminium window): the quoted ones hold.
+        # Repeated without its conditions (an aluminium window): the quoted ones hold. One that
+        # only widens the price range (a colour) says nothing of them.
         stored = quoted.packages.get(pid)
-        if stored is not None and stored.conditions and not choice.conditions and pid not in gone:
-            choice = choice.model_copy(update={"conditions": list(stored.conditions)})
+        widening = {c.conditional for c in by_id[pid].range_conditions} if pid in by_id else set()
+        if stored is not None and stored.conditions and not set(choice.conditions) - widening and pid not in gone:
+            conditions = list(dict.fromkeys([*stored.conditions, *choice.conditions]))
+            choice = choice.model_copy(update={"conditions": conditions})
         new_packages.append(choice)
 
     # A quoted package no spec tells of (an old quote, an applied proposal), asked again.

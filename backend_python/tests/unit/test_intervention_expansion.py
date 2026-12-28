@@ -20,7 +20,14 @@ from src.schemas.intervention_spec import (
 )
 from src.schemas.room import RoomBrief
 from src.services import assembly_library, price_book
-from src.services.insight_engine import ElementChoice, InsightAnalysis, PackageChoice, SKUItemSuggestion, SpecMeasure
+from src.services.insight_engine import (
+    ElementChoice,
+    InsightAnalysis,
+    PackageChoice,
+    SKUItemSuggestion,
+    SpecMeasure,
+    WindowSaid,
+)
 from src.services.intervention_expansion import (
     MEASURE_QUESTIONS,
     Expansion,
@@ -1021,3 +1028,14 @@ def test_a_single_window_line_becomes_the_package(
 
     assert {s: q for s, q in _qty(expansion).items() if s in ("INF-FIN-003", "INF-PFI-001")} == {sku: Decimal(mq)}
     assert {line.assembly_id for line in expansion.lines} == {"ASM-INFISSI"}
+
+
+def test_a_french_window_asked_on_its_own_joins_the_windows_described(
+    library: AssemblyLibrary, units: dict[str, str]
+) -> None:
+    described = WindowSaid(kind="finestra", count=2, width_m=None, height_m=None, opening=None)
+    analysis = _analysis(extras=[("INF-PFI-001", 1)]).model_copy(update={"windows": [described]})
+
+    qty = _qty(_run(library, units, analysis))
+
+    assert (qty["INF-FIN-003"], qty["INF-PFI-001"]) == (Decimal("2.80"), Decimal("2.40"))
