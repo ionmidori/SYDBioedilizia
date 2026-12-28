@@ -337,3 +337,10 @@ async def test_the_model_gets_at_least_one_second():
     prepared = await _prepare([uri], clips=(_clip(uri, 0, 0.0001),))
 
     assert _watched(prepared) == [("0.000s", "1.000s")]
+
+
+@pytest.mark.parametrize("clips", [(), (VideoClip(file_uri=_uri("user-uploads/sess-1/a.mp4"), start_seconds=2, end_seconds=200),)])
+async def test_a_video_is_sampled_one_frame_every_two_seconds(clips: tuple[VideoClip, ...]) -> None:
+    prepared = await _prepare([_uri("user-uploads/sess-1/a.mp4")], clips=clips)
+
+    assert [p.video_metadata.fps for p in prepared.parts] == [0.5]
