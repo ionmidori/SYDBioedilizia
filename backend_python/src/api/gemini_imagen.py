@@ -6,14 +6,18 @@ from typing import Any, cast
 
 from google import genai
 from google.api_core import exceptions as google_exceptions
+from google.genai import errors as genai_errors
 from google.genai import types
 from src.core.chat_timing import record_genai_usage
+from src.core.config import settings
 from src.core.models import ModelRole, get_genai_client, get_model_id
 
 logger = logging.getLogger(__name__)
 
 # A render from text must not hang the chat turn (audit F-04); I2I has its own 90 s.
 T2I_TIMEOUT_SECONDS = 60.0
+RENDER_IMAGE_SIZE = "1K"
+RENDER_JPEG_QUALITY = 88
 
 def _get_client() -> genai.Client:
     """Shared GenAI client (backend chosen by settings, see src/core/models.py)."""
@@ -21,6 +25,46 @@ def _get_client() -> genai.Client:
         return get_genai_client()
     except ValueError as e:
         raise Exception(f"Configuration Error: {e}") from e
+
+
+def _image_config(aspect_ratio: str, *, jpeg: bool) -> types.ImageConfig:
+    if not jpeg:
+        return types.ImageConfig(aspect_ratio=aspect_ratio, image_size=RENDER_IMAGE_SIZE)
+    return types.ImageConfig(
+        aspect_ratio=aspect_ratio,
+        image_size=RENDER_IMAGE_SIZE,
+        output_mime_type="image/jpeg",
+        output_compression_quality=RENDER_JPEG_QUALITY,
+    )
+
+
+async def _generate_image(
+    client: genai.Client, *, model: str, contents: types.ContentListUnion | str, aspect_ratio: str
+) -> types.GenerateContentResponse:
+    """One render call, asked as JPEG where the SDK allows it (Vertex only: it
+    raises in API-key mode). A model that refuses the format is asked once more
+    without it; the caller's timeout covers both."""
+
+    async def ask(*, jpeg: bool) -> types.GenerateContentResponse:
+        return await client.aio.models.generate_content(
+            model=model,
+            contents=contents,
+            config=types.GenerateContentConfig(
+                response_modalities=["IMAGE", "TEXT"],
+                temperature=0.4,
+                image_config=_image_config(aspect_ratio, jpeg=jpeg),
+            ),
+        )
+
+    if not settings.GOOGLE_GENAI_USE_VERTEXAI:
+        return await ask(jpeg=False)
+    try:
+        return await ask(jpeg=True)
+    except genai_errors.ClientError as e:
+        if e.code != 400:
+            raise
+        logger.warning("[Gemini] render refused as JPEG (400), asking again without a format")
+        return await ask(jpeg=False)
 
 
 async def generate_image_t2i(
@@ -62,15 +106,7 @@ async def generate_image_t2i(
         started = time.perf_counter()
         try:
             response = await asyncio.wait_for(
-                client.aio.models.generate_content(
-                    model=model,
-                    contents=full_prompt,
-                    config=types.GenerateContentConfig(
-                        response_modalities=["IMAGE", "TEXT"],
-                        temperature=0.4,
-                        image_config=types.ImageConfig(aspect_ratio=aspect_ratio),
-                    ),
-                ),
+                _generate_image(client, model=model, contents=full_prompt, aspect_ratio=aspect_ratio),
                 timeout=T2I_TIMEOUT_SECONDS,
             )
         except TimeoutError as e:
@@ -187,16 +223,13 @@ async def generate_image_i2i(
         started = time.perf_counter()
         try:
             response = await asyncio.wait_for(
-                client.aio.models.generate_content(
+                _generate_image(
+                    client,
                     model=model,
                     # genai's contents union is invariant in the stub; our
                     # list[Content] is valid at runtime.
                     contents=cast("types.ContentListUnion", contents),
-                    config=types.GenerateContentConfig(
-                        response_modalities=["IMAGE", "TEXT"],
-                        temperature=0.4,
-                        image_config=types.ImageConfig(aspect_ratio=aspect_ratio),
-                    )
+                    aspect_ratio=aspect_ratio,
                 ),
                 timeout=90.0  # Generative tasks can be slow, 90s is safe
             )

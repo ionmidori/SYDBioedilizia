@@ -11,12 +11,16 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from google.adk.tools import FunctionTool
 from google.api_core.exceptions import ServiceUnavailable
+from google.genai import errors as genai_errors
+from google.genai import types
 from PIL import Image
 from src.adk import tools
 from src.adk.session_context import ACTIVE_ROOM_STATE_KEY
 from src.api import gemini_imagen
+from src.core.config import settings
 from src.prompts.components.modes import MODE_A_DESIGNER, MODE_B_SURVEYOR
 from src.services import render_preservation
+from src.storage.upload import upload_base64_image
 from src.tools.generate_render import _render_text, generate_render_wrapper
 from src.tools.quota import QuotaDecision, QuotaReservation
 from src.utils.datetime_utils import utc_now
@@ -323,3 +327,104 @@ def test_prompts_say_keep_elements_need_the_photo() -> None:
     call = next(i for i, line in enumerate(lines) if "keep_elements=[...]" in line)
     guidance = " ".join(lines[call : call + 4])
     assert "solo se il render parte dalla foto" in guidance
+
+
+# ── Size and format of a render ──────────────────────────────────────────────
+
+_PICTURE = types.GenerateContentResponse(candidates=[types.Candidate(content=types.Content(role="model", parts=[
+    types.Part(inline_data=types.Blob(mime_type="image/jpeg", data=b"jpeg"))
+]))])
+
+
+async def _t2i_call() -> dict:
+    return await gemini_imagen.generate_image_t2i(prompt="cucina", aspect_ratio="4:3")
+
+
+async def _i2i_call() -> dict:
+    return await gemini_imagen.generate_image_i2i(source_image_bytes=b"jpeg", prompt="cucina", aspect_ratio="4:3")
+
+
+@contextmanager
+def _image_model(generate: AsyncMock, *, vertex: bool) -> Iterator[None]:
+    client = MagicMock()
+    client.aio.models.generate_content = generate
+    with (
+        patch.object(gemini_imagen, "_get_client", return_value=client),
+        patch.object(settings, "GOOGLE_GENAI_USE_VERTEXAI", vertex),
+    ):
+        yield
+
+
+def _image_configs(generate: AsyncMock) -> list[tuple[str | None, str | None, str | None, int | None]]:
+    configs = [call.kwargs["config"].image_config for call in generate.await_args_list]
+    return [(c.aspect_ratio, c.image_size, c.output_mime_type, c.output_compression_quality) for c in configs]
+
+
+_JPEG_1K = ("4:3", "1K", "image/jpeg", 88)
+_PLAIN_1K = ("4:3", "1K", None, None)
+
+
+def _refused(code: int) -> genai_errors.ClientError:
+    return genai_errors.ClientError(code, {"error": {"code": code, "message": "x", "status": "X"}})
+
+
+@pytest.mark.parametrize("call", [_t2i_call, _i2i_call])
+@pytest.mark.parametrize(("vertex", "expected"), [(True, _JPEG_1K), (False, _PLAIN_1K)])
+async def test_a_render_is_asked_at_1k_and_as_jpeg_on_vertex(call, vertex: bool, expected: tuple) -> None:
+    """The API-key SDK refuses the output format fields."""
+    generate = AsyncMock(return_value=_PICTURE)
+    with _image_model(generate, vertex=vertex):
+        await call()
+
+    assert _image_configs(generate) == [expected]
+
+
+@pytest.mark.parametrize("call", [_t2i_call, _i2i_call])
+async def test_a_model_that_refuses_jpeg_is_asked_once_more_without(call) -> None:
+    generate = AsyncMock(side_effect=[_refused(400), _PICTURE])
+    with _image_model(generate, vertex=True):
+        assert (await call())["success"]
+
+    assert _image_configs(generate) == [_JPEG_1K, _PLAIN_1K]
+
+
+@pytest.mark.parametrize("call", [_t2i_call, _i2i_call])
+@pytest.mark.parametrize(("vertex", "code"), [(True, 429), (False, 400)])
+async def test_other_refusals_are_not_repeated(call, vertex: bool, code: int) -> None:
+    generate = AsyncMock(side_effect=_refused(code))
+    with _image_model(generate, vertex=vertex), pytest.raises(Exception, match="generazione"):
+        await call()
+
+    assert generate.await_count == 1
+
+
+@pytest.mark.parametrize(("url", "expected"), [
+    ("https://storage.googleapis.com/bucket/renders/sess-1/r.jpeg?X-Goog-Signature=a.png", "image/jpeg"),
+    ("https://storage.googleapis.com/bucket/renders/sess-1/r.png", "image/png"),
+])
+async def test_the_render_artifact_declares_the_files_type(
+    tool_context: MagicMock, render_wrapper: AsyncMock, url: str, expected: str
+) -> None:
+    render_wrapper.return_value = {"status": "success", "imageUrl": url}
+
+    await tools.generate_render(prompt="moderno", session_id=TOOL_SESSION, tool_context=tool_context)
+
+    assert tool_context.save_artifact.await_args.args[1].file_data.mime_type == expected
+
+
+async def test_a_jpeg_render_is_saved_as_jpeg() -> None:
+    with _wrapper_mocks(_jpeg(800, 600), mime_type="image/jpeg") as mocks:
+        await _modify()
+
+    assert mocks.save_file_metadata.await_args.args[1]["mimeType"] == "image/jpeg"
+
+
+def test_a_jpeg_render_is_uploaded_as_a_jpeg_file() -> None:
+    client = MagicMock()
+    client.bucket.return_value.blob.return_value.generate_signed_url.return_value = "https://x/r.jpeg?sig"
+    with patch("src.storage.firebase_storage.get_storage_client", return_value=client):
+        upload_base64_image("data:image/jpeg;base64,anBlZw==", SESSION)
+
+    bucket = client.bucket.return_value
+    assert bucket.blob.call_args.args[0].endswith(".jpeg")
+    assert bucket.blob.return_value.upload_from_string.call_args.kwargs["content_type"] == "image/jpeg"
