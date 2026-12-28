@@ -2025,14 +2025,22 @@ async def suggest_quote_items_wrapper(
         # In doubt the client is asked what to change: no analysis, no proposal (decision of 30 Nov 2026).
         if current_quote is not None and not asks_removal(words):
             chip_room = _turn_room(history, all_rooms)
-            verdict = await asks_quote_change(
-                words, _last_reply(history), current_quote.items, current_quote.rooms, current_quote.manual_work,
-                recent=_earlier_client_words(history), room=chip_room,
-            )
-            if verdict is not QuoteChange.CHANGE and await _new_room_asked(
-                db, target_project_id, history, all_rooms, to_quote, current_quote, verdict, relay=relay
+            # Works already asked for a room the quote lacks are analysed whatever the latest
+            # message says, so no model reads it. An "unclear" latest message counts too,
+            # and can only add rooms: checked again after the verdict.
+            if await _new_room_asked(
+                db, target_project_id, history, all_rooms, to_quote, current_quote, QuoteChange.NO_CHANGE, relay=relay
             ):
                 verdict = QuoteChange.CHANGE
+            else:
+                verdict = await asks_quote_change(
+                    words, _last_reply(history), current_quote.items, current_quote.rooms, current_quote.manual_work,
+                    recent=_earlier_client_words(history), room=chip_room,
+                )
+                if verdict is QuoteChange.UNCLEAR and await _new_room_asked(
+                    db, target_project_id, history, all_rooms, to_quote, current_quote, verdict, relay=relay
+                ):
+                    verdict = QuoteChange.CHANGE
             priced = _priced_labels(current_quote)
             # "aggiungila" in the Cucina chip names the chip's room, when the quote prices it.
             rooms_named = _mentioned(priced, words) or [label for label in priced if label == chip_room]

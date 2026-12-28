@@ -34,6 +34,9 @@ from src.utils.data_sanitizer import sanitize_block
 
 logger = get_logger(__name__)
 
+# Thanks alone ask nothing, whatever came before: answered without the model. "ok"
+# and "sì" are not here: they may accept a change SYD proposed.
+_THANKS = frozenset({"grazie", "grazie mille"})
 # The current quote as the check reads it: a line per work, kept short.
 _LINES_SHOWN = 80
 
@@ -127,10 +130,13 @@ async def asks_quote_change(
     recent: Sequence[str] = (),
     room: str = "",
 ) -> QuoteChange:
-    """The model's verdict on the client's message; CHANGE on any fault, for a card
-    signal or an empty message (never checked)."""
+    """The verdict on the client's message: the model's, or NO_CHANGE with no call
+    for thanks alone. CHANGE on any fault, for a card signal or an empty message
+    (never checked)."""
     if not words.strip() or words in CARD_EVENT_TEXTS.values() or not (items or manual):
         return QuoteChange.CHANGE
+    if words.strip(" .!").lower() in _THANKS:
+        return QuoteChange.NO_CHANGE
     started = time.perf_counter()
     outcome = "error"
     verdict = QuoteChange.CHANGE
