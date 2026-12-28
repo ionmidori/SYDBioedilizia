@@ -14,14 +14,13 @@ from pydantic import BaseModel, ConfigDict
 
 from src.core.money import round_half_up, sum_quantities, to_decimal
 from src.schemas.intervention_spec import StoredMeasureSource
-from src.schemas.windows import StoredWindow, WindowKind, WindowOpening, WindowSource
+from src.schemas.windows import WINDOWS_MAX, StoredWindow, WindowKind, WindowOpening, WindowRow, WindowSource
 from src.services.insight_engine import WindowSaid
 
 REFERENCES_PATH = Path(__file__).resolve().parent.parent / "data" / "window_price_references.json"
 
 # What a window nobody sized counts for (decision D2, 28 Dec 2026).
 RESERVE_MQ: dict[WindowKind, Decimal] = {"finestra": Decimal("1.40"), "porta_finestra": Decimal("2.40")}
-ROWS_MAX = 10  # as many as a stored spec keeps (`RoomInterventionSpec.windows`)
 # The conditions of the window package that name a material, as the team reads it.
 MATERIALS: dict[str, str] = {"if_pvc": "PVC", "if_alluminio": "alluminio", "if_legno": "legno"}
 _PRICED_MATERIAL = "PVC"  # the only one with a price, and only casement (decision C7)
@@ -85,6 +84,24 @@ def confirmed_group(rows: Sequence[StoredWindow]) -> list[StoredWindow]:
     return list(rows) if confirmed else []
 
 
+def card_rows(sent: Sequence[WindowRow], stored: Sequence[StoredWindow]) -> list[StoredWindow]:
+    """The rows the client saved on the card. Every count is theirs (they saw them all), so
+    the group stays over a new analysis even when only an opening changed. A size is theirs
+    only when changed: one still as the chat, the photo or the reserve gave it keeps its
+    source, and with it the team's warning and the width of the price range."""
+    left = list(stored)
+    rows: list[StoredWindow] = []
+    for row in sent:
+        size_source: WindowSource = "reserve"
+        if row.width_m is not None:
+            same = next((s for s in left if (s.kind, s.width_m, s.height_m) == (row.kind, row.width_m, row.height_m)), None)
+            if same is not None:
+                left.remove(same)
+            size_source = same.size_source if same is not None else "confirmed"
+        rows.append(StoredWindow(**row.model_dump(), size_source=size_source, count_source="confirmed"))
+    return rows
+
+
 def resolve_windows(
     said: Sequence[WindowSaid], photo: Sequence[StoredWindow], confirmed: Sequence[StoredWindow]
 ) -> list[StoredWindow]:
@@ -93,7 +110,7 @@ def resolve_windows(
     if confirmed:
         return list(confirmed)
     if not said:
-        return list(photo[:ROWS_MAX]) or [_one_reserve_window()]
+        return list(photo[:WINDOWS_MAX]) or [_one_reserve_window()]
     rows = [
         row
         for entry in said
@@ -104,7 +121,7 @@ def resolve_windows(
     ]
     if all(entry.count is None for entry in said):
         rows += [p for p in photo if p.kind not in {entry.kind for entry in said}]
-    return rows[:ROWS_MAX]
+    return rows[:WINDOWS_MAX]
 
 
 def unit_windows(
@@ -122,9 +139,9 @@ def unit_windows(
 
 def groups_note(said: Sequence[WindowSaid]) -> list[str]:
     """The team's check when the client described more groups than a spec keeps."""
-    if len(said) <= ROWS_MAX:
+    if len(said) <= WINDOWS_MAX:
         return []
-    return [f"Più di {ROWS_MAX} gruppi di finestre: calcolati i primi {ROWS_MAX}, verificare gli altri"]
+    return [f"Più di {WINDOWS_MAX} gruppi di finestre: calcolati i primi {WINDOWS_MAX}, verificare gli altri"]
 
 
 def about_windows(request: str) -> bool:

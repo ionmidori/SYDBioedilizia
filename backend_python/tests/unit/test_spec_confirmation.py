@@ -496,3 +496,77 @@ def test_one_confirmed_row_keeps_the_whole_group_over_a_new_analysis() -> None:
     assert merged.windows == stored.windows
     only = confirmations_only(stored)
     assert only is not None and only.windows == stored.windows
+
+
+def _window(kind: str = "finestra", count: int = 1, width: float | None = None, height: float | None = None,
+            size: str = "reserve", number: str = "declared", opening: str | None = None) -> StoredWindow:
+    return StoredWindow.model_validate({
+        "kind": kind, "count": count, "width_m": width, "height_m": height, "opening": opening,
+        "size_source": size, "count_source": number,
+    })
+
+
+def _from_the_card(*rows: StoredWindow, **change: object) -> ConfirmationUpdate:
+    """The rows as the card sends them back: no sources. `change` edits the first one."""
+    sent = [row.model_dump(exclude={"size_source", "count_source"}) for row in rows]
+    sent[0].update(change)
+    return ConfirmationUpdate.model_validate({"windows": sent})
+
+
+def _with_windows(*rows: StoredWindow) -> RoomInterventionSpec:
+    return _spec().model_copy(update={"windows": list(rows)})
+
+
+def test_an_untouched_reserve_or_photo_size_is_not_confirmed() -> None:
+    """Its warning to the technician and the width of the price range must stay."""
+    photo = _window(width=1.2, height=1.4, size="photo", number="photo")
+    reserve = _window(kind="porta_finestra", size="reserve", number="reserve")
+
+    rows = confirm(_with_windows(photo, reserve), _from_the_card(photo, reserve, count=3)).windows
+
+    assert [(r.size_source, r.count_source, r.count) for r in rows] == [
+        ("photo", "confirmed", 3), ("reserve", "confirmed", 1),
+    ]
+
+
+@pytest.mark.parametrize(("change", "size_source"), [
+    pytest.param({"width_m": 1.0}, "confirmed", id="a-new-side"),
+    pytest.param({"width_m": None, "height_m": None}, "reserve", id="sides-erased"),
+    pytest.param({"opening": "scorrevole"}, "declared", id="only-the-opening"),
+    pytest.param({"kind": "porta_finestra"}, "confirmed", id="another-kind"),
+])
+def test_a_size_is_the_client_s_only_when_they_change_it(change: dict[str, object], size_source: str) -> None:
+    stored = _window(count=2, width=1.2, height=1.4, size="declared")
+
+    [row] = confirm(_with_windows(stored), _from_the_card(stored, **change)).windows
+
+    assert (row.size_source, row.count_source) == (size_source, "confirmed")
+
+
+def test_the_sources_follow_the_row_not_its_place() -> None:
+    """A row taken out on the card: the ones left keep their own source."""
+    first = _window(width=1.2, height=1.4, size="declared")
+    second = _window(width=0.8, height=1.0, size="photo")
+
+    [row] = confirm(_with_windows(first, second), _from_the_card(second)).windows
+
+    assert (row.width_m, row.size_source) == (0.8, "photo")
+
+
+def test_saved_windows_drop_the_check_of_a_chat_that_said_otherwise() -> None:
+    stored = _window(count=2, size="reserve")
+    spec = _with_windows(stored).model_copy(update={"admin_checks": [
+        StoredAdminCheck(message="la chat dice altro", measure="n_finestre"),
+        StoredAdminCheck(message="altra nota"),
+    ]})
+
+    checks = confirm(spec, _from_the_card(stored, count=3)).admin_checks
+
+    assert [c.message for c in checks] == ["altra nota"]
+
+
+def test_a_confirmation_without_windows_leaves_them() -> None:
+    stored = _window(width=1.2, height=1.4, size="photo", number="photo")
+    update = ConfirmationUpdate(measures=[MeasureConfirmation(name="mq", value=6)])
+
+    assert confirm(_with_windows(stored), update).windows == [stored]

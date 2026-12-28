@@ -32,8 +32,10 @@ from src.services.intervention_expansion import (
     conflict_check,
     requested_actions,
 )
-from src.services.window_measures import confirmed_group
+from src.services.window_measures import card_rows, confirmed_group
 
+# The measure a check on the windows is filed under: saving the rows answers it.
+_WINDOWS_CHECK = "n_finestre"
 # A measure label ends with its unit: "pavimento della stanza (m²)".
 _LABEL_UNIT = re.compile(r"(.+) \(([^()]+)\)")
 # Values nobody gave: a photo reading, the model's estimate. The client confirms them on the card.
@@ -303,7 +305,8 @@ def same_confirmations(a: RoomInterventionSpec | None, b: RoomInterventionSpec |
 
 def confirm(spec: RoomInterventionSpec, update: ConfirmationUpdate) -> RoomInterventionSpec:
     """The section's spec with what the client confirmed on the card: each measure
-    becomes the client's (any proposal is answered), each element choice too, and
+    becomes the client's (any proposal is answered), each element choice and the
+    windows too (`card_rows`), and
     the team's checks on what was just confirmed are answered. An element they now
     choose to replace loses the limits they had set on it."""
     measures = {m.name: StoredMeasure(name=m.name, value=m.value, source="confirmed") for m in update.measures}
@@ -319,7 +322,13 @@ def confirm(spec: RoomInterventionSpec, update: ConfirmationUpdate) -> RoomInter
     answered_measures = {name for name, m in measures.items() if was_measure.get(name) != m.value}
     answered_choices = {element for element, c in choices.items() if was_choice.get(element) != c.action}
     replaced = {element for element in answered_choices if choices[element].action == "replace"}
+    windows = spec.windows
+    if update.windows is not None:
+        windows = card_rows(update.windows, spec.windows)
+        if windows != _confirmed_windows(spec):
+            answered_measures.add(_WINDOWS_CHECK)
     return _settled(spec.model_copy(update={
+        "windows": windows,
         "client_requests": without_lifted_limits(spec.client_requests, replaced),
         "admin_checks": [
             c for c in spec.admin_checks
