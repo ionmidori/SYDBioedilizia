@@ -332,6 +332,51 @@ describe('RoomSheet', () => {
     expect(screen.getByRole('button', { name: 'Modifica 2 finestre' })).toBeInTheDocument();
   });
 
+  it('after a refused save of the windows shows the new row, and a second "Conferma" keeps it', async () => {
+    const shown = { kind: 'finestra' as const, count: 2, width_m: 1.2, height_m: 1.4, opening: 'battente' as const };
+    const added = { kind: 'porta_finestra' as const, count: 1, width_m: null, height_m: null, opening: null };
+    const sheet = (rows: (typeof shown | typeof added)[]) => ({
+      ...SHEET,
+      section: { ...SHEET.section!, windows: rows.map((row) => ({ ...row, source: 'declared' as const })) },
+    });
+    getRoomSheet.mockResolvedValue(sheet([shown]));
+    confirm.mockImplementationOnce(() => {
+      getRoomSheet.mockResolvedValue(sheet([shown, added]));
+      return Promise.reject({ message: 'Le finestre sono cambiate nel frattempo.' });
+    });
+    confirm.mockResolvedValue({ recalculated: true, blocked_sections: [], state: { sections: [], editable: true, precision: 70 } });
+    renderSheet();
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Modifica 2 finestre' }));
+    const editor = screen.getByRole('group', { name: /^Modifica 2 finestre/ });
+    await userEvent.click(within(editor).getByRole('button', { name: 'Conferma' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Le finestre sono cambiate nel frattempo.');
+    expect(screen.getByText('1 porta-finestra')).toBeInTheDocument();
+    await userEvent.click(within(screen.getByRole('group', { name: /^Modifica 2 finestre/ })).getByRole('button', { name: 'Conferma' }));
+
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(2));
+    expect(confirm.mock.calls[1][2]).toMatchObject({ windows: [shown, added], windows_before: [shown, added] });
+  });
+
+  it('closes the window editor of the sheet when its place now holds another row', async () => {
+    const row = (count: number) => ({ kind: 'finestra' as const, count, width_m: 1.2, height_m: 1.4, opening: 'battente' as const, source: 'declared' as const });
+    const sheet = (counts: number[]) => ({ ...SHEET, section: { ...SHEET.section!, windows: counts.map(row) } });
+    getRoomSheet.mockResolvedValue(sheet([1, 2, 3]));
+    confirm.mockImplementationOnce(() => {
+      getRoomSheet.mockResolvedValue(sheet([2, 3]));
+      return Promise.reject({ message: 'Le finestre sono cambiate nel frattempo.' });
+    });
+    renderSheet();
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Modifica 2 finestre, riga 2' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Togli questa riga' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Le finestre sono cambiate nel frattempo.');
+    expect(screen.queryByRole('button', { name: 'Togli questa riga' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Modifica 3 finestre, riga 2' })).toBeEnabled();
+  });
+
   it('confirms what is missing from the sheet', async () => {
     getRoomSheet.mockResolvedValue(SHEET);
     confirm.mockResolvedValue({ recalculated: true, blocked_sections: [], state: { sections: [], editable: true, precision: 70 } });

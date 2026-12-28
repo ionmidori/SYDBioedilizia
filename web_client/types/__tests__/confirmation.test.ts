@@ -111,6 +111,23 @@ describe('confirmation schemas (Golden Sync with schemas/confirmation.py)', () =
     expect(confirmationStateSchema.safeParse(state).success).toBe(false);
   });
 
+  const ROW = { kind: 'finestra', count: 2, width_m: 1.2, height_m: 1.4, opening: 'battente' };
+
+  it('sends the rows the card showed with the new ones', () => {
+    const update = confirmationUpdateSchema.parse({ windows: [ROW], windows_before: [{ ...ROW, count: 1 }] });
+    expect(update.windows_before).toEqual([{ ...ROW, count: 1 }]);
+  });
+
+  it.each([
+    ['without the new rows', { measures: [{ name: 'mq', value: 6 }], windows_before: [ROW] }],
+    ['with no row', { windows: [ROW], windows_before: [] }],
+    ['with too many rows', { windows: [ROW], windows_before: Array(11).fill(ROW) }],
+    ['with a source', { windows: [ROW], windows_before: [{ ...ROW, source: 'photo' }] }],
+  ])('refuses the rows shown %s', (_label, body) => {
+    const parsed = confirmationUpdateSchema.safeParse(body);
+    expect(parsed.success).toBe(false);
+  });
+
   it('accepts the result of a confirmation', () => {
     const result = { recalculated: false, blocked_sections: ['cucina1'], state: { ...STATE, precision: 85 } };
     expect(confirmationResultSchema.parse(result)).toEqual(result);

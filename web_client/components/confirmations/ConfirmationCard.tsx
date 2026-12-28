@@ -10,7 +10,7 @@ import { describeApiError } from '@/lib/api-client';
 import type { ConfirmationResult, ConfirmationUpdate, SectionState } from '@/types/confirmation';
 import { GENERAL_ROOM_ID } from '@/types/quote';
 import { ConfirmationSection } from './ConfirmationSection';
-import { type SaveOrigin, voiceConfirmed } from './pending';
+import { type SaveOrigin, voiceConfirmed, voiceContent } from './pending';
 
 /** A confirmed section is worth showing only if there is something in it to change. */
 const hasContent = (section: SectionState) =>
@@ -55,6 +55,11 @@ interface VoiceRef {
   voice: string;
 }
 
+/** The voice open for changes, with what its row held when it was opened (`voiceContent`). */
+interface OpenVoice extends VoiceRef {
+  was: string;
+}
+
 /**
  * The summary of the request of a signed-in client (Phase 140 step 3; card-recap flow, PR A). It
  * reads and writes by itself: the chat draws it under the agent's reply, the client area can draw
@@ -90,7 +95,7 @@ export function ConfirmationCard({
   const { data: quote } = useHouseQuote(projectId);
   const mutation = useConfirmationMutation(projectId);
   const [sendOpen, setSendOpen] = useState(false);
-  const [editing, setEditing] = useState<VoiceRef | null>(null);
+  const [editing, setEditing] = useState<OpenVoice | null>(null);
   // The voice just closed: its "Modifica" gets the focus back.
   const [closed, setClosed] = useState<VoiceRef | null>(null);
   // Which button saved: only that one says "Salvo…".
@@ -187,7 +192,15 @@ export function ConfirmationCard({
   // Only a confirmed voice of a section on screen, while the quote is a draft, can be open: if the
   // chat proposes another value, or the voice is gone, nothing stays locked.
   const editedSection = shown.find((section) => section.section_key === editing?.section);
-  const open = editing && data.editable && editedSection && voiceConfirmed(editedSection, editing.voice) ? editing : null;
+  // Nor on a row that changed under it, once the save in flight (which changes it) is over.
+  const open =
+    editing &&
+    data.editable &&
+    editedSection &&
+    voiceConfirmed(editedSection, editing.voice) &&
+    (mutation.isPending || voiceContent(editedSection, editing.voice) === editing.was)
+      ? editing
+      : null;
   // What is no longer open must not reopen when the voice comes back.
   if (editing && !open) setEditing(null);
   // Beside the card, always in the same place: a live region added together with its text is not
@@ -274,7 +287,7 @@ export function ConfirmationCard({
             onRestored={() => setClosed(null)}
             onEdit={(voice) => {
               setClosed(null);
-              setEditing({ section: section.section_key, voice });
+              setEditing({ section: section.section_key, voice, was: voiceContent(section, voice) });
             }}
             onCancelEdit={cancel}
             headerAction={

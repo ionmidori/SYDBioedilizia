@@ -161,12 +161,14 @@ export function WindowRowEditor({ rows, index, label, saving, locked, onSave, on
   const [text, setText] = useState<WindowText>(() => (index === null ? NEW_WINDOW : windowText(rows[index])));
   const parsed = parseWindow(text);
 
+  // The rows on screen: what is saved starts from them, and the backend checks they are still today's.
+  const shown = rows.map(windowRow);
   const save = () => {
     if (!('row' in parsed)) return;
-    const kept = rows.map(windowRow);
-    onSave(windowsUpdate(index === null ? [...kept, parsed.row] : kept.map((row, i) => (i === index ? parsed.row : row))));
+    const next = index === null ? [...shown, parsed.row] : shown.map((row, i) => (i === index ? parsed.row : row));
+    onSave(windowsUpdate(next, shown));
   };
-  const remove = () => onSave(windowsUpdate(rows.filter((_, i) => i !== index).map(windowRow)));
+  const remove = () => onSave(windowsUpdate(shown.filter((_, i) => i !== index), shown));
 
   return (
     <EditorFrame
