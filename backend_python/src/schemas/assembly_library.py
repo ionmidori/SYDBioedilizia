@@ -199,6 +199,27 @@ class RangeCondition(BaseModel):
     warning: str = Field(..., min_length=1, description="The team's check, with or without a priced line")
 
 
+class AssemblyChoiceOption(BaseModel):
+    """One answer to a choice of the card: the condition it puts in the package."""
+    model_config = ConfigDict(extra="forbid")
+
+    option: str = Field(..., min_length=1)
+    label: str = Field(..., min_length=1)
+    conditional: str | None = Field(default=None, description="None: the package as it is without the others")
+
+
+class AssemblyChoice(BaseModel):
+    """Something the client can choose on the card because it changes the price."""
+    model_config = ConfigDict(extra="forbid")
+
+    choice: str = Field(..., min_length=1)
+    label: str = Field(..., min_length=1)
+    element: str | None = Field(
+        default=None, description="Offered only while this element of the package is being replaced"
+    )
+    options: list[AssemblyChoiceOption] = Field(..., min_length=2)
+
+
 class Assembly(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -211,6 +232,7 @@ class Assembly(BaseModel):
     manual_items: list[ManualItem] = Field(default_factory=list)
     elements: list[AssemblyElement] = Field(default_factory=list)
     range_conditions: list[RangeCondition] = Field(default_factory=list)
+    choices: list[AssemblyChoice] = Field(default_factory=list)
     room_types: list[str] | None = Field(default=None, description="The only room types the package fits")
 
     def condition_names(self) -> set[str]:
@@ -223,6 +245,39 @@ class Assembly(BaseModel):
             names |= {work.conditional, *work.unless}
         names |= {condition.conditional for condition in self.range_conditions}
         return {name for name in names if name}
+
+    def default_option(self, choice: AssemblyChoice) -> AssemblyChoiceOption:
+        """The option that applies when nobody chose."""
+        return self._default_options(choice)[0]
+
+    def _default_options(self, choice: AssemblyChoice) -> list[AssemblyChoiceOption]:
+        marked = {item.conditional for phase in self.phases for item in phase.skus if item.default_choice}
+        return [o for o in choice.options if o.conditional is None or o.conditional in marked]
+
+    @model_validator(mode="after")
+    def _choices(self) -> Assembly:
+        offered = self.condition_names() - CODE_CONDITIONS
+        elements = {element.element for element in self.elements}
+        names: set[str] = set()
+        taken: set[str] = set()
+        for choice in self.choices:
+            where = f"{self.id}/{choice.choice}"
+            if choice.choice in names:
+                raise ValueError(f"{self.id}: scelta ripetuta {choice.choice!r}.")
+            names.add(choice.choice)
+            if len({o.option for o in choice.options}) < len(choice.options):
+                raise ValueError(f"{where}: opzione ripetuta.")
+            if choice.element is not None and choice.element not in elements:
+                raise ValueError(f"{where}: {choice.element!r} non è un elemento del pacchetto.")
+            for condition in (o.conditional for o in choice.options if o.conditional):
+                if condition not in offered:
+                    raise ValueError(f"{where}: {condition} non è una condizione che il pacchetto lascia al modello.")
+                if condition in taken:
+                    raise ValueError(f"{where}: {condition} è già di un'altra opzione.")
+                taken.add(condition)
+            if (found := len(self._default_options(choice))) != 1:
+                raise ValueError(f"{where}: serve una sola opzione predefinita, trovate {found}.")
+        return self
 
     @model_validator(mode="after")
     def _range_lines(self) -> Assembly:

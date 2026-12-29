@@ -789,3 +789,17 @@ def test_a_conditional_work_by_hand_is_not_announced_as_always_added() -> None:
 
     assert "- Il backend aggiunge da quotare a mano: Allacci" in lines
     assert any("`if_vasca_nuova` (Posa di vasca)" in line for line in lines)
+
+
+def test_the_card_choices_stay_out_of_the_prompt(engine: InsightEngine, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The choices are for the card (L5, PR 5): the model reads the same packages with or without."""
+    library = insight_engine_module.load_library()
+    assert library is not None
+    assert any(assembly.choices for assembly in library.assemblies)
+    with_choices = engine._build_assembly_prompt()
+    bare = library.model_copy(
+        update={"assemblies": [a.model_copy(update={"choices": []}) for a in library.assemblies]}
+    )
+    monkeypatch.setattr(insight_engine_module, "load_library", lambda: bare)
+
+    assert engine._build_assembly_prompt() == with_choices
