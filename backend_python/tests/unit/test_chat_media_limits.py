@@ -4,11 +4,13 @@ Every media of a turn is held in memory until the model call: the request
 accepts a few of them, each stored file is read once, and all together they
 stay under a byte limit checked before the download.
 """
+from io import BytesIO
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from google.genai import types
 from main import ChatRequest
+from PIL import Image
 from pydantic import ValidationError
 from src.adk import adk_orchestrator
 
@@ -70,20 +72,25 @@ def test_a_turn_with_too_many_parts_is_refused():
 # ── What is read from Storage ────────────────────────────────────────────────
 
 class _Bucket:
-    """The app bucket: objects by path, and the paths whose bytes were read."""
+    """The app bucket: objects by path, and the paths whose bytes were read.
 
-    def __init__(self, sizes: dict[str, int]):
-        self._sizes = sizes
+    A file is given by its bytes, or by its size alone (unreadable as a photo).
+    """
+
+    def __init__(self, files: dict[str, int] | dict[str, bytes]):
+        self._files = {
+            path: f if isinstance(f, bytes) else b"\xff\xd8\xff".ljust(f, b"0") for path, f in files.items()
+        }
         self.read: list[str] = []
 
     def get_blob(self, path: str) -> MagicMock | None:
-        if path not in self._sizes:
+        if path not in self._files:
             return None
-        blob = MagicMock(size=self._sizes[path], content_type="image/jpeg")
+        blob = MagicMock(size=len(self._files[path]), content_type="image/jpeg")
 
         def _download(**_options: object) -> bytes:
             self.read.append(path)
-            return b"\xff\xd8\xff".ljust(self._sizes[path], b"0")
+            return self._files[path]
 
         blob.download_as_bytes.side_effect = _download
         return blob
@@ -169,3 +176,36 @@ async def test_media_that_fill_the_limit_exactly_are_read():
     with patch(_LIMIT, 100):
         parts = await _turn_parts(_Bucket(dict.fromkeys(paths, 50)), paths)
     assert len(_media(parts)) == 2
+
+
+# ── Weight of a photo ────────────────────────────────────────────────────────
+
+def _image(width: int, height: int, fmt: str = "JPEG") -> bytes:
+    out = BytesIO()
+    Image.new("RGB", (width, height), (180, 170, 160)).save(out, format=fmt)
+    return out.getvalue()
+
+
+async def test_a_chat_photo_is_reduced():
+    path = f"user-uploads/{SESSION}/a.png"
+    [media] = _media(await _turn_parts(_Bucket({path: _image(3000, 2000, "PNG")}), [path], ["image/png"]))
+    assert media.inline_data.mime_type == "image/jpeg"
+    assert Image.open(BytesIO(media.inline_data.data)).size == (1536, 1024)
+
+
+async def test_a_pdf_is_not_touched():
+    path = f"user-uploads/{SESSION}/a.pdf"
+    pdf = b"%PDF-1.7\n%%EOF"
+    with patch.object(adk_orchestrator, "ensure_pdf_is_safe", new=AsyncMock(return_value=[pdf])):
+        [media] = _media(await _turn_parts(_Bucket({path: pdf}), [path], ["application/pdf"]))
+    assert (media.inline_data.mime_type, media.inline_data.data) == ("application/pdf", pdf)
+
+
+async def test_a_photo_over_the_pixel_limit_is_told_to_the_client():
+    path = f"user-uploads/{SESSION}/a.jpg"
+    with patch("src.utils.image_limits.MAX_IMAGE_PIXELS", 100):
+        parts = await _turn_parts(_Bucket({path: _image(20, 20)}), [path])
+    assert not _media(parts)
+    label, note = parts[-2:]
+    assert label.text and label.text.strip().startswith("[Foto")
+    assert note.text and "megapixel" in note.text

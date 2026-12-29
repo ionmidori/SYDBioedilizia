@@ -65,6 +65,7 @@ from src.core.exceptions import (
     DocumentNotScannableError,
     DocumentRejectedError,
     DocumentScanUnavailableError,
+    ImageTooLargeError,
 )
 from src.core.media_policy import MAX_TURN_MEDIA_BYTES
 from src.db.firebase_client import get_async_firestore_client
@@ -99,6 +100,7 @@ from src.utils.stream_protocol import (
     text_delta_chunk,
     to_ui_message_stream,
 )
+from src.utils.vision_image import prepare_vision_image
 
 logger = logging.getLogger(__name__)
 
@@ -508,6 +510,11 @@ def _document_not_read_note(reason: str) -> str:
     )
 
 
+_PHOTO_TOO_LARGE_NOTE = (
+    "\n[Foto non letta: supera i 50 megapixel. Non descriverne il contenuto: di' al cliente che questa foto "
+    "non è stata letta e chiedigli di rimandarla più piccola.]\n"
+)
+
 _FILE_OVER_LIMIT_NOTE = (
     "\n[File non letto: gli allegati di questo messaggio superano insieme il peso massimo. Non descriverne il "
     "contenuto: di' al cliente che questo file non è stato letto e chiedigli di rimandarlo in un altro messaggio.]\n"
@@ -852,6 +859,12 @@ class ADKOrchestrator(BaseOrchestrator):
                             types.Part(text=f"\n[Documento diviso in {len(scanned)} parti, in ordine di pagina]\n"),
                             *(types.Part(inline_data=types.Blob(mime_type=final_mime, data=part)) for part in scanned),
                         ]
+                if final_mime.startswith("image/"):
+                    try:
+                        image_bytes, final_mime = await prepare_vision_image(image_bytes, final_mime)
+                    except ImageTooLargeError as refused:
+                        logger.warning(f"[ADK] Photo {i} not given to the model: {refused.error_code}")
+                        return [label_part, types.Part(text=_PHOTO_TOO_LARGE_NOTE)]
                 # The label goes before the media: "[Foto f_123 · Bagno]" / "[Documento ...]".
                 media_part = types.Part(inline_data=types.Blob(mime_type=final_mime, data=image_bytes))
                 return [label_part, media_part]

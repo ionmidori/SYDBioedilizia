@@ -3,6 +3,7 @@
 ``downscale_image`` is synchronous (Pillow): async code uses ``prepare_vision_image``.
 """
 
+import asyncio
 import io
 
 from fastapi.concurrency import run_in_threadpool
@@ -15,6 +16,8 @@ VISION_MAX_SIDE = 1536
 
 _EXIF_ORIENTATION = 0x0112
 _JPEG_QUALITY = 82
+# A large PNG takes about 200 MB while decoded, and a chat turn carries up to ten photos.
+_decodes = asyncio.Semaphore(2)
 
 
 def _rgb_on_white(image: Image.Image) -> Image.Image:
@@ -53,5 +56,6 @@ def downscale_image(data: bytes, mime_type: str, max_side: int) -> tuple[bytes, 
 async def prepare_vision_image(
     data: bytes, mime_type: str, max_side: int = VISION_MAX_SIDE
 ) -> tuple[bytes, str]:
-    """``downscale_image`` off the event loop."""
-    return await run_in_threadpool(downscale_image, data, mime_type, max_side)
+    """``downscale_image`` off the event loop, a few at a time."""
+    async with _decodes:
+        return await run_in_threadpool(downscale_image, data, mime_type, max_side)

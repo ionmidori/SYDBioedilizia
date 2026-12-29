@@ -1,6 +1,9 @@
 """The photo sent to a vision model: upright, within the side asked, JPEG."""
 
+import asyncio
 import io
+import threading
+import time
 from unittest.mock import patch
 
 import pytest
@@ -61,3 +64,22 @@ async def test_the_async_version_uses_the_side_asked():
     data, _ = await prepare_vision_image(_jpeg(2000, 1000), "image/jpeg", max_side=768)
 
     assert _size_and_orientation(data)[0] == (768, 384)
+
+
+async def test_photos_are_decoded_two_at_a_time():
+    lock, running, peak = threading.Lock(), 0, 0
+
+    def _slow(data: bytes, mime_type: str, max_side: int) -> tuple[bytes, str]:
+        nonlocal running, peak
+        with lock:
+            running += 1
+            peak = max(peak, running)
+        time.sleep(0.05)
+        with lock:
+            running -= 1
+        return data, mime_type
+
+    with patch("src.utils.vision_image.downscale_image", new=_slow):
+        await asyncio.gather(*(prepare_vision_image(b"x", "image/png") for _ in range(6)))
+
+    assert peak == 2
