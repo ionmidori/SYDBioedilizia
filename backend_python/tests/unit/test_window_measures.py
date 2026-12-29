@@ -423,32 +423,6 @@ def test_the_size_from_the_chat_stays_when_only_the_number_is_said_again() -> No
     assert _detail(rows) == [("finestra", 4, "declared", 1.20, "declared", None)]
 
 
-def test_the_opening_from_the_chat_stays_on_every_photo_row() -> None:
-    stored = [
-        StoredWindow(kind="finestra", count=2, width_m=1.0, height_m=1.0, opening="scorrevole",
-                     size_source="photo", count_source="photo"),
-        StoredWindow(kind="finestra", count=1, width_m=0.6, height_m=0.8, opening="scorrevole",
-                     size_source="photo", count_source="photo"),
-    ]
-
-    rows = unit_windows([], stored, [_row(2, 1.10, 1.30), _row(1, 0.70, 0.90)])
-
-    assert _detail(rows) == [
-        ("finestra", 2, "photo", 1.10, "photo", "scorrevole"),
-        ("finestra", 1, "photo", 0.70, "photo", "scorrevole"),
-    ]
-
-
-@pytest.mark.parametrize("stored", [
-    [_row(1, size="reserve", number="reserve")],  # the default window nobody described
-    [_row(2, 0.90, 1.00)],  # what an earlier photo showed
-])
-def test_what_nobody_said_is_replaced_by_the_photo(stored: list[StoredWindow]) -> None:
-    rows = unit_windows([], stored, [_row(3, 1.10, 1.30)])
-
-    assert _detail(rows) == [("finestra", 3, "photo", 1.10, "photo", None)]
-
-
 def test_the_photo_windows_do_not_join_a_french_window_named_in_chat() -> None:
     stored = [_row(1, kind="porta_finestra", size="reserve", number="reserve")]
 
@@ -475,25 +449,6 @@ def test_confirmed_rows_ignore_the_photo() -> None:
     assert unit_windows([_said(5)], stored, [_row(1, 0.90, 1.00)]) == stored
 
 
-def test_a_number_alone_from_the_photo_is_told_to_the_team() -> None:
-    rows = [_row(2, size="reserve"), _row(1, kind="porta_finestra", size="reserve")]
-
-    assert [note for note in window_notes(rows) if "stimato" in note] == [
-        "Numero di finestre stimato dalla foto: 2, da verificare",
-        "Numero di porte-finestre stimato dalla foto: 1, da verificare",
-    ]
-
-
-def test_the_photo_number_with_a_size_from_the_chat_is_told_too() -> None:
-    notes = window_notes([_row(2, 1.20, 1.40, size="declared")])
-
-    assert "Numero di finestre stimato dalla foto: 2, da verificare" in notes
-
-
-def test_a_photo_size_note_is_enough_for_its_number() -> None:
-    assert not [note for note in window_notes([_row(2, 1.20, 1.40)]) if "stimato" in note]
-
-
 @pytest.mark.parametrize(("words", "needed"), [
     ("Cambiare le finestre", True), ("Una porta-finestra", True), ("Nuovi INFISSI", True),
     ("Serramenti vecchi", True), ("Voglio la doccia", False),
@@ -514,15 +469,6 @@ def test_the_photo_is_needed_while_number_or_size_are_not_the_clients(
     assert module.windows_need_the_photo(["finestra"], rows) is needed
 
 
-@pytest.mark.parametrize(("seen", "count"), [((2, 1), 3), ((50, 1), 50)])
-def test_a_size_said_without_a_number_keeps_every_window_of_the_photo(seen: tuple[int, int], count: int) -> None:
-    photo = [_row(seen[0], 1.20, 1.40), _row(seen[1], 0.60, 0.80)]
-
-    [row] = resolve_windows([_said(width=1.00, height=1.10)], photo, [])
-
-    assert (row.count, row.count_source, row.width_m, row.size_source) == (count, "photo", 1.00, "declared")
-
-
 def test_the_team_hears_of_a_kind_seen_and_not_asked() -> None:
     door = _row(1, 1.00, 2.30, kind="porta_finestra")
 
@@ -531,3 +477,73 @@ def test_the_team_hears_of_a_kind_seen_and_not_asked() -> None:
     ]
     assert module.unasked_notes([door], [door]) == []
     assert module.unasked_notes([], [door]) == []
+
+
+# ── The number of windows is never the photo's (user, 29 Dec 2026) ────────────
+
+_SAME = [_row(2, 1.10, 1.30), _row(1, 1.10, 1.30)]
+_DIFFERENT = [_row(2, 1.20, 1.40), _row(1, 0.60, 0.80)]
+
+
+@pytest.mark.parametrize("stored", [
+    [_row(1, size="reserve", number="reserve")],  # the default window nobody described
+    [_row(2, 0.90, 1.00)],  # what an earlier photo showed
+])
+def test_what_nobody_said_is_one_window_sized_by_the_photo(stored: list[StoredWindow]) -> None:
+    rows = unit_windows([], stored, [_row(3, 1.10, 1.30)])
+
+    assert _detail(rows) == [("finestra", 1, "reserve", 1.10, "photo", None)]
+
+
+@pytest.mark.parametrize(("photo", "width", "size"), [(_SAME, 1.10, "photo"), (_DIFFERENT, None, "reserve")])
+def test_a_window_is_sized_only_when_the_photo_leaves_no_doubt(
+    photo: list[StoredWindow], width: float | None, size: str
+) -> None:
+    for said in ([], [_said(opening=None)]):
+        assert _detail(resolve_windows(said, photo, [])) == [("finestra", 1, "reserve", width, size, None)]
+    assert _detail(resolve_windows([_said(2, opening=None)], photo, [])) == [
+        ("finestra", 2, "declared", width, size, None)
+    ]
+
+
+def test_all_the_windows_seen_keep_each_its_size() -> None:
+    rows = resolve_windows([_said(3)], _DIFFERENT, [])
+
+    assert _detail(rows) == [
+        ("finestra", 2, "declared", 1.20, "photo", "battente"),
+        ("finestra", 1, "declared", 0.60, "photo", "battente"),
+    ]
+
+
+def test_a_size_said_without_a_number_takes_no_number_from_the_photo() -> None:
+    [row] = resolve_windows([_said(width=1.00, height=1.10)], _DIFFERENT, [])
+
+    assert (row.count, row.count_source, row.width_m, row.size_source) == (1, "reserve", 1.00, "declared")
+
+
+def test_a_size_said_without_a_number_keeps_the_numbers_the_client_gave_before() -> None:
+    stored = [_row(2, 1.20, 1.40, number="declared"), _row(1, 0.60, 0.80, number="declared")]
+
+    [row] = resolve_windows([_said(width=1.00, height=1.10)], stored, [])
+
+    assert (row.count, row.count_source) == (3, "declared")
+
+
+def test_the_opening_from_the_chat_stays_with_the_photo_size() -> None:
+    stored = [StoredWindow(kind="finestra", count=1, width_m=1.0, height_m=1.0, opening="scorrevole",
+                           size_source="photo", count_source="reserve")]
+
+    rows = unit_windows([], stored, _SAME)
+
+    assert _detail(rows) == [("finestra", 1, "reserve", 1.10, "photo", "scorrevole")]
+
+
+def test_the_team_hears_how_many_windows_the_photo_shows() -> None:
+    one = _row(1, 1.10, 1.30, number="reserve")
+
+    assert module.unasked_notes([one], _SAME) == [
+        "La foto mostra 3 finestre, il cliente non ha detto quante: calcolate 1, da chiedere"
+    ]
+    assert module.unasked_notes([one], [_row(1, 1.10, 1.30)]) == []  # nothing more to ask
+    assert module.unasked_notes([_row(1, number="declared")], _SAME) == []  # the client said it
+

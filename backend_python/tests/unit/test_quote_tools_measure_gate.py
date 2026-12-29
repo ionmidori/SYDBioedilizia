@@ -327,9 +327,11 @@ _TWO_SEEN = PhotoWindow(kind="finestra", count=2, width_m=1.2, height_m=1.4)
 async def test_windows_nobody_sized_are_priced_from_the_photo() -> None:
     built = await _window_quote(_windows_analysis(), photo=_photo_of(_TWO_SEEN))
 
-    assert built["qty"]["INF-FIN-003"] == 3.36
-    assert [(w.count, w.size_source, w.count_source) for w in built["spec"].windows] == [(2, "photo", "photo")]
+    assert built["qty"]["INF-FIN-003"] == 1.68  # one window, not the two seen
+    assert [(w.count, w.size_source, w.count_source) for w in built["spec"].windows] == [(1, "photo", "reserve")]
     assert any("stimata dalla foto" in warning.message for warning in built["request"].ai_warnings)
+    [check] = [c for c in built["spec"].admin_checks if "La foto mostra 2 finestre" in c.message]
+    assert [w.message for w in built["request"].ai_warnings].count(check.message) == 1
 
 
 async def test_the_number_said_in_chat_takes_the_size_of_the_photo() -> None:
@@ -390,7 +392,7 @@ async def test_a_french_window_seen_and_not_asked_is_told_to_the_team_and_not_pr
 
     built = await _window_quote(_windows_analysis(), photo=_photo_of(_TWO_SEEN, door))
 
-    assert built["qty"]["INF-FIN-003"] == 3.36 and "INF-PFI-001" not in built["qty"]
+    assert built["qty"]["INF-FIN-003"] == 1.68 and "INF-PFI-001" not in built["qty"]
     assert [w.kind for w in built["spec"].windows] == ["finestra"]
     [check] = [c for c in built["spec"].admin_checks if "non ha chiesto" in c.message]
     assert check.measure == "n_finestre"  # saving the rows on the card answers it

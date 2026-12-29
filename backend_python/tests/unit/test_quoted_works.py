@@ -1245,9 +1245,9 @@ _PHOTO_OF_TWO = RoomMeasurements(
 )
 
 
-@pytest.mark.parametrize(("number", "windows"), [("declared", 1), ("reserve", 2)])
-async def test_a_photo_that_arrives_later_keeps_the_quoted_works(number: str, windows: int) -> None:
-    """The number the client said holds; one nobody said is the photo's. Nothing leaves or comes twice."""
+@pytest.mark.parametrize("number", ["declared", "reserve"])
+async def test_a_photo_that_arrives_later_keeps_the_quoted_works(number: str) -> None:
+    """The number stays, said or not: the photo's is never taken. Nothing leaves or comes twice."""
     spec = _stored(
         packages=SPEC.packages, measures=SPEC.measures,
         windows=[{"kind": "finestra", "count": 1, "size_source": "reserve", "count_source": number}],
@@ -1260,5 +1260,5 @@ async def test_a_photo_that_arrives_later_keeps_the_quoted_works(number: str, wi
     lines = [item.sku for item in built.quote.items if item.room_id == "camera1"]
     works = _works(built)
     assert len(lines) == len(set(lines)) and {item.sku for item in QUOTED.items} <= set(lines)
-    assert (works[WINDOW], works["DEM-004"], works["MUR-004"], works["MUR-005"]) == (windows, windows, windows / 2, 38)
+    assert (works[WINDOW], works["DEM-004"], works["MUR-004"], works["MUR-005"]) == (1, 1, 0.5, 38)
 

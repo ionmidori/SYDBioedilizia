@@ -68,18 +68,30 @@ type WindowMeasures = dict[str, tuple[Decimal, StoredMeasureSource]]
 # ── Rows ──────────────────────────────────────────────────────────────────────
 
 
-def _completed(said: WindowSaid, photo: Sequence[StoredWindow], *, alone: bool) -> list[StoredWindow]:
-    """A group the client described, completed by the photo's windows of its kind, else by
-    the reserve. Number and size are settled apart. `alone`: the client's only group of the kind."""
+def _completed(said: WindowSaid, rows: Sequence[StoredWindow], *, alone: bool) -> list[StoredWindow]:
+    """A group the client described, completed by `rows` of its kind (the stored ones, or what a
+    photo saw), else by the reserve. Number and size are settled apart. `alone`: the client's
+    only group of the kind.
+
+    A number only a photo saw is never taken: the client may want to keep some of those
+    windows. A photo sizes a group only when its windows are alike, or all of them are asked."""
     sized = said.width_m is not None and said.height_m is not None
-    if said.count is None and not sized and alone and photo:
-        return [row.model_copy(update={"opening": said.opening or row.opening}) for row in photo]
-    seen = photo[0] if photo else None
+    theirs = [row for row in rows if row.count_source != "photo"]  # numbers the client gave
+    if alone and not sized and rows:
+        if said.count is None and len(theirs) == len(rows):
+            return [row.model_copy(update={"opening": said.opening or row.opening}) for row in rows]
+        if said.count == sum(row.count for row in rows):  # all of them: each with its own size
+            return [
+                row.model_copy(update={"opening": said.opening or row.opening, "count_source": "declared"})
+                for row in rows
+            ]
     count, count_source = said.count, "declared"
     if count is None:
         count, count_source = 1, "reserve"
-        if seen and alone:  # a size for them all: every window of the kind is counted
-            count, count_source = min(sum(row.count for row in photo), WINDOW_COUNT_MAX), seen.count_source
+        if alone and theirs:  # a size for them all: every window the client counted
+            count, count_source = min(sum(row.count for row in theirs), WINDOW_COUNT_MAX), theirs[0].count_source
+    alike = bool(theirs) or len({(row.width_m, row.height_m) for row in rows}) == 1
+    seen = rows[0] if rows and alike else None
     if sized:
         width, height, size_source = said.width_m, said.height_m, "declared"
     elif seen is not None:
@@ -182,12 +194,11 @@ def resolve_windows(
     said: Sequence[WindowSaid], photo: Sequence[StoredWindow], confirmed: Sequence[StoredWindow]
 ) -> list[StoredWindow]:
     """The unit's rows, never empty: the card's replace everything; else the chat's, completed
-    by the photo. The photo never adds a kind nobody asked (the client may want to keep it):
-    with none said, only the windows it saw are taken."""
+    by the photo. The photo adds nothing nobody asked, neither a kind nor a number: with
+    nothing said it is one window."""
     if confirmed:
         return list(confirmed)
-    if not said:
-        return [row for row in photo if row.kind == "finestra"][:WINDOWS_MAX] or [_one_reserve_window()]
+    said = said or [WindowSaid.model_validate({"kind": "finestra"})]
     rows = [
         row
         for entry in said
@@ -238,7 +249,7 @@ def unit_windows(
     """The rows of a unit that has a stored spec: its own stay when the new analysis
     says nothing about windows; once the client confirmed any, all stay whatever it says. A
     number or size the chat no longer repeats comes from the stored row if the chat had given
-    it, else from the photo."""
+    it; else the photo may give the size, never the number."""
     if stored and not said and not photo:
         return list(stored)
     confirmed = confirmed_group(stored)
@@ -264,13 +275,20 @@ def _matches(entry: WindowSaid, rows: Sequence[StoredWindow]) -> bool:
     return bool(alike) and (entry.count is None or entry.count in counts)
 
 
-def unasked_notes(rows: Sequence[WindowRow], seen: Sequence[WindowRow]) -> list[str]:
-    """The team's check for a kind the photo shows and the client did not ask: never priced."""
-    asked = {row.kind for row in rows}
-    return [
-        f"La foto mostra anche {PLURAL[kind].lower()} che il cliente non ha chiesto: non calcolate, da chiedere"
-        for kind in _KINDS if rows and kind not in asked and any(row.kind == kind for row in seen)
-    ]
+def unasked_notes(rows: Sequence[StoredWindow], seen: Sequence[StoredWindow]) -> list[str]:
+    """The team's checks on what the photo shows and the quote does not count: a kind the client
+    did not ask, or more windows than counted when they gave no number."""
+    notes: list[str] = []
+    for kind in _KINDS:
+        counted = [row for row in rows if row.kind == kind]
+        shown = sum(row.count for row in seen if row.kind == kind)
+        noun = PLURAL[kind].lower()
+        if rows and not counted and shown:
+            notes.append(f"La foto mostra anche {noun} che il cliente non ha chiesto: non calcolate, da chiedere")
+        number = sum(row.count for row in counted)
+        if any(row.count_source == "reserve" for row in counted) and shown > number:
+            notes.append(f"La foto mostra {shown} {noun}, il cliente non ha detto quante: calcolate {number}, da chiedere")
+    return notes
 
 
 def window_text(entry: WindowSaid | WindowRow) -> str:
@@ -371,9 +389,6 @@ def window_notes(rows: Sequence[StoredWindow]) -> list[str]:
         if any(row.count_source == "reserve" for row in of_kind):
             number = sum(row.count for row in of_kind)
             notes.append(f"Numero di {PLURAL[kind].lower()} non indicato: previsto {number}")
-        if any(row.count_source == "photo" and row.size_source != "photo" for row in of_kind):
-            number = sum(row.count for row in of_kind)
-            notes.append(f"Numero di {PLURAL[kind].lower()} stimato dalla foto: {number}, da verificare")
     low, high = _USUAL_SIDE_M
     for row in rows:
         sides = [side for side in (row.width_m, row.height_m) if side is not None]
