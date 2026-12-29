@@ -5,10 +5,14 @@
 
 import asyncio
 import io
+import logging
+import struct
 from concurrent.futures import ThreadPoolExecutor
 
 from PIL import Image, ImageOps
 from src.utils.image_limits import open_image
+
+logger = logging.getLogger(__name__)
 
 # Gemini 3 counts image tokens by media resolution, not by pixels: the side is for
 # weight, memory and time, and keeps tile joints and writings readable.
@@ -16,7 +20,11 @@ VISION_MAX_SIDE = 1536
 
 _EXIF_ORIENTATION = 0x0112
 _JPEG_QUALITY = 82
-# A large PNG takes about 200 MB while decoded, and a chat turn carries up to ten photos:
+# What Pillow raises on a damaged file, or on damaged EXIF while turning the photo.
+_UNREADABLE = (
+    OSError, ValueError, SyntaxError, EOFError, TypeError, AttributeError, KeyError, OverflowError, struct.error
+)
+# A large PNG takes about 200 MB while decoded, twice that when transparent, and a chat turn carries up to ten photos:
 # two workers of their own, so a cancelled turn cannot start more while they still work.
 _decoders = ThreadPoolExecutor(max_workers=2, thread_name_prefix="vision-decode")
 
@@ -24,9 +32,10 @@ _decoders = ThreadPoolExecutor(max_workers=2, thread_name_prefix="vision-decode"
 def _rgb_on_white(image: Image.Image) -> Image.Image:
     """``image`` as RGB, its transparent pixels on white."""
     if image.mode in ("RGBA", "LA") or (image.mode == "P" and "transparency" in image.info):
-        rgba = image.convert("RGBA")
+        # No copy of an RGBA photo: at 50 MP each one is another 200 MB.
+        rgba = image if image.mode == "RGBA" else image.convert("RGBA")
         background = Image.new("RGB", rgba.size, (255, 255, 255))
-        background.paste(rgba, mask=rgba.getchannel("A"))
+        background.paste(rgba, mask=rgba)
         return background
     return image if image.mode == "RGB" else image.convert("RGB")
 
@@ -50,7 +59,8 @@ def downscale_image(data: bytes, mime_type: str, max_side: int) -> tuple[bytes, 
             out = io.BytesIO()
             image.save(out, format="JPEG", quality=_JPEG_QUALITY, optimize=True)
             return out.getvalue(), "image/jpeg"
-    except (OSError, ValueError, SyntaxError, EOFError):
+    except _UNREADABLE as exc:
+        logger.warning("[VisionImage] Photo sent as it is", extra={"error_type": type(exc).__name__})
         return data, mime_type
 
 
