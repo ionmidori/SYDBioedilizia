@@ -3,6 +3,7 @@ import {
   type ElementAction,
   type ElementChoiceState,
   type MeasureState,
+  type PackageChoiceState,
   type WindowKind,
   type WindowOpening,
   type WindowRow,
@@ -52,6 +53,10 @@ export function buildDraft(
   // The schema is the backend's: what it refuses is a value out of range or a repeated name.
   return parsed.success ? { update: parsed.data } : { problem: 'range' };
 }
+
+/** The body that saves one option of a package: that choice only. */
+export const packageChoiceUpdate = ({ assembly_id, choice }: PackageChoiceState, option: string): ConfirmationUpdate =>
+  confirmationUpdateSchema.parse({ package_choices: [{ assembly_id, choice, option }] });
 
 /** A row of windows as its fields hold it (text: the client may be typing). */
 export interface WindowText {

@@ -332,6 +332,24 @@ describe('RoomSheet', () => {
     expect(screen.getByRole('button', { name: 'Modifica 2 finestre' })).toBeInTheDocument();
   });
 
+  it('shows the same package choices as the card, each with its "Modifica"', async () => {
+    const choice = {
+      assembly_id: 'ASM-PAVIMENTO',
+      choice: 'materiale_pavimento',
+      label: 'Materiale del pavimento',
+      option: 'gres',
+      confirmed: false,
+      defaulted: false,
+      options: [{ option: 'gres', label: 'Gres' }],
+    };
+    getRoomSheet.mockResolvedValue({ ...SHEET, section: { ...SHEET.section!, package_choices: [choice] } });
+    renderSheet();
+
+    expect(await screen.findByText('Gres')).toBeInTheDocument();
+    expect(screen.getByText('dalla tua descrizione')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Modifica Materiale del pavimento' })).toBeInTheDocument();
+  });
+
   it('after a refused save of the windows shows the new row, and a second "Conferma" keeps it', async () => {
     const shown = { kind: 'finestra' as const, count: 2, width_m: 1.2, height_m: 1.4, opening: 'battente' as const };
     const added = { kind: 'porta_finestra' as const, count: 1, width_m: null, height_m: null, opening: null };

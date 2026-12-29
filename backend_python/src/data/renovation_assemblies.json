@@ -1,5 +1,5 @@
 {
-    "version": "3.1.0",
+    "version": "3.2.0",
     "description": "Renovation Assembly Library for SYD Bioedilizia. Maps user desires (natural language intents) to structured Work Breakdown Structure (WBS) phases, each composed of required SKUs from the master_price_book. Used by InsightEngine to expand implicit user requests into complete technical BOQ.",
     "assemblies": [
         {
@@ -300,6 +300,28 @@
                 "tipo_cottura",
                 "metri_lineari_pensili"
             ],
+            "choices": [
+                {
+                    "choice": "posa_pavimento",
+                    "label": "Posa del pavimento",
+                    "element": "pavimento",
+                    "options": [
+                        {"option": "togliere", "label": "Togliere il vecchio", "conditional": "if_demolizione"},
+                        {"option": "sopra", "label": "Posare sopra", "conditional": "if_sopra_esistente"}
+                    ]
+                },
+                {
+                    "choice": "materiale_pavimento",
+                    "label": "Materiale del pavimento",
+                    "element": "pavimento",
+                    "options": [
+                        {"option": "gres", "label": "Gres", "conditional": "if_gres"},
+                        {"option": "parquet", "label": "Parquet", "conditional": "if_parquet"},
+                        {"option": "resina", "label": "Resina", "conditional": "if_resina"},
+                        {"option": "grandi_formati", "label": "Grandi formati", "conditional": "if_grandi_formati"}
+                    ]
+                }
+            ],
             "phases": [
                 {
                     "phase": "Demolizioni",
@@ -495,6 +517,17 @@
                 "tipo_finitura_attuale",
                 "dimensioni_mq"
             ],
+            "choices": [
+                {
+                    "choice": "stato_pareti",
+                    "label": "Stato delle pareti",
+                    "options": [
+                        {"option": "stucco", "label": "Piccole crepe e buchi", "conditional": "if_stucco"},
+                        {"option": "pittura", "label": "Buone, basta la pittura", "conditional": "if_solo_pittura"},
+                        {"option": "rasatura", "label": "Da rasare tutte", "conditional": "if_rasatura_zl"}
+                    ]
+                }
+            ],
             "phases": [
                 {
                     "phase": "Demolizioni",
@@ -628,6 +661,26 @@
                 "dimensioni_mq",
                 "tipo_materiale_desiderato"
             ],
+            "choices": [
+                {
+                    "choice": "posa_pavimento",
+                    "label": "Posa del pavimento",
+                    "options": [
+                        {"option": "togliere", "label": "Togliere il vecchio", "conditional": "if_demolizione"},
+                        {"option": "sopra", "label": "Posare sopra", "conditional": "if_sopra_esistente"}
+                    ]
+                },
+                {
+                    "choice": "materiale_pavimento",
+                    "label": "Materiale del pavimento",
+                    "options": [
+                        {"option": "gres", "label": "Gres", "conditional": "if_gres"},
+                        {"option": "parquet", "label": "Parquet", "conditional": "if_parquet"},
+                        {"option": "resina", "label": "Resina", "conditional": "if_resina"},
+                        {"option": "grandi_formati", "label": "Grandi formati", "conditional": "if_grandi_formati"}
+                    ]
+                }
+            ],
             "phases": [
                 {
                     "phase": "Demolizioni",
@@ -736,6 +789,25 @@
                 "n_finestre",
                 "tipo_materiale",
                 "doppio_vetro"
+            ],
+            "choices": [
+                {
+                    "choice": "materiale_infissi",
+                    "label": "Materiale degli infissi",
+                    "options": [
+                        {"option": "pvc", "label": "PVC", "conditional": "if_pvc"},
+                        {"option": "alluminio", "label": "Alluminio", "conditional": "if_alluminio"},
+                        {"option": "legno", "label": "Legno", "conditional": "if_legno"}
+                    ]
+                },
+                {
+                    "choice": "colore_infissi",
+                    "label": "Colore degli infissi",
+                    "options": [
+                        {"option": "standard", "label": "Standard"},
+                        {"option": "altro", "label": "Altro colore", "conditional": "if_colore_non_standard"}
+                    ]
+                }
             ],
             "phases": [
                 {
@@ -983,6 +1055,16 @@
                 "tipo_riscaldamento",
                 "dimensioni_mq",
                 "zona_climatica"
+            ],
+            "choices": [
+                {
+                    "choice": "caldaia",
+                    "label": "Caldaia",
+                    "options": [
+                        {"option": "resta", "label": "Resta"},
+                        {"option": "cambio", "label": "Da cambiare", "conditional": "if_cambio_caldaia"}
+                    ]
+                }
             ],
             "phases": [
                 {

@@ -14,7 +14,8 @@ import { type SaveOrigin, voiceConfirmed, voiceContent } from './pending';
 
 /** A confirmed section is worth showing only if there is something in it to change. */
 const hasContent = (section: SectionState) =>
-  section.measures.length + section.element_choices.length + section.windows.length > 0;
+  section.measures.length + section.element_choices.length + section.package_choices.length + section.windows.length >
+  0;
 
 const ROOMS = new Intl.ListFormat('it', { type: 'conjunction' });
 

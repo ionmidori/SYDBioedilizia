@@ -53,6 +53,7 @@ from src.schemas.quote import QuoteRequest
 from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, RoomSchema
 from src.services.assembly_library import load_library, package_elements
 from src.services.intervention_expansion import ACTION_LABELS, Expansion
+from src.services.package_choices import choice_states, settled_choices
 from src.services.pricing_service import PricingService
 from src.services.quote_build import (
     BuiltDraft,
@@ -224,7 +225,7 @@ def _check_update(
     section: _Section, update: ConfirmationUpdate, library: AssemblyLibrary, prices: dict[str, str]
 ) -> None:
     """422 for what the section does not have: an element or action of no chosen package,
-    windows without the window package. 409 when the card was showing rows of a package
+    a package choice or option the card does not offer, windows without the window package. 409 when the card was showing rows of a package
     removed since."""
     if update.windows is not None and not expand_stored_spec(
         section.spec, library, prices, room_type=section.room_type
@@ -236,6 +237,13 @@ def _check_update(
     for choice in update.element_choices:
         element = elements.get(choice.element)
         if element is None or choice.action not in _options(element):
+            raise ConfirmationInvalidError(section.key)
+    offered = {
+        (state.assembly_id, state.choice): {o.option for o in state.options}
+        for state in choice_states(section.spec, library, section.room_type)
+    }
+    for chosen in update.package_choices:
+        if chosen.option not in offered.get((chosen.assembly_id, chosen.choice), set()):
             raise ConfirmationInvalidError(section.key)
 
 
@@ -293,7 +301,7 @@ def _section_state(section: _Section, expansion: Expansion, library: AssemblyLib
     pending = any(measure_needs_answer(m, section.spec.conflicts) for m in measures)
     return SectionState(
         section_key=section.key, label=section.label, pending=pending, measures=measures, element_choices=choices,
-        windows=_window_states(expansion),
+        package_choices=choice_states(section.spec, library, section.room_type), windows=_window_states(expansion),
     )
 
 
@@ -484,7 +492,7 @@ async def confirm_section(
             today = expand_stored_spec(current, library, prices, room_type=target.room_type).windows
             if not (same_rows(today, update.windows_before) or same_rows(today, update.windows)):
                 raise WindowsChangedError(section_key)
-        confirmed = confirm(current, update)
+        confirmed = settled_choices(confirm(current, update), library)
         # A choice may bring lines whose measure nobody gave: the card asks for it.
         expansion = expand_stored_spec(confirmed, library, prices, room_type=target.room_type)
         return confirmed.model_copy(update={"missing_measures": expansion.missing_measures})

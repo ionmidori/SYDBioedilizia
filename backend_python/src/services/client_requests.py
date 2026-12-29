@@ -176,6 +176,24 @@ def without_lifted_limits(requests: Iterable[ClientRequest], replaced: Collectio
     return [r for r in requests if r.intent not in ("keep", "do_not_touch") or r.element not in replaced]
 
 
+def _names_one(reference: str, references: Collection[str]) -> bool:
+    return any(found in references for found in (*_CONDITION.findall(reference), *_codes_in(reference)))
+
+
+def without_left_options(requests: Iterable[ClientRequest], references: Collection[str]) -> list[ClientRequest]:
+    """The register after the client left some options on the card (`references`: their
+    conditions and SKUs). A work loses them and goes with its last one; a limit that names
+    one goes."""
+    kept: list[ClientRequest] = []
+    for request in requests:
+        covered_by = [r for r in request.covered_by if not _names_one(r, references)]
+        if len(covered_by) == len(request.covered_by):
+            kept.append(request)
+        elif request.intent == "do" and covered_by:
+            kept.append(request.model_copy(update={"covered_by": covered_by}))
+    return kept
+
+
 def without_requests(spec: RoomInterventionSpec) -> RoomInterventionSpec:
     """The spec with an empty register."""
     return spec.model_copy(update={"client_requests": []})

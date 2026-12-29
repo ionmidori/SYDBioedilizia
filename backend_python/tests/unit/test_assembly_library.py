@@ -208,7 +208,7 @@ def test_conditions_and_element_names_are_sorted_and_unique() -> None:
 def test_bundled_library_v2_1_has_bathroom_elements() -> None:
     library = assembly_library.load_library()
     assert library is not None
-    assert library.version == "3.1.0"
+    assert library.version == "3.2.0"
     found = {
         (a.id, e.element): (e.remove_skus, e.supply_skus, e.supply_manual, e.reuse_work, e.keep_conflicts_with)
         for a in library.assemblies
@@ -281,3 +281,102 @@ def test_computed_measures_are_for_formulas_only() -> None:
     assert library is not None
     assert "if_infissi_scorrevoli" not in library.conditions()
     assert "if_colore_non_standard" in library.conditions()
+
+
+# The choices the card offers (L5, PR 5)
+
+def _choice_package(*choices: dict[str, object]) -> dict[str, object]:
+    def line(sku: str, condition: str, **extra: object) -> dict[str, object]:
+        return {"sku": sku, "unit": "mq", "qty_formula": "mq", "note": sku, "conditional": condition, **extra}
+
+    return {
+        "id": "ASM-TEST", "name": "Test", "description": "Test", "triggers": ["test"], "questions_required": [],
+        "phases": [
+            {"phase": "Gres", "skus": [line("X-1", "if_gres", default_choice=True)]},
+            {"phase": "Altro", "skus": [line("X-2", "if_parquet"), line("X-3", "if_resina")]},
+        ],
+        "manual_items": [{"work": "Scorrevoli", "note": "t", "conditional": "if_infissi_scorrevoli"}],
+        "elements": [{"element": "pavimento", "label": "Pavimento", "supply_skus": ["X-1"]}],
+        "choices": list(choices),
+    }
+
+
+def _choice(choice: str, *options: tuple[str, str | None], element: str | None = None) -> dict[str, object]:
+    return {
+        "choice": choice, "label": choice, "element": element,
+        "options": [{"option": option, "label": option, "conditional": condition} for option, condition in options],
+    }
+
+
+_GRES_OR_PARQUET = (("gres", "if_gres"), ("parquet", "if_parquet"))
+
+
+def test_a_package_with_a_valid_choice() -> None:
+    package = Assembly.model_validate(
+        _choice_package(_choice("materiale", *_GRES_OR_PARQUET, element="pavimento"))
+    )
+    assert package.default_option(package.choices[0]).option == "gres"
+
+
+@pytest.mark.parametrize("condition", ["if_boh", "if_infissi_scorrevoli"])
+def test_every_choice_option_is_a_condition_of_its_package(condition: str) -> None:
+    choice = _choice("materiale", ("gres", "if_gres"), ("altro", condition))
+    with pytest.raises(ValidationError, match=f"{condition} non è una condizione"):
+        Assembly.model_validate(_choice_package(choice))
+
+
+@pytest.mark.parametrize(("options", "found"), [
+    ((("parquet", "if_parquet"), ("resina", "if_resina")), 0),
+    ((("gres", "if_gres"), ("niente", None)), 2),
+])
+def test_a_choice_has_exactly_one_default(options: tuple[tuple[str, str | None], ...], found: int) -> None:
+    with pytest.raises(ValidationError, match=f"una sola opzione predefinita, trovate {found}"):
+        Assembly.model_validate(_choice_package(_choice("materiale", *options)))
+
+
+@pytest.mark.parametrize(("choices", "reason"), [
+    ([_choice("a", *_GRES_OR_PARQUET), _choice("b", ("resta", None), ("parquet", "if_parquet"))],
+     "if_parquet è già di un'altra opzione"),
+    ([_choice("a", ("gres", "if_gres"), ("gres", "if_parquet"))], "opzione ripetuta"),
+    ([_choice("a", *_GRES_OR_PARQUET, element="soffitto")], "non è un elemento del pacchetto"),
+    ([_choice("a", *_GRES_OR_PARQUET), _choice("a", ("resta", None), ("resina", "if_resina"))], "scelta ripetuta"),
+])
+def test_a_condition_belongs_to_one_choice(choices: list[dict[str, object]], reason: str) -> None:
+    with pytest.raises(ValidationError, match=reason):
+        Assembly.model_validate(_choice_package(*choices))
+
+
+def test_the_bundled_choices() -> None:
+    library = assembly_library.load_library()
+    assert library is not None
+    found = {
+        (a.id, c.choice): (
+            c.label, c.element,
+            [(o.option, o.label, o.conditional) for o in c.options],
+            a.default_option(c).option,
+        )
+        for a in library.assemblies
+        for c in a.choices
+    }
+    laying = [("togliere", "Togliere il vecchio", "if_demolizione"), ("sopra", "Posare sopra", "if_sopra_esistente")]
+    material = [
+        ("gres", "Gres", "if_gres"), ("parquet", "Parquet", "if_parquet"),
+        ("resina", "Resina", "if_resina"), ("grandi_formati", "Grandi formati", "if_grandi_formati"),
+    ]
+    walls = [
+        ("stucco", "Piccole crepe e buchi", "if_stucco"), ("pittura", "Buone, basta la pittura", "if_solo_pittura"),
+        ("rasatura", "Da rasare tutte", "if_rasatura_zl"),
+    ]
+    boiler = [("resta", "Resta", None), ("cambio", "Da cambiare", "if_cambio_caldaia")]
+    frames = [("pvc", "PVC", "if_pvc"), ("alluminio", "Alluminio", "if_alluminio"), ("legno", "Legno", "if_legno")]
+    colour = [("standard", "Standard", None), ("altro", "Altro colore", "if_colore_non_standard")]
+    assert found == {
+        ("ASM-PAVIMENTO", "posa_pavimento"): ("Posa del pavimento", None, laying, "togliere"),
+        ("ASM-PAVIMENTO", "materiale_pavimento"): ("Materiale del pavimento", None, material, "gres"),
+        ("ASM-CUCINA-FULL", "posa_pavimento"): ("Posa del pavimento", "pavimento", laying, "togliere"),
+        ("ASM-CUCINA-FULL", "materiale_pavimento"): ("Materiale del pavimento", "pavimento", material, "gres"),
+        ("ASM-PARETI-BIANCHE", "stato_pareti"): ("Stato delle pareti", None, walls, "stucco"),
+        ("ASM-RISCALDAMENTO", "caldaia"): ("Caldaia", None, boiler, "resta"),
+        ("ASM-INFISSI", "materiale_infissi"): ("Materiale degli infissi", None, frames, "pvc"),
+        ("ASM-INFISSI", "colore_infissi"): ("Colore degli infissi", None, colour, "standard"),
+    }

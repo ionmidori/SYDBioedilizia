@@ -54,6 +54,7 @@ from src.services.intervention_expansion import (
     resolve_measures,
     spec_from_analysis,
 )
+from src.services.package_choices import choice_texts, package_choice_checks, settled_analysis, settled_choices
 from src.services.photo_measurement import (
     MeasurementFailedError,
     MeasurementPendingError,
@@ -975,7 +976,8 @@ def _with_chat_confirmations(
     inherited = confirmations_only(specs.get(CHAT_SPEC_KEY))
     if inherited is None or not to_quote:
         return specs, []
-    return specs, [QuoteAiWarning(kind="admin_check", message=unassigned_note(inherited))]
+    texts = choice_texts(inherited.package_choices, load_library() or _NO_LIBRARY)
+    return specs, [QuoteAiWarning(kind="admin_check", message=unassigned_note(inherited, texts))]
 
 
 def _build_spec(
@@ -1022,15 +1024,18 @@ def _build_spec(
 
 
 def _merged_spec(
-    fresh: RoomInterventionSpec, confirmed: RoomInterventionSpec | None, analysis: InsightAnalysis
+    fresh: RoomInterventionSpec, confirmed: RoomInterventionSpec | None, analysis: InsightAnalysis,
+    library: AssemblyLibrary | None,
 ) -> RoomInterventionSpec:
     """The model's spec with the client's confirmations and the team's checks on the
     confirmed choices the analysis contradicts (the card recomputes without it)."""
     merged = apply_confirmations(fresh, confirmed)[0]
+    library = library or _NO_LIBRARY
     checks = capped_checks([
-        *choice_check_items(analysis, confirmed), *window_check_items(analysis, confirmed), *merged.admin_checks,
+        *choice_check_items(analysis, confirmed), *window_check_items(analysis, confirmed),
+        *package_choice_checks(analysis, confirmed, library), *merged.admin_checks,
     ])
-    return merged.model_copy(update={"admin_checks": checks})
+    return settled_choices(merged, library).model_copy(update={"admin_checks": checks})
 
 
 async def _save_spec(
@@ -1039,6 +1044,7 @@ async def _save_spec(
     fresh: RoomInterventionSpec,
     read: RoomInterventionSpec | None,
     analysis: InsightAnalysis,
+    library: AssemblyLibrary | None,
     *,
     leaving: bool = False,
 ) -> RoomInterventionSpec | None:
@@ -1054,7 +1060,7 @@ async def _save_spec(
 
     def change(current: RoomInterventionSpec | None) -> RoomInterventionSpec:
         before = current if current is not None or read is None else without_requests(read)
-        merged = _merged_spec(fresh, before, analysis)
+        merged = _merged_spec(fresh, before, analysis, library)
         return without_requests(merged) if leaving else merged
 
     try:
@@ -1113,7 +1119,9 @@ async def _saved_for_the_card(
             return result
         if result.unit.section_id in priced and _loses_the_works(analysed.fresh, result.before):
             return result
-        written = await _save_spec(project_id, result.unit.spec_key, analysed.fresh, result.before, analysed.validated)
+        written = await _save_spec(
+            project_id, result.unit.spec_key, analysed.fresh, result.before, analysed.validated, analysed.library
+        )
         if written is None:
             return result
         stored = written if not same_confirmations(written, result.before) else result.before
@@ -1134,7 +1142,7 @@ async def _empty_the_card(off_card: list[_UnitResult], project_id: str, taken_ou
     id) loses its limits: "tenete il pavimento che c'è" empties the room and still holds."""
     await asyncio.gather(*(
         _save_spec(
-            project_id, r.unit.spec_key, r.analysed.fresh, r.before, r.analysed.validated,
+            project_id, r.unit.spec_key, r.analysed.fresh, r.before, r.analysed.validated, r.analysed.library,
             leaving=r.unit.section_id in taken_out,
         )
         for r in off_card if r.analysed.fresh is not None
@@ -1164,6 +1172,7 @@ def _expansion(
     # Nothing said, stored or seen: `expand` takes the reserve.
     windows = unit_windows(for_expansion.windows, rows, seen) if for_expansion.windows or rows or seen else []
     requests = merge_requests(stored.client_requests if stored is not None else [], analysis.client_requests)
+    for_expansion, requests = settled_analysis(for_expansion, requests, stored, library or _NO_LIBRARY)
     expansion = expand_checked(
         for_expansion, library or _NO_LIBRARY, price_book_units(), used, requests,
         quoted_skus=quoted_skus, room_type=room_type, prezzario=prezzario, windows=windows,
@@ -1265,7 +1274,7 @@ async def _analyse(
     if fresh is not None and stored is not None and (keeps_stored or not persist_specs):
         await _save_constraints(project_id, unit.spec_key, fresh.client_requests)
     elif fresh is not None and stored_specs is not None and persist_specs:
-        spec = await _save_spec(project_id, unit.spec_key, fresh, stored, validated)
+        spec = await _save_spec(project_id, unit.spec_key, fresh, stored, validated, library)
         if spec is not None and not same_confirmations(spec, stored):
             # The client confirmed on the card during the analysis: the lines follow it.
             stored = spec
@@ -1301,11 +1310,12 @@ def _checked(
         *analysed.calculation_notes, *analysed.work_notes, *analysed.asked_notes,
         *choice_checks(analysed.validated, stored),
         *(check.message for check in window_check_items(analysed.validated, stored)),
+        *(check.message for check in package_choice_checks(analysed.validated, stored, analysed.library or _NO_LIBRARY)),
     ]
     spec = written
     if analysed.fresh is not None:
         measure_notes = apply_confirmations(analysed.fresh, stored)[1]
-        spec = _merged_spec(analysed.fresh, stored, analysed.validated) if spec is None else spec
+        spec = _merged_spec(analysed.fresh, stored, analysed.validated, analysed.library) if spec is None else spec
         notes = [*measure_notes, *notes]
     if notes:
         checks = [ExpansionWarning("admin_check", note) for note in notes]

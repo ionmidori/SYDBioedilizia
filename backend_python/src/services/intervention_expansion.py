@@ -490,7 +490,7 @@ def _line_quantity(
     return qty
 
 
-def _chosen_items(assembly: Assembly, chosen: set[str]) -> list[tuple[AssemblySku, bool]]:
+def chosen_items(assembly: Assembly, chosen: set[str]) -> list[tuple[AssemblySku, bool]]:
     """The package lines the chosen conditions select, each with whether it is a
     default alternative (no condition of its phase was chosen)."""
     items: list[tuple[AssemblySku, bool]] = []
@@ -522,7 +522,7 @@ def _expand_package(
         if condition.conditional in conditions:
             draft.warnings.append(ExpansionWarning("admin_check", condition.warning))
             extra_range |= dict.fromkeys(condition.skus, condition.high_share)
-    for item, defaulted in _chosen_items(assembly, conditions):
+    for item, defaulted in chosen_items(assembly, conditions):
         qty = _line_quantity(item.qty_formula, measures, item.sku, draft)
         if qty is None:
             continue
@@ -546,7 +546,7 @@ def _expand_package(
             draft.add_manual(manual.work, "package")
 
 
-def _merged_choices(packages: Sequence[PackageChoice]) -> dict[str, set[str]]:
+def merged_conditions(packages: Sequence[PackageChoice] | Sequence[StoredPackage]) -> dict[str, set[str]]:
     """Package id → conditions, a package chosen twice counted once."""
     merged: dict[str, set[str]] = {}
     for choice in packages:
@@ -1012,7 +1012,7 @@ def expand(
     by_id = {assembly.id: assembly for assembly in library.assemblies}
     chosen: list[Assembly] = []
     repeated = repeated_packages(analysis, library)
-    for assembly_id, conditions in _merged_choices(analysis.packages).items():
+    for assembly_id, conditions in merged_conditions(analysis.packages).items():
         assembly = by_id.get(assembly_id)
         if assembly is None:
             draft.warnings.append(ExpansionWarning("unknown_package", f"Pacchetto sconosciuto ignorato: {assembly_id}"))
@@ -1117,7 +1117,7 @@ def spec_from_analysis(
         ],
         packages=[
             StoredPackage(assembly_id=assembly_id, conditions=sorted(conditions))
-            for assembly_id, conditions in _merged_choices(analysis.packages).items()
+            for assembly_id, conditions in merged_conditions(analysis.packages).items()
         ],
         element_choices=[
             StoredElementChoice(element=element, action=action)

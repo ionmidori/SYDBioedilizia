@@ -19,6 +19,7 @@ from src.schemas.intervention_spec import (
     StoredMeasure,
     StoredMeasureSource,
     StoredPackage,
+    StoredPackageChoice,
 )
 from src.schemas.windows import StoredWindow
 from src.services.insight_engine import ElementChoice, InsightAnalysis, SpecMeasure
@@ -641,3 +642,49 @@ def test_equal_groups_of_the_chat_that_the_card_has_in_one_row_are_no_news() -> 
     one = {"kind": "finestra", "count": 1, "width_m": 1.2, "height_m": 1.4}
 
     assert window_check_items(_says(one, one), card) == []
+
+
+# ── The choices of a package (L5, PR 5) ──────────────────────────────────────
+
+def _laying(option: str) -> StoredPackageChoice:
+    return StoredPackageChoice(assembly_id="ASM-PAVIMENTO", choice="posa_pavimento", option=option)
+
+
+def _with_floor(*chosen: StoredPackageChoice, package: str = "ASM-PAVIMENTO") -> RoomInterventionSpec:
+    return _spec().model_copy(update={
+        "packages": [StoredPackage(assembly_id=package)], "package_choices": list(chosen),
+    })
+
+
+def test_a_confirmed_choice_survives_a_new_analysis() -> None:
+    """Even while the analysis leaves the package out: it comes back as confirmed."""
+    without, notes = apply_confirmations(_with_floor(package="ASM-BAGNO-FULL"), _with_floor(_laying("sopra")))
+    assert without.package_choices == [_laying("sopra")] and notes == []
+
+    back, _ = apply_confirmations(_with_floor(), without)
+    assert back.package_choices == [_laying("sopra")]
+
+
+def test_package_choices_count_among_the_confirmations() -> None:
+    chat = _with_floor(_laying("sopra"))
+
+    kept = confirmations_only(chat)
+    assert kept is not None and kept.package_choices == [_laying("sopra")] and kept.packages == []
+    assert same_confirmations(chat, kept)
+    assert not same_confirmations(None, chat)
+    assert not same_confirmations(chat, _with_floor(_laying("togliere")))
+    assert "Posa del pavimento: Posare sopra" in unassigned_note(chat, ["Posa del pavimento: Posare sopra"])
+
+
+def test_a_package_choice_answers_its_check_only_when_it_changes() -> None:
+    check = StoredAdminCheck(message="la nuova analisi indica altro", element="ASM-PAVIMENTO:posa_pavimento")
+    spec = _with_floor(_laying("sopra")).model_copy(update={"admin_checks": [check]})
+
+    def chosen(option: str) -> ConfirmationUpdate:
+        return ConfirmationUpdate.model_validate({"package_choices": [_laying(option).model_dump()]})
+
+    assert confirm(spec, chosen("sopra")).admin_checks == [check]
+    changed = confirm(spec, chosen("togliere"))
+    assert changed.admin_checks == [] and changed.package_choices == [_laying("togliere")]
+    first = confirm(spec.model_copy(update={"package_choices": []}), chosen("sopra"))
+    assert first.admin_checks == [] and first.package_choices == [_laying("sopra")]

@@ -11,10 +11,20 @@ import {
   choiceVoice,
   measurePending,
   measureVoice,
+  packageChoiceVoice,
   windowVoice,
 } from './pending';
-import { ChoiceRowEditor, MeasureRowEditor, WindowRowEditor } from './RowEditor';
-import { NO_VALUE_LABEL, SOURCE_LABEL, capitalize, formatMeasure, measureName, splitUnit, windowRowText } from './text';
+import { ChoiceRowEditor, MeasureRowEditor, PackageChoiceRowEditor, WindowRowEditor } from './RowEditor';
+import {
+  NO_VALUE_LABEL,
+  SOURCE_LABEL,
+  capitalize,
+  formatMeasure,
+  measureName,
+  packageChoiceNote,
+  splitUnit,
+  windowRowText,
+} from './text';
 
 interface ConfirmationSectionProps {
   section: SectionState;
@@ -85,8 +95,8 @@ function AddWindowButton({
  * One quote section (a room), as the summary of the request (card-recap flow, U3). On top, under
  * "Da completare", the measures the client has to answer (missing, in conflict, a new value from the
  * chat, a photo reading or SYD's estimate), all together under one "Conferma". Below, the summary:
- * what the client said, what the code computed and the element choices, each with where it comes
- * from and its own "Modifica", that opens only that voice. When the card is read again the fields
+ * what the client said, what the code computed, the element and package choices and the windows,
+ * each with where it comes from and its own "Modifica", that opens only that voice. When the card is read again the fields
  * follow the server, except the ones the client touched: what they are typing is never lost.
  */
 export function ConfirmationSection({
@@ -225,6 +235,28 @@ export function ConfirmationSection({
           />
         ) : (
           <ConfirmedRow key={voice} label={choice.label} value={capitalize(chosen)} {...rowProps(voice)} />
+        );
+      })}
+      {section.package_choices.map((choice) => {
+        const voice = packageChoiceVoice(choice);
+        const chosen = choice.options.find(({ option }) => option === choice.option)?.label ?? choice.option;
+        return editingVoice === voice ? (
+          <PackageChoiceRowEditor
+            key={voice}
+            voice={choice}
+            saving={saving?.voice === voice}
+            locked={locked}
+            onSave={(update) => onConfirm(update, voice)}
+            onCancel={onCancelEdit}
+          />
+        ) : (
+          <ConfirmedRow
+            key={voice}
+            label={choice.label}
+            value={chosen}
+            note={packageChoiceNote(choice)}
+            {...rowProps(voice)}
+          />
         );
       })}
       {section.windows.map((row, index) => {

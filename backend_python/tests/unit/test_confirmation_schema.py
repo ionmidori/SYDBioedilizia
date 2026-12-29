@@ -69,3 +69,32 @@ def test_invalid_shown_rows_are_rejected(rows: list[dict]) -> None:
 def test_shown_rows_alone_are_not_a_confirmation() -> None:
     with pytest.raises(ValidationError, match="without the new ones"):
         ConfirmationUpdate.model_validate({"measures": [{"name": "mq", "value": 6}], "windows_before": [_WINDOW]})
+
+
+# Package choices (L5, PR 5)
+
+_CHOICE = {"assembly_id": "ASM-PAVIMENTO", "choice": "posa_pavimento", "option": "sopra"}
+
+
+def test_a_package_choice_alone_is_a_confirmation() -> None:
+    update = ConfirmationUpdate.model_validate({"package_choices": [_CHOICE]})
+    assert update.package_choices[0].option == "sopra"
+
+
+@pytest.mark.parametrize("choices", [
+    pytest.param([_CHOICE, {**_CHOICE, "option": "togliere"}], id="same-choice-twice"),
+    pytest.param([{**_CHOICE, "option": ""}], id="empty-option"),
+    pytest.param([{**_CHOICE, "choice": "c" * 65}], id="choice-too-long"),
+    pytest.param([{**_CHOICE, "label": "Posa"}], id="extra-field"),
+    pytest.param([{**_CHOICE, "choice": f"c{i}"} for i in range(33)], id="too-many"),
+])
+def test_invalid_package_choices_are_rejected(choices: list[dict]) -> None:
+    with pytest.raises(ValidationError):
+        ConfirmationUpdate.model_validate({"package_choices": choices})
+
+
+def test_the_same_choice_of_two_packages_is_two_choices() -> None:
+    update = ConfirmationUpdate.model_validate(
+        {"package_choices": [_CHOICE, {**_CHOICE, "assembly_id": "ASM-CUCINA-FULL"}]}
+    )
+    assert len(update.package_choices) == 2

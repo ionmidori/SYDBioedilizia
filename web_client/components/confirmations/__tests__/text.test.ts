@@ -1,4 +1,4 @@
-import { countLabel, formatMeasure, measureName, splitUnit } from '../text';
+import { countLabel, formatMeasure, measureName, packageChoiceNote, splitUnit } from '../text';
 
 describe('measure text', () => {
   it('splits the unit off a backend label', () => {
@@ -24,5 +24,15 @@ describe('measure text', () => {
     expect(countLabel(1, 'voce', 'voci')).toBe('1 voce');
     expect(countLabel(10, 'voce', 'voci')).toBe('10 voci');
     expect(countLabel(0, 'lavoro', 'lavori')).toBe('0 lavori');
+  });
+});
+
+describe('where a package choice comes from', () => {
+  it.each([
+    [{ confirmed: false, defaulted: true }, 'scelta predefinita'],
+    [{ confirmed: false, defaulted: false }, 'dalla tua descrizione'],
+    [{ confirmed: true, defaulted: false }, undefined],
+  ])('%o reads %s', (from, note) => {
+    expect(packageChoiceNote(from)).toBe(note);
   });
 });

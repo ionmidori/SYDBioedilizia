@@ -177,6 +177,41 @@ describe('confirmation schemas (Golden Sync with schemas/confirmation.py)', () =
   });
 });
 
+describe('package choices (L5, PR 5)', () => {
+  const CHOICE = { assembly_id: 'ASM-PAVIMENTO', choice: 'posa_pavimento', option: 'sopra' };
+
+  it('takes a package choice alone', () => {
+    expect(confirmationUpdateSchema.parse({ package_choices: [CHOICE] }).package_choices).toEqual([CHOICE]);
+  });
+
+  it('leaves the key out of a body without choices', () => {
+    const body = confirmationUpdateSchema.parse({ measures: [{ name: 'mq', value: 6 }] });
+    expect(body).not.toHaveProperty('package_choices');
+  });
+
+  it.each([
+    ['the same choice twice', [CHOICE, { ...CHOICE, option: 'togliere' }]],
+    ['an empty option', [{ ...CHOICE, option: '' }]],
+    ['an unknown field', [{ ...CHOICE, label: 'Posa' }]],
+    ['more than 32 choices', Array.from({ length: 33 }, (_, i) => ({ ...CHOICE, choice: `c${i}` }))],
+  ])('rejects %s', (_label, choices) => {
+    expect(confirmationUpdateSchema.safeParse({ package_choices: choices }).success).toBe(false);
+  });
+
+  it('takes the same choice of two packages', () => {
+    const choices = [CHOICE, { ...CHOICE, assembly_id: 'ASM-CUCINA-FULL' }];
+    expect(confirmationUpdateSchema.safeParse({ package_choices: choices }).success).toBe(true);
+  });
+
+  it('reads a state from a backend that does not say a choice is the default', () => {
+    const state = {
+      ...STATE,
+      sections: [{ ...STATE.sections[0], package_choices: [{ ...CHOICE, label: 'Posa', confirmed: false, options: [] }] }],
+    };
+    expect(confirmationStateSchema.parse(state).sections[0].package_choices[0].defaulted).toBe(false);
+  });
+});
+
 describe('price estimate (Golden Sync with schemas/price_range.py)', () => {
   const FULL = { low: 1100, high: 1400, precision: 90, policy_version: '1.0.0' };
 

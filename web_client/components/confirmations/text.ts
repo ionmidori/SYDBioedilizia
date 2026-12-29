@@ -1,4 +1,11 @@
-import type { MeasureSource, WindowKind, WindowOpening, WindowSource, WindowState } from '@/types/confirmation';
+import type {
+  MeasureSource,
+  PackageChoiceState,
+  WindowKind,
+  WindowOpening,
+  WindowSource,
+  WindowState,
+} from '@/types/confirmation';
 
 /** The backend labels start in lower case ("pavimento della stanza (m²)", "lascia in posa"). */
 /** A measure as the client reads it ("1.250,5"). */
@@ -34,6 +41,12 @@ export const SOURCE_LABEL: Record<MeasureSource, string> = {
   confirmed: 'confermata',
   calculated: 'calcolata dalle misure della stanza',
 };
+
+/** Where the option of a package comes from, while the client has not confirmed it. */
+export function packageChoiceNote({ confirmed, defaulted }: Pick<PackageChoiceState, 'confirmed' | 'defaulted'>) {
+  if (defaulted) return 'scelta predefinita';
+  return confirmed ? undefined : SOURCE_LABEL.brief;
+}
 
 /** A side as the client reads it ("1,20"). */
 export const formatSide = (metres: number) =>

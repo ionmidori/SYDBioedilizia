@@ -156,7 +156,7 @@ def test_a_section_reads_its_windows_and_package_choices():
         }],
         "package_choices": [{
             "assembly_id": "ASM-INFISSI", "choice": "materiale_infissi", "label": "Finestre in",
-            "option": "pvc", "confirmed": False, "options": [{"option": "pvc", "label": "PVC"}],
+            "option": "pvc", "confirmed": False, "defaulted": True, "options": [{"option": "pvc", "label": "PVC"}],
         }],
     }
     assert SectionState.model_validate(data).model_dump() == data

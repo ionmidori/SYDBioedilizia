@@ -7,21 +7,30 @@ interface SegmentedFieldProps<T extends string> {
   value: T | null;
   disabled: boolean;
   onChange: (value: T) => void;
+  /** Options in a column under the name, each as wide as the field: for long or many labels. */
+  stacked?: boolean;
 }
 
 /** One of a few options, as a segmented control of radios. */
-export function SegmentedField<T extends string>({ label, options, value, disabled, onChange }: SegmentedFieldProps<T>) {
+export function SegmentedField<T extends string>({
+  label,
+  options,
+  value,
+  disabled,
+  onChange,
+  stacked = false,
+}: SegmentedFieldProps<T>) {
   const groupId = useId();
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+    <div className={stacked ? 'flex flex-col gap-1.5' : 'flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5'}>
       <span id={`${groupId}-label`} className="min-w-0 text-sm font-medium text-ink">
         {label}
       </span>
       <div
         role="radiogroup"
         aria-labelledby={`${groupId}-label`}
-        className="inline-flex rounded-xl border border-line-strong bg-surface p-0.5"
+        className={`${stacked ? 'flex flex-col' : 'inline-flex'} rounded-xl border border-line-strong bg-surface p-0.5`}
       >
         {options.map((option) => (
           <label key={option.value} className="relative cursor-pointer">

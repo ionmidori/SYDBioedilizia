@@ -1,6 +1,6 @@
 """What the client confirmed on the card, against a new analysis (Phase 140, step 3).
 
-A measure or an element choice the client confirmed changes only from the card.
+A measure, an element choice or a package choice the client confirmed changes only from the card.
 A new analysis that gives another value leaves it in place: the new value is
 kept as a proposal the card shows to the client, and the team gets a check
 (`admin_check`). What the card confirms (`confirm`) is expanded again by code,
@@ -21,6 +21,7 @@ from src.schemas.intervention_spec import (
     StoredElementChoice,
     StoredMeasure,
     StoredMeasureSource,
+    StoredPackageChoice,
 )
 from src.schemas.windows import StoredWindow
 from src.services.client_requests import merge_requests, without_lifted_limits
@@ -32,6 +33,7 @@ from src.services.intervention_expansion import (
     conflict_check,
     requested_actions,
 )
+from src.services.package_choices import choice_key
 from src.services.window_measures import card_disagreements, card_rows, confirmed_group, window_text
 
 # The measure a check on the windows is filed under: saving the rows answers it.
@@ -52,6 +54,11 @@ def _confirmed_measures(spec: RoomInterventionSpec) -> dict[str, StoredMeasure]:
 
 def _confirmed_choices(spec: RoomInterventionSpec) -> dict[str, StoredElementChoice]:
     return {c.element: c for c in spec.element_choices if c.confirmed}
+
+
+def _package_choices(spec: RoomInterventionSpec) -> dict[str, StoredPackageChoice]:
+    """Every stored one is confirmed: only the card writes them."""
+    return {choice_key(c.assembly_id, c.choice): c for c in spec.package_choices}
 
 
 def _settled(spec: RoomInterventionSpec) -> RoomInterventionSpec:
@@ -204,8 +211,12 @@ def apply_confirmations(
 
     chosen = _confirmed_choices(stored)
     choices = [*chosen.values(), *(c for c in fresh.element_choices if c.element not in chosen)]
+    packaged = _package_choices(stored)
     merged = fresh.model_copy(update={
         "measures": measures, "element_choices": choices,
+        "package_choices": [
+            *packaged.values(), *(c for key, c in _package_choices(fresh).items() if key not in packaged),
+        ],
         "windows": _confirmed_windows(stored) or fresh.windows,
         "admin_checks": capped_checks([*fresh.admin_checks, *conflict_checks]),
         "client_requests": merge_requests(stored.client_requests, fresh.client_requests),
@@ -246,13 +257,14 @@ def window_check_items(analysis: InsightAnalysis, stored: RoomInterventionSpec |
     ] if (rows := _confirmed_windows(stored)) else []
 
 
-def unassigned_note(spec: RoomInterventionSpec) -> str:
+def unassigned_note(spec: RoomInterventionSpec, package_choices: Sequence[str] = ()) -> str:
     """The team's check for what the client confirmed in a chat without rooms, when
-    the project then has several rooms: no section takes it (whose was it?)."""
+    the project then has several rooms: no section takes it (whose was it?).
+    `package_choices`: their words, from the library (`choice_texts`)."""
     measures = [f"{MEASURE_LABELS.get(m.name, m.name)} {_number(m.value)}" for m in _confirmed_measures(spec).values()]
     choices = [f"{c.element}: {ACTION_LABELS[c.action]}" for c in _confirmed_choices(spec).values()]
     windows = [window_text(row) for row in _confirmed_windows(spec)]
-    found = "; ".join([*measures, *choices, *windows])
+    found = "; ".join([*measures, *choices, *package_choices, *windows])
     return (
         f"Conferme fatte in chat prima delle stanze, non assegnate a una stanza: {found}. "
         "Il cliente le conferma di nuovo sulla stanza giusta"
@@ -269,7 +281,7 @@ def confirmations_only(spec: RoomInterventionSpec | None) -> RoomInterventionSpe
     measures = list(_confirmed_measures(spec).values())
     choices = list(_confirmed_choices(spec).values())
     windows = _confirmed_windows(spec)
-    if not (measures or choices or windows):
+    if not (measures or choices or windows or spec.package_choices):
         return None
     return spec.model_copy(update={
         "measures": measures, "element_choices": choices, "windows": windows, "packages": [], "extra_items": [],
@@ -300,12 +312,15 @@ def expansion_inputs(
     return updated, {**measures, **confirmed}
 
 
-def _confirmed_values(spec: RoomInterventionSpec | None) -> tuple[dict[str, float], dict[str, ElementAction]]:
+def _confirmed_values(
+    spec: RoomInterventionSpec | None,
+) -> tuple[dict[str, float], dict[str, ElementAction], dict[str, str]]:
     if spec is None:
-        return {}, {}
+        return {}, {}, {}
     return (
         {name: m.value for name, m in _confirmed_measures(spec).items()},
         {element: c.action for element, c in _confirmed_choices(spec).items()},
+        {key: c.option for key, c in _package_choices(spec).items()},
     )
 
 
@@ -316,8 +331,8 @@ def same_confirmations(a: RoomInterventionSpec | None, b: RoomInterventionSpec |
 
 def confirm(spec: RoomInterventionSpec, update: ConfirmationUpdate) -> RoomInterventionSpec:
     """The section's spec with what the client confirmed on the card: each measure
-    becomes the client's (any proposal is answered), each element choice and the
-    windows too (`card_rows`), and
+    becomes the client's (any proposal is answered), each element choice, package
+    choice and the windows too (`card_rows`), and
     the team's checks on what was just confirmed are answered. An element they now
     choose to replace loses the limits they had set on it."""
     measures = {m.name: StoredMeasure(name=m.name, value=m.value, source="confirmed") for m in update.measures}
@@ -325,14 +340,22 @@ def confirm(spec: RoomInterventionSpec, update: ConfirmationUpdate) -> RoomInter
         c.element: StoredElementChoice(element=c.element, action=c.action, confirmed=True)
         for c in update.element_choices
     }
+    packaged = {
+        choice_key(c.assembly_id, c.choice): StoredPackageChoice(
+            assembly_id=c.assembly_id, choice=c.choice, option=c.option
+        )
+        for c in update.package_choices
+    }
     stored_names = {m.name for m in spec.measures}
     stored_elements = {c.element for c in spec.element_choices}
     # The card sends every value of the section: only a value the client changed (or
     # confirmed for the first time) answers a check, not the same one confirmed again.
-    was_measure, was_choice = _confirmed_values(spec)
+    was_measure, was_choice, was_packaged = _confirmed_values(spec)
     answered_measures = {name for name, m in measures.items() if was_measure.get(name) != m.value}
     answered_choices = {element for element, c in choices.items() if was_choice.get(element) != c.action}
     replaced = {element for element in answered_choices if choices[element].action == "replace"}
+    answered_packages = {key for key, c in packaged.items() if was_packaged.get(key) != c.option}
+    stored_packages = _package_choices(spec)
     windows = spec.windows
     if update.windows is not None:
         windows = card_rows(update.windows, spec.windows)
@@ -343,7 +366,11 @@ def confirm(spec: RoomInterventionSpec, update: ConfirmationUpdate) -> RoomInter
         "client_requests": without_lifted_limits(spec.client_requests, replaced),
         "admin_checks": [
             c for c in spec.admin_checks
-            if c.measure not in answered_measures and c.element not in answered_choices
+            if c.measure not in answered_measures and c.element not in answered_choices | answered_packages
+        ],
+        "package_choices": [
+            *(packaged.get(key, c) for key, c in stored_packages.items()),
+            *(c for key, c in packaged.items() if key not in stored_packages),
         ],
         "measures": [
             *(measures.get(m.name, m) for m in spec.measures),
