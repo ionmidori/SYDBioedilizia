@@ -218,6 +218,15 @@ def _reset_photo_measurements():
             state.clear()
 
 
+@pytest.fixture(autouse=True)
+def _reset_rooms_asked():
+    """The rooms already asked for a measure are process state, keyed by project."""
+    yield
+    vision = sys.modules.get("src.services.room_photo_vision")
+    if vision is not None:
+        vision._asked.clear()
+
+
 @pytest.fixture
 def mock_env_development(monkeypatch):
     """Set environment to development mode (bypasses quotas)."""

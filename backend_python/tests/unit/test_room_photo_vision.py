@@ -78,6 +78,7 @@ def _repo(room: RoomSchema, files: list[dict]) -> MagicMock:
     repo.require_room = AsyncMock(return_value=room)
     repo.files_for_room = AsyncMock(return_value=files)
     repo.update_photo_estimate = AsyncMock()
+    repo.photos_uploaded_after = AsyncMock(return_value=[])
     return repo
 
 
@@ -463,6 +464,154 @@ async def test_an_unreadable_room_never_raises(env, caplog, error):
 
 def test_the_general_room_is_never_requested():
     assert vision.request_room_vision(PROJECT, DEFAULT_ROOM_ID, ["preventivo"]) is None
+
+
+# ── Every room at a quote turn: few reads ───────────────────────────────────
+
+async def _rooms_requested(rooms: dict, *texts: str) -> None:
+    task = vision.request_rooms_vision(PROJECT, rooms, texts)
+    assert task is not None
+    await task
+
+
+def _uploaded(file_id: str, seconds: float, room_id: str = ROOM) -> dict:
+    return {**_file(file_id), "roomId": room_id, "uploadedAt": utc_now() + timedelta(seconds=seconds)}
+
+
+def _memory_expires(monkeypatch) -> None:
+    now = vision.monotonic()
+    monkeypatch.setattr(vision, "monotonic", lambda: now + vision._ASKED_SECONDS + 1)
+
+
+async def test_measured_rooms_cost_one_query_for_the_whole_home(env):
+    calls, now = env(_room(), []), utc_now()
+    older = now - timedelta(days=2)
+    await _rooms_requested({ROOM: now, "r_bagno": older}, "vorrei un preventivo")
+    calls.repo.require_room.assert_not_awaited()
+    calls.repo.files_for_room.assert_not_awaited()
+    calls.repo.photos_uploaded_after.assert_awaited_once_with(PROJECT, older)
+
+
+async def test_photos_already_considered_are_not_read_again(env):
+    """The next turn asks only for the photos uploaded after the last look."""
+    calls, before = env(_room(), []), utc_now()
+    rooms = {ROOM: before - timedelta(days=2)}
+    await _rooms_requested(rooms, "vorrei un preventivo")
+    await _rooms_requested(rooms, "sono 18 mq")
+    assert calls.repo.photos_uploaded_after.await_args.args[1] >= before
+
+
+async def test_only_the_room_with_a_new_photo_is_asked(env):
+    """Room B was measured after its photo: the photo is not new for it."""
+    calls = env(_room(), [_file("f1")])
+    calls.repo.photos_uploaded_after.return_value = [_uploaded("f1", -60), _uploaded("b1", -60, "r_bagno")]
+    rooms = {ROOM: utc_now() - timedelta(hours=1), "r_bagno": utc_now()}
+    await _rooms_requested(rooms, "vorrei un preventivo")
+    assert {c.args[1] for c in calls.repo.require_room.await_args_list} == {ROOM}
+    calls.measure.assert_awaited_once()
+
+
+async def test_a_photo_without_a_room_asks_nothing(env):
+    calls = env(_room(), [])
+    calls.repo.photos_uploaded_after.return_value = [{**_file("f1"), "uploadedAt": utc_now()}]
+    await _rooms_requested({ROOM: utc_now() - timedelta(hours=1)}, "vorrei un preventivo")
+    calls.repo.require_room.assert_not_awaited()
+
+
+async def test_a_room_without_photos_is_asked_once(env):
+    calls = env(_room(), [])
+    await _rooms_requested({ROOM: None}, "vorrei un preventivo")
+    calls.repo.require_room.reset_mock()
+    await _rooms_requested({ROOM: None}, "sono 18 mq")
+    calls.repo.require_room.assert_not_awaited()
+
+
+async def test_a_new_photo_is_asked_at_once_after_the_mark(env):
+    calls = env(_room(), [])
+    await _rooms_requested({ROOM: None}, "vorrei un preventivo")
+    calls.repo.files_for_room.return_value = [_file("f1")]
+    calls.repo.photos_uploaded_after.return_value = [_uploaded("f1", 1)]
+    await _rooms_requested({ROOM: None}, "ecco la foto")
+    calls.measure.assert_awaited_once()
+
+
+async def test_a_failed_measurement_is_asked_again_when_the_mark_expires(env, monkeypatch):
+    calls = env(_room(), [_file("f1")], measure=AsyncMock(side_effect=MeasurementError("bad reply")))
+    await _rooms_requested({ROOM: None}, "vorrei un preventivo")
+    calls.repo.require_room.reset_mock()
+    await _rooms_requested({ROOM: None}, "sono 18 mq")
+    calls.repo.require_room.assert_not_awaited()
+    _memory_expires(monkeypatch)
+    await _rooms_requested({ROOM: None}, "allora?")
+    calls.repo.require_room.assert_awaited()
+
+
+async def test_a_new_photo_that_failed_is_found_again_when_the_mark_expires(env, monkeypatch):
+    """The room keeps its old estimate: the photo is newer than it, so it is asked again."""
+    old = utc_now() - timedelta(hours=1)
+    calls = env(_room(), [_file("f1")])
+    calls.repo.photos_uploaded_after.return_value = [_uploaded("f1", -60)]
+    await _rooms_requested({ROOM: old}, "vorrei un preventivo")
+    calls.repo.require_room.reset_mock()
+    await _rooms_requested({ROOM: old}, "sono 18 mq")
+    calls.repo.require_room.assert_not_awaited()
+    _memory_expires(monkeypatch)
+    await _rooms_requested({ROOM: old}, "allora?")
+    assert calls.repo.photos_uploaded_after.await_args.args[1] == old
+    calls.repo.require_room.assert_awaited()
+
+
+async def test_windows_named_after_the_mark_ask_the_room_once_more(env):
+    calls = env(_room_with_given_measures(), [_file("f1")])
+    await _rooms_requested({ROOM: None}, "sono 18 mq")
+    calls.measure.assert_not_awaited()
+    await _rooms_requested({ROOM: None}, "sono 18 mq", "cambio le finestre")
+    calls.measure.assert_awaited_once()
+    calls.repo.require_room.reset_mock()
+    await _rooms_requested({ROOM: None}, "sono 18 mq", "cambio le finestre", "sono due")
+    calls.repo.require_room.assert_not_awaited()
+
+
+async def test_a_room_that_could_not_be_read_is_asked_at_the_next_turn(env):
+    calls = env(_room(), [_file("f1")])
+    calls.repo.require_room.side_effect = vision.GoogleAPIError("down")
+    await _rooms_requested({ROOM: None}, "vorrei un preventivo")
+    calls.repo.require_room.side_effect = None
+    await _rooms_requested({ROOM: None}, "sono 18 mq")
+    calls.measure.assert_awaited_once()
+
+
+async def test_new_photos_not_read_never_raise_and_are_looked_for_again(env, caplog):
+    calls, old = env(_room(), [_file("f1")]), utc_now() - timedelta(hours=1)
+    calls.repo.photos_uploaded_after.side_effect = vision.GoogleAPIError("down")
+    await _rooms_requested({ROOM: old}, "vorrei un preventivo")
+    assert [r.levelname for r in caplog.records if "[RoomVision]" in r.message] == ["WARNING"]
+    calls.repo.photos_uploaded_after.side_effect = None
+    await _rooms_requested({ROOM: old}, "sono 18 mq")
+    assert calls.repo.photos_uploaded_after.await_args.args[1] == old
+
+
+def test_no_room_or_vision_off_asks_nothing(monkeypatch):
+    assert vision.request_rooms_vision(PROJECT, {}, ["preventivo"]) is None
+    monkeypatch.setattr(vision.settings, "ROOM_VISION_ENABLED", False)
+    assert vision.request_rooms_vision(PROJECT, {ROOM: None}, ["preventivo"]) is None
+
+
+def test_only_a_complete_estimate_dates_the_room():
+    stored = _estimate("0" * 64)
+    assert vision.measured_at(_room(estimate=stored)) == stored.at
+    assert vision.measured_at(_room(estimate=_estimate("0" * 64, net=False))) is None
+    assert vision.measured_at(_room()) is None
+
+
+async def test_the_photos_uploaded_after_a_moment(monkeypatch):
+    db, moment = FakeDb(), utc_now()
+    files = ("projects", PROJECT, "files")
+    db.docs[(*files, "old")] = {"type": "image", "uploadedAt": moment}
+    db.docs[(*files, "new")] = {"type": "image", "roomId": ROOM, "uploadedAt": moment + timedelta(seconds=1)}
+    db.docs[(*files, "render")] = {"type": "render", "roomId": ROOM, "uploadedAt": moment + timedelta(seconds=1)}
+    monkeypatch.setattr(room_repository, "get_async_firestore_client", lambda: db)
+    assert [f["id"] for f in await RoomRepository().photos_uploaded_after(PROJECT, moment)] == ["new"]
 
 
 # ── Reuse: quote and brief ──────────────────────────────────────────────────

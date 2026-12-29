@@ -5,14 +5,15 @@ The measurement costs a model call per photo and only the quote reads it, so a p
 sent to see a rendering, or for an analysis, waits. A room tool asks for the measure
 only when the turn is `quote`'s or the client has chosen a quote; every time `quote`
 starts, every room of the project is asked (the draft analyses each of them).
-`request_room_vision` decides whether the photos can still add something, so asking a
-room already measured costs no model call. No "already asked" mark is kept: photos
-reach a room also on turns no callback sees (a chip upload, a move in the gallery).
+`request_rooms_vision` reads only the rooms whose photos can still add something: when
+each was measured is in the room index, read with the turn.
 
 Nothing is written to the session state: from `quote`'s callback that would add an event
 before the model call, and a video the model refuses would no longer be retried.
 """
 from __future__ import annotations
+
+from datetime import datetime
 
 from google.adk.agents.callback_context import CallbackContext
 from google.adk.tools import ToolContext
@@ -22,7 +23,7 @@ from src.adk.turn_reading import READ_ERRORS, client_talk
 from src.core.logger import get_logger
 from src.schemas.room import DEFAULT_ROOM_ID
 from src.services.path_choice import PathChoice, path_choice
-from src.services.room_photo_vision import request_room_vision
+from src.services.room_photo_vision import request_room_vision, request_rooms_vision
 
 logger = get_logger(__name__)
 
@@ -54,10 +55,12 @@ async def measure_rooms_for_quote(callback_context: CallbackContext) -> None:
     except READ_ERRORS as e:
         logger.warning(f"[RoomVisionGate] Turn not read, no measurement now: {type(e).__name__}")
         return None
-    rooms = [r["room_id"] for r in state.get(ROOMS_STATE_KEY) or [] if r["room_id"] != DEFAULT_ROOM_ID]
-    for room_id in rooms:
-        request_room_vision(callback_context.session.id, room_id, texts)
+    rooms = {
+        r["room_id"]: datetime.fromisoformat(at) if (at := r.get("measured_at")) else None
+        for r in state.get(ROOMS_STATE_KEY) or [] if r["room_id"] != DEFAULT_ROOM_ID
+    }
     if rooms:
+        request_rooms_vision(callback_context.session.id, rooms, texts)
         _log("quote_started")
     return None
 

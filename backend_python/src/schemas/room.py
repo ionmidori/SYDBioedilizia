@@ -81,7 +81,7 @@ _Sha256 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 
 
 class PhotoEstimate(BaseModel):
-    """What SYD measured from the room's photos when the client picked the room
+    """What SYD measured from the room's photos for a quote
     (`services/room_photo_vision.py`): an estimate, never the client's value."""
     model_config = ConfigDict(extra="forbid")
 

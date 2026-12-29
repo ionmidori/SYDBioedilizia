@@ -1,5 +1,5 @@
 """
-Measures of a room estimated from its photos when one is filed or the client picks the room.
+Measures of a room estimated from its photos, when a quote needs them.
 
 A room is measured here, in the background, when its measures are asked for a quote
 (`request_room_vision`). The reference photo (`reference_photo_id`, else
@@ -16,7 +16,10 @@ quote asks for the measurement itself when no estimate fits. Both go through
 import asyncio
 import hashlib
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
+from time import monotonic
 
 import httpx
 from google.api_core.exceptions import GoogleAPIError
@@ -26,6 +29,7 @@ from pydantic import ValidationError
 from src.adk.background import run_in_background
 from src.core.config import settings
 from src.core.exceptions import ImageTooLargeError, RoomNotFoundError
+from src.db.projects.constants import FILE_ROOM_FIELD
 from src.repositories.room_repository import get_room_repository
 from src.schemas.room import DEFAULT_ROOM_ID, PhotoEstimate, RoomSchema
 from src.services.photo_measurement import measure_photo_once, photo_hash
@@ -46,6 +50,30 @@ _running: dict[_Key, asyncio.Task[None]] = {}
 _again: set[_Key] = set()
 
 _Photo = tuple[bytes, str, str]  # (content, mime type, sha256 of the content)
+
+# How long a room asked without an estimate as a result (no photos, a failure, the client's
+# measures) is left alone: as long as a photo that failed (`photo_measurement`).
+_ASKED_SECONDS = 600.0
+
+
+@dataclass(slots=True)
+class _Asked:
+    """What was asked for a project, with its time: a photo uploaded later is still seen.
+    In-process state (Cloud Run session affinity); forgotten all together at `until`, so
+    what failed is found again from the data in Firestore."""
+    until: float
+    seen: datetime | None = None  # the photos uploaded up to here were considered
+    rooms: dict[str, tuple[datetime, bool]] = field(default_factory=dict)  # when, and if windows were named
+
+
+_asked: dict[str, _Asked] = {}  # by project_id
+
+
+def _asked_for(project_id: str) -> _Asked:
+    now = monotonic()
+    for old in [key for key, asked in _asked.items() if asked.until <= now]:
+        del _asked[old]
+    return _asked.setdefault(project_id, _Asked(until=now + _ASKED_SECONDS))
 
 
 def schedule_room_vision(project_id: str, room_id: str) -> asyncio.Task[None] | None:
@@ -69,7 +97,47 @@ def request_room_vision(project_id: str, room_id: str, client_texts: Sequence[st
     that room is never measured ("Generale", disabled)."""
     if not settings.ROOM_VISION_ENABLED or room_id == DEFAULT_ROOM_ID:
         return None
+    _asked_for(project_id).rooms[room_id] = (utc_now(), _windows_named(client_texts))
     return run_in_background(_request(project_id, room_id, tuple(client_texts)), name="room_vision_request")
+
+
+def request_rooms_vision(
+    project_id: str, rooms: Mapping[str, datetime | None], client_texts: Sequence[str]
+) -> asyncio.Task[None] | None:
+    """`request_room_vision` for the rooms of a project (id: its `measured_at`), at every
+    quote turn. A room measured, or asked a short time ago, is not read again: one query
+    finds the photos uploaded since, for all of them."""
+    if not settings.ROOM_VISION_ENABLED or not rooms:
+        return None
+    return run_in_background(_request_rooms(project_id, dict(rooms), tuple(client_texts)), name="rooms_vision_request")
+
+
+async def _request_rooms(project_id: str, rooms: dict[str, datetime | None], client_texts: tuple[str, ...]) -> None:
+    now, asked, windows_named = utc_now(), _asked_for(project_id), _windows_named(client_texts)
+    due: list[str] = []
+    since: dict[str, datetime] = {}  # the other rooms: only a photo uploaded later matters
+    for room_id, measured in rooms.items():
+        asked_at, with_windows = asked.rooms.get(room_id, (None, False))
+        known = [at for at in (measured, asked_at) if at is not None]
+        if not known or (asked_at is not None and windows_named and not with_windows):
+            due.append(room_id)
+        else:
+            since[room_id] = max([*known, asked.seen] if asked.seen is not None else known)
+    requests = [request_room_vision(project_id, room_id, client_texts) for room_id in due]
+    if since:
+        try:
+            photos = await get_room_repository().photos_uploaded_after(project_id, min(since.values()))
+        except GoogleAPIError as exc:
+            logger.warning("[RoomVision] New photos not read", extra={"error_type": type(exc).__name__})
+        else:
+            asked.seen = now
+            newer = {r for f in photos if (r := f.get(FILE_ROOM_FIELD)) in since and f["uploadedAt"] > since[r]}
+            requests += [request_room_vision(project_id, room_id, client_texts) for room_id in newer]
+    await asyncio.gather(*(request for request in requests if request is not None))
+
+
+def _windows_named(client_texts: Sequence[str]) -> bool:
+    return windows_need_the_photo(client_texts, [])
 
 
 async def _request(project_id: str, room_id: str, client_texts: tuple[str, ...]) -> None:
@@ -80,6 +148,7 @@ async def _request(project_id: str, room_id: str, client_texts: tuple[str, ...])
             "[RoomVision] Room not read: no measurement asked",
             extra={"error_type": type(exc).__name__, "room_id": room_id},
         )
+        _asked_for(project_id).rooms.pop(room_id, None)  # nothing was decided: the next turn asks again
         return
     if _estimate_holds(room.photo_estimate, images):
         return
@@ -95,6 +164,12 @@ def _complete(estimate: PhotoEstimate) -> bool:
     """An estimate made before P0.3 (`net` False) carries +5% scrap, and one that never
     looked for windows lacks them: both are measured again."""
     return estimate.net and estimate.measurements.windows is not None
+
+
+def measured_at(room: RoomSchema) -> datetime | None:
+    """When the room's photos were measured; None without an estimate, or with one to redo."""
+    estimate = room.photo_estimate
+    return estimate.at if estimate is not None and _complete(estimate) else None
 
 
 def _estimate_holds(estimate: PhotoEstimate | None, images: list[dict]) -> bool:

@@ -232,6 +232,12 @@ class RoomRepository:
             async for doc in self._project(project_id).collection(FILES).stream()
         ]
 
+    async def photos_uploaded_after(self, project_id: str, moment: datetime) -> list[dict[str, Any]]:
+        """The project's photos uploaded after `moment`, whatever their room (unordered)."""
+        query = self._project(project_id).collection(FILES).where(filter=FieldFilter("uploadedAt", ">", moment))
+        files = [{**(doc.to_dict() or {}), "id": doc.id} async for doc in query.stream()]
+        return [f for f in files if f.get("type") == "image"]
+
     async def latest_room_photo(self, project_id: str, room_id: str) -> dict[str, Any] | None:
         """The newest photo uploaded for the room (renders are type "render", not "image")."""
         photos = await self.files_for_room(project_id, room_id, file_type="image", limit=1)
@@ -279,7 +285,7 @@ class RoomRepository:
             raise ProjectFileNotFoundError(project_id, file_id)
         await file_ref.update({FILE_ROOM_FIELD: room_id})
         # Both rooms have other photos now: their photo estimates no longer hold (measured
-        # again when a photo is filed or the room is picked). A render or a video is not measured.
+        # again for the next quote). A render or a video is not measured.
         data = snap.to_dict() or {}
         previous = data.get(FILE_ROOM_FIELD)
         moved = data.get("type") == "image" and previous != room_id

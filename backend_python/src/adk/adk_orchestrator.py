@@ -81,6 +81,7 @@ from src.services.quote_drafts import read_quote_status
 from src.services.quote_state import QuoteStatus
 from src.services.room_brief import BriefTurn, schedule_room_brief_refresh
 from src.services.room_mentions import lists_photos_of_several_rooms, room_named_by
+from src.services.room_photo_vision import measured_at
 from src.tools.room_tools import brief_lines, media_label, room_of
 from src.utils.circuit_breaker import vertex_ai_breaker
 from src.utils.data_sanitizer import sanitize_input, sanitize_line, sanitize_values
@@ -784,7 +785,7 @@ class ADKOrchestrator(BaseOrchestrator):
         room_labels = {r.room_id: r.label for r in rooms or []}
         if rooms is not None:
             context_delta[ROOMS_STATE_KEY] = [
-                room_index_entry(r.room_id, r.label, r.room_type, r.summary) for r in rooms
+                room_index_entry(r.room_id, r.label, r.room_type, r.summary, measured_at=measured_at(r)) for r in rooms
             ]
         if room_id:
             context_delta[ACTIVE_ROOM_STATE_KEY] = room_id

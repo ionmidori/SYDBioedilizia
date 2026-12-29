@@ -39,6 +39,7 @@ from src.schemas.room import ROOM_ID_PATTERN, RoomSchema
 from src.services.company_info_service import CompanyInfoService
 from src.services.render_preservation import clean_keep_elements, kept_element_labels
 from src.services.room_mentions import room_named_by
+from src.services.room_photo_vision import measured_at
 from src.tools import gallery, project_files, room_tools
 from src.tools.company_tools import (
     company_section,
@@ -504,7 +505,9 @@ def _tag_turn_message(tool_context: Any, rooms: Sequence[RoomSchema]) -> None:
 
 
 def _room_index(rooms) -> list[dict[str, str]]:
-    return [room_index_entry(r.room_id, r.label, r.room_type, r.summary) for r in rooms]
+    return [
+        room_index_entry(r.room_id, r.label, r.room_type, r.summary, measured_at=measured_at(r)) for r in rooms
+    ]
 
 
 @instrumented_tool("rename_room")
