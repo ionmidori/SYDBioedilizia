@@ -9,6 +9,7 @@ restart) and the brief shows it as an estimate, never as the client's value.
 """
 import asyncio
 import hashlib
+from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -19,6 +20,7 @@ from src.core.exceptions import ImageTooLargeError
 from src.db import transactions
 from src.repositories import room_repository
 from src.repositories.room_repository import RoomRepository
+from src.schemas.intervention_spec import RoomInterventionSpec, StoredMeasure
 from src.schemas.room import DEFAULT_ROOM_ID, PhotoEstimate, RoomCreate, RoomSchema
 from src.services import photo_measurement
 from src.services import room_photo_vision as vision
@@ -387,6 +389,79 @@ async def test_a_newer_photo_filed_while_measuring_becomes_the_reference_at_once
     ref = _bytes(f"projects/{PROJECT}/f3.jpg")
     assert [c.args[0] for c in calls.difference.await_args_list] == [ref, ref]
     calls.repo.update_photo_estimate.assert_awaited_once()
+
+
+# ── Asking for a measure: only when the photos can still add something ──────
+
+def _room_with_given_measures() -> RoomSchema:
+    spec = RoomInterventionSpec(library_version="1", generated_at=utc_now(), measures=[
+        StoredMeasure(name="mq", value=18, source="confirmed"),
+        StoredMeasure(name="mq_pareti", value=42, source="confirmed"),
+    ])
+    return _room().model_copy(update={"intervention_spec": spec})
+
+
+async def _requested(*texts: str) -> None:
+    task = vision.request_room_vision(PROJECT, ROOM, texts)
+    assert task is not None
+    await task
+
+
+async def test_a_room_never_measured_is_measured_on_request(env):
+    calls = env(_room(), [_file("f1")])
+    await _requested("vorrei un preventivo")
+    calls.measure.assert_awaited_once()
+    calls.repo.update_photo_estimate.assert_awaited_once()
+
+
+async def test_a_valid_estimate_is_not_read_again(env):
+    calls = env(_room(estimate=_estimate("0" * 64)), [_file("f1")])
+    await _requested("vorrei un preventivo")
+    calls.read.assert_not_awaited()
+    calls.measure.assert_not_awaited()
+
+
+async def test_a_photo_uploaded_after_the_estimate_is_read(env):
+    """A photo sent with the room's chip is filed at upload: the estimate is not cleared."""
+    stored = _estimate(_hash(f"projects/{PROJECT}/f1.jpg"))
+    newer = {**_file("f2"), "uploadedAt": stored.at + timedelta(seconds=1)}
+    calls = env(_room(estimate=stored), [newer, {**_file("f1"), "uploadedAt": stored.at - timedelta(minutes=1)}])
+    await _requested("vorrei un preventivo")
+    calls.measure.assert_awaited_once()
+
+
+@pytest.mark.parametrize("flaw", [{"net": False}, {"measurements": MEASURES.model_copy(update={"windows": None})}])
+async def test_an_incomplete_estimate_is_made_again(env, flaw):
+    stored = _estimate(_hash(f"projects/{PROJECT}/f1.jpg")).model_copy(update=flaw)
+    calls = env(_room(estimate=stored), [_file("f1")])
+    await _requested("vorrei un preventivo")
+    calls.measure.assert_awaited_once()
+
+
+async def test_given_measures_need_no_photo(env):
+    calls = env(_room_with_given_measures(), [_file("f1")])
+    await _requested("rifare il pavimento, sono 18 mq")
+    calls.read.assert_not_awaited()
+    calls.measure.assert_not_awaited()
+
+
+async def test_window_work_reads_the_photo_with_the_measures_given(env):
+    calls = env(_room_with_given_measures(), [_file("f1")])
+    await _requested("sono 18 mq", "cambio le finestre")
+    calls.measure.assert_awaited_once()
+
+
+@pytest.mark.parametrize("error", [vision.GoogleAPIError("down"), vision.RoomNotFoundError(PROJECT, ROOM)])
+async def test_an_unreadable_room_never_raises(env, caplog, error):
+    calls = env(_room(), [_file("f1")])
+    calls.repo.require_room.side_effect = error
+    await _requested("vorrei un preventivo")
+    calls.measure.assert_not_awaited()
+    assert [r.levelname for r in caplog.records if "[RoomVision]" in r.message] == ["WARNING"]
+
+
+def test_the_general_room_is_never_requested():
+    assert vision.request_room_vision(PROJECT, DEFAULT_ROOM_ID, ["preventivo"]) is None
 
 
 # ── Reuse: quote and brief ──────────────────────────────────────────────────

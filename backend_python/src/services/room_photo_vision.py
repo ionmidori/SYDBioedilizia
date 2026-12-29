@@ -1,8 +1,8 @@
 """
 Measures of a room estimated from its photos when one is filed or the client picks the room.
 
-A room is measured here, in the background, when `assign_media_to_room` files a photo in
-it or `select_room` makes it active. The reference photo (`reference_photo_id`, else
+A room is measured here, in the background, when its measures are asked for a quote
+(`request_room_vision`). The reference photo (`reference_photo_id`, else
 the newest) is measured; each other photo is then compared with it, all
 together, for what it adds (a wall, a window, damage). The result is stored with
 the room's private data (`PhotoEstimate`), so it survives a restart: the quote reuses it for
@@ -16,6 +16,7 @@ quote asks for the measurement itself when no estimate fits. Both go through
 import asyncio
 import hashlib
 import logging
+from collections.abc import Sequence
 
 import httpx
 from google.api_core.exceptions import GoogleAPIError
@@ -28,6 +29,8 @@ from src.core.exceptions import ImageTooLargeError, RoomNotFoundError
 from src.repositories.room_repository import get_room_repository
 from src.schemas.room import DEFAULT_ROOM_ID, PhotoEstimate, RoomSchema
 from src.services.photo_measurement import measure_photo_once, photo_hash
+from src.services.room_measures import measures_covered
+from src.services.window_measures import windows_need_the_photo
 from src.utils.data_sanitizer import sanitize_line
 from src.utils.datetime_utils import utc_now
 from src.utils.download import MediaUnavailableError, download_session_media
@@ -58,6 +61,48 @@ def schedule_room_vision(project_id: str, room_id: str) -> asyncio.Task[None] | 
     task = run_in_background(_run(key), name="room_photo_vision")
     _running[key] = task
     return task
+
+
+def request_room_vision(project_id: str, room_id: str, client_texts: Sequence[str]) -> asyncio.Task[None] | None:
+    """`schedule_room_vision`, only when the photos can still add something: the room is
+    read in the background to decide. `client_texts`: what the client wrote. None when
+    that room is never measured ("Generale", disabled)."""
+    if not settings.ROOM_VISION_ENABLED or room_id == DEFAULT_ROOM_ID:
+        return None
+    return run_in_background(_request(project_id, room_id, tuple(client_texts)), name="room_vision_request")
+
+
+async def _request(project_id: str, room_id: str, client_texts: tuple[str, ...]) -> None:
+    try:
+        room, images = await _room_images(project_id, room_id)
+    except (RoomNotFoundError, GoogleAPIError, ValidationError) as exc:
+        logger.warning(
+            "[RoomVision] Room not read: no measurement asked",
+            extra={"error_type": type(exc).__name__, "room_id": room_id},
+        )
+        return
+    if _estimate_holds(room.photo_estimate, images):
+        return
+    # The client's measures come first; windows they did not size still need the photo.
+    spec = room.intervention_spec if room.cleared_at is None else None
+    if measures_covered(room) and not windows_need_the_photo(client_texts, spec.windows if spec is not None else []):
+        return
+    if (task := schedule_room_vision(project_id, room_id)) is not None:
+        await task
+
+
+def _complete(estimate: PhotoEstimate) -> bool:
+    """An estimate made before P0.3 (`net` False) carries +5% scrap, and one that never
+    looked for windows lacks them: both are measured again."""
+    return estimate.net and estimate.measurements.windows is not None
+
+
+def _estimate_holds(estimate: PhotoEstimate | None, images: list[dict]) -> bool:
+    """Whether the stored estimate is still the room's, without reading a photo. Moving
+    a photo clears it; one uploaded straight into the room does not, so it is dated."""
+    if estimate is None or not _complete(estimate):
+        return False
+    return not any((uploaded := f.get("uploadedAt")) is not None and uploaded > estimate.at for f in images)
 
 
 async def _run(key: _Key) -> None:
@@ -120,10 +165,7 @@ async def _estimate(project_id: str, room_id: str) -> str | None:
         return "no_photos"
     source_hash = hashlib.sha256(b"".join(bytes.fromhex(p[2]) for p in photos)).hexdigest()
     stored = room.photo_estimate
-    # An estimate made before P0.3 (`net` False) carries +5% scrap, and one that never
-    # looked for windows lacks them: both measured again.
-    if (stored is not None and stored.net and stored.measurements.windows is not None
-            and stored.source_hash == source_hash):
+    if stored is not None and _complete(stored) and stored.source_hash == source_hash:
         return "unchanged"
 
     (reference, mime, reference_hash), others = photos[0], photos[1:]
