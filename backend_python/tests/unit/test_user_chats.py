@@ -178,7 +178,7 @@ class TestStartNewChat:
 
 class TestTheBuildingFollowsTheHouse:
     async def test_a_new_chat_keeps_the_ground_floor_and_no_lift(self, db):
-        _chat(db, "a", siteDetails={"floor_number": 0, "has_elevator": False, "lift_to_check": True})
+        _chat(db, "a", siteDetails={"floor_number": 0, "has_elevator": False})
         _point(db, "a")
 
         new = await start_new_chat(db, USER, "a", now=NOW)
@@ -187,6 +187,16 @@ class TestTheBuildingFollowsTheHouse:
             "floor_number": 0, "second_floor": None, "has_elevator": False,
             "floors_to_check": False, "lift_to_check": False,
         }
+
+    async def test_a_new_chat_keeps_the_doubt_on_the_lift(self, db):
+        """Without it the new chat would read the lift as certain: no check for the team."""
+        _chat(db, "a", siteDetails={"floor_number": 3, "has_elevator": True, "lift_to_check": True})
+        _point(db, "a")
+
+        new = await start_new_chat(db, USER, "a", now=NOW)
+
+        site = db.get_data("sessions", new.chat_id)["siteDetails"]
+        assert (site["has_elevator"], site["lift_to_check"]) == (True, True)
 
     @pytest.mark.parametrize("to_check,second", [(False, 5), (True, None)])
     async def test_a_new_chat_keeps_both_floors_of_a_home(self, db, to_check, second):

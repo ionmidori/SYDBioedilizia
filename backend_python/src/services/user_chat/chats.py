@@ -150,6 +150,7 @@ def _house_site(session: dict[str, Any], house: dict[str, Any] | None) -> dict[s
         floor_number=site.floor_number,
         second_floor=None if site.floors_to_check else site.second_floor,
         has_elevator=site.has_elevator,
+        lift_to_check=site.lift_to_check,  # a doubtful answer stays doubtful
     ).model_dump()
 
 
