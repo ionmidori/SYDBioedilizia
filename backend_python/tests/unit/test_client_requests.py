@@ -239,7 +239,7 @@ _NO_WORKS = InsightAnalysis(summary="")
 async def test_a_constraint_written_meanwhile_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:
     paint = _request("do", "pareti")
     monkeypatch.setattr(quote_tools, "get_spec_store", lambda: _Store(_spec(DRAINS)))
-    written = await quote_tools._save_spec("p1", "r1", _spec(paint), _spec(), _NO_WORKS)
+    written = await quote_tools._save_spec("p1", "r1", _spec(paint), _spec(), _NO_WORKS, load_library())
     assert written is not None and written.client_requests == [DRAINS, paint]
 
 
@@ -247,7 +247,9 @@ async def test_a_cleared_room_starts_without_requests(monkeypatch: pytest.Monkey
     """Cleared while the analysis was running: what was read before does not come back."""
     monkeypatch.setattr(quote_tools, "get_spec_store", lambda: _Store(None))
     confirmed = StoredMeasure(name="mq", value=8, source="confirmed")
-    written = await quote_tools._save_spec("p1", "r1", _spec(), _spec(DRAINS, measures=[confirmed]), _NO_WORKS)
+    written = await quote_tools._save_spec(
+        "p1", "r1", _spec(), _spec(DRAINS, measures=[confirmed]), _NO_WORKS, load_library()
+    )
     assert written is not None and written.client_requests == []
     assert written.measures == [confirmed]  # as before: only the requests are left out
 
@@ -257,7 +259,7 @@ async def test_a_room_the_client_takes_out_leaves_no_requests(monkeypatch: pytes
     monkeypatch.setattr(quote_tools, "get_spec_store", lambda: store)
     leaving = SimpleNamespace(
         unit=SimpleNamespace(spec_key="r1", section_id="r1"), before=_spec(DRAINS),
-        analysed=SimpleNamespace(fresh=_spec(_request("keep", "porte")), validated=_NO_WORKS),
+        analysed=SimpleNamespace(fresh=_spec(_request("keep", "porte")), validated=_NO_WORKS, library=load_library()),
     )
     await quote_tools._empty_the_card([leaving], "p1", {"r1"})
     assert store.current is not None and store.current.client_requests == []
