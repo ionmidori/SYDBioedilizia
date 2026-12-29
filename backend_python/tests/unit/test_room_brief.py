@@ -715,3 +715,16 @@ async def test_a_mark_without_a_time_reads_as_before():
 
     backend.conversations.messages_since.assert_not_awaited()
     backend.conversations.get_context.assert_any_await("s1", limit=settings.ROOM_BRIEF_HISTORY_MESSAGES * 3)
+
+
+async def test_the_log_says_how_the_chat_was_read(caplog):
+    history = list(BATH_TALK)
+    with _Backend(_room(), history) as backend, caplog.at_level("INFO"):
+        await _run(_turn())
+        history.append(_bath("m3", "doccia walk-in"))
+        await _run(_turn())
+
+    assert backend.generate.await_count == 2
+    logged = [r for r in caplog.records if getattr(r, "event", None) == "room_brief_refresh"]
+    assert [getattr(r, "read", None) for r in logged] == ["window", "since"]
+    assert not any("walk-in" in str(r.__dict__) or "pavimento" in str(r.__dict__) for r in logged)

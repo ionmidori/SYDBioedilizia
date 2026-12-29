@@ -10,9 +10,11 @@ never sees its errors.
 Debounce, cheapest check first:
 1. logged-in users only, `ROOM_BRIEF_ENABLED`;
 2. the room's messages newer than the last summarized one (process-local
-   watermark, like the in-memory ADK sessions: after a restart the next refresh
-   reads the room's recent messages again) must include a user message with
-   substance (not just "ok" / "sì" / "grazie") or an attachment;
+   watermark, like the in-memory ADK sessions) must include a user message with
+   substance (not just "ok" / "sì" / "grazie") or an attachment. The watermark
+   keeps that message's time, so only what was written since is read; the room's
+   recent messages are read again without one (after a restart) or when more was
+   written since than the chat window holds;
 3. the model says whether anything changed, and the brief is written only when
    it differs from the stored one.
 One refresh per room at a time: a turn that ends while its room is being
@@ -354,9 +356,10 @@ async def _refresh(project_id: str, session_id: str, room_id: str) -> None:
     started = time.perf_counter()
     key = (session_id, room_id)
     outcome = "ok"
+    seen: dict[str, str] = {}  # what the refresh read, for the log (nothing when it failed before)
     try:
         async with asyncio.timeout(settings.ROOM_BRIEF_TIMEOUT_SECONDS):
-            outcome = await _refresh_room(project_id, session_id, room_id, key)
+            outcome = await _refresh_room(project_id, session_id, room_id, key, seen)
     except TimeoutError:
         outcome = "timeout"
     except FailedPrecondition:
@@ -372,13 +375,17 @@ async def _refresh(project_id: str, session_id: str, room_id: str) -> None:
             "session_id": session_id,
             "room_id": room_id,
             "duration_ms": round((time.perf_counter() - started) * 1000),
+            **seen,
         },
     )
 
 
-async def _refresh_room(project_id: str, session_id: str, room_id: str, key: _Key) -> str:
+async def _refresh_room(
+    project_id: str, session_id: str, room_id: str, key: _Key, seen: dict[str, str]
+) -> str:
     mark = _watermark.get(key)
     since = await _messages_after(session_id, mark)
+    seen["read"] = "window" if since is None else "since"
     # Nothing worth summarizing was written since the mark: no room needs reading.
     if mark is not None and since is not None and not any(
         _is_substantial(m) for m in since if m.get("id") != mark.message_id
