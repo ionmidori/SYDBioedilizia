@@ -111,6 +111,10 @@ class QuoteRequest(BaseModel):
     floor_number: int | None = Field(
         default=None, ge=-2, le=60, exclude_if=lambda floor: floor is None, description="Floor, 0 = ground floor"
     )
+    second_floor: int | None = Field(
+        default=None, ge=-2, le=60, exclude_if=lambda floor: floor is None,
+        description="The other floor of a home on two floors (floor_number is the lower one)",
+    )
     has_elevator: bool | None = Field(
         default=None, exclude_if=lambda elevator: elevator is None, description="Whether the building has a lift"
     )

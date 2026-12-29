@@ -30,12 +30,14 @@ from src.schemas.quote import (
 )
 from src.schemas.room import RoomType
 
-# The warnings that may quote the client's own words, each with the text the entry keeps instead.
+# The warnings that may quote the client or locate the home, each with the text the entry keeps instead.
 _MESSAGE_WITHOUT_CLIENT_WORDS: Mapping[str, str] = {
     REDUCED_WORKS_KIND: "Lavori del preventivo tolti o ridotti",
     "constraint_violated": "Bozza contro un limite del cliente",
     "constraint_applied": "Voce tolta per un limite del cliente",
     "request_unplaced": "Richieste del cliente non trovate nella bozza",
+    # Not the client's words, but the floor of the home: the entry outlives the client's data.
+    "site_check": "Accesso al cantiere da verificare",
 }
 
 

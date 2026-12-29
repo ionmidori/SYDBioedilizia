@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Floor and lift**: the floor the client names in the chat (both floors for a home on two floors)
+  and whether there is a lift are kept with the house, follow it into a new chat and are shown to the
+  team in the quote dossier. The team is told to check when windows go upstairs without a known lift,
+  or when the answers do not agree. The total does not change.
 - **Package choices on the confirmation card**: for floor, kitchen floor, walls, heating and windows
   the card and the room sheet show what the estimate assumes (take the old floor off or lay over it,
   the material, the state of the walls, the boiler, the frames), marked as a default or as taken from

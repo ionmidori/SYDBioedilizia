@@ -77,6 +77,7 @@ from src.services.quote_drafts import (
 from src.services.quote_followup import has_pending_proposal
 from src.services.quote_state import ai_draft_action
 from src.services.quoted_works import team_line_checks
+from src.services.site_details import with_site_checks
 from src.services.spec_confirmation import confirm, measure_needs_answer
 from src.services.window_measures import same_rows
 from src.utils.datetime_utils import utc_now
@@ -388,6 +389,7 @@ async def _recalculate(
     )
     now = utc_now()
     dossier = await gather_dossier_inputs(db, project_id, user_id, now)
+    built = with_site_checks(built, dossier.site)
     saved = await save_ai_draft(
         db, project_id, built.quote, _request(built, status, project_id),
         now=now, dossier=dossier, specs=built.specs, editable_only=True,

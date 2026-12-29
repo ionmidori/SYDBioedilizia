@@ -28,6 +28,7 @@ from src.schemas.assembly_library import AssemblyLibrary
 from src.schemas.intervention_spec import ClientRequest, PrezzarioLine, RoomInterventionSpec, StoredAdminCheck
 from src.schemas.quote import ManualWorkItem, QuoteAiWarning, QuoteItem, QuoteRequest
 from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, ROOM_TYPES, PhotoEstimate, RoomSchema
+from src.schemas.site_details import SiteDetails
 from src.services.assembly_library import load_library
 from src.services.card_event import CARD_EVENT_TEXTS
 from src.services.client_requests import (
@@ -107,6 +108,7 @@ from src.services.room_measures import measures_covered
 from src.services.room_mentions import message_rooms
 from src.services.room_photo_vision import photo_estimate_block, schedule_room_vision
 from src.services.room_sku_domain import excluded_domains
+from src.services.site_details import remember_site, with_site_checks
 from src.services.spec_confirmation import (
     WINDOWS_CHECK,
     apply_confirmations,
@@ -2163,7 +2165,10 @@ async def suggest_quote_items_wrapper(
             )
             # Nothing written, nothing relayed: the team hears of a change only with its proposal.
             return ANALYSIS_FAILED_REPLY
-        latest = await _stored_specs(target_project_id)
+        latest, site = await asyncio.gather(
+            _stored_specs(target_project_id),
+            remember_site(db, target_project_id, [SiteDetails.model_validate(r.analysis, from_attributes=True) for r in results]),
+        )
         results = _with_late_confirmations(results, latest)
         if stored_specs is not None and latest is not None:
             stored_specs = latest  # the rooms the draft keeps follow the card too
@@ -2265,7 +2270,8 @@ async def suggest_quote_items_wrapper(
                 for sku in dict.fromkeys(i.sku for i in current.items if i.room_id is None and i.manual_override)
                 if sku not in {line.sku for r in units for line in r.expansion.lines}
             ] if current is not None and not to_quote and asks_removal(words) else []
-            return replace(built, ai_warnings=[*built.ai_warnings, *reduced, *left_in, *unassigned]), carried
+            built = replace(built, ai_warnings=[*built.ai_warnings, *reduced, *left_in, *unassigned])
+            return with_site_checks(built, site), carried
 
         built, carried = draft(results, current_quote)
         # A room left out for lack of works that keeps its section from the quote is not "left out".

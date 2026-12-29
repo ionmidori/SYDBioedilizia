@@ -81,6 +81,14 @@ def test_pdf_has_the_identity_the_admin_and_client_need():
     assert "Pagina 1 di 1" in text
 
 
+def test_the_client_pdf_does_not_show_the_floor():
+    request = {"summary": "Rifacimento cucina", "address": "Via Roma 1, 00184 Roma", "footage_sqm": 14.5,
+               "technical_notes": "", "floor_number": 4, "second_floor": 5, "has_elevator": False}
+    text = _flat(PdfService().generate_pdf_bytes(_quote(request=request))).lower()
+    assert "rifacimento cucina" in text
+    assert "ascensore" not in text and "4° piano" not in text and "5° piano" not in text
+
+
 def test_pdf_never_shows_the_uid_or_the_project_id():
     text = _flat(PdfService().generate_pdf_bytes(_quote()))
     assert UID not in text and PROJECT_ID not in text and "9de20502" not in text

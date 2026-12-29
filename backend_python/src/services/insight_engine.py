@@ -18,7 +18,16 @@ from types import GenericAlias
 from typing import Annotated, Any, Literal, cast
 
 from google.genai import types as genai_types
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, create_model, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    ValidationError,
+    ValidatorFunctionWrapHandler,
+    create_model,
+    field_validator,
+)
 
 from src.core.chat_timing import current_trace_id, record_genai_usage
 from src.core.config import settings
@@ -34,6 +43,7 @@ from src.schemas.assembly_library import (
     formula_variables,
 )
 from src.schemas.intervention_spec import ClientRequest, PrezzarioUnit, readable_requests
+from src.schemas.site_details import Floor
 from src.schemas.windows import WindowKind, WindowOpening
 from src.services.assembly_library import load_library
 from src.services.pricing_service import PricingService
@@ -162,6 +172,19 @@ class InsightAnalysis(BaseModel):
         default_factory=list,
         description="Every work and every limit the client asked for in this room, in their words (a record: it changes no other field)",
     )
+    # The building (L5 PR 6): the instructions are here, the prompts' rules are at their ceiling.
+    floor_number: Floor | None = Field(
+        None,
+        description=(
+            "Piano dell'edificio dove si trova l'appartamento, solo se detto dal cliente: 0 = piano terra o rialzato, "
+            "-1 = seminterrato. Mai il numero di piani, il piano di una stanza dentro una villa o \"ultimo piano\" senza numero"
+        ),
+    )
+    second_floor: Floor | None = Field(
+        None,
+        description="L'altro piano dell'appartamento, solo se il cliente dice che è su due piani e quale; mai dedotto",
+    )
+    has_elevator: bool | None = Field(None, description="Se il palazzo ha l'ascensore, solo se detto dal cliente")
     summary: str = Field(..., description="Brief summary of the identified project requirements.")
     completeness_score: float = Field(
         default=1.0,
@@ -236,6 +259,16 @@ class InsightAnalysis(BaseModel):
             except ValidationError:
                 logger.info("[InsightEngine] Invalid work estimate dropped.")
         return kept
+
+    @field_validator("floor_number", "second_floor", "has_elevator", mode="wrap")
+    @classmethod
+    def _readable_site(cls, value: object, handler: ValidatorFunctionWrapHandler) -> object:
+        """A floor out of range or not a number is left out: the analysis is never lost for it."""
+        try:
+            return handler(value)
+        except ValidationError:
+            logger.info("[InsightEngine] Invalid site field left out.")
+            return None
 
     @field_validator("client_requests", mode="before")
     @classmethod

@@ -115,6 +115,7 @@ export const quoteRequestSchema = z.object({
   address: z.string().nullable().optional(),
   footage_sqm: z.number().min(0).nullable().optional(),
   floor_number: z.number().int().min(-2).max(60).nullable().optional(), // 0 = ground floor
+  second_floor: z.number().int().min(-2).max(60).nullable().optional(), // home on two floors
   has_elevator: z.boolean().nullable().optional(),
   budget_cap: z.number().min(0).nullable().optional(),
   channel: quoteChannelSchema.nullable().optional(),

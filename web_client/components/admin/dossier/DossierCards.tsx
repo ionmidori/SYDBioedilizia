@@ -126,6 +126,23 @@ function DraftChecks({ request }: { request: QuoteRequest | null | undefined }) 
   );
 }
 
+function floorName(floor: number): string {
+  if (floor === 0) return 'piano terra';
+  return floor < 0 ? `piano ${floor}` : `${floor}° piano`;
+}
+
+/** A home on two floors has a second one; it says nothing without the first. */
+function floorLabel(floor?: number | null, second?: number | null): string {
+  if (floor == null) return 'non indicato';
+  if (second == null) return floorName(floor);
+  return `${floorName(floor)} e ${floorName(second)} (su due piani)`;
+}
+
+function liftLabel(lift?: boolean | null): string {
+  if (lift == null) return 'non indicato';
+  return lift ? 'sì' : 'no';
+}
+
 /** What the client wants: the description is the first thing a reviewer needs. */
 export function RequestCard({
   request,
@@ -163,6 +180,15 @@ export function RequestCard({
             <dd className="tabular-nums">{request.footage_sqm} mq</dd>
           </div>
         )}
+        {/* Always shown: the team prices the haul to the floor, so "unknown" matters too. */}
+        <div className="flex gap-1.5" data-testid="request-floor">
+          <dt>Piano:</dt>
+          <dd>{floorLabel(request?.floor_number, request?.second_floor)}</dd>
+        </div>
+        <div className="flex gap-1.5" data-testid="request-elevator">
+          <dt>Ascensore:</dt>
+          <dd>{liftLabel(request?.has_elevator)}</dd>
+        </div>
         {request?.budget_cap != null && (
           <div className="flex gap-1.5">
             <dt>Budget:</dt>

@@ -254,6 +254,18 @@ def test_the_ledger_replaces_the_request_warnings(kind: str):
     assert (warning.kind, warning.skus) == (kind, ["DEM-005"]) and warning.message
 
 
+def test_the_floor_stays_out_of_the_ledger():
+    """The entry outlives the client's data: where the home is does not go in it."""
+    assert "site_check" in get_args(WarningKind)
+    quote = _quote([_item("PIT-001")])
+    quote["request"]["ai_warnings"].append(
+        {"kind": "site_check", "message": "Infissi al 4° piano, senza ascensore: verificare trasporto e montaggio"}
+    )
+    entry = _build(quote, _ai_revision([_item("PIT-001")]))
+    assert entry is not None
+    assert entry.ai_warnings[-1].message == "Accesso al cantiere da verificare"
+
+
 def test_the_entry_rejects_a_field_it_does_not_know():
     entry = _build(_quote([_item("PIT-001")]), _ai_revision([_item("PIT-001")]))
     assert entry is not None

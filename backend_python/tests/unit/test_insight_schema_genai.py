@@ -137,3 +137,9 @@ def test_dynamic_schema_parses_like_the_base_model(library: AssemblyLibrary, see
     parsed = schema.model_validate({"summary": "s", "packages": [{"assembly_id": "ASM-INVENTATO"}]})
     assert isinstance(parsed, InsightAnalysis)
     assert parsed.packages[0].assembly_id == "ASM-INVENTATO"
+
+
+def test_gemini_is_offered_the_floors_and_the_lift(library: AssemblyLibrary, seed_skus: list[str]) -> None:
+    props = _genai_properties(response_schema_for(library, seed_skus))
+    for name in ("floor_number", "second_floor", "has_elevator"):
+        assert "solo" in props[name]["description"]

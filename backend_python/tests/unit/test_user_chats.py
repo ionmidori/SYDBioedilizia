@@ -176,6 +176,77 @@ class TestStartNewChat:
         assert _frozen(db, "a")
 
 
+class TestTheBuildingFollowsTheHouse:
+    async def test_a_new_chat_keeps_the_ground_floor_and_no_lift(self, db):
+        _chat(db, "a", siteDetails={"floor_number": 0, "has_elevator": False})
+        _point(db, "a")
+
+        new = await start_new_chat(db, USER, "a", now=NOW)
+
+        assert db.get_data("sessions", new.chat_id)["siteDetails"] == {
+            "floor_number": 0, "second_floor": None, "has_elevator": False,
+            "floors_to_check": False, "lift_to_check": False,
+        }
+
+    async def test_a_new_chat_keeps_the_doubt_on_the_lift(self, db):
+        """Without it the new chat would read the lift as certain: no check for the team."""
+        _chat(db, "a", siteDetails={"floor_number": 3, "has_elevator": True, "lift_to_check": True})
+        _point(db, "a")
+
+        new = await start_new_chat(db, USER, "a", now=NOW)
+
+        site = db.get_data("sessions", new.chat_id)["siteDetails"]
+        assert (site["has_elevator"], site["lift_to_check"]) == (True, True)
+
+    @pytest.mark.parametrize("to_check,second", [(False, 5), (True, None)])
+    async def test_a_new_chat_keeps_both_floors_of_a_home(self, db, to_check, second):
+        """Two floors nobody explained: the new chat takes only the first one said."""
+        _chat(db, "a", siteDetails={"floor_number": 4, "second_floor": 5, "floors_to_check": to_check})
+        _point(db, "a")
+
+        new = await start_new_chat(db, USER, "a", now=NOW)
+
+        site = db.get_data("sessions", new.chat_id)["siteDetails"]
+        assert (site["floor_number"], site["second_floor"], site["floors_to_check"]) == (4, second, False)
+
+    async def test_a_reused_chat_takes_the_whole_site_of_the_one_left(self, db):
+        _chat(db, "a", constructionDetails=HOUSE, siteDetails={"floor_number": 1})
+        _chat(db, "empty", messages=0, frozen_at=NOW, siteDetails={
+            "floor_number": 6, "second_floor": 7, "has_elevator": True,
+        })
+        _point(db, "a")
+
+        chat = await start_new_chat(db, USER, "a", now=NOW)
+
+        assert chat.chat_id == "empty"
+        site = db.get_data("sessions", "empty")["siteDetails"]
+        assert (site["floor_number"], site["second_floor"], site["has_elevator"]) == (1, None, None)
+
+    async def test_a_house_without_a_floor_does_not_keep_the_floor_of_another(self, db):
+        _chat(db, "a", constructionDetails=HOUSE)
+        _chat(db, "empty", messages=0, frozen_at=NOW, siteDetails={"floor_number": 6})
+        _point(db, "a")
+
+        await start_new_chat(db, USER, "a", now=NOW)
+
+        assert db.get_data("sessions", "empty")["siteDetails"]["floor_number"] is None
+
+    async def test_a_reused_chat_keeps_its_site_when_the_one_left_says_nothing(self, db):
+        _chat(db, "empty", messages=0, frozen_at=NOW, siteDetails={"floor_number": 6})
+        _chat(db, "b")
+        _point(db, "b")
+
+        await start_new_chat(db, USER, "b", now=NOW)
+
+        assert db.get_data("sessions", "empty")["siteDetails"] == {"floor_number": 6}
+
+    async def test_a_chat_with_only_site_details_is_still_empty(self, db):
+        _chat(db, "a", messages=0, siteDetails={"floor_number": 4, "has_elevator": False})
+        _point(db, "a")
+
+        assert (await start_new_chat(db, USER, "a", now=NOW)).chat_id == "a"
+
+
 class TestOpenChat:
     async def test_there_and_back(self, db, audits):
         _chat(db, "a", constructionDetails=HOUSE)

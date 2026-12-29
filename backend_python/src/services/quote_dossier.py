@@ -21,7 +21,9 @@ from datetime import datetime
 from typing import Any
 
 from src.schemas.quote import ClientSnapshot, MediaKindType, MediaRef
+from src.schemas.site_details import SiteDetails
 from src.services.client_profile import build_client_snapshot, get_client_profile
+from src.services.site_details import site_from_session
 from src.tools.project_storage import iter_project_blobs
 from src.utils.download import storage_path_from_url
 
@@ -30,6 +32,8 @@ logger = logging.getLogger(__name__)
 # id, an access token for guests (CodeQL py/clear-text-logging).
 
 _LABELS: dict[str, str] = {"input_photo": "Foto", "render": "Render", "video": "Video"}
+# QuoteRequest fields the house holds: the team reads them, the client PDF does not show them.
+BUILDING_FIELDS = ("floor_number", "second_floor", "has_elevator")
 
 
 @dataclass(frozen=True)
@@ -44,6 +48,7 @@ class DossierInputs:
     client_snapshot: ClientSnapshot | None = None
     request_details: dict[str, Any] = field(default_factory=dict)
     media: list[MediaRef] = field(default_factory=list)
+    site: SiteDetails = field(default_factory=SiteDetails)  # empty: nothing said, or not read
 
 
 def media_id_for(blob_path: str) -> str:
@@ -150,37 +155,42 @@ def format_address(address: Any) -> str | None:
 
 
 def request_details_from_session(session: dict[str, Any]) -> dict[str, Any]:
-    """QuoteRequest fields from `sessions/{id}.constructionDetails`."""
-    details = session.get("constructionDetails") or {}
-    if not isinstance(details, dict):
-        return {}
+    """QuoteRequest fields from `sessions/{id}`: the house form, the floor and the lift."""
+    details = session.get("constructionDetails")
+    details = details if isinstance(details, dict) else {}
+    site = site_from_session(session)
     out: dict[str, Any] = {
         "address": format_address(details.get("address")),
         "footage_sqm": details.get("footage_sqm"),
         "budget_cap": details.get("budget_cap"),
         "technical_notes": details.get("technical_notes"),
+        "floor_number": site.floor_number,
+        # Two floors nobody explained: only the first one said.
+        "second_floor": None if site.floors_to_check else site.second_floor,
+        "has_elevator": site.has_elevator,
     }
     return {k: v for k, v in out.items() if v not in (None, "")}
 
 
-async def collect_request_details(db: Any, session_id: str) -> dict[str, Any]:
+async def _read_session(db: Any, session_id: str) -> dict[str, Any]:
     try:
         snap = await db.collection("sessions").document(session_id).get()
     except Exception as exc:  # noqa: BLE001 — dossier enrichment is best-effort by contract
         logger.warning("[QuoteDossier] Session read failed", extra={"error_type": type(exc).__name__})
         return {}
-    return request_details_from_session((snap.to_dict() or {}) if snap.exists else {})
+    return (snap.to_dict() or {}) if snap.exists else {}
 
 
 async def gather_dossier_inputs(db: Any, project_id: str, user_id: str, now: datetime) -> DossierInputs:
     """Client snapshot + site details + media for the quote of `project_id`."""
-    profile, details, media = await asyncio.gather(
+    profile, session, media = await asyncio.gather(
         get_client_profile(user_id),
-        collect_request_details(db, project_id),
+        _read_session(db, project_id),
         collect_media(db, project_id),
     )
     return DossierInputs(
         client_snapshot=build_client_snapshot(user_id, profile, now),
-        request_details=details,
+        request_details=request_details_from_session(session),
         media=media,
+        site=site_from_session(session),
     )

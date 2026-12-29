@@ -113,6 +113,8 @@ WarningKind = Literal[
     "request_unplaced",
     # A line the team took out, given again by a newer analysis (`quote_build.without_removed`).
     "taken_out_again",
+    # The building's floor and lift (`services/site_details.py`).
+    "site_check",
 ]
 TAKEN_OUT_AGAIN_KIND: Final = "taken_out_again"
 
