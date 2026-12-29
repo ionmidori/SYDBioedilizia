@@ -59,7 +59,7 @@ def _empty_brief_patch(now: datetime | None = None) -> dict[str, Any]:
 
 
 def _room(data: dict[str, Any], private: dict[str, Any]) -> RoomSchema:
-    return RoomSchema.model_validate({**data, **room_private.join(data, private)})
+    return RoomSchema.model_validate({**room_private.without_private(data), **private})
 
 
 class RoomRepository:
@@ -175,7 +175,7 @@ class RoomRepository:
             snap = await room_ref.get(transaction=transaction)
             if not snap.exists:
                 raise NotFound(f"room {room_id}")
-            room_private.save(transaction, room_ref, snap.to_dict() or {}, {room_private.PHOTO_ESTIMATE_FIELD: stored})
+            room_private.save(transaction, room_ref, {room_private.PHOTO_ESTIMATE_FIELD: stored})
 
         await transactions.run_transaction(db, body)
 

@@ -86,7 +86,6 @@ def _valid(key: str, data: object) -> RoomInterventionSpec | None:
 class StoredRoomSpec:
     """A room's spec as read in a transaction, and what writing it again needs."""
     ref: Any
-    data: dict[str, Any]  # the room document
     cleared_at: datetime | None
     spec: RoomInterventionSpec | None  # None: none, or the client cleared the room
 
@@ -101,15 +100,13 @@ async def _read_room(room: Any, transaction: Any) -> tuple[dict[str, Any] | None
     if data.get(_CLEARED_FIELD) is not None:
         return data, None
     private = await room_private.load(room, transaction=transaction)
-    return data, room_private.join(data, private).get(room_private.SPEC_FIELD)
+    return data, private.get(room_private.SPEC_FIELD)
 
 
-def _write_room(transaction: Any, room: Any, data: Mapping[str, Any], spec: RoomInterventionSpec) -> None:
+def _write_room(transaction: Any, room: Any, spec: RoomInterventionSpec) -> None:
     """Written for the room again: the room is active again (no longer archived)."""
-    room_private.save(
-        transaction, room, data, {room_private.SPEC_FIELD: spec.model_dump()},
-        room_changes={"updated_at": utc_now(), _CLEARED_FIELD: None},
-    )
+    room_private.save(transaction, room, {room_private.SPEC_FIELD: spec.model_dump()})
+    transaction.update(room, {"updated_at": utc_now(), _CLEARED_FIELD: None})
 
 
 async def read_room_spec(transaction: Any, db: Any, project_id: str, room_id: str) -> StoredRoomSpec | None:
@@ -122,12 +119,12 @@ async def read_room_spec(transaction: Any, db: Any, project_id: str, room_id: st
     spec = None if stored is None else _valid(room_id, stored)
     if stored is not None and spec is None:
         return None
-    return StoredRoomSpec(ref, data, data.get(_CLEARED_FIELD), spec)
+    return StoredRoomSpec(ref, data.get(_CLEARED_FIELD), spec)
 
 
 def write_room_spec(transaction: Any, room: StoredRoomSpec, spec: RoomInterventionSpec) -> None:
     """Replace the spec of a room read with `read_room_spec`."""
-    _write_room(transaction, room.ref, room.data, spec)
+    _write_room(transaction, room.ref, spec)
 
 
 class SpecStore:
@@ -154,13 +151,13 @@ class SpecStore:
     ) -> tuple[dict[str, object], set[str]]:
         """The rooms' specs by room id, and the rooms the client cleared."""
         project = self._project(db, project_id)
-        query = project.collection(ROOMS).select([room_private.SPEC_FIELD, _CLEARED_FIELD])
+        query = project.collection(ROOMS).select([_CLEARED_FIELD])
         rooms = {doc.id: doc.to_dict() or {} async for doc in query.stream(transaction=transaction)}
         private = await room_private.load_all(project, transaction=transaction)
         cleared = {room_id for room_id, room in rooms.items() if room.get(_CLEARED_FIELD) is not None}
         stored: dict[str, object] = {}
-        for room_id, room in rooms.items():
-            data = room_private.join(room, private.get(room_id, {})).get(room_private.SPEC_FIELD)
+        for room_id in rooms:
+            data = private.get(room_id, {}).get(room_private.SPEC_FIELD)
             if data is not None:
                 stored[room_id] = data
         return stored, cleared
@@ -236,7 +233,7 @@ class SpecStore:
                 return None
             spec = change(current)
             if room_data is not None:
-                _write_room(transaction, room, room_data, spec)
+                _write_room(transaction, room, spec)
             elif project_archived:
                 # The archive mark goes with the new spec (the document exists: it holds the mark).
                 transaction.update(
