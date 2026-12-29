@@ -96,7 +96,7 @@ async def remember_site(db: Any, project_id: str, said: Sequence[SiteDetails]) -
         return merged_site(SiteDetails(), said)
 
 
-def _floor_name(floor: int) -> str:
+def floor_name(floor: int) -> str:
     if floor == 0:
         return "piano terra"
     return f"piano {floor}" if floor < 0 else f"{floor}° piano"
@@ -108,7 +108,7 @@ def site_notes(site: SiteDetails, *, windows: bool) -> list[str]:
     notes: list[str] = []
     floors = site.floors
     if site.floors_to_check:
-        named = " e ".join(_floor_name(floor) for floor in floors)
+        named = " e ".join(floor_name(floor) for floor in floors)
         notes.append(f"Il cliente ha indicato {named}: casa su due piani o correzione, da verificare")
         floors = floors[:1]  # the first one said holds
     if site.lift_to_check:
@@ -131,9 +131,9 @@ def _access_note(floors: Sequence[int], has_elevator: bool | None) -> str | None
         return None
     lift = "senza ascensore" if has_elevator is False else "ascensore non indicato"
     if len(floors) == 2:
-        named = " e ".join(_floor_name(floor) for floor in floors)
+        named = " e ".join(floor_name(floor) for floor in floors)
         return f"Infissi in un appartamento su due piani ({named}), {lift}: {check}"
-    return f"Infissi al {_floor_name(floors[0])}, {lift}: {check}"
+    return f"Infissi al {floor_name(floors[0])}, {lift}: {check}"
 
 
 def with_site_checks(built: BuiltDraft, site: SiteDetails) -> BuiltDraft:

@@ -28,7 +28,11 @@ from google.adk.agents.readonly_context import ReadonlyContext
 from google.adk.tools import BaseTool, ToolContext
 
 from src.adk.quote_facts import quote_facts
-from src.adk.session_context import SESSION_CONTEXT_STATE_KEY, session_context_instruction
+from src.adk.session_context import (
+    HOUSE_STATE_KEY,
+    SESSION_CONTEXT_STATE_KEY,
+    session_context_instruction,
+)
 from src.adk.turn_reading import READ_ERRORS, calls_before, handed_back, message_text
 from src.core.logger import get_logger
 from src.services.quote_state import ai_draft_action
@@ -53,7 +57,8 @@ def _action(facts: QuoteFacts) -> str | None:
 
 
 def quote_agent_instruction(context: ReadonlyContext) -> str:
-    """The quote agent's dynamic instruction: the session block with its step line."""
+    """The quote agent's dynamic instruction: the session block with what the house holds
+    and, last, its step line."""
     line: str | None = None
     state = context.state
     if state.get(SESSION_CONTEXT_STATE_KEY):
@@ -65,7 +70,8 @@ def quote_agent_instruction(context: ReadonlyContext) -> str:
             )
         except READ_ERRORS as e:
             logger.warning(f"[QuoteGate] Step line not computed: {type(e).__name__}")
-    return session_context_instruction(context, step_line=line, playbook_field="prompt_guidance")
+    closing = "\n".join(part for part in (state.get(HOUSE_STATE_KEY), line) if part)
+    return session_context_instruction(context, step_line=closing or None, playbook_field="prompt_guidance")
 
 
 def orchestrator_instruction(context: ReadonlyContext) -> str:

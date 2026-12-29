@@ -114,7 +114,7 @@ def _every_message(scope):
 @pytest.fixture(autouse=True)
 def _orchestrator_without_rooms():
     """A chat turn (and a quote) reads the project's rooms, looks up its media and
-    reads the house quote in Firestore: tests that drive the orchestrator or
+    reads the house quote and the house in Firestore: tests that drive the orchestrator or
     `suggest_quote_items` get a project without rooms, registered files, quote or
     intervention specs (room and quote tests patch `get_room_repository` /
     `read_quote_status` / `read_current_quote` / `get_spec_store` themselves). The render's
@@ -138,6 +138,9 @@ def _orchestrator_without_rooms():
                     stack.enter_context(patch.object(module, "read_current_quote", new=AsyncMock(return_value=None)))
                 if hasattr(module, "get_spec_store"):
                     stack.enter_context(patch.object(module, "get_spec_store", return_value=specs))
+                # What the house holds, read for the agent: nothing (tests/unit/test_house_facts.py).
+                if hasattr(module, "read_house_line"):
+                    stack.enter_context(patch.object(module, "read_house_line", new=AsyncMock(return_value=None)))
                 # The quick "does it change the quote?" model call: never made in tests,
                 # every message changes it (tests/unit/test_quote_change_check.py drives it).
                 if hasattr(module, "asks_quote_change"):

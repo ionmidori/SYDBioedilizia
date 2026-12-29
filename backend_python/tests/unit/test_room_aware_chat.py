@@ -20,6 +20,7 @@ from src.adk.session_context import (
     ACTIVE_ROOM_STATE_KEY,
     CARD_PENDING_STATE_KEY,
     HOUSE_QUOTE_STATE_KEY,
+    HOUSE_STATE_KEY,
     ROOMS_STATE_KEY,
     TURN_MESSAGE_STATE_KEY,
     house_quote_entry,
@@ -31,6 +32,7 @@ from src.adk.session_context import (
 from src.core.exceptions import ProjectFileNotFoundError, RoomLimitError, RoomNotFoundError
 from src.schemas.confirmation import ConfirmationState, SectionState
 from src.schemas.room import PhotoEstimate, RoomSchema
+from src.services import house_facts
 from src.services.quote_drafts import QuoteStatusView
 from src.tools import room_tools
 from src.utils.datetime_utils import utc_now
@@ -670,6 +672,33 @@ async def test_a_guest_turn_does_not_read_the_quote():
     _, kwargs, _ = await _run_turn(_request(), [], repo, quote=read, is_guest=True)
     read.assert_not_awaited()
     assert HOUSE_QUOTE_STATE_KEY not in kwargs["state_delta"]
+
+
+async def test_state_delta_carries_the_house_line_of_a_registered_user(monkeypatch):
+    read = AsyncMock(return_value="CASA: comune Roma")
+    monkeypatch.setattr(adk_orchestrator, "read_house_line", read)
+    repo = _repo(list_rooms=[KITCHEN], find_file_by_storage_path=None)
+    _, kwargs, _ = await _run_turn(_request(), [], repo)
+    read.assert_awaited_once_with(PROJECT)
+    assert kwargs["state_delta"][HOUSE_STATE_KEY] == "CASA: comune Roma"
+
+
+async def test_an_unreadable_house_clears_the_previous_line(monkeypatch):
+    # The real read, on a client that cannot start: the turn goes on, the old line does not stay.
+    monkeypatch.setattr(adk_orchestrator, "read_house_line", house_facts.read_house_line)
+    monkeypatch.setattr(house_facts, "get_async_firestore_client", MagicMock(side_effect=DefaultCredentialsError("x")))
+    repo = _repo(list_rooms=[KITCHEN], find_file_by_storage_path=None)
+    _, kwargs, _ = await _run_turn(_request(), [], repo)
+    assert kwargs["state_delta"][HOUSE_STATE_KEY] is None
+
+
+async def test_a_guest_turn_does_not_read_the_house(monkeypatch):
+    read = AsyncMock(return_value="CASA: comune Roma")
+    monkeypatch.setattr(adk_orchestrator, "read_house_line", read)
+    repo = _repo(list_rooms=[KITCHEN], find_file_by_storage_path=None)
+    _, kwargs, _ = await _run_turn(_request(), [], repo, is_guest=True)
+    read.assert_not_awaited()
+    assert kwargs["state_delta"][HOUSE_STATE_KEY] is None
 
 
 DRAFT_QUOTE = QuoteStatusView(status="draft", delivery_status=None, quote_number="PRV-2026-0010", version=1,

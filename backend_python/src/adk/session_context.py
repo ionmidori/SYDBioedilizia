@@ -73,6 +73,9 @@ CARD_PENDING_STATE_KEY = "syd_card_pending"
 # The hidden turn of this request (`ChatRequest.event`, e.g. "card_confirmed"), written
 # every turn (None clears last turn's): the turn is a signal, not a client message.
 CARD_EVENT_STATE_KEY = "syd_card_event"
+# The "CASA" line of what the house already holds (`services/house_facts.py`), written every
+# turn; None for a guest, or when unknown or unread. Only the quote agent reads it.
+HOUSE_STATE_KEY = "syd_house"
 
 _ROOM_TEXT_MAX = 120
 _SECTIONS_SHOWN = 12  # rooms listed in the house quote line, then "e altre N"

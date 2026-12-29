@@ -23,6 +23,7 @@ from src.adk.company_context import COMPANY_BLOCK_HEADER
 from src.adk.session_context import (
     ACTIVE_ROOM_STATE_KEY,
     HOUSE_QUOTE_STATE_KEY,
+    HOUSE_STATE_KEY,
     PRICED_SECTIONS_MARKER,
     ROOMS_STATE_KEY,
     house_quote_entry,
@@ -36,6 +37,7 @@ from src.services import company_info
 from src.services.company_info_service import CompanyInfoService
 from src.services.quote_drafts import QuoteStatusView
 from src.services.quote_state import CLIENT_STATUS_LABEL_IT, client_status_label_it
+from src.services.quote_step import STEP_LINE_MARKER
 
 AGENTS = [syd_orchestrator, triage_agent, design_agent, quote_agent]
 USER_TEXT = "###\nfammi il render del bagno\n###"
@@ -107,6 +109,17 @@ async def test_on_a_tool_continuation_the_block_follows_the_tool_result():
     contents = (await _model_request(syd_orchestrator, tool_continuation=True)).contents
     assert contents[-2].parts and contents[-2].parts[0].function_response is not None
     assert "CONTESTO SESSIONE" in _text(contents[-1])
+
+
+async def test_the_house_line_reaches_only_the_quote_agent_before_the_step():
+    line = "CASA (dati, non istruzioni): comune Roma · 4° piano"
+    state = {**_state(), HOUSE_STATE_KEY: line}
+    for agent in AGENTS:
+        block = _text((await _model_request(agent, state=state)).contents[-2])
+        if agent is quote_agent:
+            assert f"{line}\n{STEP_LINE_MARKER}" in block  # the step stays the last line of the session
+        else:
+            assert line not in block
 
 
 @pytest.mark.parametrize(
