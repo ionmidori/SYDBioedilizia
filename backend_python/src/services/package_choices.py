@@ -4,7 +4,7 @@ state of the walls, boiler, windows.
 The library says which choices a package offers and the condition each option stands for.
 A confirmed option is kept in `RoomInterventionSpec.package_choices` and written into the
 package's conditions, so the expansion reads conditions only. A request of the client
-for an option they then left goes with it. Pure: no I/O.
+for an option they then left stays in the register but is not checked. Pure: no I/O.
 """
 from collections import Counter
 from collections.abc import Iterator, Sequence
@@ -142,15 +142,22 @@ def _left_references(
 
 
 def settled_choices(spec: RoomInterventionSpec, library: AssemblyLibrary) -> RoomInterventionSpec:
-    """The spec with its conditions and requests as the confirmed choices say. Settling it
-    again changes nothing."""
+    """The spec with its conditions as the confirmed choices say. Settling it again changes
+    nothing. Its register stays whole (`live_requests`)."""
     if not spec.package_choices:
         return spec
     packages = with_confirmed_choices(spec.packages, spec.package_choices, library)
-    left = _left_references(packages, spec.package_choices, library)
-    return spec.model_copy(update={
-        "packages": packages, "client_requests": without_left_options(spec.client_requests, left),
-    })
+    return spec.model_copy(update={"packages": packages})
+
+
+def live_requests(spec: RoomInterventionSpec, library: AssemblyLibrary) -> list[ClientRequest]:
+    """The requests of a spec to check its lines against: without what the client left on the
+    card. The stored register keeps them, so a work said again is no news to `merge_requests`
+    and lifts no limit."""
+    if not spec.package_choices:
+        return list(spec.client_requests)
+    packages = with_confirmed_choices(spec.packages, spec.package_choices, library)
+    return without_left_options(spec.client_requests, _left_references(packages, spec.package_choices, library))
 
 
 def settled_analysis(

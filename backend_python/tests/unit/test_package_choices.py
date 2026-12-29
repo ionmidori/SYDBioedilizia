@@ -13,10 +13,12 @@ from src.schemas.intervention_spec import (
     StoredPackageChoice,
 )
 from src.services.assembly_library import load_library, referenced_skus
+from src.services.client_requests import merge_requests
 from src.services.insight_engine import InsightAnalysis
 from src.services.package_choices import (
     choice_states,
     choice_texts,
+    live_requests,
     package_choice_checks,
     settled_analysis,
     settled_choices,
@@ -138,19 +140,17 @@ def test_settling_twice_changes_nothing(library: AssemblyLibrary) -> None:
     )
     once = settled_choices(spec, library)
     assert once.packages[0].conditions == ["if_demolizione", "if_parquet"]
-    assert once.client_requests[0].covered_by == ["PAV-002"]
+    assert live_requests(once, library)[0].covered_by == ["PAV-002"]
     assert settled_choices(once, library) == once
 
 
 @pytest.mark.parametrize("covered_by", ["if_cambio_caldaia", "TERM-CAL-002"])
 def test_a_boiler_kept_on_the_card_is_no_lost_request(library: AssemblyLibrary, covered_by: str) -> None:
     request = _request("do", "riscaldamento", "cambiate la caldaia", covered_by)
-    spec = _spec(
-        ("ASM-RISCALDAMENTO", []), client_requests=[request],
-        package_choices=[_chosen("caldaia", "resta", "ASM-RISCALDAMENTO")],
-    )
+    spec = _spec(("ASM-RISCALDAMENTO", []), client_requests=[request])
     assert "request_unplaced" in _warnings(spec, library)
-    assert "request_unplaced" not in _warnings(settled_choices(spec, library), library)
+    kept = spec.model_copy(update={"package_choices": [_chosen("caldaia", "resta", "ASM-RISCALDAMENTO")]})
+    assert "request_unplaced" not in _warnings(settled_choices(kept, library), library)
 
 
 def test_a_choice_on_the_card_replaces_the_one_said_in_chat(library: AssemblyLibrary) -> None:
@@ -160,7 +160,7 @@ def test_a_choice_on_the_card_replaces_the_one_said_in_chat(library: AssemblyLib
         package_choices=[_chosen("posa_pavimento", "togliere")],
     )
     settled = settled_choices(spec, library)
-    assert settled.client_requests == []
+    assert live_requests(settled, library) == []
     assert "constraint_violated" not in _warnings(settled, library)
 
 
@@ -184,6 +184,17 @@ def test_a_new_analysis_is_settled_like_the_spec(library: AssemblyLibrary) -> No
 def test_a_new_analysis_without_choices_stays_as_it_is(library: AssemblyLibrary) -> None:
     analysis = _analysis((FLOOR, ["if_sopra_esistente"]))
     assert settled_analysis(analysis, [], None, library) == (analysis, [])
+
+
+def test_a_work_said_again_after_the_card_lifts_no_limit(library: AssemblyLibrary) -> None:
+    work = _request("do", "pavimento", "parquet", "PAV-002")
+    limit = _request("only_part", "pavimento", "solo in soggiorno")
+    spec = _spec(
+        (FLOOR, ["if_parquet"]), client_requests=[limit, work],
+        package_choices=[_chosen("materiale_pavimento", "gres")],
+    )
+    register = settled_choices(spec, library).client_requests
+    assert limit in merge_requests(register, [work])
 
 
 # ── What the team reads ──

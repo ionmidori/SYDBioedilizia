@@ -40,6 +40,7 @@ from src.services.intervention_expansion import (
     ExpansionWarning,
     expand,
 )
+from src.services.package_choices import live_requests
 from src.services.price_book_update import successors
 from src.services.price_range import PricedLine, estimate, load_price_range_policy
 from src.services.pricing_service import PricingService
@@ -250,7 +251,7 @@ def expand_stored_spec(
     `room_type`: items of another room, stored before P0.3, are quoted by hand;
     `quoted_skus`: see `expand_checked`."""
     expansion = expand_checked(
-        analysis_from_spec(spec, ""), library, book_units, spec_measures(spec), spec.client_requests,
+        analysis_from_spec(spec, ""), library, book_units, spec_measures(spec), live_requests(spec, library),
         quoted_skus=quoted_skus, room_type=room_type, prezzario=stored_prezzario(spec), unsettled=spec.conflicts,
         windows=spec.windows,
     )
