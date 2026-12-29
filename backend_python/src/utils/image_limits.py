@@ -7,6 +7,10 @@ from PIL import Image
 from src.core.exceptions import ImageTooLargeError
 from src.core.media_policy import MAX_IMAGE_PIXELS
 
+# The formats of the upload allowlist (MPO, an iPhone JPEG, opens as JPEG). Others are not
+# tried: some, such as ICO, decode their pixels while opening, before the check below.
+_FORMATS = ("JPEG", "PNG", "GIF", "WEBP")
+
 
 def open_image(data: bytes) -> Image.Image:
     """`Image.open` (which reads the header only) for a photo within MAX_IMAGE_PIXELS.
@@ -14,7 +18,7 @@ def open_image(data: bytes) -> Image.Image:
     Raises ImageTooLargeError over the limit, and Pillow's own errors for a file it cannot read.
     """
     try:
-        image = Image.open(io.BytesIO(data))
+        image = Image.open(io.BytesIO(data), formats=_FORMATS)
     except Image.DecompressionBombError as exc:  # Pillow's own limit, far above ours
         raise ImageTooLargeError() from exc
     if image.width * image.height > MAX_IMAGE_PIXELS:

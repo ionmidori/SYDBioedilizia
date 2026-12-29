@@ -3,8 +3,8 @@ Measures of a room estimated from its photos when one is filed or the client pic
 
 A room is measured here, in the background, when `assign_media_to_room` files a photo in
 it or `select_room` makes it active. The reference photo (`reference_photo_id`, else
-the newest) is measured; each other photo is then compared with it, one call at
-a time, for what it adds (a wall, a window, damage). The result is stored with
+the newest) is measured; each other photo is then compared with it, all
+together, for what it adds (a wall, a window, damage). The result is stored with
 the room's private data (`PhotoEstimate`), so it survives a restart: the quote reuses it for
 the same reference photo, and the brief shows it as an estimate, never as the
 client's value.
@@ -24,7 +24,7 @@ from pydantic import ValidationError
 
 from src.adk.background import run_in_background
 from src.core.config import settings
-from src.core.exceptions import RoomNotFoundError
+from src.core.exceptions import ImageTooLargeError, RoomNotFoundError
 from src.repositories.room_repository import get_room_repository
 from src.schemas.room import DEFAULT_ROOM_ID, PhotoEstimate, RoomSchema
 from src.services.photo_measurement import measure_photo_once, photo_hash
@@ -103,7 +103,7 @@ async def _room_images(project_id: str, room_id: str) -> tuple[RoomSchema, list[
 
 async def _estimate(project_id: str, room_id: str) -> str | None:
     """One pass of `estimate_room`; None when a photo was filed in the room or moved
-    away meanwhile: checked before each model call and before storing."""
+    away meanwhile: checked before the measurement, the comparisons and storing."""
     repo = get_room_repository()
     room, images = await _room_images(project_id, room_id)
 
@@ -128,12 +128,11 @@ async def _estimate(project_id: str, room_id: str) -> str | None:
 
     (reference, mime, reference_hash), others = photos[0], photos[1:]
     measurements = await measure_photo_once(reference, mime, wait_seconds=None)
-    notes: list[str] = []
-    for other in others:
-        if await changed():
-            return None
-        if note := await _difference(reference, mime, other):
-            notes.append(note)
+    if others and await changed():
+        return None
+    # Never raises: a comparison that fails gives no note. In the photos' order.
+    compared = await asyncio.gather(*(_difference(reference, mime, other) for other in others))
+    notes = [note for note in compared if note]
     if await changed():
         return None
     await repo.update_photo_estimate(project_id, room_id, PhotoEstimate(
@@ -165,7 +164,7 @@ async def _difference(reference: bytes, mime: str, other: _Photo) -> str:
         return await asyncio.wait_for(
             photo_difference(reference, mime, other[0], other[1]), timeout=settings.PHOTO_DIFF_TIMEOUT_SECONDS
         )
-    except (TimeoutError, genai_errors.APIError, httpx.HTTPError) as exc:
+    except (TimeoutError, ImageTooLargeError, genai_errors.APIError, httpx.HTTPError) as exc:
         logger.warning("[RoomVision] Comparison failed", extra={"error_type": type(exc).__name__})
         return ""
 

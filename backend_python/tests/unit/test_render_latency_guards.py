@@ -126,11 +126,11 @@ async def test_architect_downscales_rgba_png_onto_white_background():
     import io
 
     from PIL import Image
-    from src.vision.architect import _downscale_for_architect_sync
+    from src.utils.vision_image import downscale_image
 
     buf = io.BytesIO()
     Image.new("RGBA", (2000, 1000), color=(0, 0, 0, 0)).save(buf, format="PNG")
-    out_bytes, out_mime = _downscale_for_architect_sync(buf.getvalue(), "image/png")
+    out_bytes, out_mime = downscale_image(buf.getvalue(), "image/png", 1024)
 
     assert out_mime == "image/jpeg"
     with Image.open(io.BytesIO(out_bytes)) as img:

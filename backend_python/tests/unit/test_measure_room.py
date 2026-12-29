@@ -3,16 +3,25 @@
 The scrap factor belongs to the library formulas alone (`mq * 1.05` on laying
 and tiling): a measure that already carries +5% gets it twice.
 """
+import io
+import json
+from typing import get_args
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from google.genai import types
+from google import genai
+from google.auth.credentials import AnonymousCredentials
+from google.genai import _transformers, types
+from PIL import Image
+from src.core.models import ModelRole, build_thinking_config
 from src.vision import measure_room
 from src.vision.measure_room import (
     _MEASURE_PROMPT,
     MeasurementError,
+    PhotoWindow,
     RoomMeasurements,
     SurfaceWork,
+    _RoomReading,
     format_measurements_for_insight,
     measure_room_from_photo,
 )
@@ -73,13 +82,15 @@ def test_prompt_never_asks_for_scrap() -> None:
 
 
 def test_few_shot_is_net() -> None:
-    # Net floor: the same as the ceiling.
-    assert '"estimated_floor_mq": 6.4' in _MEASURE_PROMPT
-    assert '"estimated_ceiling_mq": 6.4' in _MEASURE_PROMPT
     # 10.2 m × 2.4 m − 4.0 m² of openings.
-    assert '"estimated_walls_mq": 20.5' in _MEASURE_PROMPT
-    assert "floor_mq: 6.4" in _MEASURE_PROMPT
-    assert "floor_mq: 22.5" in _MEASURE_PROMPT
+    assert "floor_mq: 6.4, walls_mq: 20.5" in _MEASURE_PROMPT
+    assert "floor_mq: 22.5, walls_mq: 46.8" in _MEASURE_PROMPT
+
+
+def test_the_prompt_holds_no_example_reply() -> None:
+    """The shape of the reply is the schema: an example reply was copied by the model."""
+    assert "{" not in _MEASURE_PROMPT
+    assert "```" not in _MEASURE_PROMPT
 
 
 def test_docstring_says_net() -> None:
@@ -136,7 +147,7 @@ def test_a_reading_keeps_the_windows_it_saw() -> None:
 
 
 def test_prompt_asks_for_the_windows() -> None:
-    for word in ('"windows"', '"kind"', '"count"', '"width_m"', '"height_m"', '"partly_hidden"', "porta_finestra"):
+    for word in ("`windows`", "`kind`", "`count`", "`width_m`", "`height_m`", "`partly_hidden`", "porta_finestra"):
         assert word in _MEASURE_PROMPT
 
 
@@ -173,3 +184,61 @@ async def test_an_extra_word_on_a_window_does_not_drop_it(monkeypatch: pytest.Mo
     _model_replies(monkeypatch, _with_windows('[{"kind": "finestra", "count": 1, "opening": "battente"}]'))
     result = await measure_room_from_photo(b"jpeg", "image/jpeg")
     assert [(w.kind, w.count) for w in result.windows or []] == [("finestra", 1)]
+
+
+def _schema_sent_to_gemini() -> types.Schema:
+    client = genai.Client(vertexai=True, project="p", location="global", credentials=AnonymousCredentials())
+    schema = _transformers.t_schema(client._api_client, _RoomReading)
+    assert schema is not None
+    return schema
+
+
+def _nested(name: str) -> type:
+    """The model of the entries of a list field of the reading."""
+    return get_args(_RoomReading.model_fields[name].annotation)[0]
+
+
+def test_the_reading_has_the_fields_of_the_measurements() -> None:
+    assert set(_RoomReading.model_fields) == set(RoomMeasurements.model_fields)
+    assert set(_nested("surfaces").model_fields) == set(SurfaceWork.model_fields)
+    assert set(_nested("windows").model_fields) == set(PhotoWindow.model_fields)
+
+
+def test_the_schema_sent_to_gemini_has_no_additional_properties() -> None:
+    """Gemini answered 400 to the schema of a model with `extra="forbid"`."""
+    dumped = json.dumps(_schema_sent_to_gemini().model_dump(exclude_none=True, mode="json"))
+    assert "additional_properties" not in dumped
+
+
+def test_only_the_sides_of_a_window_may_be_null() -> None:
+    schema = _schema_sent_to_gemini()
+    assert set(schema.required or []) == set(_RoomReading.model_fields)
+    window = (schema.properties or {})["windows"].items
+    assert window is not None
+    assert set(window.required or []) == set(PhotoWindow.model_fields)
+    assert {name for name, field in (window.properties or {}).items() if field.nullable} == {"width_m", "height_m"}
+
+
+def test_the_scale_is_read_before_the_measures() -> None:
+    schema = _schema_sent_to_gemini()
+    assert (schema.property_ordering or [])[:2] == ["scale_reference", "measurement_notes"]
+
+
+async def test_the_call_asks_for_json_at_high_resolution(monkeypatch: pytest.MonkeyPatch) -> None:
+    generate = _model_replies(monkeypatch, _REPLY)
+    await measure_room_from_photo(b"jpeg", "image/jpeg")
+    config = generate.await_args.kwargs["config"]
+    assert config.response_schema is _RoomReading
+    assert config.response_mime_type == "application/json"
+    assert config.media_resolution == types.MediaResolution.MEDIA_RESOLUTION_HIGH
+    assert config.thinking_config == build_thinking_config(ModelRole.VISION)
+
+
+async def test_the_photo_is_prepared_before_the_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    generate = _model_replies(monkeypatch, _REPLY)
+    out = io.BytesIO()
+    Image.new("RGB", (4000, 3000)).save(out, format="JPEG")
+    await measure_room_from_photo(out.getvalue(), "image/jpeg")
+    sent = generate.await_args.kwargs["contents"][0].parts[1].inline_data
+    with Image.open(io.BytesIO(sent.data)) as image:
+        assert max(image.size) == 1536

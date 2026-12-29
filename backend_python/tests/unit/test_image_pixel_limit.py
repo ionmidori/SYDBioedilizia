@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from httpx import ASGITransport, AsyncClient
 from main import app
-from PIL import Image
+from PIL import Image, UnidentifiedImageError
 from src.auth.jwt_handler import verify_token
 from src.core.exceptions import ImageTooLargeError
 from src.core.media_policy import MAX_IMAGE_PIXELS
@@ -21,8 +21,9 @@ from src.services import portfolio_images
 from src.tools.generate_render import generate_render_wrapper
 from src.tools.quota import QuotaDecision, QuotaReservation
 from src.utils.datetime_utils import utc_now
+from src.utils.image_limits import open_image
 from src.utils.render_image import prepare_render_source
-from src.vision.architect import _downscale_for_architect_sync
+from src.utils.vision_image import downscale_image
 
 
 def _png(width: int, height: int) -> bytes:
@@ -38,6 +39,31 @@ def _png(width: int, height: int) -> bytes:
 TOO_LARGE = [(MAX_IMAGE_PIXELS // 5000 + 1, 5000), (30_000, 30_000)]
 
 
+def _ico(png: bytes) -> bytes:
+    """An icon declaring 16x16 around a PNG of any size: Pillow decodes it while opening."""
+    return struct.pack("<HHH", 0, 1, 1) + struct.pack("<BBBBHHII", 16, 16, 0, 0, 1, 32, len(png), 22) + png
+
+
+def test_a_format_the_app_does_not_take_is_not_decoded() -> None:
+    icon = _ico(_png(16, 16))
+
+    with patch.object(Image.Image, "load", side_effect=AssertionError("decoded")):
+        with pytest.raises(UnidentifiedImageError):
+            open_image(icon)
+
+    assert downscale_image(icon, "image/png", 1536) == (icon, "image/png")
+
+
+@pytest.mark.parametrize("fmt", ["JPEG", "MPO", "PNG", "GIF", "WEBP"])
+def test_the_formats_of_the_app_are_opened(fmt: str) -> None:
+    frame, out = Image.new("RGB", (20, 10)), io.BytesIO()
+    extra = {"save_all": True, "append_images": [frame.copy()]} if fmt == "MPO" else {}
+    frame.save(out, format=fmt, **extra)
+
+    with open_image(out.getvalue()) as image:
+        assert image.size == (20, 10)
+
+
 @pytest.mark.parametrize("size", TOO_LARGE)
 def test_render_source_over_the_limit_is_refused_before_decoding(size: tuple[int, int]) -> None:
     with patch.object(Image.Image, "load", side_effect=AssertionError("decoded")), pytest.raises(ImageTooLargeError):
@@ -47,7 +73,7 @@ def test_render_source_over_the_limit_is_refused_before_decoding(size: tuple[int
 @pytest.mark.parametrize("size", TOO_LARGE)
 def test_architect_over_the_limit_is_refused_before_decoding(size: tuple[int, int]) -> None:
     with patch.object(Image.Image, "load", side_effect=AssertionError("decoded")), pytest.raises(ImageTooLargeError):
-        _downscale_for_architect_sync(_png(*size), "image/png")
+        downscale_image(_png(*size), "image/png", 1024)
 
 
 def test_the_portfolio_uses_the_same_limit() -> None:

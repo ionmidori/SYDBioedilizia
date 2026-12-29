@@ -19,6 +19,7 @@ from src.core.models import ModelRole, build_thinking_config, get_genai_client, 
 from src.schemas.windows import WindowKind
 from src.utils.data_sanitizer import sanitize_line
 from src.utils.json_parser import extract_json_response
+from src.utils.vision_image import prepare_vision_image
 
 logger = logging.getLogger(__name__)
 
@@ -96,13 +97,52 @@ class RoomMeasurements(BaseModel):
         return kept
 
 
+# ── Reply schema ──────────────────────────────────────────────────────────────
+# Sent to Gemini as `response_schema`, never used to read the reply: the models
+# above read it, and keep the room when a window is badly written. No
+# extra="forbid" (400 INVALID_ARGUMENT, see insight_engine.py), only ge/le, every
+# field required. Names as above.
+
+class _SurfaceReading(BaseModel):
+    surface: str = Field(description="floor | walls | ceiling | single_wall_N/S/E/W")
+    estimated_mq: float = Field(ge=0.0)
+    material_current: str = Field(description="Materiale attuale")
+    condition: str = Field(description="excellent | good | fair | poor")
+    needs_demolition: bool
+    work_description: str = Field(description="Lavoro necessario, in breve, in italiano")
+
+
+class _WindowReading(BaseModel):
+    kind: WindowKind
+    count: int = Field(ge=1, le=50)
+    width_m: float | None = Field(ge=0.0)
+    height_m: float | None = Field(ge=0.0)
+    partly_hidden: bool
+
+
+class _RoomReading(BaseModel):
+    # The model writes the fields in this order, with no reasoning before the JSON:
+    # the scale and how the sizes come from it are written before the sizes.
+    scale_reference: str = Field(description="Oggetto di riferimento usato per la scala")
+    measurement_notes: str = Field(description="Il calcolo delle misure, in una o due frasi")
+    room_type: str = Field(description="bagno | cucina | soggiorno | camera | altro")
+    estimated_height_m: float = Field(ge=2.0, le=5.0)
+    estimated_perimeter_ml: float = Field(ge=0.0)
+    estimated_floor_mq: float = Field(ge=0.0)
+    estimated_ceiling_mq: float = Field(ge=0.0)
+    estimated_walls_mq: float = Field(ge=0.0)
+    surfaces: list[_SurfaceReading]
+    windows: list[_WindowReading]
+    confidence_score: float = Field(ge=0.0, le=1.0)
+
+
 # ── Prompt ────────────────────────────────────────────────────────────────────
 
 _MEASURE_PROMPT = """\
 Sei un Geometra AI specializzato in analisi fotogrammetrica di ambienti residenziali.
 Il tuo compito è analizzare la foto e MISURARE le superfici da ristrutturare.
 
-## METODO DI ANALISI (ragionamento passo per passo)
+## METODO DI ANALISI (passo per passo)
 
 **STEP 1 — IDENTIFICAZIONE OGGETTI DI RIFERIMENTO**
 Cerca nella foto oggetti con dimensioni standard italiane:
@@ -140,11 +180,11 @@ Per ogni superficie visibile, valuta:
 - NON aggiungere scarti o maggiorazioni: restituisci le superfici nette; lo scarto di posa è già compreso nei prezzi.
 
 **STEP 5 — FINESTRE E PORTE-FINESTRE**
-Elenca le aperture verso l'esterno che si vedono (non le porte interne), una voce per gruppo di aperture uguali:
+In `windows` elenca le aperture verso l'esterno che si vedono (non le porte interne), una voce per gruppo di aperture uguali:
 - `kind`: "finestra" oppure "porta_finestra"; `count`: quante
 - `width_m` e `height_m`: il vano in metri, con la stessa scala; null se non riesci a stimarli
 - `partly_hidden`: true se l'apertura è tagliata dal bordo della foto o coperta (tenda, mobile)
-Se non si vede nessuna finestra, scrivi `"windows": []`.
+Se non si vede nessuna finestra, lascia `windows` vuoto.
 
 ## FEW-SHOT EXAMPLES
 
@@ -158,44 +198,10 @@ Oggetto riferimento: porta 80cm larghezza visibile.
 Stima: stanza 4.5m × 5.0m = 22.5mq, h=2.7m
 → floor_mq: 22.5, walls_mq: 46.8 (perimetro 19.0m × 2.7h − 3 aperture ≈ 4.5mq)
 
-## OUTPUT RICHIESTO
+## RISPOSTA
 
-Dopo il ragionamento, restituisci SOLO un blocco ```json con questo schema:
-
-```json
-{{
-  "room_type": "bagno",
-  "estimated_floor_mq": 6.4,
-  "estimated_walls_mq": 20.5,
-  "estimated_ceiling_mq": 6.4,
-  "estimated_perimeter_ml": 10.2,
-  "estimated_height_m": 2.4,
-  "surfaces": [
-    {{
-      "surface": "floor",
-      "estimated_mq": 6.4,
-      "material_current": "gres beige anni 90",
-      "condition": "fair",
-      "needs_demolition": true,
-      "work_description": "Rimozione gres esistente e posa nuovo pavimento"
-    }},
-    {{
-      "surface": "walls",
-      "estimated_mq": 20.5,
-      "material_current": "piastrelle bianche h=150cm",
-      "condition": "poor",
-      "needs_demolition": true,
-      "work_description": "Demolizione rivestimento parziale e rifacimento fino a soffitto"
-    }}
-  ],
-  "windows": [
-    {{"kind": "finestra", "count": 1, "width_m": 1.2, "height_m": 1.4, "partly_hidden": false}}
-  ],
-  "scale_reference": "WC standard larghezza 36cm",
-  "confidence_score": 0.75,
-  "measurement_notes": "Scala calcolata dal WC visibile. Prospettica applicata per stimare profondità."
-}}
-```
+In `scale_reference` scrivi l'oggetto di riferimento scelto, in `measurement_notes` il calcolo in una o due frasi.
+Poi compila le misure, coerenti con quel calcolo. Il soffitto è di norma pari al pavimento.
 
 RICORDA: Misura SOLO superfici fisiche della stanza. NON includere mobili o arredi nelle misure.
 """
@@ -236,6 +242,7 @@ async def measure_room_from_photo(
     """
     logger.info("[MeasureRoom] Starting agentic room measurement analysis...")
 
+    image_bytes, mime_type = await prepare_vision_image(image_bytes, mime_type)
     client = get_genai_client()
     model = get_model_id(ModelRole.VISION)
     started = time.perf_counter()
@@ -250,6 +257,9 @@ async def measure_room_from_photo(
         ],
         config=types.GenerateContentConfig(
             temperature=0.1,
+            response_mime_type="application/json",
+            response_schema=_RoomReading,
+            media_resolution=types.MediaResolution.MEDIA_RESOLUTION_HIGH,
             thinking_config=build_thinking_config(ModelRole.VISION),
         ),
     )

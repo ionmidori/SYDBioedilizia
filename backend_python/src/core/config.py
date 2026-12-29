@@ -364,7 +364,7 @@ class Settings(BaseSettings):
     # Photos of a room measured when one is filed or the client picks it (services/room_photo_vision.py)
     ROOM_VISION_ENABLED: bool = Field(default=True)
     ROOM_VISION_MAX_PHOTOS: int = Field(
-        default=4, ge=1, description="Photos read per room: the reference one and the others compared with it."
+        default=3, ge=1, description="Photos read per room: the reference one and the others compared with it."
     )
     PHOTO_DIFF_TIMEOUT_SECONDS: float = Field(default=45.0, gt=0)
 

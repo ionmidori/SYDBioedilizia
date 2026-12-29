@@ -37,6 +37,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Cheaper AI calls**: renders are generated at 1K as JPEG, chat videos are read at one frame every
   two seconds, a plain "grazie" about a quote is answered without a model call and chat answers have
   an output limit. The cost of renders and voice dictation is now logged.
+- **Photos read by SYD**: chat photos are reduced and turned upright before SYD sees them, and
+  one over 50 megapixels is not read: SYD asks for a smaller one. For the room measures, the other
+  photos are compared with the first one all together, at most three photos a room instead of four.
 - **Windows priced by the square metre**: the code computes their area from what the client said,
   else from a fixed size, so an unknown number or size no longer stops the draft. PVC casement
   windows and French windows are priced (library 3.1.0); sliding, aluminium, wood and mixed ones are
