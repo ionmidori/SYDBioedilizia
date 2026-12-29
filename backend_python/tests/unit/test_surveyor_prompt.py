@@ -1,6 +1,9 @@
 """Phase 140 step 3: the quote agent leaves the measures to the confirmation card
 when the quote tool points to it (no measure question twice, no amount)."""
+from src.adk.agents import QUOTE_AGENT_INSTRUCTION
 from src.prompts.components.modes import MODE_B_SURVEYOR
+from src.prompts.components.questions import QUESTIONS_PROTOCOL
+from src.prompts.room_playbooks.bagno import BAGNO
 from src.services import quote_step
 from src.services.quote_step import QuoteStep, step_guide
 from src.tools import quote_tools
@@ -19,6 +22,7 @@ def test_the_agent_calls_the_tool_again_for_measures_given_in_words_or_new_work(
     """A confirmation on the card recalculates the request by itself; the tool reads what the chat says."""
     assert "ricalcola" in _STEP_1
     assert "dà o corregge misure a parole" in _STEP_1 and "aggiunge o cambia lavori" in _STEP_1
+    assert "risponde con un dato a una tua domanda" in _STEP_1
 
 
 def test_what_follows_the_card_is_the_job_of_the_step_not_of_the_prompt():
@@ -121,7 +125,7 @@ def test_an_unknown_floor_area_is_said_to_be_an_estimate():
 def test_the_floor_area_is_one_question_for_all_rooms_never_repeated():
     assert "una sola domanda per tutte le stanze" in _MIDDLE
     assert "non richiederli" in _MIDDLE  # the client answered something else
-    assert "il comune del cantiere e i m² del pavimento" in _MIDDLE  # the exceptions to "non COME"
+    assert "insieme a un'altra domanda" not in _MIDDLE  # one question per turn
 
 
 def test_a_change_for_the_team_asks_the_floor_area_of_a_new_room_first():
@@ -141,7 +145,8 @@ def test_floor_area_that_does_not_fit_the_photo_is_checked_once():
 def test_the_other_measures_stay_on_the_card():
     for section in (_MIDDLE, _GATE, _METRICS):
         assert "m² del pavimento" in section and "scheda di conferma" in section
-    assert "pareti, metri lineari" in _MIDDLE
+    assert "pareti, metri lineari, numero di porte e radiatori" in _MIDDLE
+    assert "numero di finestre" not in MODE_B_SURVEYOR  # asked in words, only for windows to change
 
 
 def test_the_end_waits_for_the_floor_area_or_the_client_not_knowing_it():
@@ -194,3 +199,101 @@ def test_the_recipient_line_ties_the_email_to_the_send():
     """Before the button nothing is sent: the channel is told as what follows the send (review of PR B)."""
     line = next(line for line in MODE_B_SURVEYOR.splitlines() if "**DESTINATARIO**" in line)
     assert "dopo l'invio" in line
+
+
+# ── The questions: one component with the order and the doubts (L5, PR 7) ─────
+
+_ORDER, _DOUBTS = QUESTIONS_PROTOCOL.split("NEL DUBBIO CHIEDI")
+_CHECKLISTS = MODE_B_SURVEYOR.split("<adaptive_questions>")[1].split("</adaptive_questions>")[0]
+_WINDOWS = _CHECKLISTS.split('<for type="infissi_porte">')[1].split("</for>")[0]
+
+
+def _step(number: int) -> str:
+    """The numbered line of the order."""
+    return next(line for line in _ORDER.splitlines() if line.startswith(f"{number}. "))
+
+
+def test_the_questions_follow_the_order():
+    for number, topic in enumerate(("Comune", "Lavori", "Scelte che cambiano il prezzo", "Misure", "piano"), start=1):
+        assert topic in _step(number), topic
+    assert len(QUESTIONS_PROTOCOL) <= 2_000
+
+
+def test_windows_are_the_only_questions_before_registering():
+    """Decision of 29 Dec 2026: material, sizes and floor come before the card, once each."""
+    assert "registri subito" in _ORDER
+    assert "Unica eccezione" in _ORDER and "finestre da cambiare" in _ORDER.split("Unica eccezione")[1]
+    # Every other place that says "register now" points to the exception instead of denying it.
+    rule = _CHECKLISTS.split("LE CHECKLIST GUIDANO LE DOMANDE")[1].split("</instruction>")[0]
+    for place in (_END_TRIGGER, _GATE, rule):
+        assert "«LE DOMANDE DELLA RACCOLTA»" in place and "finestre" in place
+
+
+def test_a_request_to_prepare_skips_every_question():
+    assert "chiede di preparare la richiesta («prepara pure»), registra senza altre domande" in _ORDER
+    # In Rome "fammi" means "vorrei": a wish, not the order to register (`quote_step`).
+    assert "«Fammi un preventivo» vale «vorrei un preventivo»" in _ORDER
+
+
+def test_a_wish_is_nowhere_the_order_to_register():
+    """"Fammi un preventivo" is a wish (29 Dec 2026): only the request to prepare it skips the questions."""
+    for wording in ("il cliente chiede il preventivo", "richiesta esplicita di preparare il preventivo"):
+        assert wording not in QUOTE_AGENT_INSTRUCTION, wording
+    rule = _CHECKLISTS.split("LE CHECKLIST GUIDANO LE DOMANDE")[1].split("</instruction>")[0]
+    asks_nothing_more = next(line for line in QUOTE_AGENT_INSTRUCTION.splitlines() if "NESSUNA DOMANDA DI CONFERMA" in line)
+    for place in (_END_TRIGGER, asks_nothing_more, rule):
+        assert "«prepara pure»" in place
+
+
+def test_the_floor_is_asked_only_for_windows_and_not_for_a_villa():
+    assert "Solo con finestre da cambiare" in _step(5) and "non è una villa" in _step(5)
+    assert "ascensore" in _step(5)
+
+
+def test_the_floor_area_is_not_asked_when_only_the_windows_change():
+    """No line of ASM-INFISSI is priced on the floor area: the question would be useless."""
+    assert "tranne dove cambiano solo le finestre" in _step(4)
+
+
+def test_only_useful_window_questions_are_asked():
+    assert "etro" not in _WINDOWS and "ersiane" not in _WINDOWS
+    lines = [line for line in _WINDOWS.splitlines() if line.startswith("- ")]
+    assert "PVC, alluminio o legno" in lines[0] and "battente o scorrevoli" in lines[0]
+    # How many and how big is one question: "tutte o solo alcune" alone would cost a turn more.
+    assert "tutte o solo alcune" in lines[1] and "larghe e alte" in lines[1]
+
+
+def test_a_doubt_is_asked_and_nothing_is_added_from_a_photo():
+    assert "non ad aggiungere lavori" in _DOUBTS and "resta com'è" in _DOUBTS
+    assert "non chiedere conferma" in _DOUBTS  # a clear sentence is no doubt
+    assert "vale la lettura più piccola" in _DOUBTS
+    assert "rendering" in _DOUBTS  # the works of a chosen rendering are asked works (SCOPE INHERITANCE)
+
+
+def test_the_quote_prompt_has_one_rule_on_how_many_questions():
+    for old in ("STRICTLY ONE", "categoria per turno", "categoria operativa"):
+        assert old not in QUOTE_AGENT_INSTRUCTION, old
+    assert QUOTE_AGENT_INSTRUCTION.count("Una domanda per turno") == 1
+
+
+def test_the_town_known_from_the_house_is_not_asked_but_its_area_is_checked():
+    town = " ".join(_MIDDLE.split("<principles>")[0].split())
+    assert "riga CASA" in town and "Quando lo sai, chiama check_service_area" in town
+
+
+def test_every_name_of_the_questions_rule_is_its_title():
+    assert QUESTIONS_PROTOCOL.startswith("## LE DOMANDE DELLA RACCOLTA\n")
+    for step in (QuoteStep.RACCOLTA, QuoteStep.INOLTRO):
+        assert "«LE DOMANDE DELLA RACCOLTA»" in step_guide(step, None)
+
+
+def test_the_bathroom_starts_from_what_changes_the_price():
+    lines = BAGNO.prompt_guidance.splitlines()
+    assert "completo" in lines[0] and "vasca da togliere" in lines[1] and "scarichi da spostare" in lines[2]
+
+
+def test_a_question_left_without_an_answer_is_not_asked_again_after_the_card():
+    rule = _CHECKLISTS.split("Punti aperti:")[1]
+    assert "tu non hai già chiesto" in rule
+    # "Senza domande" was true before the windows questions.
+    assert "segue lo STEP 1, senza domande" not in MODE_B_SURVEYOR

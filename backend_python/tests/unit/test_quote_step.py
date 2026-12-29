@@ -74,7 +74,7 @@ def test_the_answers_while_collecting_keep_collecting(answer):
     assert _step(last_reply="Quanti metri quadri è il bagno?", client_words=answer) is QuoteStep.RACCOLTA
 
 
-@pytest.mark.parametrize("words", ["prepara il preventivo", "registra la richiesta", "fammi il preventivo"])
+@pytest.mark.parametrize("words", ["prepara il preventivo", "registra la richiesta", "preparami la richiesta"])
 def test_an_explicit_request_registers(words):
     assert _step(client_words=words) is QuoteStep.REGISTRA
 
@@ -506,3 +506,76 @@ def test_the_prompt_says_the_client_sends_the_change():
 
     assert "INOLTRA" not in MODE_B_SURVEYOR
     assert "la invia il cliente con il pulsante" in MODE_B_SURVEYOR
+
+
+@pytest.mark.parametrize("step", [QuoteStep.SCHEDA, QuoteStep.RIEPILOGO])
+def test_an_answer_to_a_question_of_syd_registers_again(step):
+    """"Quarto piano" is no measure and no work: the step must name it, or it never reaches the quote."""
+    guide = quote_step_module.step_guide(step, "update")
+    assert "risponde con un dato a una tua domanda" in guide and "ascensore" in guide
+    assert "prima finiscile" in guide  # the windows questions in progress come before the call
+
+
+@pytest.mark.parametrize("question", [
+    "In PVC, alluminio o legno? A battente o scorrevoli?",
+    "PVC a battente, perfetto. Quante finestre cambiamo, e quanto sono larghe e alte?",
+    "Nessun problema. A che piano è l'appartamento, e c'è l'ascensore?",
+])
+def test_the_answer_to_a_windows_question_keeps_collecting(question):
+    """While SYD is still asking about new windows no step may say the request is complete."""
+    answer = {"last_reply": question, "client_words": "non lo so"}
+    for card_pending in (True, False):
+        assert _step(quote_status="draft", card_pending=card_pending, **answer) is QuoteStep.RACCOLTA
+    assert _step(quote_status="in_review", **answer) is QuoteStep.INOLTRO
+
+
+@pytest.mark.parametrize("last_reply", [
+    "Controlla la scheda qui sotto e premi «Invia richiesta».",
+    f"Ho registrato la richiesta. {quote_step_module.PHONE_QUESTION}",
+    "Finestre: valgono quelle che hai confermato nella scheda qui sotto. Per cambiarle, correggile lì.",
+])
+def test_other_replies_do_not_reopen_the_collection(last_reply):
+    words = {"last_reply": last_reply, "client_words": "ok"}
+    assert _step(quote_status="draft", card_pending=False, **words) is QuoteStep.RIEPILOGO
+    assert _step(quote_status="in_review", **words) is QuoteStep.AL_TEAM
+
+
+def test_collecting_on_a_draft_with_nothing_new_points_to_the_button():
+    """"Ora fammi il preventivo" on a complete card changes nothing: no new round of questions."""
+    guide = quote_step_module.step_guide(QuoteStep.RACCOLTA, "update")
+    assert "risponde a una tua domanda" in guide and "chiede il preventivo" in guide
+    assert "non fare domande sui lavori" in guide
+
+
+def test_a_change_of_the_windows_asks_before_the_tool():
+    """On a quote the team has, or a draft, the same questions come first."""
+    assert "finestre" in quote_step_module.step_guide(QuoteStep.INOLTRO, "relay")
+    assert "«LE DOMANDE DELLA RACCOLTA»" in quote_step_module.step_guide(QuoteStep.RACCOLTA, "update")
+
+
+_WISHES = ["fammi un preventivo per cambiare le finestre", "Fatemi un preventivo per il bagno", "ora fammi il preventivo"]
+
+
+@pytest.mark.parametrize("words", _WISHES)
+def test_fammi_un_preventivo_is_a_wish_like_vorrei(words):
+    """In Rome "fammi" means "vorrei" (the client's words, 29 Dec 2026): the questions come first."""
+    assert _step(client_words=words) is QuoteStep.RACCOLTA
+    assert _step(is_guest=True, client_words=words) is QuoteStep.RACCOLTA
+    # On a draft it is new work to collect, not "the card is below".
+    assert _step(quote_status="draft", card_pending=True, client_words=words) is QuoteStep.RACCOLTA
+
+
+@pytest.mark.parametrize("words", _WISHES)
+def test_a_wish_still_goes_to_the_quote_agent(words):
+    assert quote_step_module.routes_to_quote(words)
+    assert _step(quote_status="in_review", client_words=words) is QuoteStep.INOLTRO
+
+
+def test_a_wish_that_also_says_prepare_registers():
+    assert _step(client_words="fammi il preventivo, prepara pure la richiesta") is QuoteStep.REGISTRA
+
+
+def test_a_wish_after_the_gate_goes_back_to_the_tool():
+    assert _step(quote_status="draft", card_pending=True, client_words="fammi il preventivo", **GATED) is (
+        QuoteStep.REGISTRA
+    )

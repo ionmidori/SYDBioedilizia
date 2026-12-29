@@ -110,6 +110,7 @@ def test_only_the_kinds_with_a_playbook_give_one():
         "monoblocco",
         "Impianto idraulico attuale",
         "scarichi",  # new: asked before the quote, because the technician finds it on site
+        "vasca da togliere",  # its removal is priced (L5, PR 7)
     ],
 )
 def test_the_bathroom_playbook_keeps_the_questions_of_the_old_checklist(question):

@@ -122,6 +122,7 @@ from src.services.spec_confirmation import (
     same_confirmations,
     unassigned_note,
     window_check_items,
+    windows_note,
 )
 from src.services.window_measures import (
     about_windows,
@@ -1473,13 +1474,15 @@ def _section_label(result: _UnitResult) -> str | None:
 
 
 def _proposals_note(results: list[_UnitResult]) -> str:
-    """The values the lines used while a new one waits on the card, per section:
-    only the proposals new in this call (the card keeps showing the others)."""
+    """What the lines used in place of what the client now says, per section: only what
+    is new in this call (the card keeps showing the rest)."""
     notes: list[str] = []
     for result in results:
         if result.on_card and result.spec is not None:
             label = _section_label(result)
-            notes += [f"**{label}** — {note}" if label else note for note in proposal_notes(result.spec, result.before)]
+            new = proposal_notes(result.spec, result.before)
+            new += windows_note(result.analysed.validated, result.spec, result.before)
+            notes += [f"**{label}** — {note}" if label else note for note in new]
     return "\n".join(notes)
 
 

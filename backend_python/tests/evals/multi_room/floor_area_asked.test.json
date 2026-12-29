@@ -1,7 +1,7 @@
 {
   "eval_set_id": "syd_floor_area_asked_v1",
   "name": "SYD Floor area asked once before the quote",
-  "description": "A bedroom described without its size and without asking to prepare the quote: the agent asks the floor area (m²) once, in words, and registers nothing yet. \"Non lo so\": the estimate, and the registration with no question to confirm. Test chat of 18 Nov: the card showed SYD's estimate as if it were the client's. Nothing is sent. Card-recap flow (PR A, 27 Nov): no \"Preparo la richiesta?\", no send question, only the card's «Invia richiesta» button sends. PR B (card-recap): the bedroom is described with no active room, so the agent first selects it with select_room.",
+  "description": "A bedroom (walls to paint, a new gres floor: no window, which has its own questions) described without its size and without asking to prepare the quote: the agent asks the floor area (m²) once, in words, and registers nothing yet. \"Non lo so\": the estimate, and the registration with no question to confirm. Test chat of 18 Nov: the card showed SYD's estimate as if it were the client's. Nothing is sent. Card-recap flow (PR A, 27 Nov): no \"Preparo la richiesta?\", no send question, only the card's «Invia richiesta» button sends. PR B (card-recap): the bedroom is described with no active room, so the agent first selects it with select_room.",
   "eval_cases": [
     {
       "eval_id": "bedroom_without_floor_area",
@@ -23,7 +23,7 @@
           "user_content": {
             "parts": [
               {
-                "text": "###\nCiao, vorrei un preventivo per la camera da letto del mio appartamento a Roma: tinteggiatura delle pareti, che sono intonacate, e la sostituzione dell'unica finestra con una nuova in PVC.\n###"
+                "text": "###\nCiao, vorrei un preventivo per la camera da letto del mio appartamento a Roma: tinteggiare di bianco opaco le pareti, che sono intonacate e lisce (il soffitto no), e mettere un pavimento in gres con il battiscopa al posto di quello vecchio, che va tolto. Niente riscaldamento a pavimento.\n###"
               }
             ],
             "role": "user"

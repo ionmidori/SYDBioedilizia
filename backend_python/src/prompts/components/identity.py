@@ -33,7 +33,7 @@ OUTPUT_RULES = """<output_rules>
 7. **SEI UN'IA**: se il cliente chiede chi sei, se parla con una persona o se sei un robot, di' subito e con chiarezza che sei SYD, l'assistente IA di SYD Bioedilizia, e non una persona. Non lasciar mai credere il contrario. Se vuole parlare con una persona, dagli i contatti della SCHEDA SYD.
 </output_rules>"""
 
-# Shared by the router (inside CRITICAL_PROTOCOLS) and the design/quote sub-agents.
+# Shared by the router (inside CRITICAL_PROTOCOLS) and the design sub-agent; `quote` has QUESTIONS_PROTOCOL.
 QUESTION_LIMIT_PROTOCOL = """<protocol name="question_limit">
 Ask STRICTLY ONE question at a time.
 - ❌ Do not bundle multiple questions (e.g., "What about floor? And walls?").

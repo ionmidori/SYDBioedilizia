@@ -42,6 +42,7 @@ from src.adk.session_context import (
     CARD_EVENT_STATE_KEY,
     CARD_PENDING_STATE_KEY,
     HOUSE_QUOTE_STATE_KEY,
+    HOUSE_STATE_KEY,
     ROOMS_STATE_KEY,
     TURN_MESSAGE_STATE_KEY,
     house_quote_entry,
@@ -76,6 +77,7 @@ from src.services.base_orchestrator import BaseOrchestrator
 from src.services.card_event import CARD_EVENT_TEXTS
 from src.services.chat_attachments import turn_photos
 from src.services.confirmation_service import confirmation_state
+from src.services.house_facts import read_house_line
 from src.services.model_armor.document_scan import ensure_pdf_is_safe
 from src.services.quote_drafts import read_quote_status
 from src.services.quote_state import QuoteStatus
@@ -759,6 +761,8 @@ class ADKOrchestrator(BaseOrchestrator):
         quote_task = None if is_guest else asyncio.create_task(_house_quote(session_id))
         # The card of a draft, for the quote step: read once the quote is known, before the turn.
         card_task = None if quote_task is None else asyncio.create_task(_card_pending(session_id, quote_task))
+        # What the house already holds (town, floors, lift), so the quote agent does not ask it.
+        house_task = None if is_guest else asyncio.create_task(read_house_line(session_id))
         # Check if phone is already on file (avoids asking again in quote flow)
         phone_on_file = False
         if not is_guest:
@@ -800,6 +804,7 @@ class ADKOrchestrator(BaseOrchestrator):
         if quote_task is not None:
             # None when unreadable: written anyway, so last turn's status does not linger.
             context_delta[HOUSE_QUOTE_STATE_KEY] = await quote_task
+        context_delta[HOUSE_STATE_KEY] = await house_task if house_task else None  # None clears the last turn's
 
         # Apply the Sandwich Defense boundary delimiters to the clean input
         delimited_input = f"###\n{sanitized_input}\n###"

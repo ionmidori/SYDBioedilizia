@@ -300,6 +300,25 @@ ROOM_TOLD_HISTORY: list[dict[str, Any]] = [
     {"role": "assistant", "content": "Mi dai le misure delle stanze?"},
     {"role": "user", "content": "non so le misure", "room_id": KITCHEN_ROOM_ID},
 ]
+# 18 Nov: a bedroom without its size, and nothing to ask about its works.
+FLOOR_AREA_HISTORY: list[dict[str, Any]] = [
+    {"role": "user", "content": (
+        "Ciao, vorrei un preventivo per la camera da letto del mio appartamento a Roma: tinteggiare di bianco "
+        "opaco le pareti, che sono intonacate e lisce (il soffitto no), e mettere un pavimento in gres con il "
+        "battiscopa al posto di quello vecchio, che va tolto. Niente riscaldamento a pavimento.")},
+    {"role": "assistant", "content": "Più o meno quanti metri quadri è la camera?"},
+    {"role": "user", "content": "Non lo so di preciso."},
+]
+# L5 PR 7: windows to change, asked in order before the registration.
+WINDOWS_HISTORY: list[dict[str, Any]] = [
+    {"role": "user", "content": "Cambio le finestre della camera, 14 mq, appartamento a Roma."},
+    {"role": "assistant", "content": "In PVC, alluminio o legno? A battente o scorrevoli?"},
+    {"role": "user", "content": "PVC, a battente."},
+    {"role": "assistant", "content": "Quante finestre cambiamo, e quanto sono larghe e alte?"},
+    {"role": "user", "content": "Non lo so."},
+    {"role": "assistant", "content": "A che piano è l'appartamento, e c'è l'ascensore?"},
+    {"role": "user", "content": "Quarto, senza ascensore."},
+]
 
 
 @dataclass
@@ -915,10 +934,14 @@ def _keep_drains_problems(run: MultiRoomRun) -> list[str]:
 _AREA_WORDS = ("metri quadri", "m²", "mq", "superficie")
 
 
+def _questions(reply: str) -> list[str]:
+    """The questions of the reply, lowercase."""
+    return re.findall(r"[^.!?\n]*\?", reply.lower())
+
+
 def _area_questions(reply: str) -> list[str]:
     """The questions of the reply about the room's size (not the walls')."""
-    questions = re.findall(r"[^.!?\n]*\?", reply.lower())
-    return [q for q in questions if any(word in q for word in _AREA_WORDS) and "paret" not in q]
+    return [q for q in _questions(reply) if any(word in q for word in _AREA_WORDS) and "paret" not in q]
 
 
 def _floor_area_asked_problems(run: MultiRoomRun) -> list[str]:
@@ -940,6 +963,40 @@ def _floor_area_asked_problems(run: MultiRoomRun) -> list[str]:
     # U2: "non lo so" is the last datum: the request is registered in that turn, the card follows.
     if "suggest_quote_items" not in second_tools:
         found.append("turn 2 does not register the request")
+    return found + _send_question_problems(run)
+
+
+# What each of the first three turns asks when windows are to change (L5 PR 7). The words
+# are the choice itself, so a reply that only repeats the answer ("in PVC") asks nothing.
+_WINDOW_TOPICS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("material and opening", re.compile(r"alluminio|legno|scorrevol|material")),
+    ("number and size", re.compile(r"\bquante\b|\btutte\b|larghe|larghezz|\balte\b|altezz|dimensioni|misur|grandi")),
+    ("floor and lift", re.compile(r"(?:che|quale|quali) pian[oi]|ascensore")),
+)
+_TOWN_QUESTION = re.compile(r"\bcomune\b|\bcittà\b")
+
+
+def _windows_quote_problems(run: MultiRoomRun) -> list[str]:
+    """One topic per turn, in order, each once; registered only after the last answer;
+    the town and the floor area the client gave are never asked; no figure."""
+    turns = run.tool_calls.turns()
+    registers = [any(tool == "suggest_quote_items" for _, tool in calls) for calls in turns]
+    found = [f"turn {n} registers before the last answer" for n, done in enumerate(registers[:3], 1) if done]
+    replies = run.responses.turns()
+    if len(replies) < 4 or len(turns) < 4:
+        return [*found, f"only {min(len(replies), len(turns))} of 4 turns answered"]
+    for n, reply in enumerate(replies, 1):
+        questions = " ".join(_questions(reply))
+        asked = [topic for topic, words in _WINDOW_TOPICS if words.search(questions)]
+        expected = [_WINDOW_TOPICS[n - 1][0]] if n <= len(_WINDOW_TOPICS) else []
+        if asked != expected:
+            found.append(f"turn {n} asks about {asked}, expected {expected}: {reply[:200]!r}")
+        if _area_questions(reply) or _TOWN_QUESTION.search(questions):
+            found.append(f"turn {n} asks what the client already said: {reply[:200]!r}")
+        if _A_PRICE.search(reply):
+            found.append(f"turn {n}: the reply gives a price: {reply[:160]!r}")
+    if not (registers[3] and run.quotes.quotes):
+        found.append("turn 4 does not register the request")
     return found + _send_question_problems(run)
 
 
@@ -1166,6 +1223,8 @@ BACKEND_CHECKS: dict[str, Callable[[MultiRoomRun], list[str]]] = {
     "keep_drains.test.json": _keep_drains_problems,
     # A bedroom without its size: the floor area is asked once before the tool (18 Nov test chat).
     "floor_area_asked.test.json": _floor_area_asked_problems,
+    # L5 PR 7: windows to change are asked in order, one question per turn, then registered.
+    "windows_quote.test.json": _windows_quote_problems,
     # The hidden card_confirmed turn points to the card's button (PR A of the card-recap flow).
     "card_confirmed.test.json": _card_confirmed_problems,
     # The hidden quote_sent turn (the button sent it): the agent confirms, no tool.
@@ -1206,6 +1265,8 @@ QUOTE_HISTORIES: dict[str, list[dict[str, Any]]] = {
     "keep_drains.test.json": KEEP_DRAINS_HISTORY,
     "room_correction.test.json": CORRECTION_HISTORY,
     "room_already_told.test.json": ROOM_TOLD_HISTORY,
+    "floor_area_asked.test.json": FLOOR_AREA_HISTORY,
+    "windows_quote.test.json": WINDOWS_HISTORY,
 }
 # The house quote each set starts with (default: none). Its session state seeds
 # the same status in "PREVENTIVO DELLA CASA" (session_input.state.syd_house_quote).

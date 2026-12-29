@@ -62,11 +62,19 @@ class QuoteFacts:
 
 _QUOTE_OBJECT = re.compile(r"\b(preventivo|richiesta)\b", re.IGNORECASE)
 # The client asks for it, as a request (never a question): "prepara il preventivo", "registra la
-# richiesta", "fammi il preventivo". "Non preparare…" uses the infinitive: no match.
+# richiesta". "Non preparare…" uses the infinitive: no match.
 _REGISTER_REQUEST = re.compile(
-    r"(?<!non )\b(prepara(?:mi|lo|la)?|registra(?:mi|lo|la)?|fammi|fatemi|crea(?:mi)?)\b"
+    r"(?<!non )\b(prepara(?:mi|lo|la)?|registra(?:mi|lo|la)?|crea(?:mi)?)\b"
     r"[^.!?\n]{0,30}?\b(preventivo|richiesta)\b",
     re.IGNORECASE,
+)
+# "Fammi un preventivo" is "vorrei un preventivo" (Rome, where the clients are): the works are still
+# to be told, so it collects instead of registering at once.
+_QUOTE_WISH = re.compile(r"(?<!non )\b(fammi|fatemi)\b[^.!?\n]{0,30}?\b(preventivo|richiesta)\b", re.IGNORECASE)
+# A question about new windows (points 3-5 of `QUESTIONS_PROTOCOL`) in the last reply: what the
+# client writes now answers it, and the request is not complete yet.
+_WINDOWS_QUESTION = re.compile(
+    r"(?:finestr|alluminio|battente|scorrevol|larghe|ascensore|a che piano)[^.!?\n]*\?", re.IGNORECASE
 )
 # More or different work: the request is not the one registered ("anche" alone is a thank-you too).
 _CHANGE = re.compile(r"\b(aggiung\w*|cambi\w*|modific\w*|togli\w*|sostitu\w*|rifa\w*|invece)\b", re.IGNORECASE)
@@ -82,6 +90,15 @@ _GATE_TEXT = re.compile(rf"{re.escape(NEEDS_DETAILS)}|ho bisogno di qualche info
 def asks_to_register(words: str) -> bool:
     """The client asks to prepare or register the quote (a request, not a question)."""
     return "?" not in words and bool(_REGISTER_REQUEST.search(words))
+
+
+def _wishes_quote(words: str) -> bool:
+    """The client would like a quote ("fammi un preventivo"): a request too, but not to register now."""
+    return "?" not in words and bool(_QUOTE_WISH.search(words))
+
+
+def _answers_windows_question(f: QuoteFacts) -> bool:
+    return bool(_WINDOWS_QUESTION.search(f.last_reply))
 
 
 def _asks_change(words: str) -> bool:
@@ -110,7 +127,11 @@ def _to_register(f: QuoteFacts) -> QuoteStep:
 
 
 def _with_team(f: QuoteFacts) -> QuoteStep:
-    relayed = REGISTER_TOOL in f.turn_calls or _asks_change(f.client_words) or asks_to_register(f.client_words)
+    words = f.client_words
+    relayed = (
+        REGISTER_TOOL in f.turn_calls or _asks_change(words) or asks_to_register(words) or _wishes_quote(words)
+        or _answers_windows_question(f)
+    )
     return QuoteStep.INOLTRO if relayed else QuoteStep.AL_TEAM
 
 
@@ -123,6 +144,8 @@ def _on_draft(f: QuoteFacts) -> QuoteStep:
         return QuoteStep.RACCOLTA  # new work, at the card or anywhere: modifiche -> R
     if _gate_asked(f):
         return QuoteStep.REGISTRA  # the details the gate asked for: register again
+    if _wishes_quote(f.client_words) or _answers_windows_question(f):
+        return QuoteStep.RACCOLTA
     # A "sì" or an "invia" is no send (U1): the summary points to the button.
     return QuoteStep.SCHEDA if f.card_pending else QuoteStep.RIEPILOGO
 
@@ -194,10 +217,19 @@ _NO_SEND = (
     "sulla scheda. Se il cliente scrive di inviarla, ricordagli il pulsante."
 )
 
+# The order of the questions is written once, in the prompt (`QUESTIONS_PROTOCOL`): the steps name it.
+_QUESTIONS_RULE = "«LE DOMANDE DELLA RACCOLTA»"
+# After a registration: what is worth another one. A windows question still open comes first,
+# or the answer to the first one ("PVC, a battente") would register without the others.
+_CALL_AGAIN_IF = (
+    "il cliente dà o corregge misure a parole, cambia lavori o risponde con un dato a una tua domanda su lavori, "
+    "piano o ascensore (domande sulle finestre in corso: prima finiscile)"
+)
+
 _GUIDE: dict[QuoteStep, str] = {
     QuoteStep.RACCOLTA: (
-        "raccogli i dati: comune, lavori stanza per stanza, misure (lunghezza, larghezza e altezza, o i m² del "
-        f"pavimento). Quando hai i dati, chiama {REGISTER_TOOL} senza chiedere conferma: la scheda qui sotto farà da "
+        f"raccogli i dati come dice {_QUESTIONS_RULE}. "
+        f"Quando hai i dati, chiama {REGISTER_TOOL} senza chiedere conferma: la scheda qui sotto farà da "
         "riepilogo (per un ospite lo strumento ti dirà di chiedere prima l'accesso)."
     ),
     QuoteStep.ACCESSO: f"la richiesta è pronta ma il cliente è un ospite: {_LOGIN_GUIDE}",
@@ -208,29 +240,32 @@ _GUIDE: dict[QuoteStep, str] = {
     QuoteStep.SCHEDA: (
         f"la richiesta è registrata e la scheda qui sotto la riepiloga: riporta la risposta di {REGISTER_TOOL} come "
         f"dice lo STEP 1 (la scheda chiede solo ciò che manca, il resto è riepilogo). {_NO_SEND} "
-        "In un turno successivo richiamalo solo se il cliente dà o corregge misure a parole, o cambia lavori."
+        f"In un turno successivo richiamalo solo se {_CALL_AGAIN_IF}."
     ),
     QuoteStep.RIEPILOGO: (
         "la richiesta è nella scheda qui sotto e non le manca niente: invita il cliente a controllarla e, se è tutto "
-        f"giusto, a premere «{SEND_BUTTON}». {_NO_SEND} Misure date a parole o lavori nuovi: prima {REGISTER_TOOL}."
+        f"giusto, a premere «{SEND_BUTTON}». {_NO_SEND} Prima richiama {REGISTER_TOOL} se {_CALL_AGAIN_IF}."
     ),
     QuoteStep.AL_TEAM: (
-        "il preventivo è già da SYD Bioedilizia. Se il cliente chiede modifiche, raccogli i lavori (i m² del pavimento una "
-        f"volta, per una stanza nuova), poi {REGISTER_TOOL} prepara la modifica e la invia il cliente con "
+        "il preventivo è già da SYD Bioedilizia. Se il cliente chiede modifiche, raccogli i lavori come dice "
+        f"{_QUESTIONS_RULE} (i m² del pavimento una volta, per una stanza nuova), poi {REGISTER_TOOL} prepara la modifica e la invia il cliente con "
         f"«{SEND_BUTTON}» sulla scheda (mai a parole in chat). Se {REGISTER_TOOL} ha risposto che "
         "è già tutto nel preventivo, o ha chiesto cosa vuole cambiare, e il cliente insiste senza dire cosa cambiare, ripetilo senza strumenti, non "
         f"dire che la richiesta è stata segnalata e chiedigli cosa vuole modificare. {_CHANGE_BY_BUTTON}"
     ),
     QuoteStep.INOLTRO: (
         f"il cliente chiede una modifica a un preventivo già da SYD Bioedilizia: {REGISTER_TOOL} la prepara e la invia il "
-        f"cliente con «{SEND_BUTTON}» sulla scheda (riporta la sua risposta). Se non l'hai ancora chiamato in questo turno e la modifica porta una stanza nuova di cui non "
-        "conosci i m² del pavimento, chiedili prima, una volta, e fermati: lo chiami nel turno della risposta, "
+        f"cliente con «{SEND_BUTTON}» sulla scheda (riporta la sua risposta). Se non l'hai ancora chiamato in questo "
+        f"turno e la modifica cambia finestre, prima le domande di {_QUESTIONS_RULE} che mancano; se porta una stanza "
+        "nuova di cui non conosci i m² del pavimento, chiedili prima, una volta, e fermati: lo chiami nel turno della risposta, "
         f"anche se il cliente non li sa. {_CHANGE_BY_BUTTON}"
     ),
 }
 _COLLECT_ON_DRAFT = (
-    "il cliente cambia o aggiunge lavori alla richiesta già registrata: raccogli i dettagli che mancano, poi "
-    f"{REGISTER_TOOL} la aggiorna. Poi la scheda ne mostra il riepilogo, da inviare col pulsante «{SEND_BUTTON}»."
+    "la richiesta è già registrata e il cliente ci sta lavorando (cambia o aggiunge lavori, risponde a una tua "
+    f"domanda o chiede il preventivo): raccogli i dettagli che mancano come dice {_QUESTIONS_RULE}, poi "
+    f"{REGISTER_TOOL} la aggiorna. Poi la scheda ne mostra il riepilogo, da inviare col pulsante «{SEND_BUTTON}». "
+    "Se non cambia né manca niente, non fare domande sui lavori: invitalo a premere quel pulsante."
 )
 # A quote exists: before a step that calls the tool, the SEZIONI rule of the quote prompt
 # (a priced room named without saying what to change is asked first; decision of 30 Nov 2026).
@@ -294,7 +329,7 @@ def routes_to_quote(words: str) -> bool:
     """The client asks to prepare or change the quote, naming it (a question is no request)."""
     if "?" in words or not _QUOTE_WORD.search(words):
         return False
-    return asks_to_register(words) or _asks_change(words)
+    return asks_to_register(words) or _wishes_quote(words) or _asks_change(words)
 
 
 def _refused(step: QuoteStep, why: str) -> str:

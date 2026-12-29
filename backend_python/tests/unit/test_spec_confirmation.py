@@ -39,6 +39,7 @@ from src.services.spec_confirmation import (
     team_checks,
     unassigned_note,
     window_check_items,
+    windows_note,
 )
 
 T0 = datetime(2026, 11, 12, 9, 0, tzinfo=UTC)
@@ -604,6 +605,28 @@ def test_a_chat_that_contradicts_the_card_is_a_check(said: dict[str, object]) ->
     [check] = window_check_items(_says(said), _CARD)
 
     assert check.measure == "n_finestre" and "Usata la scheda" in check.message
+
+
+_WINDOWS_HOLD = "Finestre: valgono quelle che hai confermato nella scheda qui sotto. Per cambiarle, correggile lì."
+_FOUR = {"kind": "finestra", "count": 4}
+
+
+def test_the_client_reads_that_the_card_windows_hold() -> None:
+    assert windows_note(_says(_FOUR), _CARD, None) == [_WINDOWS_HOLD]
+    assert windows_note(_says(_FOUR), _CARD, _CARD) == [_WINDOWS_HOLD]
+
+
+def test_the_same_disagreement_is_told_once() -> None:
+    before = _CARD.model_copy(update={"admin_checks": window_check_items(_says(_FOUR), _CARD)})
+
+    assert windows_note(_says(_FOUR), _CARD, before) == []
+    assert windows_note(_says({"kind": "finestra", "count": 5}), _CARD, before) == [_WINDOWS_HOLD]
+
+
+def test_no_note_when_the_chat_agrees_or_nothing_was_confirmed() -> None:
+    assert windows_note(_says({"kind": "finestra", "count": 2}), _CARD, None) == []
+    assert windows_note(_says(), _CARD, None) == []
+    assert windows_note(_says(_FOUR), _with_windows(_window(count=2)), None) == []
 
 
 def test_unconfirmed_windows_follow_the_chat_without_a_check() -> None:

@@ -51,6 +51,7 @@ from src.prompts.components.identity import (
     REASONING_INSTRUCTIONS,
 )
 from src.prompts.components.modes import MODE_A_DESIGNER, MODE_B_SURVEYOR, ROOMS_PROTOCOL
+from src.prompts.components.questions import QUESTIONS_PROTOCOL
 
 # ── Prompt Components ─────────────────────────────────────────────────────────
 # Import the battle-tested SYD prompt system (src/prompts/).
@@ -307,7 +308,7 @@ QUOTE_AGENT_INSTRUCTION = "\n\n".join([
     SECURITY_GUARDRAILS,        # 🛡️ LLM Sandwich Defense (top)
     OUTPUT_RULES,
     REASONING_INSTRUCTIONS,
-    QUESTION_LIMIT_PROTOCOL,    # Una domanda alla volta
+    QUESTIONS_PROTOCOL,         # ❓ Ordine delle domande e dubbi
     ROOMS_PROTOCOL,             # 🏠 Una casa, più stanze
     CHATS_PROTOCOL,             # 💬 Un'altra chat: la apre il cliente
     MODE_B_SURVEYOR,            # Flusso completo 4 pilastri preventivo

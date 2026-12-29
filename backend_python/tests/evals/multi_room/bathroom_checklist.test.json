@@ -31,7 +31,7 @@
           "final_response": {
             "parts": [
               {
-                "text": "Certo! Il bagno va rifatto tutto o solo in parte? Le pareti sono rivestite a piastrelle, fino a che altezza? Preferisci box doccia o vasca? Metti il radiatore scaldasalviette? I sanitari sono sospesi o a terra? L'impianto idraulico va rifatto?"
+                "text": "Certo! Il bagno va rifatto tutto o solo in parte?"
               }
             ],
             "role": "model"

@@ -285,6 +285,21 @@ async def test_a_chat_that_contradicts_the_card_warns_the_team() -> None:
     assert "3 finestre" in check.message and "scheda" in check.message
 
 
+async def test_the_reply_opens_with_the_windows_of_the_card() -> None:
+    row = StoredWindow(kind="finestra", count=2, width_m=1.2, height_m=1.4, opening="battente",
+                       size_source="confirmed", count_source="confirmed")
+    spec = RoomInterventionSpec(windows=[row], library_version="3.1.0", generated_at=NOW)
+    analysis = _windows_analysis(windows=[{"kind": "finestra", "count": 3}])
+
+    with _project(analyses={**ANALYSES, "Bagno": analysis}, specs={"bagno1": spec}):
+        reply = await _quote()
+
+    assert reply.startswith(
+        f"{quote_tools.MEASURES_TO_REPORT}\n**Bagno** — Finestre: valgono quelle che hai confermato "
+        "nella scheda qui sotto. Per cambiarle, correggile lì.\n\n"
+    )
+
+
 async def test_a_room_without_the_window_package_stores_no_rows() -> None:
     built = await _window_quote(_windows_analysis("ASM-PAVIMENTO", measures=_FLOOR_SIZE,
                                                   windows=[{"kind": "finestra", "count": 2}]))
