@@ -235,6 +235,16 @@ def test_a_request_to_prepare_skips_every_question():
     assert "«Fammi un preventivo» vale «vorrei un preventivo»" in _ORDER
 
 
+def test_a_wish_is_nowhere_the_order_to_register():
+    """"Fammi un preventivo" is a wish (29 Dec 2026): only the request to prepare it skips the questions."""
+    for wording in ("il cliente chiede il preventivo", "richiesta esplicita di preparare il preventivo"):
+        assert wording not in QUOTE_AGENT_INSTRUCTION, wording
+    rule = _CHECKLISTS.split("LE CHECKLIST GUIDANO LE DOMANDE")[1].split("</instruction>")[0]
+    asks_nothing_more = next(line for line in QUOTE_AGENT_INSTRUCTION.splitlines() if "NESSUNA DOMANDA DI CONFERMA" in line)
+    for place in (_END_TRIGGER, asks_nothing_more, rule):
+        assert "«prepara pure»" in place
+
+
 def test_the_floor_is_asked_only_for_windows_and_not_for_a_villa():
     assert "Solo con finestre da cambiare" in _step(5) and "non è una villa" in _step(5)
     assert "ascensore" in _step(5)

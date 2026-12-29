@@ -71,6 +71,11 @@ _REGISTER_REQUEST = re.compile(
 # "Fammi un preventivo" is "vorrei un preventivo" (Rome, where the clients are): the works are still
 # to be told, so it collects instead of registering at once.
 _QUOTE_WISH = re.compile(r"(?<!non )\b(fammi|fatemi)\b[^.!?\n]{0,30}?\b(preventivo|richiesta)\b", re.IGNORECASE)
+# A question about new windows (points 3-5 of `QUESTIONS_PROTOCOL`) in the last reply: what the
+# client writes now answers it, and the request is not complete yet.
+_WINDOWS_QUESTION = re.compile(
+    r"(?:finestr|alluminio|battente|scorrevol|larghe|ascensore|a che piano)[^.!?\n]*\?", re.IGNORECASE
+)
 # More or different work: the request is not the one registered ("anche" alone is a thank-you too).
 _CHANGE = re.compile(r"\b(aggiung\w*|cambi\w*|modific\w*|togli\w*|sostitu\w*|rifa\w*|invece)\b", re.IGNORECASE)
 # The login message of the quote (`LOGIN_MESSAGE`): the trace of the login when the
@@ -90,6 +95,10 @@ def asks_to_register(words: str) -> bool:
 def _wishes_quote(words: str) -> bool:
     """The client would like a quote ("fammi un preventivo"): a request too, but not to register now."""
     return "?" not in words and bool(_QUOTE_WISH.search(words))
+
+
+def _answers_windows_question(f: QuoteFacts) -> bool:
+    return bool(_WINDOWS_QUESTION.search(f.last_reply))
 
 
 def _asks_change(words: str) -> bool:
@@ -121,6 +130,7 @@ def _with_team(f: QuoteFacts) -> QuoteStep:
     words = f.client_words
     relayed = (
         REGISTER_TOOL in f.turn_calls or _asks_change(words) or asks_to_register(words) or _wishes_quote(words)
+        or _answers_windows_question(f)
     )
     return QuoteStep.INOLTRO if relayed else QuoteStep.AL_TEAM
 
@@ -134,7 +144,7 @@ def _on_draft(f: QuoteFacts) -> QuoteStep:
         return QuoteStep.RACCOLTA  # new work, at the card or anywhere: modifiche -> R
     if _gate_asked(f):
         return QuoteStep.REGISTRA  # the details the gate asked for: register again
-    if _wishes_quote(f.client_words):
+    if _wishes_quote(f.client_words) or _answers_windows_question(f):
         return QuoteStep.RACCOLTA
     # A "sì" or an "invia" is no send (U1): the summary points to the button.
     return QuoteStep.SCHEDA if f.card_pending else QuoteStep.RIEPILOGO
@@ -252,9 +262,10 @@ _GUIDE: dict[QuoteStep, str] = {
     ),
 }
 _COLLECT_ON_DRAFT = (
-    "il cliente cambia o aggiunge lavori alla richiesta già registrata: raccogli i dettagli che mancano come "
-    f"dice {_QUESTIONS_RULE}, poi {REGISTER_TOOL} la aggiorna. Poi la scheda ne mostra il riepilogo, da inviare "
-    f"col pulsante «{SEND_BUTTON}»."
+    "la richiesta è già registrata e il cliente ci sta lavorando (cambia o aggiunge lavori, risponde a una tua "
+    f"domanda o chiede il preventivo): raccogli i dettagli che mancano come dice {_QUESTIONS_RULE}, poi "
+    f"{REGISTER_TOOL} la aggiorna. Poi la scheda ne mostra il riepilogo, da inviare col pulsante «{SEND_BUTTON}». "
+    "Se non cambia né manca niente, non fare domande sui lavori: invitalo a premere quel pulsante."
 )
 # A quote exists: before a step that calls the tool, the SEZIONI rule of the quote prompt
 # (a priced room named without saying what to change is asked first; decision of 30 Nov 2026).
