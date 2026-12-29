@@ -13,7 +13,7 @@ import logging
 import time
 
 from google.genai import types
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError, field_validator
 from src.core.chat_timing import record_genai_usage
 from src.core.models import ModelRole, build_thinking_config, get_genai_client, get_model_id
 from src.schemas.windows import WindowKind
@@ -44,7 +44,8 @@ class SurfaceWork(BaseModel):
 
 class PhotoWindow(BaseModel):
     """Equal windows seen in the photo. A None side: not measured."""
-    model_config = {"extra": "forbid"}
+    # A word the model adds on its own does not lose the window.
+    model_config = {"extra": "ignore"}
     kind: WindowKind
     count: int = Field(..., ge=1, le=50)
     width_m: float | None = Field(default=None, ge=0.0)
@@ -79,6 +80,20 @@ class RoomMeasurements(BaseModel):
     )
     # None: windows were never looked for (left out of a dump); []: none seen.
     windows: list[PhotoWindow] | None = Field(default=None, exclude_if=lambda windows: windows is None)
+
+    @field_validator("windows", mode="before")
+    @classmethod
+    def _readable_windows(cls, value: object) -> object:
+        """A window the model wrote badly is left out; the room's measures stay."""
+        if value is None:
+            return None
+        kept: list[PhotoWindow] = []
+        for entry in value if isinstance(value, list) else [value]:
+            try:
+                kept.append(PhotoWindow.model_validate(entry))
+            except ValidationError:
+                logger.warning("[MeasureRoom] Window entry not readable: left out.")
+        return kept
 
 
 # ── Prompt ────────────────────────────────────────────────────────────────────
@@ -124,6 +139,13 @@ Per ogni superficie visibile, valuta:
 - Pareti nette = perimetro × altezza − aperture (ogni porta ≈ 2.0mq, finestra ≈ 1.4mq)
 - NON aggiungere scarti o maggiorazioni: restituisci le superfici nette; lo scarto di posa è già compreso nei prezzi.
 
+**STEP 5 — FINESTRE E PORTE-FINESTRE**
+Elenca le aperture verso l'esterno che si vedono (non le porte interne), una voce per gruppo di aperture uguali:
+- `kind`: "finestra" oppure "porta_finestra"; `count`: quante
+- `width_m` e `height_m`: il vano in metri, con la stessa scala; null se non riesci a stimarli
+- `partly_hidden`: true se l'apertura è tagliata dal bordo della foto o coperta (tenda, mobile)
+Se non si vede nessuna finestra, scrivi `"windows": []`.
+
 ## FEW-SHOT EXAMPLES
 
 **Esempio 1 — Bagno**
@@ -165,6 +187,9 @@ Dopo il ragionamento, restituisci SOLO un blocco ```json con questo schema:
       "needs_demolition": true,
       "work_description": "Demolizione rivestimento parziale e rifacimento fino a soffitto"
     }}
+  ],
+  "windows": [
+    {{"kind": "finestra", "count": 1, "width_m": 1.2, "height_m": 1.4, "partly_hidden": false}}
   ],
   "scale_reference": "WC standard larghezza 36cm",
   "confidence_score": 0.75,
@@ -239,6 +264,8 @@ async def measure_room_from_photo(
         raise MeasurementError("Could not extract JSON from Gemini response.")
 
     result = _cap_walls(RoomMeasurements.model_validate(raw))
+    if result.windows is None:  # the prompt asks for them: none named is none seen
+        result = result.model_copy(update={"windows": []})
 
     logger.info(
         "[MeasureRoom] Measurement complete.",

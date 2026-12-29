@@ -133,3 +133,43 @@ def test_a_reading_keeps_the_windows_it_saw() -> None:
     assert RoomMeasurements.model_validate(_READING | {"windows": [window]}).model_dump()["windows"] == [window]
     # Looked for and none seen is not the same as never looked for.
     assert RoomMeasurements.model_validate(_READING | {"windows": []}).model_dump()["windows"] == []
+
+
+def test_prompt_asks_for_the_windows() -> None:
+    for word in ('"windows"', '"kind"', '"count"', '"width_m"', '"height_m"', '"partly_hidden"', "porta_finestra"):
+        assert word in _MEASURE_PROMPT
+
+
+def _with_windows(windows: str) -> str:
+    return _REPLY.replace('_ml": 10.0}', f'_ml": 10.0, "windows": {windows}}}')
+
+
+async def test_a_reply_that_names_no_window_saw_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The call looked for them: left at None the photo would be read again every time."""
+    _model_replies(monkeypatch, _REPLY)
+    assert (await measure_room_from_photo(b"jpeg", "image/jpeg")).windows == []
+
+
+@pytest.mark.parametrize("bad", [
+    '{"kind": "oblo", "count": 1}',
+    '{"kind": "finestra", "count": 0}',
+    '{"kind": "finestra", "count": 1, "width_m": "larga"}',
+    '"una finestra"',
+])
+async def test_a_badly_written_window_does_not_lose_the_room(monkeypatch: pytest.MonkeyPatch, bad: str) -> None:
+    good = '{"kind": "finestra", "count": 2, "width_m": 1.2, "height_m": 1.4}'
+    _model_replies(monkeypatch, _with_windows(f"[{bad}, {good}]"))
+    result = await measure_room_from_photo(b"jpeg", "image/jpeg")
+    assert result.estimated_floor_mq == 6.0
+    assert [(w.kind, w.count, w.width_m, w.height_m) for w in result.windows or []] == [("finestra", 2, 1.2, 1.4)]
+
+
+async def test_windows_that_are_no_list_are_none_seen(monkeypatch: pytest.MonkeyPatch) -> None:
+    _model_replies(monkeypatch, _with_windows('"nessuna"'))
+    assert (await measure_room_from_photo(b"jpeg", "image/jpeg")).windows == []
+
+
+async def test_an_extra_word_on_a_window_does_not_drop_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    _model_replies(monkeypatch, _with_windows('[{"kind": "finestra", "count": 1, "opening": "battente"}]'))
+    result = await measure_room_from_photo(b"jpeg", "image/jpeg")
+    assert [(w.kind, w.count) for w in result.windows or []] == [("finestra", 1)]
