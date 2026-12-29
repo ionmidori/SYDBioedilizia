@@ -39,7 +39,6 @@ from src.services.client_requests import (
 )
 from src.services.insight_engine import InsightAnalysis, InsightEngineError, SKUItemSuggestion, get_insight_engine
 from src.services.intervention_expansion import (
-    MAIN_MEASURES,
     MAX_QTY,
     MIN_QTY,
     TAKEN_OUT_AGAIN_KIND,
@@ -47,10 +46,8 @@ from src.services.intervention_expansion import (
     Expansion,
     ExpansionWarning,
     as_window_package,
-    brief_measures,
     calculated_notes,
     conflicting_measures,
-    main_measures_covered,
     measure_sources,
     prices_windows,
     repeated_packages,
@@ -105,6 +102,7 @@ from src.services.reply_reading import (
 )
 from src.services.room_aggregation import load_rules
 from src.services.room_archive import is_archived, last_activity
+from src.services.room_measures import measures_covered
 from src.services.room_mentions import message_rooms
 from src.services.room_photo_vision import photo_estimate_block, schedule_room_vision
 from src.services.room_sku_domain import excluded_domains
@@ -819,20 +817,6 @@ def _in_chat_order(
     return merged[-_ROOM_HISTORY_MESSAGES:]
 
 
-# What the client gave, as the spec stores it: the card's confirmation, the chat, the room brief, a calculation.
-_CLIENT_SOURCES = frozenset({"confirmed", "declared", "brief", "calculated"})
-
-
-def _measures_covered(room: RoomSchema) -> bool:
-    """The room's main measures are given by the client (its spec and brief): no need to read its photo."""
-    # A cleared room starts again: what the client confirmed before the clear does not count.
-    spec = room.intervention_spec if room.cleared_at is None else None
-    given = {m.name for m in spec.measures if m.source in _CLIENT_SOURCES and m.value > 0} if spec else set()
-    given |= brief_measures(room.brief)
-    missing = spec.missing_measures if spec is not None else list(MAIN_MEASURES)
-    return main_measures_covered(missing, given)
-
-
 async def _room_unit(
     room: RoomSchema,
     others: list[str],
@@ -890,7 +874,7 @@ async def _room_unit(
         # The client's measures come first: a photo estimate is not worth a model call, unless
         # the windows need it and the photos were never measured.
         stored = _net_estimate(room.photo_estimate)
-        if _measures_covered(room) and (stored is not None or not wants_windows):
+        if measures_covered(room) and (stored is not None or not wants_windows):
             logger.info("[QuoteTool] Room measures already given: no photo measurement.", extra={"room_id": room.room_id})
             # What the photos already gave stays in the analysis (no model call for it).
             return _stored_measurement(stored) if stored is not None else NO_MEASUREMENT
