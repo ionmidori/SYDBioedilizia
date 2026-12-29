@@ -5,7 +5,7 @@ import { DossierView } from '../DossierView';
 import { confirmLeave } from '@/lib/admin/unsaved-guard';
 import * as hooks from '@/hooks/admin/use-admin';
 import type { QuoteDossier } from '@/types/admin-quote';
-import { quoteRequestSchema } from '@/types/quote';
+import { quoteRequestSchema, type QuoteRequest } from '@/types/quote';
 
 jest.mock('@/hooks/admin/use-admin');
 jest.mock('@/lib/admin/unsaved-guard', () => {
@@ -898,5 +898,44 @@ describe('DossierView — enterprise shell & skeleton polish', () => {
     // The edits not saved yet live in this page: the link asks first, like the other ways out.
     jest.mocked(confirmLeave).mockReturnValueOnce(false);
     expect(fireEvent.click(screen.getByRole('link', { name: 'PRV-2026-0009' }))).toBe(false);
+  });
+});
+
+describe('DossierView — floor and lift of the building', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    Object.values(mocks).forEach((mock) => Object.assign(mock, mutation()));
+  });
+
+  function showRequest(building: Partial<QuoteRequest>) {
+    setup(dossier({}, { request: { summary: 'Rifare il bagno', ...building } }));
+    expandAll();
+  }
+
+  it.each<[string, Partial<QuoteRequest>, string]>([
+    ['an upper floor', { floor_number: 4 }, '4° piano'],
+    ['the ground floor', { floor_number: 0 }, 'piano terra'],
+    ['below the ground', { floor_number: -1 }, 'piano -1'],
+    ['a home on two floors', { floor_number: 4, second_floor: 5 }, '4° piano e 5° piano (su due piani)'],
+    ['no floor', { floor_number: null }, 'non indicato'],
+  ])('writes the floor of %s', (_case, building, text) => {
+    showRequest(building);
+    expect(screen.getByTestId('request-floor').textContent).toBe(`Piano:${text}`);
+  });
+
+  it.each<[string, Partial<QuoteRequest>, string]>([
+    ['there', { has_elevator: true }, 'sì'],
+    ['not there', { has_elevator: false }, 'no'],
+    ['unknown', { has_elevator: null }, 'non indicato'],
+  ])('says the lift is %s', (_case, building, text) => {
+    showRequest(building);
+    // Exact text: as a substring, 'no' would also match 'non indicato'.
+    expect(screen.getByTestId('request-elevator').textContent).toBe(`Ascensore:${text}`);
+  });
+
+  it('says both are not given on a quote saved without them', () => {
+    showRequest({});
+    expect(screen.getByTestId('request-floor')).toHaveTextContent('Piano:non indicato');
+    expect(screen.getByTestId('request-elevator')).toHaveTextContent('Ascensore:non indicato');
   });
 });
