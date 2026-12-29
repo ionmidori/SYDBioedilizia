@@ -314,30 +314,31 @@ def _ctx() -> MagicMock:
 
 async def test_picking_a_room_starts_its_estimate():
     ok = {"status": "success", "room_id": ROOM, "label": "Soggiorno", "room_type": "soggiorno"}
+    context = _ctx()
     with patch.object(tools, "is_anonymous_user", new=AsyncMock(return_value=False)), \
          patch.object(tools.room_tools, "select_room", new=AsyncMock(return_value=(ok, [_room()]))), \
-         patch.object(tools, "schedule_room_vision") as schedule:
-        await tools.select_room(name="Soggiorno", room_type="soggiorno", session_id=PROJECT, tool_context=_ctx())
-    schedule.assert_called_once_with(PROJECT, ROOM)
+         patch.object(tools, "measure_or_wait") as measure:
+        await tools.select_room(name="Soggiorno", room_type="soggiorno", session_id=PROJECT, tool_context=context)
+    measure.assert_called_once_with(context, PROJECT, ROOM)
 
 
 async def test_a_failed_pick_starts_nothing():
     with patch.object(tools, "is_anonymous_user", new=AsyncMock(return_value=False)), \
          patch.object(tools.room_tools, "select_room", new=AsyncMock(return_value=({"status": "error"}, []))), \
-         patch.object(tools, "schedule_room_vision") as schedule:
+         patch.object(tools, "measure_or_wait") as measure:
         await tools.select_room(name="x", room_type="altro", session_id=PROJECT, tool_context=_ctx())
-    schedule.assert_not_called()
+    measure.assert_not_called()
 
 
-@pytest.mark.parametrize(("status", "scheduled"), [("success", [(PROJECT, ROOM)]), ("error", [])])
-async def test_filing_a_photo_starts_the_estimate_of_its_room(status, scheduled):
+@pytest.mark.parametrize(("status", "asked"), [("success", [(PROJECT, ROOM)]), ("error", [])])
+async def test_filing_a_photo_asks_the_estimate_of_its_room(status, asked):
     """24 Dec 2026: select_room and assign_media_to_room called together. The pick found
     no photo yet, and the room was measured only by the quote, 44 s later."""
     with patch.object(tools, "is_anonymous_user", new=AsyncMock(return_value=False)), \
          patch.object(tools.room_tools, "assign_media", new=AsyncMock(return_value={"status": status})), \
-         patch.object(tools, "schedule_room_vision") as schedule:
+         patch.object(tools, "measure_or_wait") as measure:
         await tools.assign_media_to_room(file_id="f1", room_id=ROOM, session_id="another", tool_context=_ctx())
-    assert [c.args for c in schedule.call_args_list] == scheduled
+    assert [c.args[1:] for c in measure.call_args_list] == asked
 
 
 async def test_photos_filed_together_measure_only_the_reference(env):
@@ -621,9 +622,9 @@ async def test_a_new_room_is_not_measured_when_created():
     ok = {"status": "success", "room_id": ROOM, "label": "Soggiorno", "room_type": "soggiorno", "created": True}
     with patch.object(tools, "is_anonymous_user", new=AsyncMock(return_value=False)), \
          patch.object(tools.room_tools, "select_room", new=AsyncMock(return_value=(ok, [_room()]))), \
-         patch.object(tools, "schedule_room_vision") as schedule:
+         patch.object(tools, "measure_or_wait") as measure:
         await tools.select_room(name="Soggiorno", room_type="soggiorno", session_id=PROJECT, tool_context=_ctx())
-    schedule.assert_not_called()
+    measure.assert_not_called()
 
 
 async def test_a_pick_while_measuring_measures_again_afterwards(monkeypatch):

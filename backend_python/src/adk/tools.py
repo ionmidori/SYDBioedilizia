@@ -19,6 +19,7 @@ from google.adk.tools import FunctionTool
 from google.api_core.exceptions import GoogleAPIError
 from pydantic import ValidationError
 
+from src.adk.room_vision_gate import measure_or_wait
 from src.adk.session_context import (
     ACTIVE_ROOM_STATE_KEY,
     CARD_EVENT_STATE_KEY,
@@ -38,7 +39,6 @@ from src.schemas.room import ROOM_ID_PATTERN, RoomSchema
 from src.services.company_info_service import CompanyInfoService
 from src.services.render_preservation import clean_keep_elements, kept_element_labels
 from src.services.room_mentions import room_named_by
-from src.services.room_photo_vision import schedule_room_vision
 from src.tools import gallery, project_files, room_tools
 from src.tools.company_tools import (
     company_section,
@@ -473,10 +473,10 @@ async def select_room(name: str, room_type: str, session_id: str, tool_context) 
         tool_context.state[ACTIVE_ROOM_STATE_KEY] = result["room_id"]
         tool_context.state[ROOMS_STATE_KEY] = _room_index(rooms)
         _tag_turn_message(tool_context, rooms)
-        # The room the client works on now: its photos are measured meanwhile
-        # (a room just created has none yet: assign_media_to_room starts it).
+        # The room the client works on now: for a quote its photos are measured meanwhile
+        # (a room just created has none yet: assign_media_to_room asks for it).
         if not result.get("created"):
-            schedule_room_vision(project_id, result["room_id"])
+            measure_or_wait(tool_context, project_id, result["room_id"])
     return result
 
 
@@ -550,8 +550,8 @@ async def assign_media_to_room(file_id: str, room_id: str, session_id: str, tool
         return dict(_ROOMS_LOGIN_REQUIRED)
     result = await room_tools.assign_media(project_id, file_id, room_id)
     if result["status"] == "success":
-        # Called together with select_room, the pick found no photo yet: measured from here.
-        schedule_room_vision(project_id, room_id)
+        # Called together with select_room, the pick found no photo yet: asked from here.
+        measure_or_wait(tool_context, project_id, room_id)
     return result
 
 

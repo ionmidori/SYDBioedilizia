@@ -22,6 +22,7 @@ from src.adk.guardrails import model_armor_after_model, model_armor_before_model
 from src.adk.model_factory import build_adk_model
 from src.adk.quote_gate import orchestrator_instruction, quote_agent_instruction, quote_step_gate
 from src.adk.render_gate import render_path_gate
+from src.adk.room_vision_gate import measure_rooms_for_quote
 from src.adk.session_context import session_context_instruction, triage_agent_instruction
 from src.adk.tools import (
     assign_media_to_room_adk,
@@ -410,6 +411,8 @@ quote_agent = Agent(
     # The session block ends with the step of the quote; a tool out of step is not run (quote_gate.py).
     instruction=quote_agent_instruction,
     before_tool_callback=quote_step_gate,
+    # The photos of every room are measured for the draft from here (room_vision_gate.py).
+    before_agent_callback=measure_rooms_for_quote,
     **_GUARDRAILS,
 )
 
