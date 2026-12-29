@@ -379,3 +379,96 @@ def test_the_sized_rows_come_first() -> None:
     rows = photo_rows(_reading(_seen(1, hidden=True), _seen(2)))
 
     assert [row.size_source for row in rows] == ["photo", "reserve"]
+
+
+# ── The chat stays ahead of the photo ─────────────────────────────────────────
+
+
+def _detail(rows: list[StoredWindow]) -> list[tuple[str, int, str, float | None, str, str | None]]:
+    return [(r.kind, r.count, r.count_source, r.width_m, r.size_source, r.opening) for r in rows]
+
+
+def test_a_window_said_in_chat_is_not_replaced_by_the_photo() -> None:
+    stored = [_row(3, 1.20, 1.40, size="declared", number="declared")]
+
+    rows = unit_windows([], stored, [_row(2, 0.90, 1.00)])
+
+    assert _detail(rows) == [("finestra", 3, "declared", 1.20, "declared", None)]
+
+
+def test_the_number_from_the_chat_takes_the_size_from_the_photo() -> None:
+    stored = [_row(3, size="reserve", number="declared")]
+
+    rows = unit_windows([], stored, [_row(2, 0.90, 1.00)])
+
+    assert _detail(rows) == [("finestra", 3, "declared", 0.90, "photo", None)]
+
+
+def test_the_size_from_the_chat_stays_when_only_the_number_is_said_again() -> None:
+    stored = [_row(1, 1.20, 1.40, size="declared", number="reserve")]
+
+    rows = unit_windows([_said(4, opening=None)], stored, [_row(2, 0.90, 1.00)])
+
+    assert _detail(rows) == [("finestra", 4, "declared", 1.20, "declared", None)]
+
+
+def test_the_opening_from_the_chat_stays_on_every_photo_row() -> None:
+    stored = [
+        StoredWindow(kind="finestra", count=2, width_m=1.0, height_m=1.0, opening="scorrevole",
+                     size_source="photo", count_source="photo"),
+        StoredWindow(kind="finestra", count=1, width_m=0.6, height_m=0.8, opening="scorrevole",
+                     size_source="photo", count_source="photo"),
+    ]
+
+    rows = unit_windows([], stored, [_row(2, 1.10, 1.30), _row(1, 0.70, 0.90)])
+
+    assert _detail(rows) == [
+        ("finestra", 2, "photo", 1.10, "photo", "scorrevole"),
+        ("finestra", 1, "photo", 0.70, "photo", "scorrevole"),
+    ]
+
+
+@pytest.mark.parametrize("stored", [
+    [_row(1, size="reserve", number="reserve")],  # the default window nobody described
+    [_row(2, 0.90, 1.00)],  # what an earlier photo showed
+])
+def test_what_nobody_said_is_replaced_by_the_photo(stored: list[StoredWindow]) -> None:
+    rows = unit_windows([], stored, [_row(3, 1.10, 1.30)])
+
+    assert _detail(rows) == [("finestra", 3, "photo", 1.10, "photo", None)]
+
+
+def test_a_french_window_named_in_chat_stays_beside_the_photo_windows() -> None:
+    stored = [_row(1, kind="porta_finestra", size="reserve", number="reserve")]
+
+    rows = unit_windows([], stored, [_row(2, 1.10, 1.30)])
+
+    assert _detail(rows) == [
+        ("porta_finestra", 1, "reserve", None, "reserve", None),
+        ("finestra", 2, "photo", 1.10, "photo", None),
+    ]
+
+
+def test_confirmed_rows_ignore_the_photo() -> None:
+    stored = [_row(2, 1.20, 1.40, size="confirmed", number="confirmed")]
+
+    assert unit_windows([_said(5)], stored, [_row(1, 0.90, 1.00)]) == stored
+
+
+def test_a_number_alone_from_the_photo_is_told_to_the_team() -> None:
+    rows = [_row(2, size="reserve"), _row(1, kind="porta_finestra", size="reserve")]
+
+    assert [note for note in window_notes(rows) if "stimato" in note] == [
+        "Numero di finestre stimato dalla foto: 2, da verificare",
+        "Numero di porte-finestre stimato dalla foto: 1, da verificare",
+    ]
+
+
+def test_the_photo_number_with_a_size_from_the_chat_is_told_too() -> None:
+    notes = window_notes([_row(2, 1.20, 1.40, size="declared")])
+
+    assert "Numero di finestre stimato dalla foto: 2, da verificare" in notes
+
+
+def test_a_photo_size_note_is_enough_for_its_number() -> None:
+    assert not [note for note in window_notes([_row(2, 1.20, 1.40)]) if "stimato" in note]

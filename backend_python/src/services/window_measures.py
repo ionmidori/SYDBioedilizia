@@ -179,17 +179,47 @@ def resolve_windows(
     return rows[:WINDOWS_MAX]
 
 
+def _from_the_chat(stored: Sequence[StoredWindow]) -> list[StoredWindow]:
+    """The stored rows the chat gave something of: not what only a photo showed, nor the
+    window nobody described."""
+    if list(stored) == [_one_reserve_window()]:
+        return []
+    return [r for r in stored if r.opening is not None or r.count_source != "photo" or r.size_source == "declared"]
+
+
+def _as_said(rows: Sequence[StoredWindow]) -> list[WindowSaid]:
+    """The rows as what the client said: only the number and the size that are theirs."""
+    entries: list[WindowSaid] = []
+    for row in rows:
+        sized = row.size_source == "declared"
+        entry = WindowSaid(
+            kind=row.kind, opening=row.opening,
+            count=row.count if row.count_source == "declared" else None,
+            width_m=row.width_m if sized else None, height_m=row.height_m if sized else None,
+        )
+        # Two groups with nothing but a kind and an opening are one, or each would copy the photo.
+        if entry.count is not None or entry.width_m is not None or entry not in entries:
+            entries.append(entry)
+    return entries
+
+
 def unit_windows(
     said: Sequence[WindowSaid], stored: Sequence[StoredWindow], photo: Sequence[StoredWindow] = ()
 ) -> list[StoredWindow]:
     """The rows of a unit that has a stored spec: its own stay when the new analysis
     says nothing about windows; once the client confirmed any, all stay whatever it says. A
-    number or size the chat no longer repeats comes from the photo, else from the stored row."""
+    number or size the chat no longer repeats comes from the stored row if the chat had given
+    it, else from the photo."""
     if stored and not said and not photo:
         return list(stored)
     confirmed = confirmed_group(stored)
-    known = [row for row in stored if row.width_m is not None or row.count_source != "reserve"]
-    return resolve_windows(said, photo or known, confirmed)
+    if confirmed or not photo:
+        known = [row for row in stored if row.width_m is not None or row.count_source != "reserve"]
+        return resolve_windows(said, known, confirmed)
+    chat = _from_the_chat(stored)
+    if said:
+        chat = resolve_windows(said, chat, ())
+    return resolve_windows(_as_said(chat), photo, ())
 
 
 def _matches(entry: WindowSaid, rows: Sequence[StoredWindow]) -> bool:
@@ -303,6 +333,9 @@ def window_notes(rows: Sequence[StoredWindow]) -> list[str]:
         if any(row.count_source == "reserve" for row in of_kind):
             number = sum(row.count for row in of_kind)
             notes.append(f"Numero di {PLURAL[kind].lower()} non indicato: previsto {number}")
+        if any(row.count_source == "photo" and row.size_source != "photo" for row in of_kind):
+            number = sum(row.count for row in of_kind)
+            notes.append(f"Numero di {PLURAL[kind].lower()} stimato dalla foto: {number}, da verificare")
     low, high = _USUAL_SIDE_M
     for row in rows:
         sides = [side for side in (row.width_m, row.height_m) if side is not None]
