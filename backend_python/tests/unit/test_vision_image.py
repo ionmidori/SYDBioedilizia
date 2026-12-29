@@ -66,20 +66,45 @@ async def test_the_async_version_uses_the_side_asked():
     assert _size_and_orientation(data)[0] == (768, 384)
 
 
-async def test_photos_are_decoded_two_at_a_time():
-    lock, running, peak = threading.Lock(), 0, 0
+class _Decodes:
+    """A slow `downscale_image` that counts how many run at once."""
 
-    def _slow(data: bytes, mime_type: str, max_side: int) -> tuple[bytes, str]:
-        nonlocal running, peak
-        with lock:
-            running += 1
-            peak = max(peak, running)
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._running = 0
+        self.peak = 0
+
+    def __call__(self, data: bytes, mime_type: str, max_side: int) -> tuple[bytes, str]:
+        with self._lock:
+            self._running += 1
+            self.peak = max(self.peak, self._running)
         time.sleep(0.05)
-        with lock:
-            running -= 1
+        with self._lock:
+            self._running -= 1
         return data, mime_type
 
-    with patch("src.utils.vision_image.downscale_image", new=_slow):
-        await asyncio.gather(*(prepare_vision_image(b"x", "image/png") for _ in range(6)))
 
-    assert peak == 2
+def _prepare() -> asyncio.Task[tuple[bytes, str]]:
+    return asyncio.create_task(prepare_vision_image(b"x", "image/png"))
+
+
+async def test_photos_are_decoded_two_at_a_time():
+    decodes = _Decodes()
+    with patch("src.utils.vision_image.downscale_image", new=decodes):
+        await asyncio.gather(*(_prepare() for _ in range(6)))
+
+    assert decodes.peak == 2
+
+
+async def test_a_cancelled_turn_does_not_free_its_decode_early():
+    decodes = _Decodes()
+    with patch("src.utils.vision_image.downscale_image", new=decodes):
+        for _ in range(3):
+            left = [_prepare(), _prepare()]
+            await asyncio.sleep(0.01)
+            for task in left:
+                task.cancel()
+            await asyncio.gather(*left, return_exceptions=True)
+        await _prepare()
+
+    assert decodes.peak == 2

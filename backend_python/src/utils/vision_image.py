@@ -5,8 +5,8 @@
 
 import asyncio
 import io
+from concurrent.futures import ThreadPoolExecutor
 
-from fastapi.concurrency import run_in_threadpool
 from PIL import Image, ImageOps
 from src.utils.image_limits import open_image
 
@@ -16,8 +16,9 @@ VISION_MAX_SIDE = 1536
 
 _EXIF_ORIENTATION = 0x0112
 _JPEG_QUALITY = 82
-# A large PNG takes about 200 MB while decoded, and a chat turn carries up to ten photos.
-_decodes = asyncio.Semaphore(2)
+# A large PNG takes about 200 MB while decoded, and a chat turn carries up to ten photos:
+# two workers of their own, so a cancelled turn cannot start more while they still work.
+_decoders = ThreadPoolExecutor(max_workers=2, thread_name_prefix="vision-decode")
 
 
 def _rgb_on_white(image: Image.Image) -> Image.Image:
@@ -56,6 +57,5 @@ def downscale_image(data: bytes, mime_type: str, max_side: int) -> tuple[bytes, 
 async def prepare_vision_image(
     data: bytes, mime_type: str, max_side: int = VISION_MAX_SIDE
 ) -> tuple[bytes, str]:
-    """``downscale_image`` off the event loop, a few at a time."""
-    async with _decodes:
-        return await run_in_threadpool(downscale_image, data, mime_type, max_side)
+    """``downscale_image`` off the event loop, two photos at a time."""
+    return await asyncio.get_running_loop().run_in_executor(_decoders, downscale_image, data, mime_type, max_side)
