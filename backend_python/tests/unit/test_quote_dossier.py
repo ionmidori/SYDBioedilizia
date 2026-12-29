@@ -205,3 +205,10 @@ def test_the_elevator_reads_as_yes_no_or_not_said():
     assert QuoteRequest(has_elevator=False).model_dump(exclude_none=True)["has_elevator"] is False
     assert QuoteRequest().has_elevator is None
     assert "has_elevator" not in QuoteRequest().model_dump()
+
+
+def test_a_second_floor_reads_like_the_first():
+    assert QuoteRequest(second_floor=0).model_dump(exclude_none=True)["second_floor"] == 0
+    assert "second_floor" not in QuoteRequest().model_dump()
+    with pytest.raises(ValidationError):
+        QuoteRequest(second_floor=61)

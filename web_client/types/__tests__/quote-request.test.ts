@@ -17,4 +17,10 @@ describe('quote request: floor and lift (Golden Sync with schemas/quote.py)', ()
   it.each([-3, 61, 1.5])('rejects floor %s', (floor_number) => {
     expect(quoteRequestSchema.safeParse({ floor_number }).success).toBe(false);
   });
+
+  it('reads a second floor like the first', () => {
+    expect(quoteRequestSchema.parse({ floor_number: 1, second_floor: 0 })).toMatchObject({ second_floor: 0 });
+    expect(quoteRequestSchema.parse({}).second_floor).toBeUndefined();
+    expect(quoteRequestSchema.safeParse({ second_floor: 61 }).success).toBe(false);
+  });
 });
