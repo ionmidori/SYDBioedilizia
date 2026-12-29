@@ -1,7 +1,8 @@
 """A room's photos are measured only for a quote (plan L5 PR 4b-2): a rendering or an
-analysis starts no measurement, and when `quote` starts every room not asked yet is asked."""
+analysis starts no measurement, and when `quote` starts every room of the project is asked."""
 import asyncio
 from collections.abc import Sequence
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -14,17 +15,12 @@ from google.genai import types
 from src.adk import room_vision_gate as gate
 from src.adk import tools
 from src.adk.agents import design_agent, quote_agent, syd_orchestrator, triage_agent
-from src.adk.session_context import (
-    ACTIVE_ROOM_STATE_KEY,
-    ROOMS_STATE_KEY,
-    TURN_MESSAGE_STATE_KEY,
-    room_index_entry,
-    session_context_delta,
-    turn_message_entry,
-)
-from src.schemas.room import DEFAULT_ROOM_ID
+from src.adk.session_context import ROOMS_STATE_KEY, room_index_entry, session_context_delta
+from src.schemas.intervention_spec import RoomInterventionSpec, StoredMeasure
+from src.schemas.room import DEFAULT_ROOM_ID, RoomSchema
 from src.services import photo_measurement
 from src.services import room_photo_vision as vision
+from src.utils.datetime_utils import utc_now
 from tests.unit.adk_event_fakes import text_event, user_message
 from tests.unit.test_quote_gate import _say, _ScriptedLlm
 from tests.unit.test_room_photo_vision import MEASURES, PROJECT, ROOM, _bytes, _file, _read, _repo, _room
@@ -36,13 +32,9 @@ RENDER_WISH = [text_event("user", "Vorrei un render del bagno"), text_event("des
 QUOTE_WISH = [text_event("user", "Mi serve un preventivo"), text_event(ROUTER, "Certo.")]
 
 
-def _asked(room_id: str) -> str:
-    return f"syd_room_vision_asked:{room_id}"
-
-
-def _state(*rooms: str, guest: bool = False, **extra: object) -> dict:
+def _state(*rooms: str, guest: bool = False) -> dict:
     index = [room_index_entry(room_id, room_id, "altro") for room_id in rooms or (ROOM,)]
-    return {**session_context_delta(is_guest=guest, phone_on_file=True, session_id=PROJECT), ROOMS_STATE_KEY: index, **extra}
+    return {**session_context_delta(is_guest=guest, phone_on_file=True, session_id=PROJECT), ROOMS_STATE_KEY: index}
 
 
 def _context(words: str, *, before: Sequence[Event] = (), state: dict | None = None, agent: str = ROUTER) -> SimpleNamespace:
@@ -66,13 +58,40 @@ def _rooms_asked(request: MagicMock) -> list[str]:
     return [call.args[1] for call in request.call_args_list]
 
 
+@pytest.fixture
+def photos(monkeypatch):
+    """The real request and measurement on one room: a repository that keeps the estimate,
+    a scripted vision model. `quote_turn` runs `quote`'s callback and waits for the vision."""
+    def setup(room: RoomSchema, files: list[dict]) -> SimpleNamespace:
+        repo = _repo(room, files)
+
+        async def store(project_id: str, room_id: str, estimate) -> None:
+            repo.require_room.return_value = repo.require_room.return_value.model_copy(update={"photo_estimate": estimate})
+
+        repo.update_photo_estimate.side_effect = store
+        measure = AsyncMock(return_value=MEASURES)
+        monkeypatch.setattr(vision, "get_room_repository", lambda: repo)
+        monkeypatch.setattr(vision, "download_session_media", _read)
+        monkeypatch.setattr(vision, "photo_difference", AsyncMock(return_value="nota"))
+        monkeypatch.setattr(photo_measurement, "measure_room_from_photo", measure)
+        tasks: list[asyncio.Task[None]] = []
+        monkeypatch.setattr(gate, "request_room_vision", lambda *args: tasks.append(vision.request_room_vision(*args)))
+
+        async def quote_turn(words: str, *, before: Sequence[Event] = (), state: dict | None = None) -> None:
+            context = _context(words, before=before, state=state)
+            assert await gate.measure_rooms_for_quote(context) is None
+            await asyncio.gather(*tasks)
+
+        return SimpleNamespace(repo=repo, measure=measure, quote_turn=quote_turn)
+    return setup
+
+
 # ── A room tool: measure now, or wait ───────────────────────────────────────
 
 def test_a_photo_without_a_wish_waits(request_vision):
     context = _context("ecco il bagno")
     gate.measure_or_wait(context, PROJECT, ROOM)
     request_vision.assert_not_called()
-    assert context.state[_asked(ROOM)] is False
 
 
 @pytest.mark.parametrize(("before", "words", "agent"), [
@@ -86,7 +105,6 @@ def test_a_photo_with_the_quote_asked_is_measured(request_vision, before, words,
     request_vision.assert_called_once()
     assert request_vision.call_args.args[:2] == (PROJECT, ROOM)
     assert words in request_vision.call_args.args[2]
-    assert context.state[_asked(ROOM)] is True
 
 
 @pytest.mark.parametrize("words", ["fammi un render", "vorrei solo un'analisi"])
@@ -94,37 +112,53 @@ def test_a_rendering_is_never_measured(request_vision, words):
     context = _context(words)
     gate.measure_or_wait(context, PROJECT, ROOM)
     request_vision.assert_not_called()
-    assert context.state[_asked(ROOM)] is False
 
 
-# ── `quote` starts: every room not asked yet ────────────────────────────────
+# ── `quote` starts: every room of the project ───────────────────────────────
 
-async def test_a_rendering_then_a_quote_measures_when_the_quote_starts(monkeypatch):
+async def test_a_rendering_then_a_quote_measures_when_the_quote_starts(photos):
     """The room holds the client's photo and its render: one measure, of the photo."""
-    repo = _repo(_room(), [_file("g1", "render"), _file("f1")])
-    measure = AsyncMock(return_value=MEASURES)
-    monkeypatch.setattr(vision, "get_room_repository", lambda: repo)
-    monkeypatch.setattr(vision, "download_session_media", _read)
-    monkeypatch.setattr(photo_measurement, "measure_room_from_photo", measure)
-    tasks: list[asyncio.Task[None]] = []
-    monkeypatch.setattr(
-        gate, "request_room_vision", lambda *args: tasks.append(vision.request_room_vision(*args)),
-    )
-    context = _context("ora fammi il preventivo", before=RENDER_WISH, state=_state(ROOM, **{_asked(ROOM): False}))
+    room = photos(_room(), [_file("g1", "render"), _file("f1")])
+    await room.quote_turn("ora fammi il preventivo", before=RENDER_WISH)
+    room.measure.assert_awaited_once_with(_bytes(f"projects/{PROJECT}/f1.jpg"), "image/jpeg")
 
-    assert await gate.measure_rooms_for_quote(context) is None
-    await asyncio.gather(*tasks)
 
-    measure.assert_awaited_once_with(_bytes(f"projects/{PROJECT}/f1.jpg"), "image/jpeg")
+async def test_a_measured_room_costs_no_model_call_at_the_next_quote_turn(photos):
+    room, state = photos(_room(), [_file("f1")]), _state()
+    await room.quote_turn("vorrei un preventivo", state=state)
+    await room.quote_turn("sono 18 mq", before=QUOTE_WISH, state=state)
+    room.measure.assert_awaited_once()
+
+
+async def test_a_photo_sent_on_a_render_turn_is_measured_at_the_next_quote(photos):
+    """Sent with the room's chip while `design` had the turn: no room tool and no callback ran."""
+    room, state = photos(_room(), [_file("f1")]), _state()
+    await room.quote_turn("vorrei un preventivo", state=state)
+    newer = {**_file("f2"), "uploadedAt": utc_now() + timedelta(seconds=1)}
+    room.repo.files_for_room.return_value = [newer, _file("f1")]
+    await room.quote_turn("riprendiamo il preventivo", before=QUOTE_WISH, state=state)
+    assert room.measure.await_count == 2
+
+
+async def test_windows_named_later_measure_the_room(photos):
+    """The client's floor and walls need no photo; windows without a size do."""
+    spec = RoomInterventionSpec(library_version="1", generated_at=utc_now(), measures=[
+        StoredMeasure(name="mq", value=18, source="confirmed"),
+        StoredMeasure(name="mq_pareti", value=42, source="confirmed"),
+    ])
+    room, state = photos(_room().model_copy(update={"intervention_spec": spec}), [_file("f1")]), _state()
+    await room.quote_turn("vorrei un preventivo, sono 18 mq", state=state)
+    room.measure.assert_not_awaited()
+    await room.quote_turn("cambio anche le finestre", before=QUOTE_WISH, state=state)
+    room.measure.assert_awaited_once()
 
 
 async def test_a_quote_for_the_whole_home_measures_every_room(request_vision):
-    rooms = (ROOM, BATH, KITCHEN, DEFAULT_ROOM_ID)
-    state = _state(*rooms, **{_asked(r): False for r in rooms})
-    context = _context("preventivo per tutto l'appartamento", before=RENDER_WISH, state=state)
+    context = _context(
+        "preventivo per tutto l'appartamento", before=RENDER_WISH, state=_state(ROOM, BATH, KITCHEN, DEFAULT_ROOM_ID),
+    )
     await gate.measure_rooms_for_quote(context)
     assert _rooms_asked(request_vision) == [ROOM, BATH, KITCHEN]
-    assert all(context.state[_asked(r)] is True for r in (ROOM, BATH, KITCHEN))
 
 
 async def test_a_quote_after_a_restart_still_measures(request_vision):
@@ -134,31 +168,23 @@ async def test_a_quote_after_a_restart_still_measures(request_vision):
 
 
 async def test_a_photo_filed_after_the_quote_started_is_measured(request_vision):
-    state = _state(ROOM, **{_asked(ROOM): True})
-    gate.measure_or_wait(_context("e questa", before=QUOTE_WISH, state=state), PROJECT, ROOM)
+    gate.measure_or_wait(_context("e questa", before=QUOTE_WISH), PROJECT, ROOM)
     assert _rooms_asked(request_vision) == [ROOM]
 
 
-async def test_a_photo_sent_with_the_room_chip_is_measured_again(request_vision):
-    """Filed at upload, so no room tool runs: the message of the turn says it."""
-    message = turn_message_entry("m2", BATH, [f"projects/{PROJECT}/f2.jpg"])
-    state = _state(ROOM, BATH, **{_asked(ROOM): True, _asked(BATH): True, TURN_MESSAGE_STATE_KEY: message})
-    await gate.measure_rooms_for_quote(_context("e questa", before=QUOTE_WISH, state=state))
-    assert _rooms_asked(request_vision) == [BATH]
-
-
-async def test_a_room_is_asked_once(request_vision):
-    state = _state(ROOM, BATH, **{ACTIVE_ROOM_STATE_KEY: ROOM})
-    await gate.measure_rooms_for_quote(_context("vorrei un preventivo", state=state))
-    await gate.measure_rooms_for_quote(_context("sono 18 mq", before=QUOTE_WISH, state=state))
-    assert _rooms_asked(request_vision) == [ROOM, BATH]
-
-
-async def test_windows_named_later_measure_the_active_room(request_vision):
-    state = _state(ROOM, BATH, **{_asked(ROOM): True, _asked(BATH): True, ACTIVE_ROOM_STATE_KEY: BATH})
-    await gate.measure_rooms_for_quote(_context("cambio anche le finestre", before=QUOTE_WISH, state=state))
-    assert _rooms_asked(request_vision) == [BATH]
-    assert "cambio anche le finestre" in request_vision.call_args.args[2][-1]
+async def test_the_callback_leaves_no_event_before_the_model(request_vision):
+    """An event before the model's answer would count as a turn begun, and a video the
+    model refuses would then not be retried without it (adk_orchestrator): ADK's runner."""
+    quote = LlmAgent(
+        name="quote", model=_ScriptedLlm(script=[_say("Quanti metri quadri?")], requests=[]),
+        before_agent_callback=quote_agent.before_agent_callback,
+    )
+    service = InMemorySessionService()
+    session = await service.create_session(app_name="t", user_id="u", session_id=PROJECT, state=_state())
+    runner = Runner(app_name="t", agent=quote, session_service=service)
+    events = [e async for e in runner.run_async(user_id="u", session_id=session.id, new_message=user_message("preventivo"))]
+    assert _rooms_asked(request_vision) == [ROOM]
+    assert [e for e in events if e.content is None] == []
 
 
 async def test_a_guest_has_no_room_to_measure(request_vision):
@@ -178,7 +204,6 @@ async def test_an_unreadable_session_waits(request_vision):
     gate.measure_or_wait(tool_context, PROJECT, ROOM)
     assert await gate.measure_rooms_for_quote(callback_context) is None
     request_vision.assert_not_called()
-    assert tool_context.state[_asked(ROOM)] is False
 
 
 # ── Wiring, logs ────────────────────────────────────────────────────────────
@@ -222,8 +247,7 @@ async def test_rooms_filed_together_are_all_measured_at_the_quote(monkeypatch, r
     monkeypatch.setattr(tools, "is_anonymous_user", AsyncMock(return_value=False))
     monkeypatch.setattr(tools.room_tools, "assign_media", AsyncMock(return_value={"status": "success"}))
     service = InMemorySessionService()
-    state = _state(ROOM, BATH, **{_asked(ROOM): True, _asked(BATH): True})  # asked by an earlier quote
-    session = await service.create_session(app_name="t", user_id="u", session_id=PROJECT, state=state)
+    session = await service.create_session(app_name="t", user_id="u", session_id=PROJECT, state=_state(ROOM, BATH))
     for event in RENDER_WISH:
         await service.append_event(session, event.model_copy(deep=True))
     runner = Runner(app_name="t", agent=root, session_service=service)
