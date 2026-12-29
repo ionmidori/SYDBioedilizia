@@ -257,6 +257,19 @@ def window_check_items(analysis: InsightAnalysis, stored: RoomInterventionSpec |
     ] if (rows := _confirmed_windows(stored)) else []
 
 
+_CARD_WINDOWS_HOLD = "Finestre: valgono quelle che hai confermato nella scheda qui sotto. Per cambiarle, correggile lì."
+
+
+def windows_note(
+    analysis: InsightAnalysis, spec: RoomInterventionSpec, before: RoomInterventionSpec | None
+) -> list[str]:
+    """The sentence for the client when the chat says other windows than the card holds.
+    Told once: not while `before`, the spec stored before, already has the same check."""
+    told = {check.message for check in (before.admin_checks if before else [])}
+    news = any(check.message not in told for check in window_check_items(analysis, spec))
+    return [_CARD_WINDOWS_HOLD] if news else []
+
+
 def unassigned_note(spec: RoomInterventionSpec, package_choices: Sequence[str] = ()) -> str:
     """The team's check for what the client confirmed in a chat without rooms, when
     the project then has several rooms: no section takes it (whose was it?).
