@@ -90,7 +90,8 @@ def _completed(said: WindowSaid, rows: Sequence[StoredWindow], *, alone: bool) -
         count, count_source = 1, "reserve"
         if alone and theirs:  # a size for them all: every window the client counted
             count, count_source = min(sum(row.count for row in theirs), WINDOW_COUNT_MAX), theirs[0].count_source
-    alike = bool(theirs) or len({(row.width_m, row.height_m) for row in rows}) == 1
+    # A window the photo could not size says nothing about the others' size.
+    alike = bool(theirs) or len({(row.width_m, row.height_m) for row in rows if row.width_m is not None}) <= 1
     seen = rows[0] if rows and alike else None
     if sized:
         width, height, size_source = said.width_m, said.height_m, "declared"
@@ -228,19 +229,18 @@ def _from_the_chat(stored: Sequence[StoredWindow]) -> list[StoredWindow]:
 
 
 def _as_said(rows: Sequence[StoredWindow]) -> list[WindowSaid]:
-    """The rows as what the client said: only the number and the size that are theirs."""
-    entries: list[WindowSaid] = []
-    for row in rows:
-        sized = row.size_source == "declared"
-        entry = WindowSaid(
+    """The rows as what the client said: only the number and the size that are theirs.
+    Equal groups are one: the photo may have split a group by size, and two groups with
+    nothing but a kind and an opening would each copy it."""
+    return _together([
+        WindowSaid(
             kind=row.kind, opening=row.opening,
             count=row.count if row.count_source == "declared" else None,
-            width_m=row.width_m if sized else None, height_m=row.height_m if sized else None,
+            width_m=row.width_m if row.size_source == "declared" else None,
+            height_m=row.height_m if row.size_source == "declared" else None,
         )
-        # Two groups with nothing but a kind and an opening are one, or each would copy the photo.
-        if entry.count is not None or entry.width_m is not None or entry not in entries:
-            entries.append(entry)
-    return entries
+        for row in rows
+    ])
 
 
 def unit_windows(
@@ -277,7 +277,10 @@ def _matches(entry: WindowSaid, rows: Sequence[StoredWindow]) -> bool:
 
 def unasked_notes(rows: Sequence[StoredWindow], seen: Sequence[StoredWindow]) -> list[str]:
     """The team's checks on what the photo shows and the quote does not count: a kind the client
-    did not ask, or more windows than counted when they gave no number."""
+    did not ask, or more windows than counted when they gave no number. None once the client
+    confirmed the rows on the card: they have decided."""
+    if confirmed_group(rows):
+        return []
     notes: list[str] = []
     for kind in _KINDS:
         counted = [row for row in rows if row.kind == kind]

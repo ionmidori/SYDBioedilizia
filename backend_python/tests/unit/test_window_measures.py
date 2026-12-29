@@ -547,3 +547,27 @@ def test_the_team_hears_how_many_windows_the_photo_shows() -> None:
     assert module.unasked_notes([one], [_row(1, 1.10, 1.30)]) == []  # nothing more to ask
     assert module.unasked_notes([_row(1, number="declared")], _SAME) == []  # the client said it
 
+
+@pytest.mark.parametrize("photo", [_DIFFERENT, [_row(1, 1.20, 1.40), _row(1, size="reserve")]])
+@pytest.mark.parametrize("repeated", [True, False], ids=["said_again", "not_said"])
+def test_the_rows_do_not_change_when_nobody_changes_anything(photo: list[StoredWindow], repeated: bool) -> None:
+    """A recalculation reads the rows it stored: sizes split by the photo stay."""
+    said = [_said(sum(row.count for row in photo), opening=None)]
+    first = unit_windows(said, [], photo)
+
+    assert unit_windows(said if repeated else [], first, photo) == first
+
+
+def test_a_kind_the_client_took_out_on_the_card_is_not_reported_again() -> None:
+    rows = [_row(1, 1.20, 1.40, size="confirmed", number="confirmed")]
+
+    assert module.unasked_notes(rows, [_row(1, 1.20, 1.40), _row(1, 1.00, 2.30, kind="porta_finestra")]) == []
+
+
+def test_a_window_the_photo_could_not_size_does_not_hide_the_size_of_the_others() -> None:
+    photo = [_row(2, 1.20, 1.40), _row(1, size="reserve")]
+
+    assert _detail(resolve_windows([_said(opening=None)], photo, [])) == [
+        ("finestra", 1, "reserve", 1.20, "photo", None)
+    ]
+
