@@ -728,3 +728,26 @@ async def test_the_log_says_how_the_chat_was_read(caplog):
     logged = [r for r in caplog.records if getattr(r, "event", None) == "room_brief_refresh"]
     assert [getattr(r, "read", None) for r in logged] == ["window", "since"]
     assert not any("walk-in" in str(r.__dict__) or "pavimento" in str(r.__dict__) for r in logged)
+
+
+async def test_a_mark_too_far_back_is_not_asked_about_again(monkeypatch):
+    """The messages since a mark only grow: once past the window, asking again every turn
+    would add that query to the reads of before."""
+    monkeypatch.setattr(settings, "ROOM_BRIEF_HISTORY_MESSAGES", 2)
+    history = list(BATH_TALK)
+    with _Backend(_room(), history) as backend:
+        await _run(_turn())
+        history += [{"id": f"x{i}", "role": "user", "content": f"corridoio nota {i}"} for i in range(7)]
+        history.append(_bath("m3", "ok"))
+        await _run(_turn())
+        backend.conversations.messages_since.reset_mock()
+        await _run(_turn())
+        backend.conversations.messages_since.assert_not_awaited()
+        # The next summary marks a message with its time: read from there again.
+        history.append(_bath("m4", "doccia walk-in"))
+        await _run(_turn())
+        await _run(_turn())
+
+    backend.conversations.messages_since.assert_awaited_once()
+    assert backend.generate.await_count == 2
+    assert room_brief._watermark[_KEY].message_id == "m4"

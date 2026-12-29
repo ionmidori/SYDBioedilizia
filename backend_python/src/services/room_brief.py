@@ -386,6 +386,10 @@ async def _refresh_room(
     mark = _watermark.get(key)
     since = await _messages_after(session_id, mark)
     seen["read"] = "window" if since is None else "since"
+    if mark is not None and mark.at is not None and since is None:
+        # Too far back, and it only gets further: read the window from now on, without
+        # asking again. The mark itself stays where the last summary left it.
+        _remember(key, _Mark(mark.message_id, None))
     # Nothing worth summarizing was written since the mark: no room needs reading.
     if mark is not None and since is not None and not any(
         _is_substantial(m) for m in since if m.get("id") != mark.message_id
