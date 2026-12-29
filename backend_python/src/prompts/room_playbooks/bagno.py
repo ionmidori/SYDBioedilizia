@@ -6,12 +6,13 @@ BAGNO = RoomPlaybook(
     aliases=("bagno", "wc", "servizi", "bathroom"),
     prompt_guidance=(
         "- Rifacimento completo o solo parziale? (sanitari / rivestimenti / tutto)\n"
+        "- C'è una vasca da togliere?\n"
+        "- Sanitari o scarichi da spostare rispetto a dove sono ora?\n"
         "- Le pareti sono rivestite a piastrelle? Fino a che altezza?\n"
         "- Tipo di doccia/vasca desiderata? (box doccia, walk-in, vasca incasso, sostituzione piatto)\n"
         "- Riscaldamento a pavimento o radiatore a scaldasalviette?\n"
         "- Tipo sanitari: monoblocco, sospeso, WC + bidet separati?\n"
-        "- Impianto idraulico attuale: da rifare o sufficiente?\n"
-        "- Sanitari o scarichi da spostare rispetto a dove sono ora?"
+        "- Impianto idraulico attuale: da rifare o sufficiente?"
     ),
     vision_hints=(
         "- altezza del rivestimento: fin dove arrivano le piastrelle\n"

@@ -194,10 +194,19 @@ _NO_SEND = (
     "sulla scheda. Se il cliente scrive di inviarla, ricordagli il pulsante."
 )
 
+# The order of the questions is written once, in the prompt (`QUESTIONS_PROTOCOL`): the steps name it.
+_QUESTIONS_RULE = "«LE DOMANDE DELLA RACCOLTA»"
+# After a registration: what is worth another one. A windows question still open comes first,
+# or the answer to the first one ("PVC, a battente") would register without the others.
+_CALL_AGAIN_IF = (
+    "il cliente dà o corregge misure a parole, cambia lavori o risponde con un dato a una tua domanda su lavori, "
+    "piano o ascensore (domande sulle finestre in corso: prima finiscile)"
+)
+
 _GUIDE: dict[QuoteStep, str] = {
     QuoteStep.RACCOLTA: (
-        "raccogli i dati: comune, lavori stanza per stanza, misure (lunghezza, larghezza e altezza, o i m² del "
-        f"pavimento). Quando hai i dati, chiama {REGISTER_TOOL} senza chiedere conferma: la scheda qui sotto farà da "
+        f"raccogli i dati come dice {_QUESTIONS_RULE}. "
+        f"Quando hai i dati, chiama {REGISTER_TOOL} senza chiedere conferma: la scheda qui sotto farà da "
         "riepilogo (per un ospite lo strumento ti dirà di chiedere prima l'accesso)."
     ),
     QuoteStep.ACCESSO: f"la richiesta è pronta ma il cliente è un ospite: {_LOGIN_GUIDE}",
@@ -208,29 +217,31 @@ _GUIDE: dict[QuoteStep, str] = {
     QuoteStep.SCHEDA: (
         f"la richiesta è registrata e la scheda qui sotto la riepiloga: riporta la risposta di {REGISTER_TOOL} come "
         f"dice lo STEP 1 (la scheda chiede solo ciò che manca, il resto è riepilogo). {_NO_SEND} "
-        "In un turno successivo richiamalo solo se il cliente dà o corregge misure a parole, o cambia lavori."
+        f"In un turno successivo richiamalo solo se {_CALL_AGAIN_IF}."
     ),
     QuoteStep.RIEPILOGO: (
         "la richiesta è nella scheda qui sotto e non le manca niente: invita il cliente a controllarla e, se è tutto "
-        f"giusto, a premere «{SEND_BUTTON}». {_NO_SEND} Misure date a parole o lavori nuovi: prima {REGISTER_TOOL}."
+        f"giusto, a premere «{SEND_BUTTON}». {_NO_SEND} Prima richiama {REGISTER_TOOL} se {_CALL_AGAIN_IF}."
     ),
     QuoteStep.AL_TEAM: (
-        "il preventivo è già da SYD Bioedilizia. Se il cliente chiede modifiche, raccogli i lavori (i m² del pavimento una "
-        f"volta, per una stanza nuova), poi {REGISTER_TOOL} prepara la modifica e la invia il cliente con "
+        "il preventivo è già da SYD Bioedilizia. Se il cliente chiede modifiche, raccogli i lavori come dice "
+        f"{_QUESTIONS_RULE} (i m² del pavimento una volta, per una stanza nuova), poi {REGISTER_TOOL} prepara la modifica e la invia il cliente con "
         f"«{SEND_BUTTON}» sulla scheda (mai a parole in chat). Se {REGISTER_TOOL} ha risposto che "
         "è già tutto nel preventivo, o ha chiesto cosa vuole cambiare, e il cliente insiste senza dire cosa cambiare, ripetilo senza strumenti, non "
         f"dire che la richiesta è stata segnalata e chiedigli cosa vuole modificare. {_CHANGE_BY_BUTTON}"
     ),
     QuoteStep.INOLTRO: (
         f"il cliente chiede una modifica a un preventivo già da SYD Bioedilizia: {REGISTER_TOOL} la prepara e la invia il "
-        f"cliente con «{SEND_BUTTON}» sulla scheda (riporta la sua risposta). Se non l'hai ancora chiamato in questo turno e la modifica porta una stanza nuova di cui non "
-        "conosci i m² del pavimento, chiedili prima, una volta, e fermati: lo chiami nel turno della risposta, "
+        f"cliente con «{SEND_BUTTON}» sulla scheda (riporta la sua risposta). Se non l'hai ancora chiamato in questo "
+        f"turno e la modifica cambia finestre, prima le domande di {_QUESTIONS_RULE} che mancano; se porta una stanza "
+        "nuova di cui non conosci i m² del pavimento, chiedili prima, una volta, e fermati: lo chiami nel turno della risposta, "
         f"anche se il cliente non li sa. {_CHANGE_BY_BUTTON}"
     ),
 }
 _COLLECT_ON_DRAFT = (
-    "il cliente cambia o aggiunge lavori alla richiesta già registrata: raccogli i dettagli che mancano, poi "
-    f"{REGISTER_TOOL} la aggiorna. Poi la scheda ne mostra il riepilogo, da inviare col pulsante «{SEND_BUTTON}»."
+    "il cliente cambia o aggiunge lavori alla richiesta già registrata: raccogli i dettagli che mancano come "
+    f"dice {_QUESTIONS_RULE}, poi {REGISTER_TOOL} la aggiorna. Poi la scheda ne mostra il riepilogo, da inviare "
+    f"col pulsante «{SEND_BUTTON}»."
 )
 # A quote exists: before a step that calls the tool, the SEZIONI rule of the quote prompt
 # (a priced room named without saying what to change is asked first; decision of 30 Nov 2026).

@@ -506,3 +506,17 @@ def test_the_prompt_says_the_client_sends_the_change():
 
     assert "INOLTRA" not in MODE_B_SURVEYOR
     assert "la invia il cliente con il pulsante" in MODE_B_SURVEYOR
+
+
+@pytest.mark.parametrize("step", [QuoteStep.SCHEDA, QuoteStep.RIEPILOGO])
+def test_an_answer_to_a_question_of_syd_registers_again(step):
+    """"Quarto piano" is no measure and no work: the step must name it, or it never reaches the quote."""
+    guide = quote_step_module.step_guide(step, "update")
+    assert "risponde con un dato a una tua domanda" in guide and "ascensore" in guide
+    assert "prima finiscile" in guide  # the windows questions in progress come before the call
+
+
+def test_a_change_of_the_windows_asks_before_the_tool():
+    """On a quote the team has, or a draft, the same questions come first."""
+    assert "finestre" in quote_step_module.step_guide(QuoteStep.INOLTRO, "relay")
+    assert "«LE DOMANDE DELLA RACCOLTA»" in quote_step_module.step_guide(QuoteStep.RACCOLTA, "update")

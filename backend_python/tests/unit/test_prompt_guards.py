@@ -123,8 +123,8 @@ def test_static_instruction_has_no_turn_data():
 
 # Characters, measured on 26 Dec 2026. Who shortens a text lowers its ceiling in the same PR; a
 # ceiling goes up only for a rule the PR needs and declares. The sum of the prompts never goes up.
-_PROMPT_CEILINGS = {"syd_orchestrator": 26_952, "triage": 23_352, "design": 29_375, "quote": 43_739}
-_ALL_PROMPTS_CEILING = 123_418
+_PROMPT_CEILINGS = {"syd_orchestrator": 26_952, "triage": 23_352, "design": 29_375, "quote": 43_736}
+_ALL_PROMPTS_CEILING = 123_415
 _TOOLS_CEILINGS = {"syd_orchestrator": 4_866, "triage": 5_933, "design": 8_372, "quote": 7_195}
 # 27 Dec 2026 (L4): what the new package conditions mean, the model chooses them.
 # 28 Dec 2026: a condition the client asks goes in `covered_by`, or the change never reaches the team.

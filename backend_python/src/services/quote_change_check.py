@@ -46,7 +46,8 @@ Rispondi con verdict = "change", "no_change" oppure "unclear".
 
 "change" se il messaggio:
 - chiede o porta qualcosa di nuovo o diverso: un lavoro, una stanza senza lavorazioni nel preventivo, una misura,
-  una quantità, un materiale, una finitura, un colore, una rimozione; basta anche un solo dettaglio nuovo;
+  una quantità, un materiale, una finitura, un colore, il piano della casa o l'ascensore, una rimozione; basta
+  anche un solo dettaglio nuovo;
 - risponde con un dato, o con "sì / ok / va bene", a una domanda o a una proposta di SYD;
 - è solo il nome di una stanza, o "aggiungila", mentre SYD aveva chiesto qualcosa (ma non "dimmi cosa vuoi cambiare");
 - rimanda a un dato o a una modifica detti nei messaggi recenti del cliente che le lavorazioni attuali non
