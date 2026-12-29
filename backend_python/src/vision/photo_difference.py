@@ -28,7 +28,7 @@ async def photo_difference(reference: bytes, reference_mime: str, other: bytes, 
         prepare_vision_image(other, other_mime, max_side=_PHOTO_MAX_SIDE),
     )
     # The process-wide client (`get_genai_client` is cached): never closed here.
-    model = get_model_id(ModelRole.PHOTO_DIFF)
+    model = get_model_id(ModelRole.VISION)
     started = time.perf_counter()
     response = await get_genai_client().aio.models.generate_content(
         model=model,
@@ -40,7 +40,7 @@ async def photo_difference(reference: bytes, reference_mime: str, other: bytes, 
         config=types.GenerateContentConfig(
             temperature=0.1,
             media_resolution=types.MediaResolution.MEDIA_RESOLUTION_MEDIUM,
-            thinking_config=build_thinking_config(ModelRole.PHOTO_DIFF),
+            thinking_config=build_thinking_config(ModelRole.VISION),
         ),
     )
     record_genai_usage("photo_difference", model, (time.perf_counter() - started) * 1000, response)

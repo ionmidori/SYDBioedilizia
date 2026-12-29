@@ -1,4 +1,4 @@
-"""The comparison of two photos of a room: small photos, on a light model."""
+"""The comparison of two photos of a room: the vision model, on small photos at medium detail."""
 
 import io
 from unittest.mock import AsyncMock, MagicMock
@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from google.genai import types
 from PIL import Image
-from src.core.models import ModelRole, get_model_id
+from src.core.config import settings
 from src.vision import photo_difference
 
 
@@ -23,6 +23,7 @@ async def test_the_comparison_sends_small_photos(monkeypatch: pytest.MonkeyPatch
     client = MagicMock()
     client.aio.models.generate_content = generate
     monkeypatch.setattr(photo_difference, "get_genai_client", lambda: client)
+    monkeypatch.setattr(settings, "MODEL_VISION", "vision-model")
 
     note = await photo_difference.photo_difference(_jpeg(3000, 2000), "image/jpeg", _jpeg(2000, 3000), "image/jpeg")
 
@@ -34,4 +35,4 @@ async def test_the_comparison_sends_small_photos(monkeypatch: pytest.MonkeyPatch
             sizes.append(image.size)
     assert sizes == [(768, 512), (512, 768)]
     assert sent["config"].media_resolution == types.MediaResolution.MEDIA_RESOLUTION_MEDIUM
-    assert sent["model"] == get_model_id(ModelRole.PHOTO_DIFF)
+    assert sent["model"] == "vision-model"

@@ -33,7 +33,7 @@ BACKEND_ROOT = Path(__file__).resolve().parents[2]
 def clean_registry(monkeypatch):
     """Registry settings reset to 'nothing configured' except the fallback."""
     monkeypatch.setattr(settings, "CHAT_MODEL_VERSION", "fallback-model")
-    for role in ("ROUTER", "TRIAGE", "DESIGN", "QUOTE", "VISION", "ARCHITECT", "INSIGHT", "SUMMARIZER", "CHANGE_CHECK", "ROOM_SCOPE", "PHOTO_DIFF"):
+    for role in ("ROUTER", "TRIAGE", "DESIGN", "QUOTE", "VISION", "ARCHITECT", "INSIGHT", "SUMMARIZER", "CHANGE_CHECK", "ROOM_SCOPE"):
         monkeypatch.setattr(settings, f"MODEL_{role}", None)
         monkeypatch.setattr(settings, f"THINKING_LEVEL_{role}", None)
     monkeypatch.setattr(settings, "MODEL_IMAGE", "image-model")
@@ -56,14 +56,6 @@ def test_text_roles_fall_back_to_chat_model(clean_registry):
     for role in ModelRole:
         expected = dedicated.get(role, "fallback-model")
         assert get_model_id(role) == expected
-
-
-def test_photo_difference_runs_on_the_chat_model_with_minimal_thinking(clean_registry):
-    level = Settings.model_fields["THINKING_LEVEL_PHOTO_DIFF"].default
-    clean_registry.setattr(settings, "THINKING_LEVEL_PHOTO_DIFF", level)
-    assert Settings.model_fields["MODEL_PHOTO_DIFF"].default is None
-    profile = get_model_profile(ModelRole.PHOTO_DIFF)
-    assert (profile.model, profile.thinking_level) == ("fallback-model", "minimal")
 
 
 def test_transcribe_role_never_falls_back_to_chat_model(clean_registry):
