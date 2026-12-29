@@ -1,8 +1,7 @@
 """The backend-only data of a room (intervention spec, photo estimate) is stored with
 the project's private data, one document per room, and never on the room document.
 
-Data still on the room (written before the move, or by the previous revision during a
-rollout) is read, wins over the private copy, and moves with the first write.
+The room document is not a source: a field of these found there is neither read nor written.
 """
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -80,30 +79,33 @@ async def test_both_fields_are_stored_with_the_private_data(db: FakeDb) -> None:
     }
 
 
-async def test_a_spec_write_moves_what_is_still_on_the_room(db: FakeDb) -> None:
-    _seed(db, intervention_spec=_spec(8).model_dump(), photo_estimate=_estimate().model_dump())
+def _leftovers() -> dict[str, Any]:
+    """The two fields as they could be left on a room document."""
+    return {"intervention_spec": _spec(9).model_dump(), "photo_estimate": _estimate("b").model_dump()}
+
+
+async def test_a_spec_write_neither_reads_nor_touches_the_fields_on_the_room(db: FakeDb) -> None:
+    _seed(db, **_leftovers())
     seen: list[RoomInterventionSpec | None] = []
 
-    await SpecStore().update(PID, "bagno1", lambda current: seen.append(current) or _spec(9))
+    await SpecStore().update(PID, "bagno1", lambda current: seen.append(current) or _spec(8))
 
-    assert seen == [_spec(8)]
-    assert not FIELDS & db.get_data(*ROOM).keys()
-    private = db.get_data(*PRIVATE)
-    assert private["intervention_spec"] == _spec(9).model_dump()
-    assert private["photo_estimate"] == _estimate().model_dump()
-
-
-async def test_an_estimate_write_moves_what_is_still_on_the_room(db: FakeDb) -> None:
-    _seed(db, intervention_spec=_spec(8).model_dump(), photo_estimate=_estimate("a").model_dump())
-    await RoomRepository().update_photo_estimate(PID, "bagno1", _estimate("b"))
-
-    assert not FIELDS & db.get_data(*ROOM).keys()
-    private = db.get_data(*PRIVATE)
-    assert private["intervention_spec"] == _spec(8).model_dump()
-    assert private["photo_estimate"] == _estimate("b").model_dump()
+    assert seen == [None]
+    room = db.get_data(*ROOM)
+    assert {field: room[field] for field in FIELDS} == _leftovers()
+    assert db.get_data(*PRIVATE) == {"doc_type": "room", "intervention_spec": _spec(8).model_dump()}
 
 
-async def test_an_estimate_write_leaves_a_moved_room_document_alone(db: FakeDb) -> None:
+async def test_an_estimate_write_does_not_touch_the_fields_on_the_room(db: FakeDb) -> None:
+    _seed(db, **_leftovers())
+    await RoomRepository().update_photo_estimate(PID, "bagno1", _estimate())
+
+    room = db.get_data(*ROOM)
+    assert {field: room[field] for field in FIELDS} == _leftovers()
+    assert db.get_data(*PRIVATE) == {"doc_type": "room", "photo_estimate": _estimate().model_dump()}
+
+
+async def test_an_estimate_write_leaves_the_room_document_alone(db: FakeDb) -> None:
     """The client listens to the room document: nothing changed for it."""
     _seed(db)
     written = db.update_times[ROOM]
@@ -127,23 +129,20 @@ async def test_a_replaced_spec_keeps_nothing_of_the_old_one(db: FakeDb) -> None:
     assert db.get_data(*PRIVATE)["intervention_spec"] == _spec(9).model_dump()
 
 
-@pytest.mark.parametrize("place", [ROOM, PRIVATE])
-async def test_an_unreadable_spec_is_left_where_it_is(db: FakeDb, place: tuple[str, ...]) -> None:
-    unreadable = {"measures": "not a list"}
+async def test_an_unreadable_spec_is_left_where_it_is(db: FakeDb) -> None:
     _seed(db)
-    db.put(*place, {**(db.get_data(*place) or {"doc_type": "room"}), "intervention_spec": unreadable})
+    db.put(*PRIVATE, {"doc_type": "room", "intervention_spec": {"measures": "not a list"}})
     before = dict(db.docs)
 
     assert await _save(_spec(8)) is None
     assert db.docs == before
 
 
-@pytest.mark.parametrize("place", ["room", "private"])
-async def test_a_cleared_room_keeps_its_data_until_a_new_spec_starts_it_again(db: FakeDb, place: str) -> None:
-    data = {"intervention_spec": _spec(8).model_dump(), "photo_estimate": _estimate().model_dump()}
-    _seed(db, **(data if place == "room" else {}))
-    if place == "private":
-        db.put(*PRIVATE, {"doc_type": "room", **data})
+async def test_a_cleared_room_keeps_its_data_until_a_new_spec_starts_it_again(db: FakeDb) -> None:
+    _seed(db)
+    db.put(*PRIVATE, {
+        "doc_type": "room", "intervention_spec": _spec(8).model_dump(), "photo_estimate": _estimate().model_dump(),
+    })
     await RoomRepository().reset_brief(PID, "bagno1")
     assert await SpecStore().load_all(PID) == {}
     assert await SpecStore().load_all(PID, include_archived=True) == {"bagno1": _spec(8)}
@@ -167,46 +166,35 @@ async def _rooms_read(db: FakeDb) -> list[Any]:
     return [await repo.get_room(PID, "bagno1"), versioned[0], *(await repo.list_rooms(PID))]
 
 
-@pytest.mark.parametrize("place", ["room", "private"])
-async def test_every_reader_finds_the_data_in_either_place(db: FakeDb, place: str) -> None:
-    data = {"intervention_spec": _spec(8).model_dump(), "photo_estimate": _estimate().model_dump()}
-    _seed(db, **(data if place == "room" else {}))
-    if place == "private":
-        db.put(*PRIVATE, {"doc_type": "room", **data})
+async def test_every_reader_finds_the_private_data(db: FakeDb) -> None:
+    _seed(db)
+    db.put(*PRIVATE, {
+        "doc_type": "room", "intervention_spec": _spec(8).model_dump(), "photo_estimate": _estimate().model_dump(),
+    })
 
     for room in await _rooms_read(db):
         assert room.intervention_spec == _spec(8) and room.photo_estimate == _estimate()
     assert await SpecStore().load_all(PID) == {"bagno1": _spec(8)}
 
 
-async def test_the_data_on_the_room_wins(db: FakeDb) -> None:
-    """A write removes it from the room: found there again, it was written later."""
-    _seed(db, intervention_spec=_spec(9).model_dump(), photo_estimate=None)
+async def test_no_reader_takes_the_fields_from_the_room_document(db: FakeDb) -> None:
+    _seed(db, **_leftovers())
+
+    for room in await _rooms_read(db):
+        assert room.intervention_spec is None and room.photo_estimate is None
+    assert await SpecStore().load_all(PID) == {}
+
+
+@pytest.mark.parametrize("on_room", [_spec(9).model_dump(), None], ids=["filled", "empty"])
+async def test_a_field_on_the_room_does_not_hide_the_private_one(db: FakeDb, on_room: dict[str, Any] | None) -> None:
+    _seed(db, intervention_spec=on_room, photo_estimate=None)
     db.put(*PRIVATE, {
         "doc_type": "room", "intervention_spec": _spec(8).model_dump(), "photo_estimate": _estimate().model_dump(),
     })
 
     for room in await _rooms_read(db):
-        assert room.intervention_spec == _spec(9)
-        assert room.photo_estimate is None  # cleared on the room: the cleared estimate wins too
-    assert await SpecStore().load_all(PID) == {"bagno1": _spec(9)}
-
-
-async def test_a_move_during_a_read_does_not_hide_the_spec(db: FakeDb, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The rooms are read first: a spec moved right after is found in its new place."""
-    _seed(db, intervention_spec=_spec(8).model_dump())
-    read_private = room_repository.room_private.load_all
-
-    async def moved_meanwhile(*args: Any, **kwargs: Any) -> Any:
-        await RoomRepository().update_photo_estimate(PID, "bagno1", None)
-        return await read_private(*args, **kwargs)
-
-    monkeypatch.setattr(room_repository.room_private, "load_all", moved_meanwhile)
-
+        assert room.intervention_spec == _spec(8) and room.photo_estimate == _estimate()
     assert await SpecStore().load_all(PID) == {"bagno1": _spec(8)}
-    assert "intervention_spec" not in db.get_data(*ROOM)
-    [room] = await RoomRepository().list_rooms(PID)
-    assert room.intervention_spec == _spec(8)
 
 
 async def test_other_private_documents_are_not_rooms(db: FakeDb) -> None:
@@ -219,7 +207,7 @@ async def test_other_private_documents_are_not_rooms(db: FakeDb) -> None:
     assert room.intervention_spec is None
 
 
-async def test_generale_moves_its_own_copy_and_not_the_project_one(db: FakeDb) -> None:
+async def test_generale_writes_its_own_copy_and_not_the_project_one(db: FakeDb) -> None:
     await _save(_spec(20), DEFAULT_ROOM_ID)  # before its room exists: the project copy
     _seed(db, DEFAULT_ROOM_ID)
     await _save(_spec(25), DEFAULT_ROOM_ID)

@@ -309,18 +309,23 @@ class TestRoomPrivateData:
             if path[:3] == ("projects", chat_id, "private_data") and path[3].startswith("room_")
         }
 
-    @pytest.mark.parametrize("on_room", [False, True])
-    async def test_a_new_room_brings_its_data(self, db, media, on_room):
+    async def test_a_new_room_brings_its_data(self, db, media):
         data = {"intervention_spec": self.SPEC, "photo_estimate": self.ESTIMATE}
-        if on_room:  # not moved yet in the source
-            db.docs[("projects", SRC, "rooms", "r-src-kitchen")].update(data)
-        else:
-            db.put("projects", SRC, "private_data", "room_r-src-kitchen", {"doc_type": "room", **data})
+        db.put("projects", SRC, "private_data", "room_r-src-kitchen", {"doc_type": "room", **data})
 
         await merge_chat(db, media, SRC, DST, now=NOW)
 
         assert self._private(db, DST) == {"room_r-src-kitchen": {"doc_type": "room", **data}}
         assert not data.keys() & db.get_data("projects", DST, "rooms", "r-src-kitchen").keys()
+
+    async def test_a_field_on_the_room_document_is_not_room_data(self, db, media):
+        db.docs[("projects", SRC, "rooms", "r-src-kitchen")].update(
+            {"intervention_spec": self.SPEC, "photo_estimate": self.ESTIMATE}
+        )
+
+        await merge_chat(db, media, SRC, DST, now=NOW)
+
+        assert self._private(db, DST) == {}
 
     async def test_the_data_follows_a_room_whose_id_changes(self, db, media):
         db.put("projects", DST, "rooms", "r-src-kitchen", _room("r-src-kitchen", "Studio"))
