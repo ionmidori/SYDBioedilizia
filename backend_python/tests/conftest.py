@@ -186,6 +186,17 @@ def _daily_model_quotas_without_firestore():
 
 
 @pytest.fixture(autouse=True)
+def _house_site_without_firestore():
+    """The quote keeps the floor and the lift on the house (`services/site_details.py`):
+    here nothing is stored. tests/unit/test_site_details.py drives the real one."""
+    import src.tools.quote_tools as quote_tools
+    from src.schemas.site_details import SiteDetails
+
+    with patch.object(quote_tools, "remember_site", new=AsyncMock(return_value=SiteDetails())):
+        yield
+
+
+@pytest.fixture(autouse=True)
 def _no_room_brief_refresh(monkeypatch):
     """After a saved reply the orchestrator refreshes the room brief in the
     background (Firestore + summarizer model): off in tests that drive a chat

@@ -803,3 +803,14 @@ def test_the_card_choices_stay_out_of_the_prompt(engine: InsightEngine, monkeypa
     monkeypatch.setattr(insight_engine_module, "load_library", lambda: bare)
 
     assert engine._build_assembly_prompt() == with_choices
+
+
+@pytest.mark.parametrize("floor", [99, -3, "quarto"])
+def test_a_floor_out_of_range_does_not_lose_the_analysis(floor: object) -> None:
+    analysis = InsightAnalysis.model_validate({
+        "summary": "ok", "packages": [{"assembly_id": "ASM-BAGNO-FULL"}],
+        "floor_number": floor, "second_floor": floor, "has_elevator": "forse",
+    })
+
+    assert (analysis.floor_number, analysis.second_floor, analysis.has_elevator) == (None, None, None)
+    assert [p.assembly_id for p in analysis.packages] == ["ASM-BAGNO-FULL"]

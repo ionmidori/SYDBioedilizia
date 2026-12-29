@@ -1,11 +1,16 @@
 """The floor and the lift of the building: what the chat said merged with what the house
-holds, and the checks the team reads with the draft. No I/O."""
+holds, and the checks the team reads with the draft."""
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
+from typing import Any
 
+from google.api_core.exceptions import GoogleAPIError
 from pydantic import ValidationError
 
 from src.core.logger import get_logger
+from src.db import transactions
+from src.db.projects.constants import PROJECTS_COLLECTION
+from src.db.projects.freeze import ensure_not_frozen
 from src.schemas.quote import QuoteAiWarning
 from src.schemas.site_details import SiteDetails
 from src.services.quote_build import BuiltDraft
@@ -61,6 +66,29 @@ def _merged_lift(stored: SiteDetails, said: Sequence[SiteDetails], floors: Seque
     # None of the stored floors is left: it may be another home, with another lift.
     another_home = bool(stored.floors) and not set(floors) & set(stored.floors)
     return None if another_home else stored.has_elevator
+
+
+async def remember_site(db: Any, project_id: str, said: Sequence[SiteDetails]) -> SiteDetails:
+    """Keep on the house what the chat said and give back what it now holds. Best-effort: on a
+    Firestore error what was said serves this draft only. ChatFrozen when the chat is frozen."""
+    async def save(transaction: Any) -> SiteDetails:
+        await ensure_not_frozen(db, project_id, transaction=transaction)
+        ref = db.collection(PROJECTS_COLLECTION).document(project_id)
+        snap = await ref.get(transaction=transaction)
+        if not snap.exists:
+            return merged_site(SiteDetails(), said)
+        stored = site_from_session(snap.to_dict() or {})
+        merged = merged_site(stored, said)
+        if merged != stored:
+            # Field by field: what a later release added to the map stays.
+            transaction.update(ref, {f"{SITE_DETAILS}.{name}": value for name, value in merged.model_dump().items()})
+        return merged
+
+    try:
+        return await transactions.run_transaction(db, save)
+    except GoogleAPIError as exc:
+        logger.warning("site_details_not_saved", extra={"error": type(exc).__name__})
+        return merged_site(SiteDetails(), said)
 
 
 def _floor_name(floor: int) -> str:

@@ -50,6 +50,7 @@ from src.schemas.intervention_spec import (
 )
 from src.schemas.quote import QuoteRequest, QuoteSchema
 from src.schemas.room import DEFAULT_ROOM_ID, RoomCreate, RoomSchema, RoomUpdate
+from src.schemas.site_details import SiteDetails
 from src.services.company_info_service import CompanyInfoService
 from src.services.insight_engine import UnmappedWorkEstimate
 from src.services.prezzario_fallback import price_unmapped
@@ -1279,6 +1280,7 @@ def multi_room_backend(set_name: str = "") -> Iterator[MultiRoomRun]:
         stack.enter_context(patch("src.tools.quote_tools.read_quote_status", new=run.quotes.read))
         stack.enter_context(patch("src.tools.quote_tools.read_current_quote", new=run.quotes.read_lines))
         stack.enter_context(patch("src.tools.quote_tools.stage_proposal", new=run.quotes.relay))
+        stack.enter_context(patch("src.tools.quote_tools.remember_site", new=AsyncMock(return_value=SiteDetails())))
         stack.enter_context(patch("src.tools.quote_tools.price_unmapped", new=run.prezzario.wrap(price_unmapped)))
         stack.enter_context(patch("src.tools.quote_tools.gather_dossier_inputs", new=AsyncMock(return_value=None)))
         stack.enter_context(patch("src.tools.quote_tools.get_async_firestore_client", new=MagicMock()))

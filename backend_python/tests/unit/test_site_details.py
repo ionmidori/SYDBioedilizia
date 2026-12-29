@@ -1,8 +1,13 @@
 """The floor and the lift of the building (L5 PR 6): what the chat said, merged with what the
 house already holds, and the checks the team reads."""
+from datetime import UTC, datetime
 from decimal import Decimal
+from typing import Any
 
 import pytest
+from google.api_core.exceptions import ServiceUnavailable
+from src.core.exceptions import ChatFrozen
+from src.db import transactions
 from src.schemas.intervention_spec import RoomInterventionSpec
 from src.schemas.quote import QuoteFinancials, QuoteSchema, RevisionRoomSpec
 from src.schemas.site_details import SiteDetails
@@ -11,12 +16,17 @@ from src.services.quote_build import BuiltDraft
 from src.services.site_details import (
     SITE_DETAILS,
     merged_site,
+    remember_site,
     site_from_session,
     site_notes,
     with_site_checks,
 )
+from tests.unit.firestore_fakes import FakeDb, FakeTransaction
 
 EMPTY = SiteDetails()
+PID = "proj1"
+SESSION = ("sessions", PID)
+T0 = datetime(2026, 12, 1, tzinfo=UTC)
 
 
 def _site(floor: int | None = None, second: int | None = None, lift: bool | None = None) -> SiteDetails:
@@ -176,3 +186,72 @@ def test_unreadable_site_details_are_empty(raw: object):
 def test_fields_of_a_later_release_are_ignored():
     assert site_from_session({SITE_DETAILS: {"floor_number": 2, "ztl": True}}) == _site(floor=2)
     assert site_from_session({}) == EMPTY
+
+
+@pytest.fixture
+def writes(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """The writes of every transaction run on a FakeDb."""
+    written: list[Any] = []
+
+    async def run(db: FakeDb, body: Any) -> Any:
+        transaction = FakeTransaction(db)
+        result = await body(transaction)
+        written.extend(transaction.writes)
+        return result
+
+    monkeypatch.setattr(transactions, "run_transaction", run)
+    return written
+
+
+def _db(**session: Any) -> FakeDb:
+    db = FakeDb()
+    db.docs[SESSION] = {"updatedAt": T0, **session}
+    return db
+
+
+async def test_remember_site_writes_once(writes: list[Any]):
+    db = _db()
+
+    first = await remember_site(db, PID, [_site(floor=4, lift=False)])
+    second = await remember_site(db, PID, [_site(floor=4, lift=False)])
+
+    assert first == second == _site(floor=4, lift=False)
+    assert len(writes) == 1
+    assert site_from_session(db.docs[SESSION]) == first
+    assert db.docs[SESSION]["updatedAt"] == T0
+
+
+async def test_remember_site_gives_back_what_the_house_holds(writes: list[Any]):
+    db = _db(**{SITE_DETAILS: {"floor_number": 4, "has_elevator": False, "ztl": True}})
+
+    assert await remember_site(db, PID, [EMPTY]) == _site(floor=4, lift=False)
+    assert writes == []
+    await remember_site(db, PID, [_site(floor=2)])
+    # A field of a later release stays through a write.
+    assert db.docs[SESSION][SITE_DETAILS]["ztl"] is True
+    assert db.docs[SESSION][SITE_DETAILS]["floor_number"] == 2
+
+
+async def test_remember_site_creates_no_session(writes: list[Any]):
+    db = FakeDb()
+
+    assert await remember_site(db, PID, [_site(floor=4)]) == _site(floor=4)
+    assert db.docs == {} and writes == []
+
+
+async def test_a_frozen_chat_keeps_its_site(writes: list[Any]):
+    db = _db(**{SITE_DETAILS: {"floor_number": 4}})
+    db.docs[("projects", PID)] = {"frozen_at": T0}
+
+    with pytest.raises(ChatFrozen):
+        await remember_site(db, PID, [_site(floor=2)])
+    assert writes == []
+
+
+async def test_a_firestore_error_never_stops_the_draft(monkeypatch: pytest.MonkeyPatch):
+    async def down(db: Any, body: Any) -> Any:
+        raise ServiceUnavailable("down")
+
+    monkeypatch.setattr(transactions, "run_transaction", down)
+
+    assert await remember_site(FakeDb(), PID, [_site(floor=2)]) == _site(floor=2)
