@@ -22,7 +22,7 @@ from src.tools.generate_render import generate_render_wrapper
 from src.tools.quota import QuotaDecision, QuotaReservation
 from src.utils.datetime_utils import utc_now
 from src.utils.render_image import prepare_render_source
-from src.vision.architect import _downscale_for_architect_sync
+from src.utils.vision_image import downscale_image
 
 
 def _png(width: int, height: int) -> bytes:
@@ -47,7 +47,7 @@ def test_render_source_over_the_limit_is_refused_before_decoding(size: tuple[int
 @pytest.mark.parametrize("size", TOO_LARGE)
 def test_architect_over_the_limit_is_refused_before_decoding(size: tuple[int, int]) -> None:
     with patch.object(Image.Image, "load", side_effect=AssertionError("decoded")), pytest.raises(ImageTooLargeError):
-        _downscale_for_architect_sync(_png(*size), "image/png")
+        downscale_image(_png(*size), "image/png", 1024)
 
 
 def test_the_portfolio_uses_the_same_limit() -> None:
