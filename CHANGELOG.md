@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.7.0] — 2026-12-29
+
 ### Added
 - **Floor and lift**: the floor the client names in the chat (both floors for a home on two floors)
   and whether there is a lift are kept with the house, follow it into a new chat and are shown to the
@@ -378,5 +380,6 @@ internal notes.
 
 ---
 
-[Unreleased]: https://github.com/ionmidori/SYDBioedilizia/compare/v4.6.6...HEAD
+[Unreleased]: https://github.com/ionmidori/SYDBioedilizia/compare/v4.7.0...HEAD
+[4.7.0]: https://github.com/ionmidori/SYDBioedilizia/releases/tag/v4.7.0
 [4.6.6]: https://github.com/ionmidori/SYDBioedilizia/releases/tag/v4.6.6
