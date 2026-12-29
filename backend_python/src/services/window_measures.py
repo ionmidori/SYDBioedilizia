@@ -17,6 +17,7 @@ from src.core.money import round_half_up, sum_quantities, to_decimal
 from src.schemas.intervention_spec import StoredMeasureSource
 from src.schemas.windows import WINDOWS_MAX, StoredWindow, WindowKind, WindowOpening, WindowRow, WindowSource
 from src.services.insight_engine import WindowSaid
+from src.vision.measure_room import PhotoWindow, RoomMeasurements
 
 REFERENCES_PATH = Path(__file__).resolve().parent.parent / "data" / "window_price_references.json"
 
@@ -38,6 +39,10 @@ _OPENINGS: tuple[WindowOpening, ...] = ("battente", "scorrevole")
 _OPENING_WORDS: dict[WindowOpening, str] = {"battente": "a battente", "scorrevole": "scorrevoli"}
 # A side the client gave outside these is kept and flagged.
 _USUAL_SIDE_M = (0.40, 3.00)
+# Below this the photo's windows are not used; windows wider than this share of the
+# walls are a misreading of their sizes.
+_PHOTO_MIN_CONFIDENCE = 0.50
+_PHOTO_MAX_SHARE_OF_WALLS = Decimal("0.5")
 _KINDS: tuple[WindowKind, ...] = ("finestra", "porta_finestra")
 _SINGULAR: dict[WindowKind, str] = {"finestra": "Finestra", "porta_finestra": "Porta-finestra"}
 PLURAL: dict[WindowKind, str] = {"finestra": "Finestre", "porta_finestra": "Porte-finestre"}
@@ -76,6 +81,30 @@ def _completed(said: WindowSaid, photo: Sequence[StoredWindow], *, alone: bool) 
 
 def _one_reserve_window() -> StoredWindow:
     return StoredWindow(kind="finestra", count=1, size_source="reserve", count_source="reserve")
+
+
+def _photo_row(seen: PhotoWindow) -> StoredWindow:
+    low, high = _USUAL_SIDE_M
+    sized = not seen.partly_hidden and all(
+        side is not None and low <= side <= high for side in (seen.width_m, seen.height_m)
+    )
+    return StoredWindow(
+        kind=seen.kind, count=seen.count,
+        width_m=seen.width_m if sized else None, height_m=seen.height_m if sized else None,
+        size_source="photo" if sized else "reserve", count_source="photo",
+    )
+
+
+def photo_rows(reading: RoomMeasurements | None) -> list[StoredWindow]:
+    """The windows a photo shows, as rows: an unreliable size is left out and its number
+    kept (decision D5). Sized rows first: they complete what the client said."""
+    if reading is None or reading.confidence_score < _PHOTO_MIN_CONFIDENCE:
+        return []
+    rows = [_photo_row(seen) for seen in reading.windows or []]
+    walls = to_decimal(reading.estimated_walls_mq)
+    if walls > 0 and sum_quantities(row_mq(row) for row in rows) > walls * _PHOTO_MAX_SHARE_OF_WALLS:
+        rows = [row.model_copy(update={"width_m": None, "height_m": None, "size_source": "reserve"}) for row in rows]
+    return sorted(rows, key=lambda row: row.width_m is None)
 
 
 def confirmed_group(rows: Sequence[StoredWindow]) -> list[StoredWindow]:

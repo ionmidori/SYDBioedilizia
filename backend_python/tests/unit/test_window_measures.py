@@ -8,6 +8,7 @@ from src.services import window_measures as module
 from src.services.insight_engine import InsightAnalysis, WindowSaid
 from src.services.window_measures import (
     confirmed_group,
+    photo_rows,
     reference_note,
     resolve_windows,
     same_rows,
@@ -15,6 +16,7 @@ from src.services.window_measures import (
     window_measures,
     window_notes,
 )
+from src.vision.measure_room import PhotoWindow, RoomMeasurements
 
 
 def _said(
@@ -299,3 +301,81 @@ def test_two_equal_rows_are_not_one() -> None:
 
     assert not same_rows([row, row], [row])
     assert not same_rows([row, row, _row(1)], [row, _row(1), _row(1)])
+
+
+# ── What the photo saw ────────────────────────────────────────────────────────
+
+
+def _seen(
+    count: int = 1, width: float | None = 1.20, height: float | None = 1.40,
+    kind: WindowKind = "finestra", hidden: bool = False,
+) -> PhotoWindow:
+    return PhotoWindow(kind=kind, count=count, width_m=width, height_m=height, partly_hidden=hidden)
+
+
+def _reading(*windows: PhotoWindow, confidence: float = 0.8, walls: float = 30.0) -> RoomMeasurements:
+    return RoomMeasurements(
+        room_type="camera", estimated_floor_mq=14, estimated_walls_mq=walls, estimated_ceiling_mq=14,
+        estimated_perimeter_ml=15, confidence_score=confidence, windows=list(windows),
+    )
+
+
+def _sized(rows: list[StoredWindow]) -> list[tuple[int, float | None, float | None, str]]:
+    return [(row.count, row.width_m, row.height_m, row.size_source) for row in rows]
+
+
+def test_a_window_seen_in_the_photo_is_a_row() -> None:
+    [row] = photo_rows(_reading(_seen(2)))
+
+    assert (row.kind, row.count, row.width_m, row.height_m, row.opening) == ("finestra", 2, 1.20, 1.40, None)
+    assert (row.size_source, row.count_source) == ("photo", "photo")
+
+
+def test_no_reading_and_a_reading_that_never_looked_give_no_rows() -> None:
+    never = _reading().model_copy(update={"windows": None})
+
+    assert photo_rows(None) == photo_rows(never) == photo_rows(_reading()) == []
+
+
+@pytest.mark.parametrize(("confidence", "rows"), [(0.49, 0), (0.50, 1)])
+def test_an_unsure_reading_is_not_used(confidence: float, rows: int) -> None:
+    assert len(photo_rows(_reading(_seen(), confidence=confidence))) == rows
+
+
+@pytest.mark.parametrize("window", [
+    _seen(2, hidden=True),
+    _seen(2, height=None),
+    _seen(2, width=None),
+    _seen(2, width=0.39),
+    _seen(2, height=3.01),
+    _seen(2, width=0.0),
+])
+def test_an_unreliable_size_is_dropped_and_the_number_kept(window: PhotoWindow) -> None:
+    [row] = photo_rows(_reading(window))
+
+    assert _sized([row]) == [(2, None, None, "reserve")]
+    assert row.count_source == "photo"
+
+
+@pytest.mark.parametrize(("width", "height"), [(0.40, 0.40), (3.00, 3.00)])
+def test_the_limit_sides_are_kept(width: float, height: float) -> None:
+    assert _sized(photo_rows(_reading(_seen(1, width, height)))) == [(1, width, height, "photo")]
+
+
+def test_windows_over_half_the_walls_keep_only_their_number() -> None:
+    fits = _reading(_seen(2, 2.0, 2.0), walls=16.0)  # 8 of 16 m2: still half
+    too_much = _reading(_seen(2, 2.0, 2.0), _seen(1, 1.0, 1.0, kind="porta_finestra"), walls=16.0)
+
+    assert _sized(photo_rows(fits)) == [(2, 2.0, 2.0, "photo")]
+    assert _sized(photo_rows(too_much)) == [(2, None, None, "reserve"), (1, None, None, "reserve")]
+
+
+def test_unknown_walls_do_not_drop_the_sizes() -> None:
+    assert _sized(photo_rows(_reading(_seen(), walls=0.0))) == [(1, 1.20, 1.40, "photo")]
+
+
+def test_the_sized_rows_come_first() -> None:
+    """A group the client named is completed by the first photo row of its kind."""
+    rows = photo_rows(_reading(_seen(1, hidden=True), _seen(2)))
+
+    assert [row.size_source for row in rows] == ["photo", "reserve"]
