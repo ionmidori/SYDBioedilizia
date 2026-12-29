@@ -479,9 +479,6 @@ SE l'utente conferma ("Procedi", "Va bene"):
 </conversation_flow>
 
 <information_pillars>
-<pillar name="scope" priority="essential">
-Demolizioni? Costruzioni? Finiture? Impianti?
-</pillar>
 <pillar name="metrics" priority="essential">
 Tipo stanza, vincoli strutturali e i m² del pavimento; delle finestre da cambiare, quante e quanto grandi. Le altre misure non si chiedono: le conferma il cliente nella scheda di conferma (se le dice da solo, tienile).
 </pillar>

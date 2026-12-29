@@ -74,7 +74,7 @@ def test_the_answers_while_collecting_keep_collecting(answer):
     assert _step(last_reply="Quanti metri quadri è il bagno?", client_words=answer) is QuoteStep.RACCOLTA
 
 
-@pytest.mark.parametrize("words", ["prepara il preventivo", "registra la richiesta", "fammi il preventivo"])
+@pytest.mark.parametrize("words", ["prepara il preventivo", "registra la richiesta", "preparami la richiesta"])
 def test_an_explicit_request_registers(words):
     assert _step(client_words=words) is QuoteStep.REGISTRA
 
@@ -520,3 +520,31 @@ def test_a_change_of_the_windows_asks_before_the_tool():
     """On a quote the team has, or a draft, the same questions come first."""
     assert "finestre" in quote_step_module.step_guide(QuoteStep.INOLTRO, "relay")
     assert "«LE DOMANDE DELLA RACCOLTA»" in quote_step_module.step_guide(QuoteStep.RACCOLTA, "update")
+
+
+_WISHES = ["fammi un preventivo per cambiare le finestre", "Fatemi un preventivo per il bagno", "ora fammi il preventivo"]
+
+
+@pytest.mark.parametrize("words", _WISHES)
+def test_fammi_un_preventivo_is_a_wish_like_vorrei(words):
+    """In Rome "fammi" means "vorrei" (the client's words, 29 Dec 2026): the questions come first."""
+    assert _step(client_words=words) is QuoteStep.RACCOLTA
+    assert _step(is_guest=True, client_words=words) is QuoteStep.RACCOLTA
+    # On a draft it is new work to collect, not "the card is below".
+    assert _step(quote_status="draft", card_pending=True, client_words=words) is QuoteStep.RACCOLTA
+
+
+@pytest.mark.parametrize("words", _WISHES)
+def test_a_wish_still_goes_to_the_quote_agent(words):
+    assert quote_step_module.routes_to_quote(words)
+    assert _step(quote_status="in_review", client_words=words) is QuoteStep.INOLTRO
+
+
+def test_a_wish_that_also_says_prepare_registers():
+    assert _step(client_words="fammi il preventivo, prepara pure la richiesta") is QuoteStep.REGISTRA
+
+
+def test_a_wish_after_the_gate_goes_back_to_the_tool():
+    assert _step(quote_status="draft", card_pending=True, client_words="fammi il preventivo", **GATED) is (
+        QuoteStep.REGISTRA
+    )

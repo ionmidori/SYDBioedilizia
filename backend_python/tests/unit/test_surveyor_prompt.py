@@ -230,7 +230,9 @@ def test_windows_are_the_only_questions_before_registering():
 
 
 def test_a_request_to_prepare_skips_every_question():
-    assert "chiede di preparare la richiesta, registra senza altre domande" in _ORDER
+    assert "chiede di preparare la richiesta («prepara pure»), registra senza altre domande" in _ORDER
+    # In Rome "fammi" means "vorrei": a wish, not the order to register (`quote_step`).
+    assert "«Fammi un preventivo» vale «vorrei un preventivo»" in _ORDER
 
 
 def test_the_floor_is_asked_only_for_windows_and_not_for_a_villa():

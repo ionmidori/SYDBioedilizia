@@ -62,12 +62,15 @@ class QuoteFacts:
 
 _QUOTE_OBJECT = re.compile(r"\b(preventivo|richiesta)\b", re.IGNORECASE)
 # The client asks for it, as a request (never a question): "prepara il preventivo", "registra la
-# richiesta", "fammi il preventivo". "Non preparare…" uses the infinitive: no match.
+# richiesta". "Non preparare…" uses the infinitive: no match.
 _REGISTER_REQUEST = re.compile(
-    r"(?<!non )\b(prepara(?:mi|lo|la)?|registra(?:mi|lo|la)?|fammi|fatemi|crea(?:mi)?)\b"
+    r"(?<!non )\b(prepara(?:mi|lo|la)?|registra(?:mi|lo|la)?|crea(?:mi)?)\b"
     r"[^.!?\n]{0,30}?\b(preventivo|richiesta)\b",
     re.IGNORECASE,
 )
+# "Fammi un preventivo" is "vorrei un preventivo" (Rome, where the clients are): the works are still
+# to be told, so it collects instead of registering at once.
+_QUOTE_WISH = re.compile(r"(?<!non )\b(fammi|fatemi)\b[^.!?\n]{0,30}?\b(preventivo|richiesta)\b", re.IGNORECASE)
 # More or different work: the request is not the one registered ("anche" alone is a thank-you too).
 _CHANGE = re.compile(r"\b(aggiung\w*|cambi\w*|modific\w*|togli\w*|sostitu\w*|rifa\w*|invece)\b", re.IGNORECASE)
 # The login message of the quote (`LOGIN_MESSAGE`): the trace of the login when the
@@ -82,6 +85,11 @@ _GATE_TEXT = re.compile(rf"{re.escape(NEEDS_DETAILS)}|ho bisogno di qualche info
 def asks_to_register(words: str) -> bool:
     """The client asks to prepare or register the quote (a request, not a question)."""
     return "?" not in words and bool(_REGISTER_REQUEST.search(words))
+
+
+def _wishes_quote(words: str) -> bool:
+    """The client would like a quote ("fammi un preventivo"): a request too, but not to register now."""
+    return "?" not in words and bool(_QUOTE_WISH.search(words))
 
 
 def _asks_change(words: str) -> bool:
@@ -110,7 +118,10 @@ def _to_register(f: QuoteFacts) -> QuoteStep:
 
 
 def _with_team(f: QuoteFacts) -> QuoteStep:
-    relayed = REGISTER_TOOL in f.turn_calls or _asks_change(f.client_words) or asks_to_register(f.client_words)
+    words = f.client_words
+    relayed = (
+        REGISTER_TOOL in f.turn_calls or _asks_change(words) or asks_to_register(words) or _wishes_quote(words)
+    )
     return QuoteStep.INOLTRO if relayed else QuoteStep.AL_TEAM
 
 
@@ -123,6 +134,8 @@ def _on_draft(f: QuoteFacts) -> QuoteStep:
         return QuoteStep.RACCOLTA  # new work, at the card or anywhere: modifiche -> R
     if _gate_asked(f):
         return QuoteStep.REGISTRA  # the details the gate asked for: register again
+    if _wishes_quote(f.client_words):
+        return QuoteStep.RACCOLTA
     # A "sì" or an "invia" is no send (U1): the summary points to the button.
     return QuoteStep.SCHEDA if f.card_pending else QuoteStep.RIEPILOGO
 
@@ -305,7 +318,7 @@ def routes_to_quote(words: str) -> bool:
     """The client asks to prepare or change the quote, naming it (a question is no request)."""
     if "?" in words or not _QUOTE_WORD.search(words):
         return False
-    return asks_to_register(words) or _asks_change(words)
+    return asks_to_register(words) or _wishes_quote(words) or _asks_change(words)
 
 
 def _refused(step: QuoteStep, why: str) -> str:
