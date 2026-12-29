@@ -44,6 +44,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   verificare" says so. A line already in the quote is never taken out.
 
 ### Changed
+- **SYD's questions**: one question per turn, in order, asked once: the town, the works, the choices
+  that change the price, the measures and, for windows, the floor and the lift. What the house or the
+  chat already says is not asked again, and a doubt is asked instead of guessed. Before registering
+  new windows SYD asks material and opening, number and size, floor and lift; "prepara pure" skips
+  them. When the chat contradicts the windows confirmed on the card, the client reads that the card
+  holds.
 - **Cheaper AI calls**: renders are generated at 1K as JPEG, chat videos are read at one frame every
   two seconds, a plain "grazie" about a quote is answered without a model call and chat answers have
   an output limit. The cost of renders and voice dictation is now logged.
