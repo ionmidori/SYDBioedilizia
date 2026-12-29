@@ -326,6 +326,7 @@ class TestRoomPrivateData:
         await merge_chat(db, media, SRC, DST, now=NOW)
 
         assert self._private(db, DST) == {}
+        assert not {"intervention_spec", "photo_estimate"} & db.get_data("projects", DST, "rooms", "r-src-kitchen").keys()
 
     async def test_the_data_follows_a_room_whose_id_changes(self, db, media):
         db.put("projects", DST, "rooms", "r-src-kitchen", _room("r-src-kitchen", "Studio"))

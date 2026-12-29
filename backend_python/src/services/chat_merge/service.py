@@ -208,7 +208,7 @@ async def _copy_rooms(
             room_ref = rooms_ref.document(room["room_id"])
             reference = room.get("reference_photo_id")
             await writer.set(room_ref, {
-                **room,
+                **room_private.without_private(room),
                 "reference_photo_id": file_ids.get(reference) if reference else None,
             })
             fields = private.get(source_room_id, {})
