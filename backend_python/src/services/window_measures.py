@@ -6,7 +6,7 @@ Pure but for the regional references, read once from their data file.
 """
 import re
 from collections import Counter
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from decimal import Decimal
 from functools import cache
 from pathlib import Path
@@ -35,6 +35,9 @@ _WINDOW_REQUEST = re.compile(
     r"|(?:^|\b(?:nuovi|gli|degli|agli|due|tre|sostituire|sostituzione)\s+)scuri\b",
     re.IGNORECASE,
 )
+# Any mention, accessories too: enough to look at the photo, not to tell what is asked.
+_WINDOWS_NAMED = re.compile(r"finestr|infiss|serrament", re.IGNORECASE)
+_THE_CLIENTS: frozenset[WindowSource] = frozenset({"confirmed", "declared"})
 _OPENINGS: tuple[WindowOpening, ...] = ("battente", "scorrevole")
 _OPENING_WORDS: dict[WindowOpening, str] = {"battente": "a battente", "scorrevole": "scorrevoli"}
 # A side the client gave outside these is kept and flagged.
@@ -112,6 +115,14 @@ def confirmed_group(rows: Sequence[StoredWindow]) -> list[StoredWindow]:
     losing the others would be worse than keeping one they never touched); else none."""
     confirmed = any("confirmed" in (row.size_source, row.count_source) for row in rows)
     return list(rows) if confirmed else []
+
+
+def windows_need_the_photo(texts: Iterable[str], rows: Sequence[StoredWindow]) -> bool:
+    """The client speaks of windows, and their number or size is not theirs yet."""
+    theirs = confirmed_group(rows) or (rows and all(
+        row.size_source in _THE_CLIENTS and row.count_source in _THE_CLIENTS for row in rows
+    ))
+    return not theirs and any(_WINDOWS_NAMED.search(text) for text in texts)
 
 
 def same_rows(one: Sequence[WindowRow], other: Sequence[WindowRow]) -> bool:

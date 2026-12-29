@@ -472,3 +472,24 @@ def test_the_photo_number_with_a_size_from_the_chat_is_told_too() -> None:
 
 def test_a_photo_size_note_is_enough_for_its_number() -> None:
     assert not [note for note in window_notes([_row(2, 1.20, 1.40)]) if "stimato" in note]
+
+
+@pytest.mark.parametrize(("words", "needed"), [
+    ("Cambiare le finestre", True), ("Una porta-finestra", True), ("Nuovi INFISSI", True),
+    ("Serramenti vecchi", True), ("Voglio la doccia", False),
+])
+def test_the_photo_is_needed_only_when_windows_are_named(words: str, needed: bool) -> None:
+    assert module.windows_need_the_photo(["Ciao", words], []) is needed
+
+
+@pytest.mark.parametrize(("size", "number", "needed"), [
+    ("declared", "declared", False), ("photo", "declared", True), ("declared", "reserve", True),
+    ("confirmed", "declared", False),
+])
+def test_the_photo_is_needed_while_number_or_size_are_not_the_clients(
+    size: WindowSource, number: WindowSource, needed: bool
+) -> None:
+    rows = [_row(1, 1.20, 1.40, size=size, number=number)]
+
+    assert module.windows_need_the_photo(["finestra"], rows) is needed
+

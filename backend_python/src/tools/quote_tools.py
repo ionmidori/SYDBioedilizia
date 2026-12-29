@@ -121,7 +121,13 @@ from src.services.spec_confirmation import (
     unassigned_note,
     window_check_items,
 )
-from src.services.window_measures import about_windows, groups_note, unit_windows
+from src.services.window_measures import (
+    about_windows,
+    groups_note,
+    photo_rows,
+    unit_windows,
+    windows_need_the_photo,
+)
 from src.tools.message_photos import rooms_by_media_path, rooms_of_media
 from src.tools.quota import (
     QuotaExceededError,
@@ -855,6 +861,13 @@ async def _room_unit(
     room_messages = _in_chat_order(tagged, named, order or {})
     own = {id(m) for m in named}
     general = [m for m in general if id(m) not in own]
+    spec = room.intervention_spec if room.cleared_at is None else None
+    wants_windows = windows_need_the_photo(
+        _client_messages([*room_messages, *general]), spec.windows if spec is not None else []
+    )
+    old = _net_estimate(room.photo_estimate)
+    if wants_windows and old is not None and old.measurements.windows is None:
+        schedule_room_vision(project_id, room.room_id)  # it never looked for windows: this draft uses it as it is
     photos = [f for f in room_files if f.get("type") == "image"]
     media = [f for f in room_files if f.get("type") in ("image", "video")][:_QUOTE_MEDIA_MAX]
 
@@ -872,11 +885,12 @@ async def _room_unit(
         return await _structural_delta(_file_ref(source), _file_ref(render), session_id) if source else ""
 
     async def measure() -> _Measurement:
-        # The client's measures come first: a photo estimate is for the team, not worth a model call.
-        if _measures_covered(room):
+        # The client's measures come first: a photo estimate is not worth a model call, unless
+        # the windows need it and the photos were never measured.
+        stored = _net_estimate(room.photo_estimate)
+        if _measures_covered(room) and (stored is not None or not wants_windows):
             logger.info("[QuoteTool] Room measures already given: no photo measurement.", extra={"room_id": room.room_id})
             # What the photos already gave stays in the analysis (no model call for it).
-            stored = _net_estimate(room.photo_estimate)
             return _stored_measurement(stored) if stored is not None else NO_MEASUREMENT
         return await _run_measurement_vision(
             [_file_ref(f) for f in candidates], session_id, stored=room.photo_estimate, same_room=True
@@ -1117,7 +1131,7 @@ async def _saved_for_the_card(
         stored = written if not same_confirmations(written, result.before) else result.before
         lines = _expansion(
             analysed.validated, analysed.measures, analysed.library, stored, analysed.room_type, analysed.prezzario,
-            analysed.quoted_skus,
+            analysed.quoted_skus, photo=result.unit.photo,
         )
         expansion, spec = _checked(analysed, lines, stored, written)
         on_card = result.unit.spec_key != CHAT_SPEC_KEY or chat_on_card(stored_specs)
@@ -1147,16 +1161,20 @@ def _expansion(
     room_type: str | None = None,
     prezzario: Sequence[PrezzarioLine] = (),
     quoted_skus: Collection[str] | None = None,
+    *,
+    photo: RoomMeasurements | None,
 ) -> Expansion:
     """The unit's lines, computed by code, with what the client confirmed on the card
     (`stored`); an item of another room (`room_type`) is quoted by hand; a work outside
     the price book found in the prezzario (`prezzario`) is priced from it. Checked against
     the client's requests, the stored ones included: the analysis may not repeat a limit, and
-    its spec is not always saved. `quoted_skus`: see `expand_checked`."""
+    its spec is not always saved. `quoted_skus`: see `expand_checked`. `photo`: the unit's
+    measurement, whose windows complete what nobody said."""
     for_expansion, used = expansion_inputs(analysis, measures, stored)
     rows = stored.windows if stored is not None else []
-    # Nothing said and nothing stored: `expand` takes the reserve.
-    windows = unit_windows(for_expansion.windows, rows) if for_expansion.windows or rows else []
+    seen = photo_rows(photo)
+    # Nothing said, stored or seen: `expand` takes the reserve.
+    windows = unit_windows(for_expansion.windows, rows, seen) if for_expansion.windows or rows or seen else []
     requests = merge_requests(stored.client_requests if stored is not None else [], analysis.client_requests)
     return expand_checked(
         for_expansion, library or _NO_LIBRARY, price_book_units(), used, requests,
@@ -1231,7 +1249,9 @@ async def _analyse(
         brief, confirmed = unit.room.brief if unit.room else None, stored_specs.get(unit.spec_key) if stored_specs else None
 
         def lines_of(part: InsightAnalysis) -> list[ExpandedLine]:
-            return _expansion(part, resolve_measures(part, brief, unit.photo), library, confirmed, room_type).lines
+            return _expansion(
+                part, resolve_measures(part, brief, unit.photo), library, confirmed, room_type, photo=unit.photo,
+            ).lines
 
         merged = add_quoted_works(validated, unit.quoted, library, sources, lines_of, prezzario, asked)
     if merged is not None:
@@ -1241,7 +1261,9 @@ async def _analyse(
     # "Generale" has no brief of its own measures: its floor is not the rest of the home's.
     measures = resolve_measures(validated, unit.room.brief if unit.room else None, unit.photo)
     stored = before = stored_specs.get(unit.spec_key) if stored_specs is not None else None
-    expansion = _expansion(validated, measures, library, stored, room_type, prezzario, quoted_skus)
+    expansion = _expansion(
+        validated, measures, library, stored, room_type, prezzario, quoted_skus, photo=unit.photo,
+    )
     brief = unit.room.brief if unit.room else None
     calculation = calculated_notes(validated, brief, stored, photo=unit.photo)
     # Built from the model's values: one that differs from a confirmed value is a proposal.
@@ -1257,7 +1279,9 @@ async def _analyse(
         if spec is not None and not same_confirmations(spec, stored):
             # The client confirmed on the card during the analysis: the lines follow it.
             stored = spec
-            expansion = _expansion(validated, measures, library, stored, room_type, prezzario, quoted_skus)
+            expansion = _expansion(
+                validated, measures, library, stored, room_type, prezzario, quoted_skus, photo=unit.photo,
+            )
     # The card shows the whole chat only while no room has a spec (`_sections`).
     on_card = spec is not None and (unit.spec_key != CHAT_SPEC_KEY or chat_on_card(stored_specs or {}))
     analysed = _Analysed(
@@ -1314,7 +1338,7 @@ def _with_late_confirmations(
             analysed = result.analysed
             lines = _expansion(
                 analysed.validated, analysed.measures, analysed.library, now, analysed.room_type, analysed.prezzario,
-                analysed.quoted_skus,
+                analysed.quoted_skus, photo=result.unit.photo,
             )
             expansion, _ = _checked(analysed, lines, now, now)
             result = replace(result, expansion=expansion, spec=now)
