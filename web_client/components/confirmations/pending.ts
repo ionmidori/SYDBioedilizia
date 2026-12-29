@@ -1,4 +1,10 @@
-import { type MeasureSource, type MeasureState, type SectionState, WINDOWS_MAX } from '@/types/confirmation';
+import {
+  type MeasureSource,
+  type MeasureState,
+  type PackageChoiceState,
+  type SectionState,
+  WINDOWS_MAX,
+} from '@/types/confirmation';
 
 /** Values nobody gave: a photo reading, SYD's estimate. The client confirms them on the card. */
 const SOURCES_TO_CONFIRM: ReadonlySet<MeasureSource> = new Set(['photo', 'estimated']);
@@ -7,7 +13,8 @@ const SOURCES_TO_CONFIRM: ReadonlySet<MeasureSource> = new Set(['photo', 'estima
  * Same rule as the backend's `measure_needs_answer` (spec_confirmation.py): the card asks a measure
  * only when it is missing, in conflict, has a new value from the chat, or comes from a photo or
  * SYD's estimate. What the client said, the room brief and the code's calculation are accepted
- * (decision U3, 27 Nov): a summary row with "Modifica". The element choices are always a summary.
+ * (decision U3, 27 Nov): a summary row with "Modifica". The element and package choices are always
+ * a summary.
  */
 export const measurePending = (measure: MeasureState) =>
   measure.value === null ||
@@ -15,10 +22,12 @@ export const measurePending = (measure: MeasureState) =>
   measure.proposed !== null ||
   (measure.source !== null && SOURCES_TO_CONFIRM.has(measure.source));
 
-/** Identifies one voice (a measure, an element choice or a row of windows) inside a section. */
+/** Identifies one voice (a measure, an element or package choice, a row of windows) inside a section. */
 export const measureVoice = (name: string) => `measure:${name}`;
 export const choiceVoice = (element: string) => `choice:${element}`;
 export const windowVoice = (index: number) => `window:${index}`;
+export const packageChoiceVoice = ({ assembly_id, choice }: Pick<PackageChoiceState, 'assembly_id' | 'choice'>) =>
+  `package:${assembly_id}:${choice}`;
 /** The row the client is adding. */
 export const NEW_WINDOW_VOICE = windowVoice(-1);
 
@@ -46,5 +55,6 @@ export function voiceConfirmed(section: SectionState, voice: string): boolean {
   if (measure) return !measurePending(measure);
   if (voice === NEW_WINDOW_VOICE) return canAddWindow(section);
   if (section.windows.some((_, index) => windowVoice(index) === voice)) return true;
+  if (section.package_choices.some((c) => packageChoiceVoice(c) === voice)) return true;
   return section.element_choices.some((c) => choiceVoice(c.element) === voice);
 }

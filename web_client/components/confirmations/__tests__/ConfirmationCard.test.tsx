@@ -6,7 +6,13 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ConfirmationCard } from '../ConfirmationCard';
 import { confirmationsApi } from '@/lib/confirmations-api';
 import { quotesApi } from '@/lib/quotes-api';
-import type { ConfirmationState, MeasureState, SectionState, WindowState } from '@/types/confirmation';
+import type {
+  ConfirmationState,
+  MeasureState,
+  PackageChoiceState,
+  SectionState,
+  WindowState,
+} from '@/types/confirmation';
 
 jest.mock('@/lib/confirmations-api', () => ({
   confirmationsApi: { getState: jest.fn(), confirm: jest.fn() },
@@ -1237,5 +1243,88 @@ describe('ConfirmationCard — the windows', () => {
 
     expect(await screen.findByText('2 finestre')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Modifica|Aggiungi/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('ConfirmationCard — the package choices', () => {
+  const FLOOR: PackageChoiceState = {
+    assembly_id: 'ASM-PAVIMENTO',
+    choice: 'materiale_pavimento',
+    label: 'Materiale del pavimento',
+    option: 'gres',
+    confirmed: false,
+    defaulted: true,
+    options: [
+      { option: 'gres', label: 'Gres' },
+      { option: 'parquet', label: 'Parquet' },
+    ],
+  };
+  const DRAFT = {
+    project_id: 'chat-1',
+    user_id: 'u1',
+    status: 'draft',
+    items: [{ sku: 'X', description: 'Pavimento', unit: 'mq', qty: 6, unit_price: 0, total: 0, room_id: 'bagno1' }],
+  };
+  const choicesOnly = (choice: PackageChoiceState = FLOOR) =>
+    bagno({ pending: false, measures: [], element_choices: [], package_choices: [choice] });
+  const chosen = choicesOnly({ ...FLOOR, option: 'parquet', confirmed: true, defaulted: false });
+
+  beforeEach(() => {
+    getState.mockResolvedValue(state({ sections: [choicesOnly()] }));
+    confirm.mockResolvedValue({ recalculated: true, blocked_sections: [], state: state({ sections: [chosen] }) });
+  });
+  afterEach(() => {
+    (quotesApi.getQuote as jest.Mock).mockResolvedValue(null);
+  });
+
+  it('shows the choice, its option and that nobody said it', async () => {
+    renderCard();
+
+    expect(await screen.findByText('Materiale del pavimento')).toBeInTheDocument();
+    expect(screen.getByText('Gres')).toBeInTheDocument();
+    expect(screen.getByText('scelta predefinita')).toBeInTheDocument();
+  });
+
+  it('a section with only choices is shown and never holds "Invia richiesta"', async () => {
+    (quotesApi.getQuote as jest.Mock).mockResolvedValue(DRAFT);
+    renderCard();
+
+    expect(await screen.findByText('Materiale del pavimento')).toBeInTheDocument();
+    const send = await screen.findByRole('button', { name: 'Invia richiesta' });
+    await waitFor(() => expect(send).not.toHaveAttribute('aria-disabled'));
+    expect(screen.queryByText('Da completare')).not.toBeInTheDocument();
+  });
+
+  it('sends only that choice; the note goes and "Modifica" gets the focus back', async () => {
+    const user = userEvent.setup();
+    renderCard();
+
+    await user.click(await screen.findByRole('button', { name: 'Modifica Materiale del pavimento' }));
+    expect(screen.getByRole('radio', { name: 'Gres' })).toBeChecked();
+    getState.mockResolvedValue(state({ sections: [chosen] }));
+    await user.click(screen.getByRole('radio', { name: 'Parquet' }));
+    await user.click(screen.getByRole('button', { name: 'Conferma' }));
+
+    await waitFor(() =>
+      expect(confirm).toHaveBeenCalledWith('chat-1', 'bagno1', {
+        measures: [],
+        element_choices: [],
+        package_choices: [{ assembly_id: 'ASM-PAVIMENTO', choice: 'materiale_pavimento', option: 'parquet' }],
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Modifica Materiale del pavimento' })).toHaveFocus(),
+    );
+    expect(screen.getByText('Parquet')).toBeInTheDocument();
+    expect(screen.queryByText('scelta predefinita')).not.toBeInTheDocument();
+  });
+
+  it('changes nothing once the quote is with the team', async () => {
+    const section = { ...choicesOnly(), pending: true, measures: [bagno().measures[1]] };
+    getState.mockResolvedValue(state({ sections: [section], editable: false }));
+    renderCard();
+
+    expect(await screen.findByText('Materiale del pavimento')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Modifica/ })).not.toBeInTheDocument();
   });
 });

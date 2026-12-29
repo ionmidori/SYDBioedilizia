@@ -5,12 +5,22 @@ import type {
   ElementAction,
   ElementChoiceState,
   MeasureState,
+  PackageChoiceState,
   WindowRow,
   WindowState,
 } from '@/types/confirmation';
-import { PROBLEM_HINT, WINDOW_HINT, type WindowText, buildDraft, parseWindow, windowsUpdate } from './draft';
+import {
+  PROBLEM_HINT,
+  WINDOW_HINT,
+  type WindowText,
+  buildDraft,
+  packageChoiceUpdate,
+  parseWindow,
+  windowsUpdate,
+} from './draft';
 import { ElementChoiceField } from './ElementChoiceField';
 import { MeasureField } from './MeasureField';
+import { PackageChoiceField } from './PackageChoiceField';
 import { measureName } from './text';
 import { WindowsField } from './WindowsField';
 
@@ -117,6 +127,24 @@ export function ChoiceRowEditor({ voice: choice, saving, locked, onSave, onCance
       onCancel={onCancel}
     >
       <ElementChoiceField choice={choice} value={action} disabled={locked} onChange={setAction} />
+    </EditorFrame>
+  );
+}
+
+/** Changes one option of a package: only that choice goes to the backend. */
+export function PackageChoiceRowEditor({ voice: choice, saving, locked, onSave, onCancel }: RowEditorProps<PackageChoiceState>) {
+  const [option, setOption] = useState(choice.option);
+
+  return (
+    <EditorFrame
+      label={choice.label}
+      canSave
+      saving={saving}
+      locked={locked}
+      onSave={() => onSave(packageChoiceUpdate(choice, option))}
+      onCancel={onCancel}
+    >
+      <PackageChoiceField choice={choice} value={option} disabled={locked} onChange={setOption} />
     </EditorFrame>
   );
 }
