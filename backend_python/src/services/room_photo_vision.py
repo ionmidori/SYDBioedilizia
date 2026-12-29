@@ -18,7 +18,7 @@ import hashlib
 import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from time import monotonic
 
 import httpx
@@ -51,19 +51,31 @@ _again: set[_Key] = set()
 
 _Photo = tuple[bytes, str, str]  # (content, mime type, sha256 of the content)
 
-# How long a room asked without an estimate as a result (no photos, a failure, the client's
-# measures) is left alone: as long as a photo that failed (`photo_measurement`).
+# How long a room asked with nothing to measure (no photos, the client's measures) is left
+# alone, and one that failed: `photo_measurement` keeps its own, longer pause of a photo.
 _ASKED_SECONDS = 600.0
+_RETRY_SECONDS = 60.0
+_FORGET_SECONDS = 3600.0  # a project no quote turn touched
+# An upload is dated before it can be read, and by another clock.
+_UPLOAD_MARGIN = timedelta(seconds=5)
+
+
+@dataclass(frozen=True, slots=True)
+class _Mark:
+    """A room asked and not measured (yet). It keeps the time: a photo uploaded later is
+    still seen. A room measured has none: its estimate says when (`measured_at`)."""
+    at: datetime
+    until: float  # `monotonic()`: from then on it is asked again
+    windows_named: bool
 
 
 @dataclass(slots=True)
 class _Asked:
-    """What was asked for a project, with its time: a photo uploaded later is still seen.
-    In-process state (Cloud Run session affinity); forgotten all together at `until`, so
-    what failed is found again from the data in Firestore."""
-    until: float
+    """What was asked for a project. In-process state (Cloud Run session affinity):
+    without it, everything is found again from Firestore."""
+    used: float
     seen: datetime | None = None  # the photos uploaded up to here were considered
-    rooms: dict[str, tuple[datetime, bool]] = field(default_factory=dict)  # when, and if windows were named
+    marks: dict[str, _Mark] = field(default_factory=dict)  # by room_id
 
 
 _asked: dict[str, _Asked] = {}  # by project_id
@@ -71,9 +83,25 @@ _asked: dict[str, _Asked] = {}  # by project_id
 
 def _asked_for(project_id: str) -> _Asked:
     now = monotonic()
-    for old in [key for key, asked in _asked.items() if asked.until <= now]:
+    for old in [key for key, asked in _asked.items() if asked.used + _FORGET_SECONDS <= now]:
         del _asked[old]
-    return _asked.setdefault(project_id, _Asked(until=now + _ASKED_SECONDS))
+    asked = _asked.setdefault(project_id, _Asked(used=now))
+    asked.used = now
+    return asked
+
+
+def _uploads_seen_until() -> datetime:
+    return utc_now() - _UPLOAD_MARGIN
+
+
+def _mark(project_id: str, room_id: str, seconds: float, *, windows_named: bool) -> None:
+    _asked_for(project_id).marks[room_id] = _Mark(_uploads_seen_until(), monotonic() + seconds, windows_named)
+
+
+def _mark_failed(project_id: str, room_id: str) -> None:
+    """Asked again soon. The mark also tells a measured room whose new photo failed."""
+    known = _asked_for(project_id).marks.get(room_id)
+    _mark(project_id, room_id, _RETRY_SECONDS, windows_named=known is not None and known.windows_named)
 
 
 def schedule_room_vision(project_id: str, room_id: str) -> asyncio.Task[None] | None:
@@ -97,7 +125,7 @@ def request_room_vision(project_id: str, room_id: str, client_texts: Sequence[st
     that room is never measured ("Generale", disabled)."""
     if not settings.ROOM_VISION_ENABLED or room_id == DEFAULT_ROOM_ID:
         return None
-    _asked_for(project_id).rooms[room_id] = (utc_now(), _windows_named(client_texts))
+    _mark(project_id, room_id, _ASKED_SECONDS, windows_named=_windows_named(client_texts))
     return run_in_background(_request(project_id, room_id, tuple(client_texts)), name="room_vision_request")
 
 
@@ -113,16 +141,19 @@ def request_rooms_vision(
 
 
 async def _request_rooms(project_id: str, rooms: dict[str, datetime | None], client_texts: tuple[str, ...]) -> None:
-    now, asked, windows_named = utc_now(), _asked_for(project_id), _windows_named(client_texts)
+    now, asked, windows_named = _uploads_seen_until(), _asked_for(project_id), _windows_named(client_texts)
     due: list[str] = []
     since: dict[str, datetime] = {}  # the other rooms: only a photo uploaded later matters
     for room_id, measured in rooms.items():
-        asked_at, with_windows = asked.rooms.get(room_id, (None, False))
-        known = [at for at in (measured, asked_at) if at is not None]
-        if not known or (asked_at is not None and windows_named and not with_windows):
+        mark = asked.marks.get(room_id)
+        if mark is None:
+            again = measured is None
+        else:
+            again = mark.until <= monotonic() or (windows_named and not mark.windows_named)
+        if again:
             due.append(room_id)
         else:
-            since[room_id] = max([*known, asked.seen] if asked.seen is not None else known)
+            since[room_id] = max(at for at in (measured, mark and mark.at, asked.seen) if at is not None)
     requests = [request_room_vision(project_id, room_id, client_texts) for room_id in due]
     if since:
         try:
@@ -148,9 +179,10 @@ async def _request(project_id: str, room_id: str, client_texts: tuple[str, ...])
             "[RoomVision] Room not read: no measurement asked",
             extra={"error_type": type(exc).__name__, "room_id": room_id},
         )
-        _asked_for(project_id).rooms.pop(room_id, None)  # nothing was decided: the next turn asks again
+        _mark_failed(project_id, room_id)
         return
     if _estimate_holds(room.photo_estimate, images):
+        _asked_for(project_id).marks.pop(room_id, None)
         return
     # The client's measures come first; windows they did not size still need the photo.
     spec = room.intervention_spec if room.cleared_at is None else None
@@ -189,6 +221,10 @@ async def _run(key: _Key) -> None:
                 "[RoomVision] Estimate", extra={"event": "room_photo_vision", "outcome": outcome, "room_id": key[1]}
             )
             if key not in _again:
+                if outcome.startswith("error"):
+                    _mark_failed(*key)
+                elif outcome != "no_photos":
+                    _asked_for(key[0]).marks.pop(key[1], None)  # measured: the estimate says when
                 return
     finally:
         # Same loop step as the check above (no await in between).

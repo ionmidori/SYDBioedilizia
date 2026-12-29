@@ -478,9 +478,9 @@ def _uploaded(file_id: str, seconds: float, room_id: str = ROOM) -> dict:
     return {**_file(file_id), "roomId": room_id, "uploadedAt": utc_now() + timedelta(seconds=seconds)}
 
 
-def _memory_expires(monkeypatch) -> None:
+def _time_passes(monkeypatch, seconds: float) -> None:
     now = vision.monotonic()
-    monkeypatch.setattr(vision, "monotonic", lambda: now + vision._ASKED_SECONDS + 1)
+    monkeypatch.setattr(vision, "monotonic", lambda: now + seconds + 1)
 
 
 async def test_measured_rooms_cost_one_query_for_the_whole_home(env):
@@ -493,12 +493,14 @@ async def test_measured_rooms_cost_one_query_for_the_whole_home(env):
 
 
 async def test_photos_already_considered_are_not_read_again(env):
-    """The next turn asks only for the photos uploaded after the last look."""
+    """The next turn asks only for the photos uploaded after the last look, less a margin:
+    an upload is dated before it can be read, and by another clock."""
     calls, before = env(_room(), []), utc_now()
     rooms = {ROOM: before - timedelta(days=2)}
     await _rooms_requested(rooms, "vorrei un preventivo")
     await _rooms_requested(rooms, "sono 18 mq")
-    assert calls.repo.photos_uploaded_after.await_args.args[1] >= before
+    asked_from = calls.repo.photos_uploaded_after.await_args.args[1]
+    assert before - vision._UPLOAD_MARGIN <= asked_from < before
 
 
 async def test_only_the_room_with_a_new_photo_is_asked(env):
@@ -535,30 +537,60 @@ async def test_a_new_photo_is_asked_at_once_after_the_mark(env):
     calls.measure.assert_awaited_once()
 
 
-async def test_a_failed_measurement_is_asked_again_when_the_mark_expires(env, monkeypatch):
+async def test_a_failed_measurement_is_asked_again_after_a_minute(env, monkeypatch):
     calls = env(_room(), [_file("f1")], measure=AsyncMock(side_effect=MeasurementError("bad reply")))
     await _rooms_requested({ROOM: None}, "vorrei un preventivo")
     calls.repo.require_room.reset_mock()
     await _rooms_requested({ROOM: None}, "sono 18 mq")
     calls.repo.require_room.assert_not_awaited()
-    _memory_expires(monkeypatch)
+    _time_passes(monkeypatch, vision._RETRY_SECONDS)
     await _rooms_requested({ROOM: None}, "allora?")
     calls.repo.require_room.assert_awaited()
 
 
-async def test_a_new_photo_that_failed_is_found_again_when_the_mark_expires(env, monkeypatch):
-    """The room keeps its old estimate: the photo is newer than it, so it is asked again."""
+@pytest.mark.parametrize("failing", ["require_room", "measure"])
+async def test_a_new_photo_of_a_measured_room_that_failed_is_asked_again(env, monkeypatch, failing):
+    """The room keeps its old estimate, and the photo was already seen: only the mark knows."""
     old = utc_now() - timedelta(hours=1)
     calls = env(_room(), [_file("f1")])
     calls.repo.photos_uploaded_after.return_value = [_uploaded("f1", -60)]
+    failure = vision.GoogleAPIError("down") if failing == "require_room" else MeasurementError("bad reply")
+    broken = calls.repo.require_room if failing == "require_room" else calls.measure
+    broken.side_effect = failure
     await _rooms_requested({ROOM: old}, "vorrei un preventivo")
-    calls.repo.require_room.reset_mock()
-    await _rooms_requested({ROOM: old}, "sono 18 mq")
-    calls.repo.require_room.assert_not_awaited()
-    _memory_expires(monkeypatch)
+    broken.side_effect = None
+    calls.repo.photos_uploaded_after.return_value = []
+    photo_measurement._paused.clear()
+    calls.measure.reset_mock()
+    _time_passes(monkeypatch, vision._RETRY_SECONDS)
     await _rooms_requested({ROOM: old}, "allora?")
-    assert calls.repo.photos_uploaded_after.await_args.args[1] == old
-    calls.repo.require_room.assert_awaited()
+    calls.measure.assert_awaited_once()
+
+
+async def test_a_room_without_photos_is_asked_again_after_ten_minutes(env, monkeypatch):
+    """An old photo moved there keeps its upload time: no query finds it."""
+    calls = env(_room(), [])
+    await _rooms_requested({ROOM: None}, "vorrei un preventivo")
+    calls.repo.files_for_room.return_value = [_file("f1")]
+    _time_passes(monkeypatch, vision._ASKED_SECONDS)
+    await _rooms_requested({ROOM: None}, "allora?")
+    calls.measure.assert_awaited_once()
+
+
+async def test_a_measured_room_that_lost_its_estimate_is_asked_at_once(env):
+    """Moving a photo clears the estimate of both rooms."""
+    calls = env(_room(), [_file("f1")])
+    await _rooms_requested({ROOM: None}, "vorrei un preventivo")
+    calls.repo.files_for_room.return_value = [_file("f2")]
+    await _rooms_requested({ROOM: None}, "quella foto era del bagno")
+    assert calls.measure.await_count == 2
+
+
+def test_projects_left_alone_are_forgotten(monkeypatch):
+    vision._asked_for("old")
+    _time_passes(monkeypatch, vision._FORGET_SECONDS)
+    vision._asked_for(PROJECT)
+    assert list(vision._asked) == [PROJECT]
 
 
 async def test_windows_named_after_the_mark_ask_the_room_once_more(env):
@@ -568,17 +600,8 @@ async def test_windows_named_after_the_mark_ask_the_room_once_more(env):
     await _rooms_requested({ROOM: None}, "sono 18 mq", "cambio le finestre")
     calls.measure.assert_awaited_once()
     calls.repo.require_room.reset_mock()
-    await _rooms_requested({ROOM: None}, "sono 18 mq", "cambio le finestre", "sono due")
+    await _rooms_requested({ROOM: utc_now()}, "sono 18 mq", "cambio le finestre", "sono due")
     calls.repo.require_room.assert_not_awaited()
-
-
-async def test_a_room_that_could_not_be_read_is_asked_at_the_next_turn(env):
-    calls = env(_room(), [_file("f1")])
-    calls.repo.require_room.side_effect = vision.GoogleAPIError("down")
-    await _rooms_requested({ROOM: None}, "vorrei un preventivo")
-    calls.repo.require_room.side_effect = None
-    await _rooms_requested({ROOM: None}, "sono 18 mq")
-    calls.measure.assert_awaited_once()
 
 
 async def test_new_photos_not_read_never_raise_and_are_looked_for_again(env, caplog):
