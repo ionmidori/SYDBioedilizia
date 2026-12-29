@@ -29,6 +29,7 @@ import logging
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 import httpx
@@ -63,8 +64,18 @@ _GENERAL_WINDOW_FACTOR = 3
 _WATERMARK_MAX = 4096
 
 _Key = tuple[str, str]  # (session_id, room_id)
-# Id of the newest message already summarized, per room, least recently used first.
-_watermark: OrderedDict[_Key, str] = OrderedDict()
+
+
+@dataclass(frozen=True)
+class _Mark:
+    """The newest message already summarized, and when it was written (None: unknown)."""
+
+    message_id: str
+    at: datetime | None
+
+
+# The mark of each room, least recently used first.
+_watermark: OrderedDict[_Key, _Mark] = OrderedDict()
 # Rooms being summarized, and those that got new turns meanwhile.
 _running: dict[_Key, asyncio.Task[None]] = {}
 _dirty: set[_Key] = set()
@@ -171,8 +182,8 @@ async def _refresh_until_clean(turn: BriefTurn, key: _Key) -> None:
             _saves.pop(key, None)
 
 
-def _remember(key: _Key, message_id: str) -> None:
-    _watermark[key] = message_id
+def _remember(key: _Key, mark: _Mark) -> None:
+    _watermark[key] = mark
     _watermark.move_to_end(key)
     while len(_watermark) > _WATERMARK_MAX:
         _watermark.popitem(last=False)
@@ -263,22 +274,40 @@ def _ids(messages: list[dict[str, Any]]) -> list[str]:
     return [str(m["id"]) for m in messages if m.get("id")]
 
 
-async def _room_history(project_id: str, session_id: str, room_id: str) -> _Talk:
+async def _messages_after(session_id: str, mark: _Mark | None) -> list[dict[str, Any]] | None:
+    """The chat from the mark's message on. None: read the recent window instead
+    (no mark or no time for it, or more messages since than the window holds)."""
+    if mark is None or mark.at is None:
+        return None
+    return await get_conversation_repository().messages_since(
+        session_id, mark.at, limit=settings.ROOM_BRIEF_HISTORY_MESSAGES * _GENERAL_WINDOW_FACTOR
+    )
+
+
+async def _room_history(
+    project_id: str, session_id: str, room_id: str, since: list[dict[str, Any]] | None
+) -> _Talk:
     """The talk of one room, oldest first.
 
     Project-wide talk is the messages tagged "generale" or with no room at all (an
     absent field cannot be queried), read from the recent window: a turn without a
     room refreshes right away, so its messages are among the newest ones. A user
     message that names exactly one room ("il bagno è 11 mq") is that room's talk,
-    whatever chip it was sent with, as for the quote (`message_rooms`)."""
+    whatever chip it was sent with, as for the quote (`message_rooms`).
+
+    `since` (`_messages_after`) holds everything written after the mark: it is then
+    the window, and the room's older messages need no query of their own."""
     repo = get_conversation_repository()
     limit = settings.ROOM_BRIEF_HISTORY_MESSAGES
     general = room_id == DEFAULT_ROOM_ID
-    window, rooms, tagged = await asyncio.gather(
-        repo.get_context(session_id, limit=limit * _GENERAL_WINDOW_FACTOR),
-        get_room_repository().list_rooms(project_id),
-        _no_messages() if general else repo.get_context(session_id, limit=limit, room_id=room_id),
-    )
+    if since is None:
+        window, rooms, tagged = await asyncio.gather(
+            repo.get_context(session_id, limit=limit * _GENERAL_WINDOW_FACTOR),
+            get_room_repository().list_rooms(project_id),
+            _no_messages() if general else repo.get_context(session_id, limit=limit, room_id=room_id),
+        )
+    else:
+        window, rooms, tagged = since, await get_room_repository().list_rooms(project_id), []
     owner = message_rooms(window, rooms)
     if general:
         talk = [m for m in window if owner[id(m)] in (None, DEFAULT_ROOM_ID)]
@@ -348,18 +377,25 @@ async def _refresh(project_id: str, session_id: str, room_id: str) -> None:
 
 
 async def _refresh_room(project_id: str, session_id: str, room_id: str, key: _Key) -> str:
+    mark = _watermark.get(key)
+    since = await _messages_after(session_id, mark)
+    # Nothing worth summarizing was written since the mark: no room needs reading.
+    if mark is not None and since is not None and not any(
+        _is_substantial(m) for m in since if m.get("id") != mark.message_id
+    ):
+        return "no_new_facts"
     rooms = get_room_repository()
     found, talk = await asyncio.gather(
-        rooms.get_room_versioned(project_id, room_id), _room_history(project_id, session_id, room_id)
+        rooms.get_room_versioned(project_id, room_id), _room_history(project_id, session_id, room_id, since)
     )
     if found is None:
         return "no_room"
     room, version = found
-    new = _new_messages(talk, _watermark.get(key))
+    new = _new_messages(talk, mark.message_id if mark else None)
     if not any(_is_substantial(m) for m in new):
         return "no_new_facts"
     # The watermark moves to the newest message actually summarized.
-    newest_id = new[-1].get("id")
+    newest_id, newest_at = new[-1].get("id"), new[-1].get("timestamp")
     update = await _ask_model(room, new)
     brief = _fit_brief(update.brief)
     summary = sanitize_line(update.summary or "")[:200] or room.summary
@@ -369,5 +405,5 @@ async def _refresh_room(project_id: str, session_id: str, room_id: str, key: _Ke
     else:
         outcome = "unchanged"
     if isinstance(newest_id, str):
-        _remember(key, newest_id)
+        _remember(key, _Mark(newest_id, newest_at if isinstance(newest_at, datetime) else None))
     return outcome

@@ -414,7 +414,7 @@ async def test_invalidate_does_not_clobber_newly_scheduled_refresh_on_unwind() -
         await second
 
     rooms_repo.update_brief.assert_awaited_once()
-    assert room_brief._watermark[(SID, "bagno")] == "m1"
+    assert room_brief._watermark[(SID, "bagno")].message_id == "m1"
     assert (SID, "bagno") not in room_brief._running
 
 
