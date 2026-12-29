@@ -493,3 +493,12 @@ def test_the_photo_is_needed_while_number_or_size_are_not_the_clients(
 
     assert module.windows_need_the_photo(["finestra"], rows) is needed
 
+
+@pytest.mark.parametrize(("seen", "count"), [((2, 1), 3), ((50, 1), 50)])
+def test_a_size_said_without_a_number_keeps_every_window_of_the_photo(seen: tuple[int, int], count: int) -> None:
+    photo = [_row(seen[0], 1.20, 1.40), _row(seen[1], 0.60, 0.80)]
+
+    [row] = resolve_windows([_said(width=1.00, height=1.10)], photo, [])
+
+    assert (row.count, row.count_source, row.width_m, row.size_source) == (count, "photo", 1.00, "declared")
+

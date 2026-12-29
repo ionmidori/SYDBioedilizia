@@ -15,7 +15,15 @@ from pydantic import BaseModel, ConfigDict
 
 from src.core.money import round_half_up, sum_quantities, to_decimal
 from src.schemas.intervention_spec import StoredMeasureSource
-from src.schemas.windows import WINDOWS_MAX, StoredWindow, WindowKind, WindowOpening, WindowRow, WindowSource
+from src.schemas.windows import (
+    WINDOW_COUNT_MAX,
+    WINDOWS_MAX,
+    StoredWindow,
+    WindowKind,
+    WindowOpening,
+    WindowRow,
+    WindowSource,
+)
 from src.services.insight_engine import WindowSaid
 from src.vision.measure_room import PhotoWindow, RoomMeasurements
 
@@ -69,7 +77,9 @@ def _completed(said: WindowSaid, photo: Sequence[StoredWindow], *, alone: bool) 
     seen = photo[0] if photo else None
     count, count_source = said.count, "declared"
     if count is None:
-        count, count_source = (seen.count, seen.count_source) if seen and alone else (1, "reserve")
+        count, count_source = 1, "reserve"
+        if seen and alone:  # a size for them all: every window of the kind is counted
+            count, count_source = min(sum(row.count for row in photo), WINDOW_COUNT_MAX), seen.count_source
     if sized:
         width, height, size_source = said.width_m, said.height_m, "declared"
     elif seen is not None:
