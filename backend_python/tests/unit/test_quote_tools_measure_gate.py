@@ -13,7 +13,7 @@ from src.schemas.windows import StoredWindow
 from src.services.insight_engine import InsightAnalysis, PackageChoice
 from src.tools import quote_tools
 from src.utils.datetime_utils import utc_now
-from src.vision.measure_room import RoomMeasurements
+from src.vision.measure_room import PhotoWindow, RoomMeasurements
 from tests.unit.test_room_quote import ANALYSES, FILES, HISTORY, _project, _quote
 
 NOW = datetime(2026, 11, 20, tzinfo=UTC)
@@ -224,11 +224,19 @@ def _windows_analysis(*packages: str, **fields: Any) -> InsightAnalysis:
     })
 
 
-async def _window_quote(analysis: InsightAnalysis, spec: RoomInterventionSpec | None = None) -> dict[str, Any]:
+def _photo_of(*windows: PhotoWindow) -> RoomMeasurements:
+    return _stored_estimate().measurements.model_copy(update={"confidence_score": 0.8, "windows": list(windows)})
+
+
+async def _window_quote(
+    analysis: InsightAnalysis, spec: RoomInterventionSpec | None = None, photo: RoomMeasurements | None = None,
+) -> dict[str, Any]:
     history = [m for m in HISTORY if m.get("room_id") == "bagno1"]
     files = [f for f in FILES if f["roomId"] == "bagno1"]
     with _project(rooms=[_bagno(spec=spec)], files=files, history=history, analyses={"Bagno": analysis},
                   specs={"bagno1": spec} if spec else None) as mocks:
+        if photo is not None:
+            mocks["measure"].return_value = quote_tools._Measurement("", photo)
         await _quote()
     assert mocks["saved"].await_count == 1, "the draft was stopped"
     quote, request = mocks["saved"].await_args.args[2:4]
@@ -311,3 +319,81 @@ async def test_window_works_are_not_priced_from_the_prezzario(
 
     assert search.await_args.args[0] == searched
     assert set(_REQUESTS) <= {w.work for w in built["request"].manual_work}, "still works for the technician"
+
+
+_TWO_SEEN = PhotoWindow(kind="finestra", count=2, width_m=1.2, height_m=1.4)
+
+
+async def test_windows_nobody_sized_are_priced_from_the_photo() -> None:
+    built = await _window_quote(_windows_analysis(), photo=_photo_of(_TWO_SEEN))
+
+    assert built["qty"]["INF-FIN-003"] == 1.68  # one window, not the two seen
+    assert [(w.count, w.size_source, w.count_source) for w in built["spec"].windows] == [(1, "photo", "reserve")]
+    assert any("stimata dalla foto" in warning.message for warning in built["request"].ai_warnings)
+    [check] = [c for c in built["spec"].admin_checks if "La foto mostra 2 finestre" in c.message]
+    assert [w.message for w in built["request"].ai_warnings].count(check.message) == 1
+
+
+async def test_the_number_said_in_chat_takes_the_size_of_the_photo() -> None:
+    analysis = _windows_analysis(windows=[{"kind": "finestra", "count": 3}])
+
+    built = await _window_quote(analysis, photo=_photo_of(_TWO_SEEN))
+
+    assert built["qty"]["INF-FIN-003"] == 5.04
+    assert [(w.count, w.size_source, w.count_source) for w in built["spec"].windows] == [(3, "photo", "declared")]
+
+
+# ── When the photo is read for the windows ──
+
+
+_COVERED = (("mq", "declared"), ("mq_pareti", "declared"))
+
+
+async def _window_talk(
+    room: RoomSchema, words: str = "Cambiamo anche le finestre", room_id: str | None = "bagno1"
+) -> tuple[int, list[str]]:
+    """(photo measurements, rooms scheduled) after the client wrote `words`."""
+    message = {"role": "user", "content": words} | ({"room_id": room_id} if room_id else {})
+    history = [*(m for m in HISTORY if m.get("room_id") == "bagno1"), message]
+    files = [f for f in FILES if f["roomId"] == "bagno1"]
+    with _project(rooms=[room], files=files, history=history, analyses={"Bagno": ANALYSES["Bagno"]}) as mocks:
+        await _quote()
+    return mocks["measure"].await_count, [c.args[1] for c in mocks["schedule"].call_args_list]
+
+
+@pytest.mark.parametrize("room_id", ["bagno1", None], ids=["in_the_room", "in_general"])
+async def test_talk_of_windows_reads_the_photo_of_a_room_already_measured(room_id: str | None) -> None:
+    measured, _ = await _window_talk(_bagno(spec=_spec(*_COVERED)), "Vorrei nuovi infissi in bagno", room_id)
+
+    assert measured == 1
+
+
+@pytest.mark.parametrize("source", ["declared", "confirmed"])
+async def test_windows_the_client_already_gave_need_no_photo(source: str) -> None:
+    row = StoredWindow(kind="finestra", count=2, width_m=1.2, height_m=1.4, size_source=source, count_source=source)
+    spec = _spec(*_COVERED).model_copy(update={"windows": [row]})
+
+    assert (await _window_talk(_bagno(spec=spec)))[0] == 0
+
+
+@pytest.mark.parametrize(("windows", "scheduled"), [(None, ["bagno1"]), ([], [])], ids=["never_looked", "looked"])
+async def test_a_stored_estimate_is_used_and_read_again_only_if_it_never_looked_for_windows(
+    windows: list[PhotoWindow] | None, scheduled: list[str]
+) -> None:
+    estimate = _stored_estimate()
+    estimate.measurements = estimate.measurements.model_copy(update={"windows": windows})
+    room = _bagno(spec=_spec(*_COVERED)).model_copy(update={"photo_estimate": estimate})
+
+    assert await _window_talk(room) == (0, scheduled)
+
+
+async def test_a_french_window_seen_and_not_asked_is_told_to_the_team_and_not_priced() -> None:
+    door = PhotoWindow(kind="porta_finestra", count=1, width_m=1.0, height_m=2.3)
+
+    built = await _window_quote(_windows_analysis(), photo=_photo_of(_TWO_SEEN, door))
+
+    assert built["qty"]["INF-FIN-003"] == 1.68 and "INF-PFI-001" not in built["qty"]
+    assert [w.kind for w in built["spec"].windows] == ["finestra"]
+    [check] = [c for c in built["spec"].admin_checks if "non ha chiesto" in c.message]
+    assert check.measure == "n_finestre"  # saving the rows on the card answers it
+    assert [w.message for w in built["request"].ai_warnings].count(check.message) == 1

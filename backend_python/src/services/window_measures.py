@@ -6,7 +6,7 @@ Pure but for the regional references, read once from their data file.
 """
 import re
 from collections import Counter
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from decimal import Decimal
 from functools import cache
 from pathlib import Path
@@ -15,8 +15,17 @@ from pydantic import BaseModel, ConfigDict
 
 from src.core.money import round_half_up, sum_quantities, to_decimal
 from src.schemas.intervention_spec import StoredMeasureSource
-from src.schemas.windows import WINDOWS_MAX, StoredWindow, WindowKind, WindowOpening, WindowRow, WindowSource
+from src.schemas.windows import (
+    WINDOW_COUNT_MAX,
+    WINDOWS_MAX,
+    StoredWindow,
+    WindowKind,
+    WindowOpening,
+    WindowRow,
+    WindowSource,
+)
 from src.services.insight_engine import WindowSaid
+from src.vision.measure_room import PhotoWindow, RoomMeasurements
 
 REFERENCES_PATH = Path(__file__).resolve().parent.parent / "data" / "window_price_references.json"
 
@@ -34,10 +43,17 @@ _WINDOW_REQUEST = re.compile(
     r"|(?:^|\b(?:nuovi|gli|degli|agli|due|tre|sostituire|sostituzione)\s+)scuri\b",
     re.IGNORECASE,
 )
+# Any mention, accessories too: enough to look at the photo, not to tell what is asked.
+_WINDOWS_NAMED = re.compile(r"finestr|infiss|serrament", re.IGNORECASE)
+_THE_CLIENTS: frozenset[WindowSource] = frozenset({"confirmed", "declared"})
 _OPENINGS: tuple[WindowOpening, ...] = ("battente", "scorrevole")
 _OPENING_WORDS: dict[WindowOpening, str] = {"battente": "a battente", "scorrevole": "scorrevoli"}
 # A side the client gave outside these is kept and flagged.
 _USUAL_SIDE_M = (0.40, 3.00)
+# Below this the photo's windows are not used; windows wider than this share of the
+# walls are a misreading of their sizes.
+_PHOTO_MIN_CONFIDENCE = 0.50
+_PHOTO_MAX_SHARE_OF_WALLS = Decimal("0.5")
 _KINDS: tuple[WindowKind, ...] = ("finestra", "porta_finestra")
 _SINGULAR: dict[WindowKind, str] = {"finestra": "Finestra", "porta_finestra": "Porta-finestra"}
 PLURAL: dict[WindowKind, str] = {"finestra": "Finestre", "porta_finestra": "Porte-finestre"}
@@ -52,16 +68,31 @@ type WindowMeasures = dict[str, tuple[Decimal, StoredMeasureSource]]
 # ── Rows ──────────────────────────────────────────────────────────────────────
 
 
-def _completed(said: WindowSaid, photo: Sequence[StoredWindow], *, alone: bool) -> list[StoredWindow]:
-    """A group the client described, completed by the photo's windows of its kind, else by
-    the reserve. Number and size are settled apart. `alone`: the client's only group of the kind."""
+def _completed(said: WindowSaid, rows: Sequence[StoredWindow], *, alone: bool) -> list[StoredWindow]:
+    """A group the client described, completed by `rows` of its kind (the stored ones, or what a
+    photo saw), else by the reserve. Number and size are settled apart. `alone`: the client's
+    only group of the kind.
+
+    A number only a photo saw is never taken: the client may want to keep some of those
+    windows. A photo sizes a group only when its windows are alike, or all of them are asked."""
     sized = said.width_m is not None and said.height_m is not None
-    if said.count is None and not sized and alone and photo:
-        return [row.model_copy(update={"opening": said.opening or row.opening}) for row in photo]
-    seen = photo[0] if photo else None
+    theirs = [row for row in rows if row.count_source != "photo"]  # numbers the client gave
+    if alone and not sized and rows:
+        if said.count is None and len(theirs) == len(rows):
+            return [row.model_copy(update={"opening": said.opening or row.opening}) for row in rows]
+        if said.count == sum(row.count for row in rows):  # all of them: each with its own size
+            return [
+                row.model_copy(update={"opening": said.opening or row.opening, "count_source": "declared"})
+                for row in rows
+            ]
     count, count_source = said.count, "declared"
     if count is None:
-        count, count_source = (seen.count, seen.count_source) if seen and alone else (1, "reserve")
+        count, count_source = 1, "reserve"
+        if alone and theirs:  # a size for them all: every window the client counted
+            count, count_source = min(sum(row.count for row in theirs), WINDOW_COUNT_MAX), theirs[0].count_source
+    # A window the photo could not size says nothing about the others' size.
+    alike = bool(theirs) or len({(row.width_m, row.height_m) for row in rows if row.width_m is not None}) <= 1
+    seen = rows[0] if rows and alike else None
     if sized:
         width, height, size_source = said.width_m, said.height_m, "declared"
     elif seen is not None:
@@ -78,11 +109,43 @@ def _one_reserve_window() -> StoredWindow:
     return StoredWindow(kind="finestra", count=1, size_source="reserve", count_source="reserve")
 
 
+def _photo_row(seen: PhotoWindow) -> StoredWindow:
+    low, high = _USUAL_SIDE_M
+    sized = not seen.partly_hidden and all(
+        side is not None and low <= side <= high for side in (seen.width_m, seen.height_m)
+    )
+    return StoredWindow(
+        kind=seen.kind, count=seen.count,
+        width_m=seen.width_m if sized else None, height_m=seen.height_m if sized else None,
+        size_source="photo" if sized else "reserve", count_source="photo",
+    )
+
+
+def photo_rows(reading: RoomMeasurements | None) -> list[StoredWindow]:
+    """The windows a photo shows, as rows: an unreliable size is left out and its number
+    kept (decision D5). Sized rows first: they complete what the client said."""
+    if reading is None or reading.confidence_score < _PHOTO_MIN_CONFIDENCE:
+        return []
+    rows = [_photo_row(seen) for seen in reading.windows or []]
+    walls = to_decimal(reading.estimated_walls_mq)
+    if walls > 0 and sum_quantities(row_mq(row) for row in rows) > walls * _PHOTO_MAX_SHARE_OF_WALLS:
+        rows = [row.model_copy(update={"width_m": None, "height_m": None, "size_source": "reserve"}) for row in rows]
+    return sorted(rows, key=lambda row: row.width_m is None)
+
+
 def confirmed_group(rows: Sequence[StoredWindow]) -> list[StoredWindow]:
     """Every row once the client confirmed any of them on the card (confirming some and
     losing the others would be worse than keeping one they never touched); else none."""
     confirmed = any("confirmed" in (row.size_source, row.count_source) for row in rows)
     return list(rows) if confirmed else []
+
+
+def windows_need_the_photo(texts: Iterable[str], rows: Sequence[StoredWindow]) -> bool:
+    """The client speaks of windows, and their number or size is not theirs yet."""
+    theirs = confirmed_group(rows) or (rows and all(
+        row.size_source in _THE_CLIENTS and row.count_source in _THE_CLIENTS for row in rows
+    ))
+    return not theirs and any(_WINDOWS_NAMED.search(text) for text in texts)
 
 
 def same_rows(one: Sequence[WindowRow], other: Sequence[WindowRow]) -> bool:
@@ -132,11 +195,11 @@ def resolve_windows(
     said: Sequence[WindowSaid], photo: Sequence[StoredWindow], confirmed: Sequence[StoredWindow]
 ) -> list[StoredWindow]:
     """The unit's rows, never empty: the card's replace everything; else the chat's, completed
-    by the photo; a kind only the photo saw joins them when the client gave no number."""
+    by the photo. The photo adds nothing nobody asked, neither a kind nor a number: with
+    nothing said it is one window."""
     if confirmed:
         return list(confirmed)
-    if not said:
-        return list(photo[:WINDOWS_MAX]) or [_one_reserve_window()]
+    said = said or [WindowSaid.model_validate({"kind": "finestra"})]
     rows = [
         row
         for entry in said
@@ -145,9 +208,39 @@ def resolve_windows(
             alone=sum(other.kind == entry.kind for other in said) == 1,
         )
     ]
-    if all(entry.count is None for entry in said):
-        rows += [p for p in photo if p.kind not in {entry.kind for entry in said}]
     return rows[:WINDOWS_MAX]
+
+
+def _with_stored(said: Sequence[WindowSaid], stored: Sequence[StoredWindow]) -> list[StoredWindow]:
+    """What the chat says now, completed by the stored rows. A stored kind it does not name
+    was asked before: it stays while the chat gives no number."""
+    rows = resolve_windows(said, stored, ())
+    if said and all(entry.count is None for entry in said):
+        rows += [row for row in stored if row.kind not in {entry.kind for entry in said}]
+    return rows[:WINDOWS_MAX]
+
+
+def _from_the_chat(stored: Sequence[StoredWindow]) -> list[StoredWindow]:
+    """The stored rows the chat gave something of: not what only a photo showed, nor the
+    window nobody described."""
+    if list(stored) == [_one_reserve_window()]:
+        return []
+    return [r for r in stored if r.opening is not None or r.count_source != "photo" or r.size_source == "declared"]
+
+
+def _as_said(rows: Sequence[StoredWindow]) -> list[WindowSaid]:
+    """The rows as what the client said: only the number and the size that are theirs.
+    Equal groups are one: the photo may have split a group by size, and two groups with
+    nothing but a kind and an opening would each copy it."""
+    return _together([
+        WindowSaid(
+            kind=row.kind, opening=row.opening,
+            count=row.count if row.count_source == "declared" else None,
+            width_m=row.width_m if row.size_source == "declared" else None,
+            height_m=row.height_m if row.size_source == "declared" else None,
+        )
+        for row in rows
+    ])
 
 
 def unit_windows(
@@ -155,12 +248,18 @@ def unit_windows(
 ) -> list[StoredWindow]:
     """The rows of a unit that has a stored spec: its own stay when the new analysis
     says nothing about windows; once the client confirmed any, all stay whatever it says. A
-    number or size the chat no longer repeats comes from the photo, else from the stored row."""
+    number or size the chat no longer repeats comes from the stored row if the chat had given
+    it; else the photo may give the size, never the number."""
     if stored and not said and not photo:
         return list(stored)
     confirmed = confirmed_group(stored)
-    known = [row for row in stored if row.width_m is not None or row.count_source != "reserve"]
-    return resolve_windows(said, photo or known, confirmed)
+    if confirmed or not photo:
+        known = [row for row in stored if row.width_m is not None or row.count_source != "reserve"]
+        return confirmed or _with_stored(said, known)
+    chat = _from_the_chat(stored)
+    if said:
+        chat = _with_stored(said, chat)
+    return resolve_windows(_as_said(chat), photo, ())
 
 
 def _matches(entry: WindowSaid, rows: Sequence[StoredWindow]) -> bool:
@@ -174,6 +273,25 @@ def _matches(entry: WindowSaid, rows: Sequence[StoredWindow]) -> bool:
     ]
     counts = {row.count for row in alike} | {sum(row.count for row in alike)}
     return bool(alike) and (entry.count is None or entry.count in counts)
+
+
+def unasked_notes(rows: Sequence[StoredWindow], seen: Sequence[StoredWindow]) -> list[str]:
+    """The team's checks on what the photo shows and the quote does not count: a kind the client
+    did not ask, or more windows than counted when they gave no number. None once the client
+    confirmed the rows on the card: they have decided."""
+    if confirmed_group(rows):
+        return []
+    notes: list[str] = []
+    for kind in _KINDS:
+        counted = [row for row in rows if row.kind == kind]
+        shown = sum(row.count for row in seen if row.kind == kind)
+        noun = PLURAL[kind].lower()
+        if rows and not counted and shown:
+            notes.append(f"La foto mostra anche {noun} che il cliente non ha chiesto: non calcolate, da chiedere")
+        number = sum(row.count for row in counted)
+        if any(row.count_source == "reserve" for row in counted) and shown > number:
+            notes.append(f"La foto mostra {shown} {noun}, il cliente non ha detto quante: calcolate {number}, da chiedere")
+    return notes
 
 
 def window_text(entry: WindowSaid | WindowRow) -> str:

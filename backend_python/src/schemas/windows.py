@@ -12,8 +12,9 @@ WindowOpening = Literal["battente", "scorrevole"]
 # Where a size or a count comes from: the card, the chat, the photo or the code's reserve.
 WindowSource = Literal["confirmed", "declared", "photo", "reserve"]
 WINDOWS_MAX = 10  # rows of one quote unit
+WINDOW_COUNT_MAX = 50  # equal windows of one row
 WindowSide = Annotated[float, Field(ge=0.2, le=6)]
-WindowCount = Annotated[int, Field(ge=1, le=50)]
+WindowCount = Annotated[int, Field(ge=1, le=WINDOW_COUNT_MAX)]
 
 
 class WindowRow(BaseModel):
