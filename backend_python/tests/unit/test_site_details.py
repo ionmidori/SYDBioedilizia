@@ -106,6 +106,26 @@ def test_opposite_lifts_keep_the_stored_one():
     assert merged_site(EMPTY, opposite).has_elevator is None
 
 
+def test_opposite_lifts_are_a_check_for_the_team():
+    check = "Risposte diverse sull'ascensore: verificare"
+    doubted = merged_site(_site(floor=4, lift=False), [_site(lift=True), _site(lift=False)])
+
+    assert site_notes(doubted, windows=False) == [check]
+    assert site_notes(doubted, windows=True) == [
+        check, "Infissi al 4° piano, senza ascensore: verificare trasporto e montaggio"
+    ]
+    # Kept on the house, so a recalculation says it again; one answer alone settles it.
+    assert _read_back(doubted) == doubted
+    assert site_notes(merged_site(doubted, [EMPTY]), windows=False) == [check]
+    assert site_notes(merged_site(doubted, [_site(lift=True)]), windows=False) == []
+
+
+def test_a_new_floor_forgets_the_doubt_about_the_old_lift():
+    doubted = merged_site(_site(floor=4), [_site(lift=True), _site(lift=False)])
+
+    assert merged_site(doubted, [_site(floor=2)]).lift_to_check is False
+
+
 def test_a_new_answer_replaces_the_stored_lift():
     assert merged_site(_site(floor=4, lift=False), [_site(lift=True)]).has_elevator is True
 

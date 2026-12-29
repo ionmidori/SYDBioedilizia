@@ -15,6 +15,7 @@ class SiteDetails(BaseModel):
 
     A home on two floors keeps the lower one in `floor_number`. With `floors_to_check`
     two floors were said but not that the home has both: the first said comes first.
+    With `lift_to_check` the rooms gave opposite answers and `has_elevator` kept its value.
     """
     # A later release adds fields (L6): an older one still reads what it knows.
     model_config = ConfigDict(extra="ignore")
@@ -23,6 +24,7 @@ class SiteDetails(BaseModel):
     second_floor: Floor | None = None
     has_elevator: bool | None = None
     floors_to_check: bool = False
+    lift_to_check: bool = False
 
     @property
     def floors(self) -> tuple[int, ...]:

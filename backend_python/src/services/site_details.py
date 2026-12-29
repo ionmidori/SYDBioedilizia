@@ -35,12 +35,14 @@ def site_from_session(session: Mapping[str, object]) -> SiteDetails:
 def merged_site(stored: SiteDetails, said: Sequence[SiteDetails]) -> SiteDetails:
     """`stored` after one analysis; `said` has one entry per analysed room, in room order.
     What nobody said stays as stored."""
-    floors, to_check = _merged_floors(stored, said)
+    floors, floors_to_check = _merged_floors(stored, said)
+    has_elevator, lift_to_check = _merged_lift(stored, said, floors)
     return SiteDetails(
         floor_number=floors[0] if floors else None,
         second_floor=floors[1] if len(floors) > 1 else None,
-        floors_to_check=to_check,
-        has_elevator=_merged_lift(stored, said, floors),
+        floors_to_check=floors_to_check,
+        has_elevator=has_elevator,
+        lift_to_check=lift_to_check,
     )
 
 
@@ -57,15 +59,18 @@ def _merged_floors(stored: SiteDetails, said: Sequence[SiteDetails]) -> tuple[tu
     return tuple(floors[:2]), len(floors) > (2 if two_floors_said else 1)
 
 
-def _merged_lift(stored: SiteDetails, said: Sequence[SiteDetails], floors: Sequence[int]) -> bool | None:
+def _merged_lift(
+    stored: SiteDetails, said: Sequence[SiteDetails], floors: Sequence[int]
+) -> tuple[bool | None, bool]:
+    """The lift after what was said, and whether the team has to check it."""
     answers = {site.has_elevator for site in said if site.has_elevator is not None}
     if len(answers) == 1:
-        return answers.pop()
+        return answers.pop(), False
     if answers:  # opposite answers
-        return stored.has_elevator
+        return stored.has_elevator, True
     # None of the stored floors is left: it may be another home, with another lift.
     another_home = bool(stored.floors) and not set(floors) & set(stored.floors)
-    return None if another_home else stored.has_elevator
+    return (None, False) if another_home else (stored.has_elevator, stored.lift_to_check)
 
 
 async def remember_site(db: Any, project_id: str, said: Sequence[SiteDetails]) -> SiteDetails:
@@ -98,13 +103,16 @@ def _floor_name(floor: int) -> str:
 
 
 def site_notes(site: SiteDetails, *, windows: bool) -> list[str]:
-    """What the team checks: two floors nobody explained, and how windows get upstairs."""
+    """What the team checks: two floors or two lift answers nobody explained, and how
+    windows get upstairs."""
     notes: list[str] = []
     floors = site.floors
     if site.floors_to_check:
         named = " e ".join(_floor_name(floor) for floor in floors)
         notes.append(f"Il cliente ha indicato {named}: casa su due piani o correzione, da verificare")
         floors = floors[:1]  # the first one said holds
+    if site.lift_to_check:
+        notes.append("Risposte diverse sull'ascensore: verificare")
     if windows and (access := _access_note(floors, site.has_elevator)):
         notes.append(access)
     return notes
