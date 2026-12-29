@@ -85,8 +85,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **House details**: the form stays open, with what is being written and the outcome of the save,
   when the house cannot be read again. The fields not being edited follow newer data, instead of
   overwriting it on save, and "Ripristina Campi" goes back to the last save.
-- **Room measures from a photo** take about half the time to estimate, and the estimate
-  starts as soon as the photo is filed in its room.
+- **Room measures from a photo** take about half the time to estimate, and are taken only for a
+  quote: a rendering or an analysis starts none. When the quote starts, every room is measured; a
+  room whose floor and walls the client gave is not, unless windows are still to size.
 - **Clearing the chat** on one device also clears it on the others: a browser that had the
   old messages kept showing them.
 - **Quote change after clearing the chat**: "La modifica è pronta" goes away with the chat (or
