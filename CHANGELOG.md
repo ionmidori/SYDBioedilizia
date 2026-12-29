@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Package choices on the confirmation card**: for floor, kitchen floor, walls, heating and windows
+  the card and the room sheet show what the estimate assumes (take the old floor off or lay over it,
+  the material, the state of the walls, the boiler, the frames), marked as a default or as taken from
+  the description. The client changes it and the estimate is recomputed without the model. No choice
+  holds "Invia richiesta". What was saved there wins over the chat, and the team is told when a new
+  analysis says otherwise.
 - **Windows from the photo**: when the client gives no window sizes, the estimate takes them from
   the room photo, else the reserve as before, and the team is told to check them. What was said
   on the card or in the chat stays ahead of the photo, and a kind of window the client did not ask
