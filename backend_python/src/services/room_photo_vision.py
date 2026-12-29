@@ -120,8 +120,10 @@ async def _estimate(project_id: str, room_id: str) -> str | None:
         return "no_photos"
     source_hash = hashlib.sha256(b"".join(bytes.fromhex(p[2]) for p in photos)).hexdigest()
     stored = room.photo_estimate
-    # An estimate made before P0.3 (`net` False) carries +5% scrap: measured again.
-    if stored is not None and stored.net and stored.source_hash == source_hash:
+    # An estimate made before P0.3 (`net` False) carries +5% scrap, and one that never
+    # looked for windows lacks them: both measured again.
+    if (stored is not None and stored.net and stored.measurements.windows is not None
+            and stored.source_hash == source_hash):
         return "unchanged"
 
     (reference, mime, reference_hash), others = photos[0], photos[1:]

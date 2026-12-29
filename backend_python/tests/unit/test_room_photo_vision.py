@@ -35,6 +35,7 @@ MEASURES = RoomMeasurements(
     estimated_walls_mq=42.0,
     estimated_ceiling_mq=18.0,
     estimated_perimeter_ml=17.0,
+    windows=[],
 )
 
 
@@ -170,6 +171,15 @@ async def test_the_same_photos_are_not_measured_again(env):
     calls.measure.assert_not_awaited()
     calls.difference.assert_not_awaited()
     calls.repo.update_photo_estimate.assert_not_awaited()
+
+
+async def test_an_estimate_that_never_looked_for_windows_is_measured_again(env):
+    stored = _estimate(_hash(f"projects/{PROJECT}/f1.jpg"))
+    stored.measurements = MEASURES.model_copy(update={"windows": None})
+    calls = env(_room(estimate=stored), [_file("f1")])
+    assert await vision.estimate_room(PROJECT, ROOM) == "ok"
+    calls.measure.assert_awaited_once()
+    assert calls.repo.update_photo_estimate.await_args.args[2].measurements.windows == []
 
 
 async def test_new_estimate_is_marked_net(env):
