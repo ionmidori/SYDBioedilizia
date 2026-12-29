@@ -12,7 +12,7 @@ from src.schemas.assembly_library import FORMULA_VARIABLES, ElementAction
 from src.schemas.intervention_spec import MeasureValue, StoredMeasureSource
 from src.schemas.windows import WINDOWS_MAX, WindowKind, WindowOpening, WindowRow, WindowSource
 
-# Elements of the chosen packages a section can list (the library has far fewer).
+# Elements or package choices a section can list (the library has far fewer).
 _MAX_CHOICES = 32
 
 
@@ -37,8 +37,16 @@ class ChoiceConfirmation(BaseModel):
     action: ElementAction
 
 
+class PackageChoiceConfirmation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    assembly_id: str = Field(min_length=1, max_length=64)
+    choice: str = Field(min_length=1, max_length=64)
+    option: str = Field(min_length=1, max_length=64)
+
+
 class ConfirmationUpdate(BaseModel):
-    """What the client confirms for one section: at least one measure, choice or the windows.
+    """What the client confirms for one section: at least one measure, element, package choice or the windows.
     `windows` replaces every row of the section (absent: left as they are); the client sends
     no source, the code settles it (`card_rows`). `windows_before`: the rows the card was
     showing, so rows saved since are never replaced unseen (absent: no check, an older site)."""
@@ -46,19 +54,21 @@ class ConfirmationUpdate(BaseModel):
 
     measures: list[MeasureConfirmation] = Field(default_factory=list, max_length=len(FORMULA_VARIABLES))
     element_choices: list[ChoiceConfirmation] = Field(default_factory=list, max_length=_MAX_CHOICES)
+    package_choices: list[PackageChoiceConfirmation] = Field(default_factory=list, max_length=_MAX_CHOICES)
     windows: list[WindowRow] | None = Field(default=None, min_length=1, max_length=WINDOWS_MAX)
     windows_before: list[WindowRow] | None = Field(default=None, min_length=1, max_length=WINDOWS_MAX)
 
     @model_validator(mode="after")
     def _something_once(self) -> Self:
-        if not self.measures and not self.element_choices and self.windows is None:
+        if not (self.measures or self.element_choices or self.package_choices) and self.windows is None:
             raise ValueError("nothing to confirm")
         if self.windows_before is not None and self.windows is None:
             raise ValueError("the rows shown without the new ones")
         names = [m.name for m in self.measures]
         elements = [c.element for c in self.element_choices]
-        if len(set(names)) != len(names) or len(set(elements)) != len(elements):
-            raise ValueError("a measure or an element confirmed twice")
+        choices = [(c.assembly_id, c.choice) for c in self.package_choices]
+        if any(len(set(keys)) != len(keys) for keys in (names, elements, choices)):
+            raise ValueError("a measure, an element or a choice confirmed twice")
         return self
 
 
@@ -123,6 +133,8 @@ class PackageChoiceState(BaseModel):
     label: str
     option: str
     confirmed: bool
+    # Nobody said it: the package's own default is shown.
+    defaulted: bool = False
     options: list[PackageOption]
 
 

@@ -90,6 +90,8 @@ export const packageChoiceStateSchema = z.object({
   label: z.string(),
   option: z.string(),
   confirmed: z.boolean(),
+  // Nobody said it: the package's own default is shown.
+  defaulted: z.boolean().default(false),
   options: z.array(packageOptionSchema),
 });
 export type PackageChoiceState = z.infer<typeof packageChoiceStateSchema>;
@@ -140,6 +142,13 @@ export const choiceConfirmationSchema = z.strictObject({
   action: elementActionSchema,
 });
 
+export const packageChoiceConfirmationSchema = z.strictObject({
+  assembly_id: z.string().min(1).max(64),
+  choice: z.string().min(1).max(64),
+  option: z.string().min(1).max(64),
+});
+export type PackageChoiceConfirmation = z.infer<typeof packageChoiceConfirmationSchema>;
+
 const windowSideSchema = z.number().min(WINDOW_SIDE_MIN).max(WINDOW_SIDE_MAX);
 
 /** A row as the client saves it: no source, the backend settles it. */
@@ -156,20 +165,28 @@ export type WindowRow = z.infer<typeof windowRowSchema>;
 
 const unique = (values: string[]) => new Set(values).size === values.length;
 
-/** At least one measure, choice or the windows, each once (the backend checks the names). */
+/** At least one measure, element, package choice or the windows, each once (the backend checks the names). */
 export const confirmationUpdateSchema = z
   .strictObject({
     measures: z.array(measureConfirmationSchema).default([]),
     element_choices: z.array(choiceConfirmationSchema).max(MAX_CHOICES).default([]),
+    // No default: a backend that does not know the key refuses a body that has it.
+    package_choices: z.array(packageChoiceConfirmationSchema).max(MAX_CHOICES).optional(),
     // Every row of the section. No default: a body that does not touch them has no key.
     windows: z.array(windowRowSchema).min(1).max(WINDOWS_MAX).optional(),
     // The rows the card was showing: the backend refuses (WINDOWS_CHANGED) to replace rows saved since.
     windows_before: z.array(windowRowSchema).min(1).max(WINDOWS_MAX).optional(),
   })
-  .refine((u) => u.measures.length + u.element_choices.length > 0 || u.windows !== undefined, 'nothing to confirm')
+  .refine(
+    (u) => u.measures.length + u.element_choices.length + (u.package_choices ?? []).length > 0 || u.windows !== undefined,
+    'nothing to confirm',
+  )
   .refine((u) => u.windows_before === undefined || u.windows !== undefined, 'the rows shown without the new ones')
   .refine(
-    (u) => unique(u.measures.map((m) => m.name)) && unique(u.element_choices.map((c) => c.element)),
-    'a measure or an element confirmed twice',
+    (u) =>
+      unique(u.measures.map((m) => m.name)) &&
+      unique(u.element_choices.map((c) => c.element)) &&
+      unique((u.package_choices ?? []).map((c) => `${c.assembly_id}:${c.choice}`)),
+    'a measure, an element or a choice confirmed twice',
   );
 export type ConfirmationUpdate = z.infer<typeof confirmationUpdateSchema>;
