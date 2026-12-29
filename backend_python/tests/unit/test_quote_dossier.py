@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from pydantic import ValidationError
 from src.schemas.quote import ClientSnapshot, QuoteRequest
+from src.schemas.site_details import SiteDetails
 from src.services.client_profile import ClientProfile, build_client_snapshot, build_search_keys, get_client_profile
 from src.services.erasure.project_purge import purge_projection
 from src.services.quote_dossier import (
@@ -14,6 +15,7 @@ from src.services.quote_dossier import (
     build_media,
     classify_blob,
     format_address,
+    gather_dossier_inputs,
     media_id_for,
     request_details_from_session,
 )
@@ -212,3 +214,66 @@ def test_a_second_floor_reads_like_the_first():
     assert "second_floor" not in QuoteRequest().model_dump()
     with pytest.raises(ValidationError):
         QuoteRequest(second_floor=61)
+
+
+async def _gathered(session: dict[str, object]) -> DossierInputs:
+    db = FakeDb()
+    db.put("sessions", PID, session)
+    with patch("src.services.quote_dossier.get_client_profile", AsyncMock(return_value=ClientProfile(is_guest=True))), \
+         patch("src.services.quote_dossier.collect_media", AsyncMock(return_value=[])):
+        return await gather_dossier_inputs(db, PID, "guest_abcd1234", T0)
+
+
+async def test_the_dossier_carries_floor_zero_and_no_lift():
+    dossier = await _gathered({
+        "constructionDetails": {"footage_sqm": 40},
+        "siteDetails": {"floor_number": 0, "has_elevator": False},
+    })
+
+    assert dossier.request_details == {"footage_sqm": 40, "floor_number": 0, "has_elevator": False}
+    assert dossier.site == SiteDetails(floor_number=0, has_elevator=False)
+
+
+def test_the_floor_reaches_the_dossier_without_the_house_form():
+    session = {"siteDetails": {"floor_number": 4, "has_elevator": True}}
+    assert request_details_from_session(session) == {"floor_number": 4, "has_elevator": True}
+
+
+def test_the_dossier_carries_both_floors_of_a_home():
+    session = {"siteDetails": {"floor_number": 4, "second_floor": 5}}
+    details = request_details_from_session(session)
+    assert details == {"floor_number": 4, "second_floor": 5}
+    assert QuoteRequest(**details).second_floor == 5
+
+
+def test_floors_to_check_send_only_the_first():
+    session = {"siteDetails": {"floor_number": 4, "second_floor": 3, "floors_to_check": True, "lift_to_check": True}}
+    details = request_details_from_session(session)
+    assert details == {"floor_number": 4}
+    QuoteRequest(**details)  # the flags would be refused
+
+
+async def test_a_floor_the_house_no_longer_holds_leaves_the_quote():
+    """The update writes request fields one by one: what is gone has to be deleted."""
+    db = FakeDb()
+    first = await _gathered({"siteDetails": {"floor_number": 4, "second_floor": 5, "has_elevator": False}})
+    await apply_ai_draft(FakeTransaction(db), db, PID, _ai_quote(), _request(), T1, first)
+    db.docs[QUOTE_PATH]["request"]["budget_cap"] = 15000.0
+
+    corrected = await _gathered({"siteDetails": {"floor_number": 3}})
+    await apply_ai_draft(FakeTransaction(db), db, PID, _ai_quote(), _request(), T2, corrected)
+
+    request = db.get_data(*QUOTE_PATH)["request"]
+    assert request["floor_number"] == 3 and request["budget_cap"] == 15000.0
+    assert "second_floor" not in request and "has_elevator" not in request
+
+
+async def test_a_dossier_that_could_not_read_the_house_keeps_the_floor():
+    db = FakeDb()
+    first = await _gathered({"siteDetails": {"floor_number": 4, "has_elevator": True}})
+    await apply_ai_draft(FakeTransaction(db), db, PID, _ai_quote(), _request(), T1, first)
+
+    await apply_ai_draft(FakeTransaction(db), db, PID, _ai_quote(), _request(), T2, DossierInputs())
+
+    request = db.get_data(*QUOTE_PATH)["request"]
+    assert (request["floor_number"], request["has_elevator"]) == (4, True)

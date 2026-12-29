@@ -34,6 +34,7 @@ from src.schemas.intervention_spec import (
 )
 from src.schemas.quote import QuoteItem, QuoteRoom, RevisionRoomSpec
 from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, RoomSchema
+from src.schemas.site_details import SiteDetails
 from src.schemas.windows import StoredWindow
 from src.services import confirmation_service
 from src.services.assembly_library import load_library
@@ -42,6 +43,7 @@ from src.services.intervention_expansion import ACTION_LABELS
 from src.services.pricing_service import PricingService
 from src.services.quote_build import expand_stored_spec, price_book_units
 from src.services.quote_carry_over import LEGACY_SECTION_ID, CurrentQuote
+from src.services.quote_dossier import DossierInputs
 from src.services.quote_drafts import DraftSaveOutcome, DraftSaveResult, QuoteStatusView
 from src.services.quoted_works import team_line_note
 from src.tools import quote_tools
@@ -128,7 +130,7 @@ def _project(specs: dict[str, RoomInterventionSpec], status: QuoteStatusView | N
          patch.object(confirmation_service, "read_quote_status", AsyncMock(side_effect=read_status)), \
          patch.object(confirmation_service, "save_ai_draft", saved), \
          patch.object(confirmation_service, "read_current_quote", AsyncMock(return_value=current)), \
-         patch.object(confirmation_service, "gather_dossier_inputs", AsyncMock(return_value=None)), \
+         patch.object(confirmation_service, "gather_dossier_inputs", AsyncMock(return_value=DossierInputs())), \
          patch.object(confirmation_service, "get_async_firestore_client"), \
          patch.object(confirmation_service, "has_pending_proposal",
                       AsyncMock(side_effect=lambda _db, _pid, *, version: mocks["pending_proposal"])), \
@@ -637,6 +639,17 @@ async def test_a_card_recalculation_keeps_the_warnings() -> None:
     [warning] = [w for w in mocks["saved"].await_args.args[3].ai_warnings if w.kind == "constraint_violated"]
     assert warning.room_id == "bagno1"
     assert "«il pavimento resta»" in warning.message and "DEM-002 (8 mq)" in warning.message
+
+
+async def test_the_floor_check_survives_a_card_confirmation() -> None:
+    site = SiteDetails(floor_number=4, second_floor=3, floors_to_check=True)
+    with _project({"bagno1": BAGNO}, status=_draft()) as mocks, \
+         patch.object(confirmation_service, "gather_dossier_inputs",
+                      AsyncMock(return_value=DossierInputs(site=site))):
+        await confirm_section(PID, UID, "bagno1", _measure("mq", 8))
+
+    checks = [w.message for w in mocks["saved"].await_args.args[3].ai_warnings if w.kind == "site_check"]
+    assert checks == ["Il cliente ha indicato 4° piano e 3° piano: casa su due piani o correzione, da verificare"]
 
 
 # ── The drain the client does not want moved (S4.3) ───────────────────────────

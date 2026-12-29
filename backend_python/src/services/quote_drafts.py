@@ -49,10 +49,11 @@ from src.schemas.quote import (
     RevisionActorType,
     RevisionRoomSpec,
 )
+from src.schemas.site_details import SiteDetails
 from src.services.client_profile import build_client_snapshot, build_search_keys, get_client_profile
 from src.services.quote_carry_over import CurrentQuote, priced_labels
 from src.services.quote_diff import diff_items
-from src.services.quote_dossier import DossierInputs
+from src.services.quote_dossier import BUILDING_FIELDS, DossierInputs
 from src.services.quote_numbering import allocate_quote_number
 from src.services.quote_state import QuoteEvent, QuoteStatus, ai_draft_action, transition
 from src.utils.datetime_utils import utc_now
@@ -263,6 +264,9 @@ async def apply_ai_draft(
     # "update" refreshes an unsubmitted draft; "revise" opens the next revision
     # of a sent/rejected quote. Both write the AI content as version n+1.
     version = current_version + 1
+    merged = _merged_request(request, dossier)
+    # The house was read: a floor or lift it no longer holds leaves the quote too.
+    gone = () if dossier.site == SiteDetails() else tuple(f for f in BUILDING_FIELDS if f not in merged)
     updates: dict[str, Any] = {
         "items": [item.model_dump(exclude_none=True) for item in quote.items],
         # Replaced, not merged: a quote regenerated without rooms has no sections.
@@ -276,7 +280,8 @@ async def apply_ai_draft(
         "version": version,
         "media": media,
         # Dotted paths: never wipe request fields written elsewhere.
-        **{f"request.{k}": v for k, v in _merged_request(request, dossier).items()},
+        **{f"request.{k}": v for k, v in merged.items()},
+        **{f"request.{k}": DELETE_FIELD for k in gone},
     }
     quote_number = current.get("quote_number")
     if not quote_number:

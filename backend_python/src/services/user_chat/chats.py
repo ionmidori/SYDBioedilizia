@@ -5,7 +5,8 @@ one `users/{uid}.chat_id` names. Leaving it for another freezes it (`FROZEN_AT`,
 src/db/projects/freeze.py): nothing in it is copied, changed or deleted, the client and
 SYD stop there and the team goes on with its quote. Opening it again brings it back as
 it is now. A new chat takes only the address and the house data of
-`sessions/{id}.constructionDetails` (`_HOUSE_FIELDS`); an empty chat is used again, never piled up.
+`sessions/{id}.constructionDetails` (`_HOUSE_FIELDS`) and the floor and lift of
+`sessions/{id}.siteDetails`; an empty chat is used again, never piled up.
 
 Both moves run in one transaction on the user document, like `resolve_user_chat`: the
 marks and the pointer change together, and two requests at once make one move.
@@ -28,11 +29,13 @@ from src.db.session_retention import last_activity
 from src.models.project import DEFAULT_CHAT_TITLE
 from src.repositories.conversation_repository import ARCHIVED_FIELD
 from src.schemas.room import DEFAULT_ROOM_ID
+from src.schemas.site_details import SiteDetails
 from src.schemas.user_chat import UserChatListItem
 from src.services.audit import AuditAction, AuditResourceType, emit_audit_event
 from src.services.client_quote_view import client_view_source
 from src.services.quote_drafts import quote_doc_ref
 from src.services.quote_state import QuoteStatus
+from src.services.site_details import SITE_DETAILS, site_from_session
 from src.services.user_chat.service import (
     CHAT_ASSIGNED_AT,
     CHAT_ID,
@@ -137,6 +140,19 @@ def _house_details(session: dict[str, Any] | None, chat_id: str) -> dict[str, An
     return {**house, "id": chat_id} if house else None
 
 
+def _house_site(session: dict[str, Any], house: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The floor and the lift, for another chat: every field, so a chat used again never
+    mixes two houses. None: nothing to say about the house, that chat keeps its own."""
+    site = site_from_session(session)
+    if house is None and site == SiteDetails():
+        return None
+    return SiteDetails(
+        floor_number=site.floor_number,
+        second_floor=None if site.floors_to_check else site.second_floor,
+        has_elevator=site.has_elevator,
+    ).model_dump()
+
+
 async def start_new_chat(db: Any, uid: str, from_chat_id: str, *, now: datetime | None = None) -> UserChat:
     """Leave `from_chat_id` (frozen) for an empty chat, which becomes the user's.
 
@@ -168,8 +184,9 @@ async def start_new_chat(db: Any, uid: str, from_chat_id: str, *, now: datetime 
             _freeze(transaction, db, uid, left_id, data, project, now)
         chat_id = reused or str(uuid.uuid4())
         house = _house_details(session, chat_id)
+        site = _house_site(session or {}, house)
         # None: a chat used again keeps the house data it has.
-        details = {_DETAILS: house} if house else {}
+        details = {name: value for name, value in ((_DETAILS, house), (SITE_DETAILS, site)) if value}
         if reused is not None:
             _unfreeze(transaction, db, chat_id, {**details, "updatedAt": now})
         else:
