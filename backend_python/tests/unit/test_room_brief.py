@@ -5,7 +5,7 @@ an error that reaches the reply.
 """
 import asyncio
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -35,6 +35,10 @@ def _reply(changed: bool = True, **brief: Any) -> SimpleNamespace:
     return SimpleNamespace(text=json.dumps(payload))
 
 
+def _at(minutes: int) -> datetime:
+    return VERSION + timedelta(minutes=minutes)
+
+
 class _Backend:
     """Rooms, chat history and summarizer model of one test."""
 
@@ -47,12 +51,21 @@ class _Backend:
         self.rooms.update_brief = AsyncMock()
         self.rooms.list_rooms = AsyncMock(return_value=rooms if rooms is not None else [r for r in [room] if r])
 
+        def stored() -> list[dict[str, Any]]:
+            # Like Firestore, every message has a time: one without its own gets its place in the chat.
+            return [{"timestamp": _at(i), **m} for i, m in enumerate(history)]
+
         def context(session_id: str, limit: int, room_id: str | None = None) -> list[dict[str, Any]]:
             # Like the repository: a room's query returns only its tagged messages.
-            return [m for m in history if room_id is None or m.get("room_id") == room_id][-limit:]
+            return [m for m in stored() if room_id is None or m.get("room_id") == room_id][-limit:]
+
+        def since(session_id: str, moment: datetime, *, limit: int) -> list[dict[str, Any]] | None:
+            found = [m for m in stored() if m["timestamp"] >= moment]
+            return None if len(found) > limit else found
 
         self.conversations = MagicMock()
         self.conversations.get_context = AsyncMock(side_effect=context)
+        self.conversations.messages_since = AsyncMock(side_effect=since)
         self.generate = AsyncMock(return_value=reply if reply is not None else _reply())
         client = MagicMock()
         client.aio.models.generate_content = self.generate
@@ -123,7 +136,7 @@ async def test_new_facts_update_the_brief_with_a_precondition():
     assert args.kwargs["brief"].floor_mq == 5.0
     assert args.kwargs["summary"] == "Bagno 5 mq, doccia walk-in"
     assert args.kwargs["expected_update_time"] == VERSION
-    assert room_brief._watermark[("s1", "r_bagno")] == "m2"
+    assert room_brief._watermark[("s1", "r_bagno")].message_id == "m2"
 
 
 async def test_nothing_new_since_the_last_refresh_skips_the_model():
@@ -154,7 +167,7 @@ async def test_model_saying_nothing_changed_writes_nothing():
     with _Backend(_room(), BATH_TALK, reply=_reply(changed=False)) as backend:
         await _run(_turn())
     backend.rooms.update_brief.assert_not_awaited()
-    assert room_brief._watermark[("s1", "r_bagno")] == "m2"
+    assert room_brief._watermark[("s1", "r_bagno")].message_id == "m2"
 
 
 async def test_same_brief_as_stored_writes_nothing():
@@ -313,7 +326,7 @@ async def test_a_watermark_on_a_message_now_named_elsewhere_reads_only_what_foll
     ]
     with _Backend(GENERALE, talk, rooms=[GENERALE]) as backend:
         await _run(_turn(room_id=None))
-    assert room_brief._watermark[("s1", DEFAULT_ROOM_ID)] == "m2"
+    assert room_brief._watermark[("s1", DEFAULT_ROOM_ID)].message_id == "m2"
     later = [*talk, {"id": "m5", "role": "user", "content": "corridoio: 8 mq di parquet"}]
     with _Backend(GENERALE, later, rooms=[GENERALE, BAGNO]) as backend:
         await _run(_turn(room_id=None))
@@ -358,7 +371,7 @@ async def test_a_watermark_older_than_the_window_reads_only_the_window(monkeypat
     ]
     with _Backend(BAGNO, talk, rooms=[GENERALE, BAGNO]) as backend:
         await _run(_turn(room_id="r_bagno"))
-    assert room_brief._watermark[("s1", "r_bagno")] == "m2"
+    assert room_brief._watermark[("s1", "r_bagno")].message_id == "m2"
     later = [
         *talk,
         *({"id": f"x{i}", "role": "user", "content": f"corridoio nota {i}"} for i in range(6)),
@@ -403,7 +416,7 @@ async def test_turn_ending_during_a_refresh_is_summarized_after_it():
         await first
 
     assert backend.generate.await_count == 2
-    assert room_brief._watermark[("s1", "r_bagno")] == "m3"
+    assert room_brief._watermark[("s1", "r_bagno")].message_id == "m3"
     assert ("s1", "r_bagno") not in room_brief._running
 
 
@@ -420,13 +433,13 @@ async def test_brief_past_the_limits_is_fitted_not_frozen():
     assert brief.floor_mq is None and brief.height_m is None
     assert brief.surfaces is not None and len(brief.surfaces) == 1000
     assert len(brief.decisions) == 20
-    assert room_brief._watermark[("s1", "r_bagno")] == "m2"
+    assert room_brief._watermark[("s1", "r_bagno")].message_id == "m2"
 
 
 def test_watermarks_are_bounded(monkeypatch):
     monkeypatch.setattr(room_brief, "_WATERMARK_MAX", 2)
     for i in range(3):
-        room_brief._remember((f"s{i}", "r"), f"m{i}")
+        room_brief._remember((f"s{i}", "r"), room_brief._Mark(f"m{i}", _at(i)))
     assert list(room_brief._watermark) == [("s1", "r"), ("s2", "r")]
 
 
@@ -464,7 +477,7 @@ async def test_the_refresh_waits_for_the_user_message_of_the_turn():
         await task
     prompt = backend.generate.await_args.kwargs["contents"]
     assert "Il bagno è 9 mq" in prompt
-    assert room_brief._watermark[("s1", "r_bagno")] == "m2"
+    assert room_brief._watermark[("s1", "r_bagno")].message_id == "m2"
 
 
 async def test_a_failed_user_message_save_still_refreshes_the_brief():
@@ -577,3 +590,164 @@ async def test_the_fixed_rules_are_the_brief_models_system_instruction() -> None
     assert system == ROOM_BRIEF_INSTRUCTION
     assert "Zoe" not in system and "salvia" not in system
     assert "Bagno di Zoe" in contents and "salvia" in contents and "REGOLE" not in contents
+
+
+# ─── Only what follows the last summary ──────────────────────────────────────
+
+_KEY = ("s1", "r_bagno")
+
+
+def _bath(message_id: str, content: str, role: str = "user", **extra: Any) -> dict[str, Any]:
+    return {"id": message_id, "role": role, "content": content, "room_id": "r_bagno", **extra}
+
+
+def _prompt(backend: _Backend) -> str:
+    return backend.generate.await_args.kwargs["contents"]
+
+
+async def test_the_next_refresh_reads_only_what_follows():
+    history = list(BATH_TALK)
+    with _Backend(_room(), history) as backend:
+        await _run(_turn())
+        backend.conversations.get_context.reset_mock()
+        history.append(_bath("m3", "doccia walk-in"))
+        await _run(_turn())
+
+    backend.conversations.get_context.assert_not_awaited()
+    backend.conversations.messages_since.assert_awaited_once_with(
+        "s1", _at(1), limit=settings.ROOM_BRIEF_HISTORY_MESSAGES * 3
+    )
+    assert "doccia walk-in" in _prompt(backend) and "pavimento 5 mq" not in _prompt(backend)
+    assert room_brief._watermark[_KEY].message_id == "m3"
+
+
+async def test_an_acknowledgement_reads_no_room():
+    history = list(BATH_TALK)
+    with _Backend(_room(), history) as backend:
+        await _run(_turn())
+        for mock in (backend.generate, backend.rooms.list_rooms, backend.rooms.get_room_versioned):
+            mock.reset_mock()
+        history += [_bath("m3", "grazie mille"), _bath("m4", "Prego.", role="assistant")]
+        await _run(_turn())
+
+    backend.generate.assert_not_awaited()
+    backend.rooms.list_rooms.assert_not_awaited()
+    backend.rooms.get_room_versioned.assert_not_awaited()
+    assert room_brief._watermark[_KEY].message_id == "m2"
+
+
+async def test_a_message_typed_in_another_room_reaches_the_marked_room():
+    cucina = _typed_room("r_cucina", "Cucina", "cucina")
+    history = list(BATH_TALK)
+    with _Backend(BAGNO, history, rooms=[GENERALE, BAGNO, cucina]) as backend:
+        await _run(_turn())
+        backend.conversations.get_context.reset_mock()
+        history.append({"id": "m3", "role": "user", "content": "il bagno è 8 mq", "room_id": "r_cucina"})
+        await _run(_turn())
+
+    backend.conversations.get_context.assert_not_awaited()
+    assert "il bagno è 8 mq" in _prompt(backend)
+
+
+async def test_the_question_before_a_yes_is_still_read():
+    history = list(BATH_TALK)
+    with _Backend(_room(), history) as backend:
+        await _run(_turn())
+        history += [_bath("m3", "Vuoi il parquet?", role="assistant"), _bath("m4", "sì")]
+        await _run(_turn())
+        assert backend.generate.await_count == 1
+        backend.conversations.get_context.reset_mock()
+        history.append(_bath("m5", "e pareti bianche"))
+        await _run(_turn())
+
+    backend.conversations.get_context.assert_not_awaited()
+    prompt = _prompt(backend)
+    assert prompt.index("Vuoi il parquet?") < prompt.index("Cliente: sì") < prompt.index("e pareti bianche")
+
+
+async def test_too_many_messages_since_the_mark_reads_the_room_again(monkeypatch):
+    monkeypatch.setattr(settings, "ROOM_BRIEF_HISTORY_MESSAGES", 3)
+    history = [_bath("m1", "Il bagno è 2 x 2,5 m")]
+    with _Backend(_room(), history) as backend:
+        await _run(_turn())
+        history.append(_bath("m2", "Bagno: doccia walk-in"))
+        backend.generate.side_effect = genai_errors.ServerError(503, {"error": {"message": "x"}})
+        await _run(_turn())
+        backend.generate.side_effect = None
+        history += [{"id": f"x{i}", "role": "user", "content": f"corridoio nota {i}"} for i in range(10)]
+        history.append(_bath("m3", "Bagno: piastrelle grigie"))
+        backend.conversations.get_context.reset_mock()
+        await _run(_turn())
+
+    backend.conversations.messages_since.assert_awaited_with("s1", _at(0), limit=9)
+    backend.conversations.get_context.assert_any_await("s1", limit=3, room_id="r_bagno")
+    assert "doccia walk-in" in _prompt(backend) and "piastrelle grigie" in _prompt(backend)
+
+
+async def test_messages_with_the_same_time_as_the_mark():
+    history = [_bath("m1", "pavimento 5 mq", timestamp=_at(0))]
+    with _Backend(_room(), history) as backend:
+        await _run(_turn())
+        backend.conversations.get_context.reset_mock()
+        history.append(_bath("m2", "doccia walk-in", timestamp=_at(0)))
+        await _run(_turn())
+
+    backend.conversations.get_context.assert_not_awaited()
+    assert "doccia walk-in" in _prompt(backend) and "pavimento 5 mq" not in _prompt(backend)
+
+
+async def test_an_unreadable_chat_keeps_the_mark(caplog):
+    with _Backend(_room(), BATH_TALK) as backend:
+        await _run(_turn())
+        mark = room_brief._watermark[_KEY]
+        backend.conversations.messages_since.side_effect = ServiceUnavailable("firestore down")
+        with caplog.at_level("WARNING"):
+            await _run(_turn())
+
+    assert any(getattr(r, "outcome", None) == "error:ServiceUnavailable" for r in caplog.records)
+    assert room_brief._watermark[_KEY] == mark
+
+
+async def test_a_mark_without_a_time_reads_as_before():
+    room_brief._remember(_KEY, room_brief._Mark("m2", None))
+    with _Backend(_room(), BATH_TALK) as backend:
+        await _run(_turn())
+
+    backend.conversations.messages_since.assert_not_awaited()
+    backend.conversations.get_context.assert_any_await("s1", limit=settings.ROOM_BRIEF_HISTORY_MESSAGES * 3)
+
+
+async def test_the_log_says_how_the_chat_was_read(caplog):
+    history = list(BATH_TALK)
+    with _Backend(_room(), history) as backend, caplog.at_level("INFO"):
+        await _run(_turn())
+        history.append(_bath("m3", "doccia walk-in"))
+        await _run(_turn())
+
+    assert backend.generate.await_count == 2
+    logged = [r for r in caplog.records if getattr(r, "event", None) == "room_brief_refresh"]
+    assert [getattr(r, "read", None) for r in logged] == ["window", "since"]
+    assert not any("walk-in" in str(r.__dict__) or "pavimento" in str(r.__dict__) for r in logged)
+
+
+async def test_a_mark_too_far_back_is_not_asked_about_again(monkeypatch):
+    """The messages since a mark only grow: once past the window, asking again every turn
+    would add that query to the reads of before."""
+    monkeypatch.setattr(settings, "ROOM_BRIEF_HISTORY_MESSAGES", 2)
+    history = list(BATH_TALK)
+    with _Backend(_room(), history) as backend:
+        await _run(_turn())
+        history += [{"id": f"x{i}", "role": "user", "content": f"corridoio nota {i}"} for i in range(7)]
+        history.append(_bath("m3", "ok"))
+        await _run(_turn())
+        backend.conversations.messages_since.reset_mock()
+        await _run(_turn())
+        backend.conversations.messages_since.assert_not_awaited()
+        # The next summary marks a message with its time: read from there again.
+        history.append(_bath("m4", "doccia walk-in"))
+        await _run(_turn())
+        await _run(_turn())
+
+    backend.conversations.messages_since.assert_awaited_once()
+    assert backend.generate.await_count == 2
+    assert room_brief._watermark[_KEY].message_id == "m4"

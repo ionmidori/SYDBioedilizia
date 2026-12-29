@@ -33,6 +33,27 @@ def _is_archived(data: dict[str, Any] | None) -> bool:
     return (data or {}).get(ARCHIVED_FIELD) is True
 
 
+def _context_message(doc_id: str, data: dict[str, Any]) -> dict[str, Any]:
+    """A stored row as the agents and the background readers get it."""
+    msg: dict[str, Any] = {
+        'id': doc_id,
+        'role': data.get('role', 'user'),
+        'content': data.get('content', '')
+    }
+    if 'tool_calls' in data:
+        msg['tool_calls'] = data['tool_calls']
+    if 'tool_call_id' in data:
+        msg['tool_call_id'] = data['tool_call_id']
+    if 'attachments' in data:
+        msg['attachments'] = data['attachments']
+    msg_room_id = (data.get('metadata') or {}).get('room_id')
+    if msg_room_id:
+        msg['room_id'] = msg_room_id
+    # When it was written: a cleared room is active again only through newer talk.
+    msg['timestamp'] = data.get('timestamp')
+    return msg
+
+
 def _is_same_user_message(saved: dict[str, Any], message: dict[str, Any]) -> bool:
     """True when `message` is the saved row sent again ("Riprova"): the client's own
     message, still in the chat, with the same words. The retry carries no attachments,
@@ -279,24 +300,7 @@ class ConversationRepository:
                 if _is_archived(data):
                     continue
 
-                msg: dict[str, Any] = {
-                    'id': doc.id,
-                    'role': data.get('role', 'user'),
-                    'content': data.get('content', '')
-                }
-                if 'tool_calls' in data:
-                    msg['tool_calls'] = data['tool_calls']
-                if 'tool_call_id' in data:
-                    msg['tool_call_id'] = data['tool_call_id']
-                if 'attachments' in data:
-                    msg['attachments'] = data['attachments']
-                msg_room_id = (data.get('metadata') or {}).get('room_id')
-                if msg_room_id:
-                    msg['room_id'] = msg_room_id
-                # When it was written: a cleared room is active again only through newer talk.
-                msg['timestamp'] = data.get('timestamp')
-
-                messages_reversed.append(msg)
+                messages_reversed.append(_context_message(doc.id, data))
                 if len(messages_reversed) >= limit:
                     break
 
@@ -309,6 +313,28 @@ class ConversationRepository:
         except Exception as e:
             logger.error(f"[Repo] Error retrieving messages: {str(e)}", exc_info=True)
             return []
+
+    async def messages_since(
+        self, session_id: str, moment: datetime, *, limit: int
+    ) -> list[dict[str, Any]] | None:
+        """The messages written from `moment` on (included), oldest first, in the
+        shape of `get_context`. None when more than `limit` rows are there,
+        archived ones counted. Errors propagate: a failed read is not an empty chat.
+        """
+        query = (
+            self._get_async_db()
+            .collection('sessions')
+            .document(session_id)
+            .collection('messages')
+            .where(filter=FieldFilter('timestamp', '>=', moment))
+            .order_by('timestamp', direction=async_firestore.Query.ASCENDING)
+            .limit(limit + 1)
+        )
+        docs = [doc async for doc in query.stream()]
+        if len(docs) > limit:
+            return None
+        rows = [(doc.id, doc.to_dict() or {}) for doc in docs]
+        return [_context_message(doc_id, data) for doc_id, data in rows if not _is_archived(data)]
 
     async def list_for_admin(self, session_id: str, limit: int) -> list[dict[str, Any]]:
         """The newest `limit` stored rows of the session, oldest first, each with
