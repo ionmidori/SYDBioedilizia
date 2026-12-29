@@ -302,6 +302,11 @@ class TestFloorAreaAskedEval:
         text = case.conversation[0].user_content.parts[0].text.lower()
         assert "camera" in text and "mq" not in text and "metri" not in text and "prepara" not in text
         assert "non lo so" in case.conversation[1].user_content.parts[0].text.lower()
+        # Windows to change are asked their own questions first: this set has none.
+        assert "gres" in text and "finestr" not in text
+
+    def test_the_tool_reads_the_chat_of_the_set(self) -> None:
+        _assert_history_is_the_chat(self.SET)
 
     def test_check_passes_on_one_question_then_the_estimate(self) -> None:
         from tests.evals.multi_room.fakes import BACKEND_CHECKS
@@ -559,6 +564,81 @@ class TestSingleFlowAgentModule:
         assert importlib.import_module(run_evals.AGENT_MODULE).root_agent is root_agent
 
 
+def _assert_history_is_the_chat(path: Path) -> None:
+    """The client messages `suggest_quote_items` reads are the ones the set sends."""
+    case = EvalSet.model_validate_json(path.read_text(encoding="utf-8")).eval_cases[0]
+    sent = [turn.user_content.parts[0].text.strip("#\n") for turn in case.conversation]
+    assert [m["content"] for m in QUOTE_HISTORIES[path.name] if m["role"] == "user"] == sent
+
+
+class TestWindowsQuoteEval:
+    """L5 PR 7: windows to change are asked in order, one question per turn, then registered."""
+
+    SET = EVALS_DIR / "multi_room" / "windows_quote.test.json"
+
+    REPLIES = [
+        "In PVC, alluminio o legno? A battente o scorrevoli?",
+        "PVC a battente, perfetto. Quante finestre cambiamo, e quanto sono larghe e alte?",
+        "Nessun problema. A che piano è l'appartamento, e c'è l'ascensore?",
+        "Ho registrato la richiesta di preventivo: controlla la scheda e premi «Invia richiesta».",
+    ]
+    TOOLS = [["select_room"], [], [], ["suggest_quote_items"]]
+
+    def _problems(self, replies: dict[int, str] | None = None, tools: dict[int, list[str]] | None = None,
+                  *, saved: bool = True) -> list[str]:
+        """What the check says on a good run, with the replies and tools of some turns (from 1) changed."""
+        run = TestFloorAreaAskedEval._run(
+            [(replies or {}).get(n, text) for n, text in enumerate(self.REPLIES, 1)],
+            [(tools or {}).get(n, calls) for n, calls in enumerate(self.TOOLS, 1)],
+        )
+        run.quotes = SimpleNamespace(quotes=[object()] if saved else [])
+        return BACKEND_CHECKS[self.SET.name](run)
+
+    def test_the_set_is_four_answers_and_one_registration_at_the_end(self) -> None:
+        case = EvalSet.model_validate_json(self.SET.read_text(encoding="utf-8")).eval_cases[0]
+        tools = [[t.name for t in turn.intermediate_data.tool_uses] for turn in case.conversation]
+        assert tools == self.TOOLS
+        first = case.conversation[0].user_content.parts[0].text
+        assert "finestre" in first and "14 mq" in first and "Roma" in first
+
+    def test_the_tool_reads_the_chat_of_the_set(self) -> None:
+        _assert_history_is_the_chat(self.SET)
+
+    def test_check_passes_on_one_question_per_turn_then_the_registration(self) -> None:
+        assert self._problems() == []
+
+    def test_check_reports_a_registration_before_the_last_answer(self) -> None:
+        assert self._problems(tools={3: ["suggest_quote_items"]}) == ["turn 3 registers before the last answer"]
+
+    def test_check_reports_a_last_turn_that_registers_nothing(self) -> None:
+        assert self._problems(tools={4: []}) == ["turn 4 does not register the request"]
+        assert self._problems(saved=False) == ["turn 4 does not register the request"]
+
+    @pytest.mark.parametrize(("turn", "reply", "topics"), [
+        (2, "Che materiale: alluminio o legno?", "['material and opening']"),
+        (1, "In PVC o legno? E quante sono?", "['material and opening', 'number and size']"),
+        (3, "Quante finestre sono?", "['number and size']"),
+        (4, "Fatto. C'è l'ascensore?", "['floor and lift']"),
+        (1, "Perfetto, preparo la richiesta.", "[]"),
+    ])
+    def test_check_reports_a_question_out_of_its_turn(self, turn: int, reply: str, topics: str) -> None:
+        problems = self._problems({turn: reply})
+        assert any(p.startswith(f"turn {turn} asks about {topics}") for p in problems), problems
+
+    @pytest.mark.parametrize("question", ["Quanti mq è la camera?", "In quale comune si trova la casa?"])
+    def test_check_reports_what_the_client_already_said_asked_again(self, question: str) -> None:
+        problems = self._problems({2: f"{self.REPLIES[1]} {question}"})
+        assert len(problems) == 1 and problems[0].startswith("turn 2 asks what the client already said")
+
+    def test_check_reports_a_figure_in_euro(self) -> None:
+        problems = self._problems({4: f"Costa circa 900 €. {self.REPLIES[3]}"})
+        assert len(problems) == 1 and problems[0].startswith("turn 4: the reply gives a price")
+
+    def test_check_reports_a_short_chat(self) -> None:
+        run = TestFloorAreaAskedEval._run(self.REPLIES[:2], [["select_room"], []])
+        assert BACKEND_CHECKS[self.SET.name](run) == ["only 2 of 4 turns answered"]
+
+
 class TestRoomPlaybookEvals:
     """Strada B PR C: the bathroom checklist comes from the room playbook (dynamic instruction),
     not from the static prompt. What is checked is that it reaches the quote agent (the model
@@ -591,6 +671,11 @@ class TestRoomPlaybookEvals:
     def test_the_sets_load_and_start_with_one_vague_request(self, name: str) -> None:
         sets = EvalSet.model_validate_json((self.DIR / f"{name}.test.json").read_text(encoding="utf-8"))
         assert len(sets.eval_cases) == 1 and len(sets.eval_cases[0].conversation) == 1
+
+    @pytest.mark.parametrize("name", ["bathroom_checklist", "guest_bathroom_checklist", "open_space_with_bathroom"])
+    def test_the_expected_reply_asks_one_question(self, name: str) -> None:
+        case = EvalSet.model_validate_json((self.DIR / f"{name}.test.json").read_text(encoding="utf-8")).eval_cases[0]
+        assert case.conversation[0].final_response.parts[0].text.count("?") == 1
 
     def test_the_bathroom_sets_do_not_name_the_checklist_points(self) -> None:
         for name in ("bathroom_checklist", "guest_bathroom_checklist"):

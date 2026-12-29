@@ -45,7 +45,7 @@
           "final_response": {
             "parts": [
               {
-                "text": "Perfetto! Il pavimento attuale va rimosso del tutto o ci posiamo sopra? Le pareti sono intonacate o rivestite?"
+                "text": "Perfetto! In che comune si trova la casa?"
               }
             ],
             "role": "model"
