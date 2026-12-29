@@ -189,6 +189,12 @@ class Settings(BaseSettings):
     )
     THINKING_LEVEL_ROOM_SCOPE: str | None = Field(default="minimal")
     QUOTE_ROOM_SCOPE_TIMEOUT_SECONDS: float = Field(default=8.0, gt=0)
+    # What the other photos of a room add to its reference photo
+    # (src/vision/photo_difference.py): a short note, on the light model.
+    MODEL_PHOTO_DIFF: str | None = Field(
+        default=None, description="Room photo comparison. Falls back to CHAT_MODEL_VERSION."
+    )
+    THINKING_LEVEL_PHOTO_DIFF: str | None = Field(default="minimal")
     # Per-call limits for the chat agents. Unset = SDK defaults (no timeout, no retry).
     LLM_TIMEOUT_SECONDS: float | None = Field(
         default=30.0,
@@ -364,7 +370,7 @@ class Settings(BaseSettings):
     # Photos of a room measured when one is filed or the client picks it (services/room_photo_vision.py)
     ROOM_VISION_ENABLED: bool = Field(default=True)
     ROOM_VISION_MAX_PHOTOS: int = Field(
-        default=4, ge=1, description="Photos read per room: the reference one and the others compared with it."
+        default=3, ge=1, description="Photos read per room: the reference one and the others compared with it."
     )
     PHOTO_DIFF_TIMEOUT_SECONDS: float = Field(default=45.0, gt=0)
 

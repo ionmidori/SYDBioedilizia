@@ -108,10 +108,10 @@ MEASURES = json.dumps({
 })
 
 
-@pytest.mark.parametrize(("module", "call", "text"), [
-    (measure_room, _measure, MEASURES),
-    (photo_difference, _difference, "una finestra"),
-    (quote_tools, _delta, "- Posa pavimento"),
+@pytest.mark.parametrize(("module", "call", "text", "setting"), [
+    (measure_room, _measure, MEASURES, "THINKING_LEVEL_VISION"),
+    (photo_difference, _difference, "una finestra", "THINKING_LEVEL_PHOTO_DIFF"),
+    (quote_tools, _delta, "- Posa pavimento", "THINKING_LEVEL_VISION"),
 ])
 @pytest.mark.parametrize(("level", "expected"), [
     ("low", types.ThinkingConfig(thinking_level=types.ThinkingLevel.LOW)),
@@ -119,11 +119,13 @@ MEASURES = json.dumps({
 ])
 async def test_the_photo_helpers_think_as_configured(
     monkeypatch: pytest.MonkeyPatch, module: object, call: Callable[[], Awaitable[object]], text: str,
-    level: str | None, expected: types.ThinkingConfig | None,
+    setting: str, level: str | None, expected: types.ThinkingConfig | None,
 ) -> None:
     """Without a level the model thinks at its own default (medium), billed as output:
     2,825 thinking tokens for a two-token answer (production logs, Dec 2026)."""
-    monkeypatch.setattr(settings, "THINKING_LEVEL_VISION", level)
+    for other in ("THINKING_LEVEL_VISION", "THINKING_LEVEL_PHOTO_DIFF"):
+        monkeypatch.setattr(settings, other, "high")
+    monkeypatch.setattr(settings, setting, level)
     generate = AsyncMock(return_value=_response(text))
     monkeypatch.setattr(module, "get_genai_client", lambda: _client(generate))
     assert await call()

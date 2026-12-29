@@ -47,6 +47,7 @@ class ModelRole(StrEnum):
     SUMMARIZER = "summarizer"
     CHANGE_CHECK = "change_check"
     ROOM_SCOPE = "room_scope"
+    PHOTO_DIFF = "photo_diff"
     IMAGE = "image"
     TRANSCRIBE = "transcribe"
 

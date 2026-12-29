@@ -3,7 +3,7 @@
 Test chat of 18/11: several photos at once got a full analysis in the same turn,
 and the quote measured the photo again later. Now the turn only lists the rooms
 (prompt rule 2bis); when a room is picked (`select_room`), the room's reference
-photo is measured, and each other photo is compared with it, one at a time.
+photo is measured, and each other photo is compared with it, all together.
 The estimate is stored on the room, so the quote reuses it (also after a
 restart) and the brief shows it as an estimate, never as the client's value.
 """
@@ -14,6 +14,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from pydantic import ValidationError
 from src.adk import tools
+from src.core.config import Settings
+from src.core.exceptions import ImageTooLargeError
 from src.db import transactions
 from src.repositories import room_repository
 from src.repositories.room_repository import RoomRepository
@@ -127,21 +129,44 @@ async def test_the_reference_photo_is_measured_and_each_other_photo_compared_wit
     assert saved.notes == ["nota f3", "nota f2"]
 
 
-async def test_the_comparisons_run_one_at_a_time(env):
-    running: list[int] = []
+async def test_the_comparisons_run_together(env):
+    started: list[bytes] = []
+    both_open = asyncio.Event()
 
-    async def difference(*_args):
-        running.append(1)
-        assert len(running) == 1
-        await asyncio.sleep(0)
-        running.pop()
-        return ""
+    async def difference(_ref, _rm, other, _om):
+        started.append(other)
+        if len(started) == 2:
+            both_open.set()
+        await asyncio.wait_for(both_open.wait(), timeout=1)
+        if other.endswith(b"f2.jpg"):
+            await asyncio.sleep(0.01)  # ends after the other one
+        return f"nota {other.decode()[-6:-4]}"
 
     calls = env(_room(), [_file("f3"), _file("f2"), _file("f1")], difference=AsyncMock(side_effect=difference))
     assert await vision.estimate_room(PROJECT, ROOM) == "ok"
-    assert calls.difference.await_count == 2
-    # A photo that adds nothing leaves no note.
+    # In the photos' order, whichever call ends first.
+    assert calls.repo.update_photo_estimate.await_args.args[2].notes == ["nota f2", "nota f1"]
+
+
+async def test_a_photo_that_adds_nothing_leaves_no_note(env):
+    calls = env(_room(), [_file("f2"), _file("f1")], difference=AsyncMock(return_value=""))
+    assert await vision.estimate_room(PROJECT, ROOM) == "ok"
     assert calls.repo.update_photo_estimate.await_args.args[2].notes == []
+
+
+async def test_a_photo_too_large_to_compare_keeps_the_others(env):
+    async def difference(_ref, _rm, other, _om):
+        if other.endswith(b"f2.jpg"):
+            raise ImageTooLargeError()
+        return "parete con finestra"
+
+    calls = env(_room(), [_file("f3"), _file("f2"), _file("f1")], difference=AsyncMock(side_effect=difference))
+    assert await vision.estimate_room(PROJECT, ROOM) == "ok"
+    assert calls.repo.update_photo_estimate.await_args.args[2].notes == ["parete con finestra"]
+
+
+def test_a_room_is_read_from_three_photos_at_most():
+    assert Settings.model_fields["ROOM_VISION_MAX_PHOTOS"].default == 3
 
 
 async def test_renders_and_videos_are_never_read(env):
