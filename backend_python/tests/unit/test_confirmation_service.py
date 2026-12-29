@@ -30,14 +30,17 @@ from src.schemas.intervention_spec import (
     StoredExtraItem,
     StoredMeasure,
     StoredPackage,
+    StoredPackageChoice,
 )
 from src.schemas.quote import QuoteItem, QuoteRoom, RevisionRoomSpec
 from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, RoomSchema
 from src.schemas.windows import StoredWindow
 from src.services import confirmation_service
+from src.services.assembly_library import load_library
 from src.services.confirmation_service import confirm_section, confirmation_state, recalculate_after_clear
 from src.services.intervention_expansion import ACTION_LABELS
 from src.services.pricing_service import PricingService
+from src.services.quote_build import expand_stored_spec, price_book_units
 from src.services.quote_carry_over import LEGACY_SECTION_ID, CurrentQuote
 from src.services.quote_drafts import DraftSaveOutcome, DraftSaveResult, QuoteStatusView
 from src.services.quoted_works import team_line_note
@@ -1129,3 +1132,98 @@ async def test_a_card_older_than_the_removal_of_the_windows_is_told_they_changed
 
     assert (error.value.status_code, error.value.error_code) == (409, "WINDOWS_CHANGED")
     assert mocks["stored"]["bagno1"] == BAGNO
+
+
+# ── The choices of a package (L5, PR 5) ──────────────────────────────────────
+
+FLOOR = _spec(StoredMeasure(name="mq", value=10, source="declared"), package="ASM-PAVIMENTO")
+
+
+def _chosen(option: str, choice: str = "posa_pavimento", assembly_id: str = "ASM-PAVIMENTO") -> ConfirmationUpdate:
+    return ConfirmationUpdate.model_validate(
+        {"package_choices": [{"assembly_id": assembly_id, "choice": choice, "option": option}]}
+    )
+
+
+def _floor_lines(saved: AsyncMock) -> dict[str, float]:
+    """Every line of the quote: the one room's, and its container in "Generale"."""
+    return {i.sku: i.qty for i in _saved_quote(saved).items}
+
+
+def _debris_share(spec: RoomInterventionSpec) -> Decimal | None:
+    """The room's share of a container; the quote takes the debris away in whole trips."""
+    library = load_library()
+    assert library is not None
+    lines = expand_stored_spec(spec, library, price_book_units(), room_type="bagno").lines
+    return next((line.qty for line in lines if line.sku == "SMAL-001"), None)
+
+
+def _defaults(saved: AsyncMock) -> list[str]:
+    return [w.message for w in saved.await_args.args[3].ai_warnings if w.kind == "choice_defaulted"]
+
+
+async def test_the_card_asks_to_demolish_or_lay_over() -> None:
+    with _project({"bagno1": FLOOR}, _draft()):
+        [section] = (await confirmation_state(PID)).sections
+
+    assert [c.choice for c in section.package_choices] == ["posa_pavimento", "materiale_pavimento"]
+    laying = section.package_choices[0]
+    assert (laying.assembly_id, laying.label) == ("ASM-PAVIMENTO", "Posa del pavimento")
+    assert [(o.option, o.label) for o in laying.options] == [
+        ("togliere", "Togliere il vecchio"), ("sopra", "Posare sopra")
+    ]
+
+
+async def test_an_unanswered_choice_uses_the_default_and_warns() -> None:
+    with _project({"bagno1": FLOOR}, _draft()) as mocks:
+        result = await confirm_section(PID, UID, "bagno1", _measure("mq", 10))
+
+    [section] = result.state.sections
+    assert not section.pending
+    laying = section.package_choices[0]
+    assert (laying.option, laying.confirmed, laying.defaulted) == ("togliere", False, True)
+    assert any("va demolito" in message for message in _defaults(mocks["saved"]))
+
+
+async def test_a_confirmed_choice_recalculates_without_the_model() -> None:
+    with _project({"bagno1": FLOOR}, _draft()) as mocks:
+        over = await confirm_section(PID, UID, "bagno1", _chosen("sopra"))
+        lines = _floor_lines(mocks["saved"])
+        assert {"DEM-002", "PAV-004", "SMAL-001", "SMAL-003"}.isdisjoint(lines) and lines["PAV-001"] == 10
+        stored = mocks["stored"]["bagno1"]
+        assert _debris_share(stored) is None
+        assert stored.package_choices == [
+            StoredPackageChoice(assembly_id="ASM-PAVIMENTO", choice="posa_pavimento", option="sopra")
+        ]
+        assert stored.packages[0].conditions == ["if_sopra_esistente"]
+        laying = over.state.sections[0].package_choices[0]
+        assert (laying.option, laying.confirmed, laying.defaulted) == ("sopra", True, False)
+
+        await confirm_section(PID, UID, "bagno1", _chosen("togliere"))
+
+    lines = _floor_lines(mocks["saved"])
+    assert (lines["DEM-002"], lines["PAV-004"], lines["SMAL-003"]) == (10, 10, 2)
+    assert _debris_share(mocks["stored"]["bagno1"]) == Decimal("0.57")
+    assert [c.option for c in mocks["stored"]["bagno1"].package_choices] == ["togliere"]
+
+
+async def test_confirming_the_default_drops_its_warning() -> None:
+    with _project({"bagno1": FLOOR}, _draft()) as mocks:
+        await confirm_section(PID, UID, "bagno1", _chosen("togliere"))
+
+    assert not any("va demolito" in message for message in _defaults(mocks["saved"]))
+    assert _floor_lines(mocks["saved"])["DEM-002"] == 10
+
+
+@pytest.mark.parametrize("update", [
+    pytest.param(_chosen("sopra", assembly_id="ASM-CUCINA-FULL"), id="package-not-in-the-section"),
+    pytest.param(_chosen("marmo", choice="materiale_pavimento"), id="unknown-option"),
+    pytest.param(_chosen("gres", choice="caldaia"), id="unknown-choice"),
+])
+async def test_an_option_of_another_package_is_rejected(update: ConfirmationUpdate) -> None:
+    with _project({"bagno1": FLOOR}, _draft()) as mocks, pytest.raises(AppException) as error:
+        await confirm_section(PID, UID, "bagno1", update)
+
+    assert (error.value.status_code, error.value.error_code) == (422, "CONFIRMATION_INVALID")
+    mocks["store"].update.assert_not_awaited()
+    mocks["saved"].assert_not_awaited()

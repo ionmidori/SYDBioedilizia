@@ -22,6 +22,7 @@ from src.schemas.intervention_spec import (
     StoredExtraItem,
     StoredMeasure,
     StoredPackage,
+    StoredPackageChoice,
 )
 from src.schemas.quote import QuoteItem, RevisionRoomSpec
 from src.schemas.windows import StoredWindow
@@ -273,6 +274,24 @@ async def test_restoring_a_version_keeps_the_confirmed_windows() -> None:
     await _restore(db, 1, expected=2)
 
     assert (await _specs(db))["bagno1"].windows == card
+
+
+async def test_restoring_a_version_keeps_the_confirmed_choice() -> None:
+    """The earlier spec demolished the floor: the client chose on the card to lay over it since."""
+    def floor(at: int, condition: str, **fields: Any) -> RoomInterventionSpec:
+        package = StoredPackage(assembly_id="ASM-PAVIMENTO", conditions=[condition])
+        return _bath(at, packages=[package], **fields)
+
+    before = floor(0, "if_demolizione")
+    over = StoredPackageChoice(assembly_id="ASM-PAVIMENTO", choice="posa_pavimento", option="sopra")
+    db = _home(before)
+    _put_draft(db, 1, before)
+    await _apply(db, floor(4, "if_sopra_esistente", package_choices=[over]))
+    await _restore(db, 1, expected=2)
+
+    stored = (await _specs(db))["bagno1"]
+    assert stored.package_choices == [over] and stored.packages[0].conditions == ["if_sopra_esistente"]
+    assert "DEM-002" not in _bathroom((await _with_the_kitchen(db)).quote.items)
 
 
 async def test_restoring_a_version_drops_the_check_on_its_old_windows() -> None:
