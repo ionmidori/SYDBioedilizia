@@ -182,11 +182,12 @@ def resolve_windows(
     said: Sequence[WindowSaid], photo: Sequence[StoredWindow], confirmed: Sequence[StoredWindow]
 ) -> list[StoredWindow]:
     """The unit's rows, never empty: the card's replace everything; else the chat's, completed
-    by the photo; a kind only the photo saw joins them when the client gave no number."""
+    by the photo. The photo never adds a kind nobody asked (the client may want to keep it):
+    with none said, only the windows it saw are taken."""
     if confirmed:
         return list(confirmed)
     if not said:
-        return list(photo[:WINDOWS_MAX]) or [_one_reserve_window()]
+        return [row for row in photo if row.kind == "finestra"][:WINDOWS_MAX] or [_one_reserve_window()]
     rows = [
         row
         for entry in said
@@ -195,8 +196,15 @@ def resolve_windows(
             alone=sum(other.kind == entry.kind for other in said) == 1,
         )
     ]
-    if all(entry.count is None for entry in said):
-        rows += [p for p in photo if p.kind not in {entry.kind for entry in said}]
+    return rows[:WINDOWS_MAX]
+
+
+def _with_stored(said: Sequence[WindowSaid], stored: Sequence[StoredWindow]) -> list[StoredWindow]:
+    """What the chat says now, completed by the stored rows. A stored kind it does not name
+    was asked before: it stays while the chat gives no number."""
+    rows = resolve_windows(said, stored, ())
+    if said and all(entry.count is None for entry in said):
+        rows += [row for row in stored if row.kind not in {entry.kind for entry in said}]
     return rows[:WINDOWS_MAX]
 
 
@@ -236,10 +244,10 @@ def unit_windows(
     confirmed = confirmed_group(stored)
     if confirmed or not photo:
         known = [row for row in stored if row.width_m is not None or row.count_source != "reserve"]
-        return resolve_windows(said, known, confirmed)
+        return confirmed or _with_stored(said, known)
     chat = _from_the_chat(stored)
     if said:
-        chat = resolve_windows(said, chat, ())
+        chat = _with_stored(said, chat)
     return resolve_windows(_as_said(chat), photo, ())
 
 
@@ -254,6 +262,15 @@ def _matches(entry: WindowSaid, rows: Sequence[StoredWindow]) -> bool:
     ]
     counts = {row.count for row in alike} | {sum(row.count for row in alike)}
     return bool(alike) and (entry.count is None or entry.count in counts)
+
+
+def unasked_notes(rows: Sequence[WindowRow], seen: Sequence[WindowRow]) -> list[str]:
+    """The team's check for a kind the photo shows and the client did not ask: never priced."""
+    asked = {row.kind for row in rows}
+    return [
+        f"La foto mostra anche {PLURAL[kind].lower()} che il cliente non ha chiesto: non calcolate, da chiedere"
+        for kind in _KINDS if rows and kind not in asked and any(row.kind == kind for row in seen)
+    ]
 
 
 def window_text(entry: WindowSaid | WindowRow) -> str:

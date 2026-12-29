@@ -109,6 +109,7 @@ from src.services.room_mentions import message_rooms
 from src.services.room_photo_vision import photo_estimate_block, schedule_room_vision
 from src.services.room_sku_domain import excluded_domains
 from src.services.spec_confirmation import (
+    WINDOWS_CHECK,
     apply_confirmations,
     capped_checks,
     choice_check_items,
@@ -125,6 +126,7 @@ from src.services.window_measures import (
     about_windows,
     groups_note,
     photo_rows,
+    unasked_notes,
     unit_windows,
     windows_need_the_photo,
 )
@@ -1029,6 +1031,8 @@ def _build_spec(
             *calculated, *repeated, *(StoredAdminCheck(message=note) for note in work_notes),
             # The card recomputes from the rows the spec keeps: what was left out stays said.
             *(StoredAdminCheck(message=note) for note in groups_note(analysis.windows) if expansion.windows),
+            *(StoredAdminCheck(message=note, measure=WINDOWS_CHECK)
+              for note in unasked_notes(expansion.windows, photo_rows(unit.photo))),
         ]),
     })
 
@@ -1176,10 +1180,12 @@ def _expansion(
     # Nothing said, stored or seen: `expand` takes the reserve.
     windows = unit_windows(for_expansion.windows, rows, seen) if for_expansion.windows or rows or seen else []
     requests = merge_requests(stored.client_requests if stored is not None else [], analysis.client_requests)
-    return expand_checked(
+    expansion = expand_checked(
         for_expansion, library or _NO_LIBRARY, price_book_units(), used, requests,
         quoted_skus=quoted_skus, room_type=room_type, prezzario=prezzario, windows=windows,
     )
+    unasked = [ExpansionWarning("admin_check", note) for note in unasked_notes(expansion.windows, seen)]
+    return replace(expansion, warnings=[*expansion.warnings, *unasked])
 
 
 _OFF_BOOK_CHARS = 120  # a manual work is one short line for the technician

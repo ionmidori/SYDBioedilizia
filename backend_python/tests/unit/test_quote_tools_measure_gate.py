@@ -384,3 +384,14 @@ async def test_a_stored_estimate_is_used_and_read_again_only_if_it_never_looked_
 
     assert await _window_talk(room) == (0, scheduled)
 
+
+async def test_a_french_window_seen_and_not_asked_is_told_to_the_team_and_not_priced() -> None:
+    door = PhotoWindow(kind="porta_finestra", count=1, width_m=1.0, height_m=2.3)
+
+    built = await _window_quote(_windows_analysis(), photo=_photo_of(_TWO_SEEN, door))
+
+    assert built["qty"]["INF-FIN-003"] == 3.36 and "INF-PFI-001" not in built["qty"]
+    assert [w.kind for w in built["spec"].windows] == ["finestra"]
+    [check] = [c for c in built["spec"].admin_checks if "non ha chiesto" in c.message]
+    assert check.measure == "n_finestre"  # saving the rows on the card answers it
+    assert [w.message for w in built["request"].ai_warnings].count(check.message) == 1

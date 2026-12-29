@@ -90,11 +90,22 @@ def test_the_client_size_wins_over_the_photo() -> None:
     assert (row.count, row.width_m, row.height_m) == (2, 1.20, 1.40)
 
 
-def test_a_photo_kind_the_client_did_not_count_is_not_added_to_a_counted_list() -> None:
-    door = _row(1, 1.00, 2.30, kind="porta_finestra")
+@pytest.mark.parametrize(("said", "kinds"), [
+    ([_said(2)], ["finestra"]),
+    ([_said()], ["finestra"]),
+    ([_said(kind="porta_finestra")], ["porta_finestra"]),
+    ([], ["finestra"]),
+])
+def test_the_photo_never_adds_a_kind_nobody_asked(said: list[WindowSaid], kinds: list[str]) -> None:
+    seen = [_row(1, 1.20, 1.40), _row(1, 1.00, 2.30, kind="porta_finestra")]
 
-    assert [r.kind for r in resolve_windows([_said(2)], [door], [])] == ["finestra"]
-    assert [r.kind for r in resolve_windows([_said()], [door], [])] == ["finestra", "porta_finestra"]
+    assert [r.kind for r in resolve_windows(said, seen, [])] == kinds
+
+
+def test_a_french_window_only_in_the_photo_is_not_priced_for_a_window() -> None:
+    [row] = resolve_windows([], [_row(1, 1.00, 2.30, kind="porta_finestra")], [])
+
+    assert (row.kind, row.size_source) == ("finestra", "reserve")
 
 
 def test_the_card_rows_win_over_everything() -> None:
@@ -438,14 +449,23 @@ def test_what_nobody_said_is_replaced_by_the_photo(stored: list[StoredWindow]) -
     assert _detail(rows) == [("finestra", 3, "photo", 1.10, "photo", None)]
 
 
-def test_a_french_window_named_in_chat_stays_beside_the_photo_windows() -> None:
+def test_the_photo_windows_do_not_join_a_french_window_named_in_chat() -> None:
     stored = [_row(1, kind="porta_finestra", size="reserve", number="reserve")]
 
     rows = unit_windows([], stored, [_row(2, 1.10, 1.30)])
 
-    assert _detail(rows) == [
-        ("porta_finestra", 1, "reserve", None, "reserve", None),
-        ("finestra", 2, "photo", 1.10, "photo", None),
+    assert _detail(rows) == [("porta_finestra", 1, "reserve", None, "reserve", None)]
+
+
+@pytest.mark.parametrize("photo", [[], [_row(1, 1.10, 1.30)]], ids=["no_photo", "photo"])
+def test_a_stored_kind_stays_when_the_chat_names_only_the_other(photo: list[StoredWindow]) -> None:
+    """Asked in an earlier turn: still asked."""
+    stored = [_row(1, 1.00, 2.30, kind="porta_finestra", size="declared", number="reserve")]
+
+    rows = unit_windows([_said(opening=None)], stored, photo)
+
+    assert [(r.kind, r.width_m) for r in rows] == [
+        ("finestra", photo[0].width_m if photo else None), ("porta_finestra", 1.00),
     ]
 
 
@@ -502,3 +522,12 @@ def test_a_size_said_without_a_number_keeps_every_window_of_the_photo(seen: tupl
 
     assert (row.count, row.count_source, row.width_m, row.size_source) == (count, "photo", 1.00, "declared")
 
+
+def test_the_team_hears_of_a_kind_seen_and_not_asked() -> None:
+    door = _row(1, 1.00, 2.30, kind="porta_finestra")
+
+    assert module.unasked_notes([_row()], [_row(), door]) == [
+        "La foto mostra anche porte-finestre che il cliente non ha chiesto: non calcolate, da chiedere"
+    ]
+    assert module.unasked_notes([door], [door]) == []
+    assert module.unasked_notes([], [door]) == []
