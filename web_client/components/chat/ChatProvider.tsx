@@ -24,7 +24,7 @@ import { chatClearApi } from '@/lib/chat-clear-api';
 import { markChatFinish, markChatFirstText, markChatSend } from '@/lib/chat/latency';
 import { isChatFrozenError } from '@/lib/chat/chat-moved';
 import { hasVisibleText } from '@/lib/chat/message-text';
-import { WELCOME_MESSAGE } from '@/lib/chat/messages';
+import { getMessageText, WELCOME_MESSAGE } from '@/lib/chat/messages';
 import { HIDDEN_METADATA, SIGNAL_TEXT, withoutHidden, type ChatEvent } from '@/lib/chat/hidden-message';
 import { ChatSwitchError } from '@/lib/chat/chat-switch-error';
 import type { ClearChatResponse } from '@/types/chat-clear';
@@ -205,6 +205,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     // The signal of the last turn, while it is the last turn: "Riprova" sends it again instead of
     // regenerating the previous reply (which would answer the client's older message twice).
     const lastSignalRef = useRef<ChatEvent | null>(null);
+    // The room the last turn or signal was sent from: "Riprova" stays there, whatever the chip says by then.
+    const lastRoomRef = useRef<string | null>(null);
     // A signal that came while a reply was streaming: sent once the chat is ready (two requests at
     // once would write two streams into the same messages, and share one agent session).
     const pendingSignalRef = useRef<ChatEvent | null>(null);
@@ -232,6 +234,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         if (switchingRef.current) throw new ChatSwitchError('Stai cambiando chat: scrivi tra un attimo.');
         lastTurnRef.current = { content: trimmed, attachments, data };
         lastSignalRef.current = null;
+        lastRoomRef.current = typeof data?.roomId === 'string' ? data.roomId : activeRoomId;
         setChatNotice(null);
 
         markChatSend();
@@ -298,12 +301,12 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
             console.error('[ChatProvider] SendMessage Error:', err);
             throw err;
         }
-    }, [user, sessionId, signInAnonymously, sdkSendMessage]);
+    }, [user, sessionId, activeRoomId, signInAnonymously, sdkSendMessage]);
 
     // -- SIGNAL: a turn the client starts by itself (the card confirmed), not a message of the client --
     // AI SDK v7: sendMessage({ text, metadata }, { body }). The message is hidden (metadata.hidden); the
     // backend takes the event from the body, never saves the turn, and gives the agent its own words.
-    const sendSignalNow = useCallback(async (event: ChatEvent) => {
+    const sendSignalNow = useCallback(async (event: ChatEvent, room: string | null = activeRoomId) => {
         if (!sessionId) {
             console.warn('[ChatProvider] Blocked signal before the chat id is known');
             return;
@@ -317,11 +320,13 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         // A refused signal must not send an older turn again (the chat-moved recovery reads this).
         lastTurnRef.current = null;
         lastSignalRef.current = event;
+        lastRoomRef.current = room;
         setChatNotice(null);
         markChatSend();
         await sdkSendMessage(
             { text: SIGNAL_TEXT, metadata: HIDDEN_METADATA },
-            { body: { event, ...(activeRoomId ? { roomId: activeRoomId } : {}) } },
+            // The key is there even with no room: the transport then adds none of its own.
+            { body: { event, roomId: room ?? undefined } },
         );
     }, [sessionId, activeRoomId, sdkSendMessage]);
     const sendSignal = useCallback(async (event: ChatEvent) => {
@@ -397,13 +402,20 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
             await refreshUserChat().catch(() => undefined);
             return;
         }
+        // A reply is on its way (an older banner can still be tapped): never two at once.
+        if (status === 'streaming' || status === 'submitted') return;
         // The last turn was a signal: send it again, not the client's previous message.
         if (lastSignalRef.current) {
-            await sendSignal(lastSignalRef.current);
+            await sendSignalNow(lastSignalRef.current, lastRoomRef.current);
             return;
         }
-        await regenerate();
-    }, [chatIdError, visibleError, refreshUserChat, regenerate, sendSignal]);
+        // With the body of the first send: the server reads the photos, videos and room only from it.
+        // Only for the message it belongs to: a newer one, synced from another device, is regenerated as it is.
+        const turn = lastTurnRef.current;
+        const asked = [...visibleMessages].reverse().find((message) => message.role === 'user');
+        const same = turn && (!asked || getMessageText(asked) === turn.content);
+        await regenerate(same ? { body: { ...turn.data, roomId: lastRoomRef.current ?? undefined } } : undefined);
+    }, [chatIdError, visibleError, status, visibleMessages, refreshUserChat, regenerate, sendSignalNow]);
 
     // Unified submit handler
     const handleSubmit = useCallback(async (e?: FormEvent) => {
