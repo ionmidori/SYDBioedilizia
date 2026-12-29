@@ -1140,3 +1140,58 @@ class TestFactory:
             db = r._get_db()
 
         assert db is mock_db
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# messages_since
+# ════════════════════════════════════════════════════════════════════════════
+
+def _at(minute: int) -> datetime:
+    return datetime(2026, 12, 29, 10, minute, tzinfo=UTC)
+
+
+def _messages_db(*messages: dict) -> FakeDb:
+    """Session "s1" holding messages m0, m1, ... one minute apart."""
+    db = FakeDb()
+    for i, data in enumerate(messages):
+        db.put("sessions", "s1", "messages", f"m{i}",
+               {"role": "user", "content": f"nota {i}", "timestamp": _at(i), **data})
+    return db
+
+
+async def test_messages_since_starts_at_the_moment_oldest_first(repo):
+    db = _messages_db({}, {"metadata": {"room_id": "r_bagno"}}, {"role": "assistant", "content": "Annotato."})
+    with patch.object(repo, "_get_async_db", return_value=db):
+        messages = await repo.messages_since("s1", _at(1), limit=10)
+
+    assert messages == [
+        {"id": "m1", "role": "user", "content": "nota 1", "room_id": "r_bagno", "timestamp": _at(1)},
+        {"id": "m2", "role": "assistant", "content": "Annotato.", "timestamp": _at(2)},
+    ]
+
+
+async def test_messages_since_leaves_out_archived_messages(repo):
+    db = _messages_db({}, {}, {"archived": True}, {})
+    with patch.object(repo, "_get_async_db", return_value=db):
+        messages = await repo.messages_since("s1", _at(1), limit=10)
+
+    assert [m["id"] for m in messages] == ["m1", "m3"]
+
+
+async def test_messages_since_more_than_the_limit_is_none(repo):
+    # The archived one counts too: the query cannot leave it out.
+    db = _messages_db({}, {"archived": True}, {})
+    with patch.object(repo, "_get_async_db", return_value=db):
+        assert await repo.messages_since("s1", _at(0), limit=2) is None
+        messages = await repo.messages_since("s1", _at(0), limit=3)
+
+    assert [m["id"] for m in messages] == ["m0", "m2"]
+
+
+async def test_messages_since_lets_a_firestore_error_through(repo):
+    db = MagicMock()
+    query = db.collection.return_value.document.return_value.collection.return_value
+    query.where.return_value = query.order_by.return_value = query.limit.return_value = query
+    query.stream.side_effect = ServiceUnavailable("firestore down")
+    with patch.object(repo, "_get_async_db", return_value=db), pytest.raises(ServiceUnavailable):
+        await repo.messages_since("s1", _at(0), limit=10)
