@@ -31,6 +31,7 @@ from src.services.quote_drafts import DraftSaveOutcome, DraftSaveResult
 from src.services.quoted_works import _always, add_quoted_works, quoted_works, team_line_checks, team_line_note
 from src.tools import quote_tools
 from src.utils.datetime_utils import utc_now
+from src.vision.measure_room import PhotoWindow, RoomMeasurements
 from tests.unit.test_quote_relay_proposal import RELAYED, WITH_THE_TEAM
 from tests.unit.test_room_quote import ROOMS, _earlier_call, _file, _project, _quote, _room, _s, _stored
 
@@ -1235,3 +1236,29 @@ async def test_a_window_work_beside_hand_quoted_windows_is_not_priced_from_the_p
                     spec=_new_windows_spec("if_alluminio"), words="Aggiungi un cancello")
 
     assert search.await_args.args[0] == ["Cancello in ferro"]
+
+
+_PHOTO_OF_TWO = RoomMeasurements(
+    room_type="camera", estimated_floor_mq=13, estimated_walls_mq=38, estimated_ceiling_mq=13,
+    estimated_perimeter_ml=15, confidence_score=0.8,
+    windows=[PhotoWindow(kind="finestra", count=2, width_m=1.2, height_m=1.4)],
+)
+
+
+@pytest.mark.parametrize(("number", "windows"), [("declared", 1), ("reserve", 2)])
+async def test_a_photo_that_arrives_later_keeps_the_quoted_works(number: str, windows: int) -> None:
+    """The number the client said holds; one nobody said is the photo's. Nothing leaves or comes twice."""
+    spec = _stored(
+        packages=SPEC.packages, measures=SPEC.measures,
+        windows=[{"kind": "finestra", "count": 1, "size_source": "reserve", "count_source": number}],
+    )
+    with _asked(NEW_FLOOR, spec=spec) as mocks:
+        mocks["measure"].return_value = quote_tools._Measurement("", _PHOTO_OF_TWO)
+        await _quote()
+
+    built = mocks["built"]()
+    lines = [item.sku for item in built.quote.items if item.room_id == "camera1"]
+    works = _works(built)
+    assert len(lines) == len(set(lines)) and {item.sku for item in QUOTED.items} <= set(lines)
+    assert (works[WINDOW], works["DEM-004"], works["MUR-004"], works["MUR-005"]) == (windows, windows, windows / 2, 38)
+
