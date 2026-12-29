@@ -185,6 +185,9 @@ class FakeCollection:
             elif op == ">=":
                 if actual is None or actual < value:
                     return False
+            elif op == ">":
+                if actual is None or actual <= value:
+                    return False
             elif op == "in":
                 if actual not in value:
                     return False

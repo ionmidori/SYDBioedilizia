@@ -30,10 +30,11 @@ from src.adk.session_context import (
 )
 from src.core.exceptions import ProjectFileNotFoundError, RoomLimitError, RoomNotFoundError
 from src.schemas.confirmation import ConfirmationState, SectionState
-from src.schemas.room import RoomSchema
+from src.schemas.room import PhotoEstimate, RoomSchema
 from src.services.quote_drafts import QuoteStatusView
 from src.tools import room_tools
 from src.utils.datetime_utils import utc_now
+from src.vision.measure_room import RoomMeasurements
 from tests.unit.test_adk_orchestrator import _make_text_event
 
 PROJECT = "proj-1"
@@ -416,6 +417,21 @@ async def test_state_delta_carries_the_room_index_and_the_active_room():
     delta = kwargs["state_delta"]
     assert [r["room_id"] for r in delta[ROOMS_STATE_KEY]] == ["r_cucina", "r_bagno"]
     assert delta[ACTIVE_ROOM_STATE_KEY] == "r_cucina"
+
+
+async def test_the_room_index_says_when_a_room_was_measured():
+    """`quote` reads it at its start instead of reading the rooms again."""
+    estimate = PhotoEstimate(
+        source_hash="0" * 64, reference_hash="0" * 64, at=utc_now(), net=True,
+        measurements=RoomMeasurements(
+            room_type="bagno", estimated_floor_mq=5, estimated_walls_mq=20, estimated_ceiling_mq=5,
+            estimated_perimeter_ml=9, windows=[],
+        ),
+    )
+    repo = _repo(list_rooms=[KITCHEN, BATH.model_copy(update={"photo_estimate": estimate})], find_file_by_storage_path=None)
+    _, kwargs, _ = await _run_turn(_request(), [], repo)
+    kitchen, bath = kwargs["state_delta"][ROOMS_STATE_KEY]
+    assert "measured_at" not in kitchen and bath["measured_at"] == estimate.at.isoformat()
 
 
 async def test_state_delta_carries_the_photos_of_the_turn_without_their_signature():

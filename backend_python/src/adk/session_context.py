@@ -38,6 +38,7 @@ The prompt is not the control: premium tools re-check login server side
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime
 from typing import Any, Literal
 
 from google.adk.agents.readonly_context import ReadonlyContext
@@ -141,9 +142,13 @@ def turn_message_entry(message_id: str | None, room_id: str | None, photos: Sequ
     return {**entry, "photos": list(photos)} if photos else entry
 
 
-def room_index_entry(room_id: str, label: str, room_type: str, summary: str | None = None) -> dict[str, str]:
-    """One row of the room index kept in the session state."""
-    return {"room_id": room_id, "label": label, "room_type": room_type, "summary": summary or ""}
+def room_index_entry(
+    room_id: str, label: str, room_type: str, summary: str | None = None, *, measured_at: datetime | None = None
+) -> dict[str, str]:
+    """One row of the room index kept in the session state. `measured_at` (when its photos
+    were measured, `room_photo_vision.measured_at`) is not shown to the model."""
+    entry = {"room_id": room_id, "label": label, "room_type": room_type, "summary": summary or ""}
+    return entry if measured_at is None else {**entry, "measured_at": measured_at.isoformat()}
 
 
 def house_quote_entry(view: QuoteStatusView | None) -> dict[str, Any]:
