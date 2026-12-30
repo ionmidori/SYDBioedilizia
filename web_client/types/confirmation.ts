@@ -120,6 +120,11 @@ export const confirmationStateSchema = z.object({
   // A change asked in the chat while the admin has the quote waits for the card's
   // button (POST /api/quote/{id}/proposal/submit).
   proposal_pending: z.boolean().default(false),
+  // The questions about the photo waiting for an answer: the chat holds the card back
+  // until they are answered (hooks/use-card-hold.ts).
+  photo_questions: z.array(z.string()).default([]),
+  // Which windows are counted as standard ones, shown above "Invia richiesta"; '' for none.
+  window_notice: z.string().default(''),
 });
 export type ConfirmationState = z.infer<typeof confirmationStateSchema>;
 

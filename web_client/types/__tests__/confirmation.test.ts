@@ -60,6 +60,8 @@ const STATE = {
   editable: true,
   precision: null,
   proposal_pending: false,
+  photo_questions: [],
+  window_notice: '',
 };
 
 describe('confirmation schemas (Golden Sync with schemas/confirmation.py)', () => {
@@ -72,6 +74,15 @@ describe('confirmation schemas (Golden Sync with schemas/confirmation.py)', () =
     const older: Record<string, unknown> = { ...STATE };
     delete older.proposal_pending;
     expect(confirmationStateSchema.parse(older).proposal_pending).toBe(false);
+  });
+
+  it('reads the open questions and the standard-window note, and none from a backend that does not say', () => {
+    const state = { ...STATE, photo_questions: ['Cambiamo tutte le finestre?'], window_notice: 'Ne calcolo 1.' };
+    expect(confirmationStateSchema.parse(state)).toEqual(state);
+    const older: Record<string, unknown> = { ...STATE };
+    delete older.photo_questions;
+    delete older.window_notice;
+    expect(confirmationStateSchema.parse(older)).toMatchObject({ photo_questions: [], window_notice: '' });
   });
 
   it('gives no windows and no package choices for a section of a backend that does not say', () => {
