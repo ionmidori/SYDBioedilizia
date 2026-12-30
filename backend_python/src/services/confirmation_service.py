@@ -385,8 +385,8 @@ async def _recalculate(
         archived_room_ids={r.room_id for r in units.rooms if r.cleared_at is not None},
         keep_archived=False,
         rest_of_home_quoted=any(b.section_id == DEFAULT_ROOM_ID and b.expansion.lines for b in builds),
-        # As from the chat: with the specs at hand, the old computed lines of "Generale" (debris,
-        # site costs) are not carried over when the sections no longer give them.
+        # As from the chat: once every other section has its spec, what "Generale" held and the
+        # sections no longer give (debris, site costs) is not carried over; the team's lines are.
         stored_specs={section.key: section.spec for section, _ in computed},
         team_lines=[i for i in current.items if i.manual_override] if current is not None else (),
     )

@@ -10,7 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - **Site debris after a change on the quote card**: choosing to lay the new floor over the old one,
   or restarting a room, now also removes the container and trip lines that are no longer needed, as
-  the chat already did. Lines added or edited by the technician stay.
+  the chat already did. Lines added or edited by the technician stay. A quote that also holds a room
+  or an older request with no saved choices can still keep its previous site lines.
 
 ### Security
 - **Origin protection (Vercel → Cloud Run)**: added raw-ASGI `EdgeOriginMiddleware` (gated by
