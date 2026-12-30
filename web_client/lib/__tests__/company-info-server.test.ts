@@ -86,6 +86,31 @@ describe('getCompanyInfo (server)', () => {
         );
     });
 
+    it('sends X-SYD-Edge-Secret when EDGE_PROXY_SECRET is set and omits it when unset', async () => {
+        const previous = process.env.EDGE_PROXY_SECRET;
+        try {
+            process.env.EDGE_PROXY_SECRET = 'ssr-edge-secret';
+            global.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => publicBody(seedFile.info) });
+            await getCompanyInfo();
+            expect(global.fetch).toHaveBeenCalledWith(
+                expect.stringMatching(/\/api\/content\/company-info$/),
+                expect.objectContaining({
+                    headers: { 'X-SYD-Edge-Secret': 'ssr-edge-secret' },
+                    next: { revalidate: COMPANY_INFO_REVALIDATE_SECONDS },
+                }),
+            );
+
+            delete process.env.EDGE_PROXY_SECRET;
+            global.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => publicBody(seedFile.info) });
+            await getCompanyInfo();
+            const [, init] = (global.fetch as jest.Mock).mock.calls[0];
+            expect(init.headers).toBeUndefined();
+        } finally {
+            if (previous === undefined) delete process.env.EDGE_PROXY_SECRET;
+            else process.env.EDGE_PROXY_SECRET = previous;
+        }
+    });
+
     it('never throws when the backend is down: the seed, then the last good copy', async () => {
         global.fetch = jest.fn().mockRejectedValue(new Error('timeout'));
         await expect(getCompanyInfo()).resolves.toBe(SEED_COMPANY_INFO);

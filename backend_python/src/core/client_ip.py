@@ -26,7 +26,7 @@ import hashlib
 import hmac
 import ipaddress
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING
@@ -41,7 +41,16 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 EDGE_SECRET_HEADER = "x-syd-edge-secret"
+EDGE_SECRET_HEADER_BYTES = b"x-syd-edge-secret"
 _MAX_SECRET_LENGTH = 256
+
+
+class EdgeSecretVerdict(StrEnum):
+    VALID = "valid"
+    MISSING = "missing"
+    INVALID = "invalid"
+    DUPLICATE = "duplicate"
+    MISCONFIGURED = "misconfigured"
 
 
 class IpSource(StrEnum):
@@ -79,13 +88,71 @@ def _valid_ip(value: str) -> str | None:
         return None
 
 
+def _has_control_bytes(raw: bytes) -> bool:
+    return any(b < 0x20 or b == 0x7F for b in raw)
+
+
+def _has_control_chars(text: str) -> bool:
+    return any(ord(c) < 0x20 or ord(c) == 0x7F for c in text)
+
+
+def single_edge_secret(values: Sequence[str]) -> str | None:
+    """Return the lone header value, or None when absent or duplicated."""
+    return values[0] if len(values) == 1 else None
+
+
+def single_edge_secret_bytes(raw_headers: Sequence[tuple[bytes, bytes]]) -> str | None:
+    """Extract a lone, well-formed X-SYD-Edge-Secret header from raw ASGI headers."""
+    values = [value for name, value in raw_headers if name.lower() == EDGE_SECRET_HEADER_BYTES]
+    if len(values) != 1:
+        return None
+    raw_value = values[0]
+    if not raw_value or len(raw_value) > _MAX_SECRET_LENGTH or _has_control_bytes(raw_value):
+        return None
+    try:
+        return raw_value.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
 def _secret_matches(presented: str | None, expected: tuple[str, ...]) -> bool:
-    if not presented or len(presented) > _MAX_SECRET_LENGTH:
+    if not presented or len(presented) > _MAX_SECRET_LENGTH or _has_control_chars(presented):
         return False
     given = presented.strip().encode("utf-8")
     # Every candidate is compared, so the time does not tell which one matched.
     matches = [hmac.compare_digest(given, secret.encode("utf-8")) for secret in expected]
     return any(matches)
+
+
+def verify_edge_secret_headers(
+    raw_headers: Sequence[tuple[bytes, bytes]],
+    *,
+    expected_secrets: Callable[[], tuple[str, ...]] = _configured_secrets,
+) -> EdgeSecretVerdict:
+    """Verify X-SYD-Edge-Secret on raw ASGI headers (constant-time, dual-secret).
+
+    Rejects missing, duplicate, overlong, non-UTF-8 and control-character values,
+    and returns MISCONFIGURED when no edge secret is configured on the backend.
+    """
+    expected = expected_secrets()
+    if not expected:
+        return EdgeSecretVerdict.MISCONFIGURED
+
+    values = [value for name, value in raw_headers if name.lower() == EDGE_SECRET_HEADER_BYTES]
+    if not values:
+        return EdgeSecretVerdict.MISSING
+    if len(values) > 1:
+        return EdgeSecretVerdict.DUPLICATE
+
+    raw_value = values[0]
+    if not raw_value or len(raw_value) > _MAX_SECRET_LENGTH or _has_control_bytes(raw_value):
+        return EdgeSecretVerdict.INVALID
+    try:
+        presented = raw_value.decode("utf-8")
+    except UnicodeDecodeError:
+        return EdgeSecretVerdict.INVALID
+
+    return EdgeSecretVerdict.VALID if _secret_matches(presented, expected) else EdgeSecretVerdict.INVALID
 
 
 def resolve_client_ip(
@@ -168,7 +235,7 @@ def request_guest_network_key(request: Request) -> str | None:
     """`guest_network_key` for a request: every X-Forwarded-For header joined."""
     return guest_network_key(
         ",".join(request.headers.getlist("x-forwarded-for")) or None,
-        request.headers.get(EDGE_SECRET_HEADER),
+        single_edge_secret(request.headers.getlist(EDGE_SECRET_HEADER)),
     )
 
 

@@ -439,6 +439,13 @@ class Settings(BaseSettings):
         description="SYD-SEC-06 rotation: the old edge secret, still accepted while Vercel "
                     "moves to the new EDGE_PROXY_SECRET. Remove it once Vercel has the new one.",
     )
+    ENFORCE_EDGE_SECRET: bool = Field(
+        default=False,
+        description="PR-1 Origin Protection: when True, EdgeOriginMiddleware rejects direct "
+                    "HTTP requests to Cloud Run lacking a valid X-SYD-Edge-Secret header "
+                    "(except health/startup probes and machine-to-machine internal/webhook routes). "
+                    "Keep False until Vercel sends the header on every SSR and API path.",
+    )
 
     # Native email (SMTP provider for the transactional outbox, src/services/email/)
     SMTP_HOST: str | None = Field(default=None, description="SMTP server hostname (e.g. smtp.gmail.com)")
@@ -505,6 +512,26 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
+    def _require_edge_secret_when_enforced(self) -> "Settings":
+        """Fail-closed: refuse to start when origin enforcement is enabled without a secret.
+
+        On Cloud Run a revision that fails startup keeps 100% of traffic on the
+        previous healthy revision instead of rejecting every site visitor.
+        """
+        if self.ENFORCE_EDGE_SECRET:
+            raw = (
+                self.EDGE_PROXY_SECRET.get_secret_value().strip()
+                if self.EDGE_PROXY_SECRET is not None
+                else ""
+            )
+            if not raw:
+                raise ValueError(
+                    "ENFORCE_EDGE_SECRET is True but EDGE_PROXY_SECRET is unset or blank. "
+                    "Configure EDGE_PROXY_SECRET before enabling origin enforcement."
+                )
+        return self
+
+    @model_validator(mode="after")
     def _warn_weak_secrets_in_prod(self) -> "Settings":
         """F-07: warn (non-blocking) if production security secrets look weak.
 
@@ -515,9 +542,10 @@ class Settings(BaseSettings):
         if self.ENV == "production":
             import logging
             _log = logging.getLogger(__name__)
-            for name in ("LIFECYCLE_SECRET", "BREVO_WEBHOOK_TOKEN"):
+            for name in ("LIFECYCLE_SECRET", "BREVO_WEBHOOK_TOKEN", "EDGE_PROXY_SECRET"):
                 value = getattr(self, name, None)
-                if value and len(value) < 32:
+                text = value.get_secret_value().strip() if isinstance(value, SecretStr) else value
+                if text and len(text) < 32:
                     _log.warning(
                         "[config] %s is set but short (<32 chars) in production — "
                         "rotate to a high-entropy secret (>=32 chars).",

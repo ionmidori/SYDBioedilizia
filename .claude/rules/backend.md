@@ -28,11 +28,12 @@ Frontend -> Backend -> ADK Orchestrator is the flow for all business logic and e
 Registered in ONE block in `main.py` ("Middleware stack"); `add_middleware()` is LIFO.
 1. `RequestIDMiddleware` — X-Request-ID on every response (errors included)
 2. `SecurityHeadersMiddleware` (`middleware/security_headers.py`)
-3. `CORSMiddleware` — outside App Check/catcher, so their 403/500 carry `Access-Control-Allow-Origin`
+3. `CORSMiddleware` — outside EdgeOrigin/App Check/catcher, so their 403/500 carry `Access-Control-Allow-Origin`
 4. `GlobalErrorCatcherMiddleware` — JSON envelope for anything that escapes
-5. `AppCheckMiddleware` (`middleware/app_check.py`)
-6. `IdempotencyMiddleware` (`middleware/idempotency.py`)
-7. `MetricsMiddleware` (`middleware/metrics.py`)
+5. `EdgeOriginMiddleware` (`middleware/edge_origin.py`) — blocks direct `*.run.app` WAF bypasses when `ENFORCE_EDGE_SECRET=True`
+6. `AppCheckMiddleware` (`middleware/app_check.py`)
+7. `IdempotencyMiddleware` (`middleware/idempotency.py`)
+8. `MetricsMiddleware` (`middleware/metrics.py`)
 All raw ASGI (never `BaseHTTPMiddleware`: it buffers `/chat/stream`). Order guarded by
 `tests/unit/test_middleware_order.py`; error contract by `test_api_error_contract.py`.
 

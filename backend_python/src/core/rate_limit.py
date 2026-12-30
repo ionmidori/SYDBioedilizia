@@ -12,7 +12,7 @@ from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
-from src.core.client_ip import EDGE_SECRET_HEADER, resolve_client_ip
+from src.core.client_ip import EDGE_SECRET_HEADER, resolve_client_ip, single_edge_secret
 
 if TYPE_CHECKING:
     from starlette.requests import Request
@@ -36,7 +36,7 @@ def _client_key(request: Request) -> str:
 
     client = resolve_client_ip(
         ",".join(request.headers.getlist("x-forwarded-for")) or None,
-        request.headers.get(EDGE_SECRET_HEADER),
+        single_edge_secret(request.headers.getlist(EDGE_SECRET_HEADER)),
     )
     if client.ip:
         return f"ip:{client.ip}"

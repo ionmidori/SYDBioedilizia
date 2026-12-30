@@ -40,6 +40,12 @@ class AppCheckError(AppException):
     status_code = 403
     error_code = "APP_CHECK_FAILED"
 
+
+class EdgeOriginError(AppException):
+    status_code = 403
+    error_code = "EDGE_ORIGIN_REQUIRED"
+    message = "Access denied."
+
 class RecentLoginRequiredError(AppException):
     """Step-up: the sign-in (`auth_time`) is older than the route allows (admin
     powers without App Check, account erasure). The client signs in again and

@@ -30,6 +30,17 @@ export function edgeProxySecret(): string | undefined {
 }
 
 /**
+ * Headers for Server Component / ISR / server-only fetches directly against
+ * `PYTHON_BACKEND_URL`. Returns undefined when `EDGE_PROXY_SECRET` is unset
+ * (local dev, CI builds without secrets) so callers preserve cache/ISR options
+ * verbatim. Never import this module from a `'use client'` file.
+ */
+export function buildBackendServerHeaders(): Record<string, string> | undefined {
+  const secret = edgeProxySecret();
+  return secret ? { [EDGE_SECRET_HEADER]: secret } : undefined;
+}
+
+/**
  * Forward App Check (token + diagnosis), User-Agent and client IP headers from a Next.js Route Handler
  * request onto the upstream Python backend header map, plus the edge secret.
  */

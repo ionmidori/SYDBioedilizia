@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- **Origin protection (Vercel → Cloud Run)**: added raw-ASGI `EdgeOriginMiddleware` (gated by
+  `ENFORCE_EDGE_SECRET`, fail-closed at startup and runtime) to block direct `*.run.app` requests
+  bypassing Vercel's WAF, sent `X-SYD-Edge-Secret` from server-side ISR fetches (`company-info`,
+  `portfolio`, `testimonials`), stripped client-supplied `x-syd-edge-secret` headers in `vercel.json`
+  before setting the secret, rejected duplicate edge-secret headers, and removed `*.run.app` from
+  frontend CSP `connect-src`.
+
 ## [4.7.0] — 2026-12-29
 
 ### Added

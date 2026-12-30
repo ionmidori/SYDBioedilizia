@@ -1,0 +1,63 @@
+# Alert: EdgeOriginMiddleware rejections indicating either misconfiguration,
+# Vercel <-> Cloud Run secret drift, or a sustained direct *.run.app scan.
+displayName: "Edge origin rejected (syd-brain)"
+combiner: OR
+conditions:
+- displayName: "edge_origin_rejected (misconfigured) > 0 in 5 min"
+  conditionThreshold:
+    filter: >-
+      metric.type="logging.googleapis.com/user/edge_origin_rejected"
+      AND resource.type="cloud_run_revision"
+      AND metric.labels.reason="misconfigured"
+    aggregations:
+    - alignmentPeriod: 300s
+      perSeriesAligner: ALIGN_SUM
+      crossSeriesReducer: REDUCE_SUM
+    comparison: COMPARISON_GT
+    thresholdValue: 0
+    duration: 0s
+    trigger:
+      count: 1
+- displayName: "edge_origin_rejected (invalid secret) > 10 in 5 min"
+  conditionThreshold:
+    filter: >-
+      metric.type="logging.googleapis.com/user/edge_origin_rejected"
+      AND resource.type="cloud_run_revision"
+      AND metric.labels.reason="invalid"
+    aggregations:
+    - alignmentPeriod: 300s
+      perSeriesAligner: ALIGN_SUM
+      crossSeriesReducer: REDUCE_SUM
+    comparison: COMPARISON_GT
+    thresholdValue: 10
+    duration: 0s
+    trigger:
+      count: 1
+- displayName: "edge_origin_rejected (total) > 50 in 5 min"
+  conditionThreshold:
+    filter: >-
+      metric.type="logging.googleapis.com/user/edge_origin_rejected"
+      AND resource.type="cloud_run_revision"
+    aggregations:
+    - alignmentPeriod: 300s
+      perSeriesAligner: ALIGN_SUM
+      crossSeriesReducer: REDUCE_SUM
+    comparison: COMPARISON_GT
+    thresholdValue: 50
+    duration: 0s
+    trigger:
+      count: 1
+alertStrategy:
+  autoClose: 1800s
+documentation:
+  content: >-
+    EdgeOriginMiddleware rejected direct HTTP requests to syd-brain.
+    Inspect Logs Explorer with `resource.labels.service_name="syd-brain"
+    jsonPayload.event="edge_origin_rejected"`.
+    - `reason="misconfigured"`: ENFORCE_EDGE_SECRET=true without EDGE_PROXY_SECRET.
+    - `reason="invalid"`: check Vercel <-> Cloud Run EDGE_PROXY_SECRET alignment
+      (or active rotation using EDGE_PROXY_SECRET_PREVIOUS).
+    - `reason="missing"` / `"duplicate"`: direct *.run.app probes bypassing Vercel WAF.
+    Emergency rollback: `gcloud run services update syd-brain --region=europe-west1
+    --update-env-vars="ENFORCE_EDGE_SECRET=false"`.
+  mimeType: text/markdown

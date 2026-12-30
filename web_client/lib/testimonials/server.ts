@@ -1,6 +1,7 @@
 import { PHASE_PRODUCTION_BUILD } from 'next/constants';
 import { z } from 'zod';
 import { isBrowser } from '@/lib/portfolio/runtime';
+import { buildBackendServerHeaders } from '@/lib/security/headers';
 
 export const TESTIMONIALS_REVALIDATE_SECONDS = 300;
 
@@ -36,8 +37,10 @@ export function resolveServerTestimonials(
 
 async function requestTestimonials(): Promise<PublicTestimonial[] | null> {
   const isBuild = process.env.NEXT_PHASE === PHASE_PRODUCTION_BUILD;
+  const headers = buildBackendServerHeaders();
   try {
     const res = await fetch(`${BACKEND_URL}/api/content/testimonials`, {
+      ...(headers ? { headers } : {}),
       next: { revalidate: TESTIMONIALS_REVALIDATE_SECONDS },
       signal: AbortSignal.timeout(isBuild ? BUILD_TIMEOUT_MS : RUNTIME_TIMEOUT_MS),
     });

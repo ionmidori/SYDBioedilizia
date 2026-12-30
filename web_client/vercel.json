@@ -18,6 +18,13 @@
                 },
                 {
                     "type": "request.headers",
+                    "op": "delete",
+                    "target": {
+                        "key": "x-syd-edge-secret"
+                    }
+                },
+                {
+                    "type": "request.headers",
                     "op": "set",
                     "target": {
                         "key": "x-syd-edge-secret"
