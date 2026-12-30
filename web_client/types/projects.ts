@@ -16,21 +16,3 @@ export type ProjectDetails = z.infer<typeof savedProjectDetailsSchema>;
 export type ProjectDetailsUpdate = z.infer<typeof projectDetailsSchema>;
 
 export type Project = z.infer<typeof projectSchema>;
-
-/** Body of POST /api/projects/{id}/files — Golden Sync with ProjectFileMetadata (models/project.py). */
-export interface ProjectFileMetadata {
-    /** 1-300 characters, no "/"; not ".", ".." or "__…__" (it names a document). */
-    file_id: string;
-    /** At most 4096 characters. */
-    url: string;
-    /** At most 255 characters. */
-    name: string;
-    /** At most 100 characters. */
-    type: string;
-    /** Bytes, zero or more. */
-    size: number;
-    /** Object path in the bucket: must be under projects/{id}/uploads/ */
-    storage_path?: string | null;
-    /** Room the file belongs to (see types/room.ts) */
-    room_id?: string | null;
-}

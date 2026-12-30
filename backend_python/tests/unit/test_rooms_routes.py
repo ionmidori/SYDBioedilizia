@@ -129,11 +129,12 @@ async def test_move_a_file_to_a_room(db):
     assert missing.status_code == 404 and missing.json()["error_code"] == "FILE_NOT_FOUND"
 
 
-async def test_dashboard_file_cannot_point_at_another_projects_object(db):
+async def test_legacy_dashboard_files_post_endpoint_is_retired(db):
     body = {"file_id": "f1", "url": "https://x", "name": "a.jpg", "type": "image", "size": 1,
             "storage_path": "user-uploads/victim/a.jpg"}
     resp = await _call("POST", f"/api/projects/{PID}/files", json=body)
-    assert resp.status_code == 422
+    assert resp.status_code == 410
+    assert resp.json()["error_code"] == "ENDPOINT_DEPRECATED"
 
 
 # ── Uploads ──────────────────────────────────────────────────────────────────
@@ -271,22 +272,3 @@ async def test_dossier_and_cover_follow_source_file_id_and_legacy_urls():
         assert await media.sync_project_cover(PID)
     assert db.get_data("projects", PID)["originalImageUrl"] == "https://signed-photo"
     assert db.get_data("sessions", PID)["thumbnailUrl"] == "https://signed-render"
-
-
-@pytest.mark.parametrize(
-    ("body", "kept"),
-    [
-        ({"storage_path": f"projects/{PID}/uploads/a.jpg"}, f"projects/{PID}/uploads/a.jpg"),
-        ({"url": f"https://storage.googleapis.com/bkt/projects/{PID}/uploads/a.jpg"}, f"projects/{PID}/uploads/a.jpg"),
-        # Security review: a path only derived from the client's URL is filtered too.
-        ({"url": "https://storage.googleapis.com/bkt/user-uploads/victim/a.jpg"}, None),
-        ({"url": f"https://storage.googleapis.com/bkt/projects/{PID}/uploads/../../victim/a.jpg"}, None),
-    ],
-)
-async def test_dashboard_file_keeps_only_its_own_upload_path(db, body, kept):
-    db.put("sessions", PID, {"userId": "owner"})
-    payload = {"file_id": "f1", "url": "https://x", "name": "a.jpg", "type": "image", "size": 1, **body}
-    with patch("src.db.projects.mutations.get_async_firestore_client", return_value=db):
-        resp = await _call("POST", f"/api/projects/{PID}/files", json=payload)
-    assert resp.status_code == 200
-    assert db.get_data("projects", PID, "files", "f1")["metadata"].get("storage_path") == kept

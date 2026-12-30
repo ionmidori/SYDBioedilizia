@@ -89,6 +89,37 @@ export interface DocumentMediaAsset extends MediaAssetBase {
  */
 export type MediaAsset = ImageMediaAsset | VideoMediaAsset | DocumentMediaAsset;
 
+// =============================================================================
+// SIGNED RESUMABLE UPLOAD (D1-B)
+// Golden Sync: backend_python/src/services/signed_upload.py
+// =============================================================================
+
+export type SignedUploadMediaKind = 'image' | 'document' | 'video';
+
+/** Golden Sync: `SignedUploadInitRequest` in backend_python/src/services/signed_upload.py. */
+export interface SignedUploadInitRequest {
+    session_id: string;
+    room_id?: string | null;
+    media_kind: SignedUploadMediaKind;
+    filename: string;
+    mime_type: string;
+    size_bytes: number;
+}
+
+/** Golden Sync: `SignedUploadInitResponse` in backend_python/src/services/signed_upload.py. */
+export interface SignedUploadInitResponse {
+    upload_id: string;
+    upload_url: string;
+    content_type: string;
+    expires_at: string;
+}
+
+/** Golden Sync: `SignedUploadCompleteRequest` in backend_python/src/services/signed_upload.py. */
+export interface SignedUploadCompleteRequest {
+    session_id: string;
+    upload_id: string;
+}
+
 
 
 /** Part of a video SYD watches: the start is included, the end is not. */

@@ -80,7 +80,7 @@ _IDEMPOTENCY_PATHS: frozenset[str] = frozenset({
     "/api/content/testimonials",
 })
 _IDEMPOTENCY_PATH_RE = re.compile(
-    r"^/api/projects/[a-zA-Z0-9_-]{1,128}/(files|rooms)$"
+    r"^/api/projects/[a-zA-Z0-9_-]{1,128}/rooms$"
 )
 
 

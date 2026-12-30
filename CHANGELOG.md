@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   never given, the client is told that a standard window is counted and the request is not held back.
 
 ### Changed
+- **Dashboard & large-file uploads**: Route dashboard uploads through the backend API, support
+  resumable uploads for large videos and PDFs, align App Check headers in upload hooks, remove
+  underlying Storage objects on file deletion, and tighten Storage write rules.
 - **Daily allowances, room cap, chat payload bounds, and helper output caps**: aligned daily
   per-tier allowances for voice dictation and registered chat turns, reduced the per-project room
   limit from 30 to 15 (keeping existing projects and guest-to-account merges working), tightened

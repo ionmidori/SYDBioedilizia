@@ -51,7 +51,7 @@ describe('isExpiredSignedUrl & extractStoragePath', () => {
         expect(isExpiredSignedUrl(null, nowMs)).toBe(false);
     });
 
-    it('extracts storage_path from metadata or falls back to storage.googleapis.com URL', () => {
+    it('extracts storage_path from metadata or falls back to GCS / Firebase Storage URLs', () => {
         expect(
             extractStoragePath({
                 metadata: { storage_path: 'renders/chat-1/a.png' },
@@ -60,6 +60,10 @@ describe('isExpiredSignedUrl & extractStoragePath', () => {
         ).toBe('renders/chat-1/a.png');
 
         expect(extractStoragePath({ url: EXPIRED_UPLOAD_URL })).toBe(
+            'user-uploads/chat-1/photo.jpg',
+        );
+
+        expect(extractStoragePath({ url: FIREBASE_TOKEN_URL })).toBe(
             'user-uploads/chat-1/photo.jpg',
         );
     });

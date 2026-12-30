@@ -2,29 +2,26 @@
  * Unified Upload Hook.
  *
  * A production-ready hook for handling file uploads with:
- * - Unified state management for images and videos
- * - AbortController for request cancellation
+ * - Unified state management for images, PDF documents, and videos
+ * - Fast-path multipart (`/api/py/upload/*`) for files <= 4 MiB
+ * - Quarantined 3-step GCS resumable upload (D1-B) for files > 4 MiB
+ * - Shared App Check header helper (`getAppCheckHeader`) with retry + diagnostics
+ * - AbortController for request cancellation (including best-effort staging abort)
  * - Wake Lock to prevent screen sleep during uploads
  * - Automatic compression for large images
- *
- * @example
- * ```tsx
- * const { uploads, addFiles, removeFile } = useUpload();
- *
- * // Add files from input
- * const handleChange = (e: ChangeEvent<HTMLInputElement>) => {
- *   if (e.target.files) addFiles(Array.from(e.target.files));
- * };
- *
- * // Cancel an upload
- * const handleCancel = (id: string) => removeFile(id);
- * ```
  */
 import { useState, useCallback, useRef, useEffect } from 'react';
-import { getToken } from 'firebase/app-check';
-import { appCheck } from '@/lib/firebase';
+import { getAppCheckHeader } from '@/lib/api-client';
 import { useAuth } from './useAuth';
-import type { UploadItem, UploadStatus, MediaAsset, VideoRange } from '@/types/media';
+import type {
+    UploadItem,
+    UploadStatus,
+    MediaAsset,
+    VideoRange,
+    SignedUploadInitRequest,
+    SignedUploadInitResponse,
+    SignedUploadMediaKind,
+} from '@/types/media';
 import {
     CONTACT_SYD,
     networkUploadFailure,
@@ -35,6 +32,7 @@ import {
 import {
     compressImage,
     shouldCompress,
+    shouldUseSignedUpload,
     getUploadEndpoint,
     isAllowedType,
 } from '@/lib/compression-utils';
@@ -47,22 +45,25 @@ import { logger } from '@/lib/logger';
 interface UseUploadOptions {
     /** Maximum file size in bytes (default: 100MB) */
     maxSize?: number;
-    /** Allowed MIME type patterns (default: image/*, video/*) */
+    /** Allowed MIME type patterns (default: image/*, video/*, application/pdf) */
     allowedTypes?: string[];
-    /** Session ID for image uploads */
+    /** Session ID (= project ID) for organizing uploads */
     sessionId?: string;
-    /** Room of the project the uploaded photos/videos belong to (Phase 138) */
+    /** Room of the project the uploaded media belongs to (Phase 138) */
     roomId?: string | null;
+    /** Optional callback fired whenever an individual upload completes */
+    onItemSuccess?: (item: UploadItem, asset: MediaAsset) => void;
 }
 
 const MAX_IMAGE_SIZE = 10 * 1024 * 1024; // 10MB (matches backend MAX_IMAGE_SIZE)
 const MAX_DOCUMENT_SIZE = 15 * 1000 * 1000; // 15MB (matches backend MAX_DOCUMENT_SIZE)
+const HEIC_MIMES = new Set(['image/heic', 'image/heif']);
 
-const DEFAULT_OPTIONS: Required<UseUploadOptions> = {
+const DEFAULT_OPTIONS = {
     maxSize: 100 * 1024 * 1024, // 100MB
     allowedTypes: ['image/*', 'video/*', 'application/pdf'],
     sessionId: '',
-    roomId: null,
+    roomId: null as string | null,
 };
 
 function createRejectedUploadItem(file: File, error: string): UploadItem {
@@ -77,16 +78,40 @@ function createRejectedUploadItem(file: File, error: string): UploadItem {
     };
 }
 
+function resolveMediaKind(mimeType: string): SignedUploadMediaKind {
+    if (mimeType.startsWith('image/')) return 'image';
+    if (mimeType.startsWith('video/')) return 'video';
+    if (mimeType === 'application/pdf') return 'document';
+    throw new Error(`Unsupported file type: ${mimeType}`);
+}
+
+async function resolveAppCheckHeaders(): Promise<Record<string, string>> {
+    if (process.env.NEXT_PUBLIC_ENABLE_APP_CHECK !== 'true') {
+        return {};
+    }
+    return getAppCheckHeader();
+}
+
 // =============================================================================
 // HOOK
 // =============================================================================
 
 export function useUpload(options: UseUploadOptions = {}) {
-    const { maxSize, allowedTypes, sessionId, roomId } = { ...DEFAULT_OPTIONS, ...options };
+    const {
+        maxSize = DEFAULT_OPTIONS.maxSize,
+        allowedTypes = DEFAULT_OPTIONS.allowedTypes,
+        sessionId = DEFAULT_OPTIONS.sessionId,
+        roomId = DEFAULT_OPTIONS.roomId,
+        onItemSuccess,
+    } = options;
     const { user, refreshToken, signInAnonymously } = useAuth();
 
     // State: Record of uploads keyed by ID
     const [uploads, setUploads] = useState<Record<string, UploadItem>>({});
+    const onItemSuccessRef = useRef(onItemSuccess);
+    useEffect(() => {
+        onItemSuccessRef.current = onItemSuccess;
+    }, [onItemSuccess]);
 
     // Wake Lock reference
     const wakeLockRef = useRef<WakeLockSentinel | null>(null);
@@ -100,7 +125,7 @@ export function useUpload(options: UseUploadOptions = {}) {
         try {
             if ('wakeLock' in navigator && !wakeLockRef.current) {
                 wakeLockRef.current = await navigator.wakeLock.request('screen');
-                logger.debug('[useUpload] 🔒 Screen wake lock acquired');
+                logger.debug('[useUpload] Screen wake lock acquired');
             }
         } catch (err) {
             logger.debug('[useUpload] Wake lock request failed:', err);
@@ -112,7 +137,7 @@ export function useUpload(options: UseUploadOptions = {}) {
             try {
                 await wakeLockRef.current.release();
                 wakeLockRef.current = null;
-                logger.debug('[useUpload] 🔓 Screen wake lock released');
+                logger.debug('[useUpload] Screen wake lock released');
             } catch (err) {
                 logger.debug('[useUpload] Wake lock release failed:', err);
             }
@@ -150,6 +175,172 @@ export function useUpload(options: UseUploadOptions = {}) {
     );
 
     // ==========================================================================
+    // D1-B: 3-STEP QUARANTINED GCS RESUMABLE UPLOAD
+    // ==========================================================================
+
+    const uploadViaSignedResumable = useCallback(
+        async (
+            item: UploadItem,
+            fileToUpload: File | Blob,
+            effectiveMime: string,
+            initialToken: string,
+            initialAppCheckHeaders: Record<string, string>,
+            controller: AbortController
+        ): Promise<MediaAsset> => {
+            const mediaKind = resolveMediaKind(effectiveMime);
+            const initBody: SignedUploadInitRequest = {
+                session_id: sessionId,
+                room_id: roomId ?? null,
+                media_kind: mediaKind,
+                filename: item.file.name || 'upload',
+                mime_type: effectiveMime,
+                size_bytes: fileToUpload.size,
+            };
+
+            // Step 1: Reserve quota & mint quarantined resumable upload URL
+            let initResp: Response;
+            try {
+                initResp = await fetch('/api/py/upload/signed/init', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        Authorization: `Bearer ${initialToken}`,
+                        ...initialAppCheckHeaders,
+                    },
+                    body: JSON.stringify(initBody),
+                    signal: controller.signal,
+                    cache: 'no-store',
+                });
+            } catch (err) {
+                if (err instanceof DOMException && err.name === 'AbortError') throw err;
+                throw new UploadError(networkUploadFailure());
+            }
+
+            if (!initResp.ok) {
+                const text = await initResp.text().catch(() => '');
+                throw new UploadError(parseUploadError(initResp.status, text));
+            }
+
+            let initData: SignedUploadInitResponse;
+            try {
+                initData = (await initResp.json()) as SignedUploadInitResponse;
+            } catch {
+                throw new UploadError({ message: 'Risposta del server non valida.', retryable: true });
+            }
+
+            const sendBestEffortAbort = () => {
+                void (async () => {
+                    try {
+                        const abortToken = (await refreshToken()) ?? initialToken;
+                        const abortAppCheck = await resolveAppCheckHeaders();
+                        await fetch('/api/py/upload/signed/abort', {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                Authorization: `Bearer ${abortToken}`,
+                                ...abortAppCheck,
+                            },
+                            body: JSON.stringify({
+                                session_id: sessionId,
+                                upload_id: initData.upload_id,
+                            }),
+                            cache: 'no-store',
+                        });
+                    } catch {
+                        // Best effort: GCS lifecycle cleans uncompleted staging objects.
+                    }
+                })();
+            };
+
+            if (controller.signal.aborted) {
+                sendBestEffortAbort();
+                throw new DOMException('Upload cancelled', 'AbortError');
+            }
+
+            // Step 2: Stream bytes directly to GCS resumable upload URL
+            try {
+                await new Promise<void>((resolve, reject) => {
+                    const xhr = new XMLHttpRequest();
+
+                    xhr.upload.onprogress = (e) => {
+                        if (e.lengthComputable) {
+                            const percent = Math.round((e.loaded / e.total) * 70) + 20; // 20-90%
+                            updateItem(item.id, { progress: percent });
+                        }
+                    };
+
+                    xhr.onload = () => {
+                        if (xhr.status >= 200 && xhr.status < 300) {
+                            resolve();
+                        } else {
+                            reject(new UploadError(parseUploadError(xhr.status, xhr.responseText)));
+                        }
+                    };
+
+                    xhr.onerror = () => reject(new UploadError(networkUploadFailure()));
+                    xhr.onabort = () => reject(new DOMException('Upload cancelled', 'AbortError'));
+
+                    controller.signal.addEventListener('abort', () => xhr.abort(), { once: true });
+
+                    xhr.open('PUT', initData.upload_url);
+                    xhr.setRequestHeader('Content-Type', initData.content_type);
+                    xhr.send(fileToUpload);
+                });
+            } catch (err) {
+                sendBestEffortAbort();
+                throw err;
+            }
+
+            if (controller.signal.aborted) {
+                sendBestEffortAbort();
+                throw new DOMException('Upload cancelled', 'AbortError');
+            }
+
+            updateItem(item.id, { progress: 95 });
+
+            // Step 3: Refresh auth/App Check tokens (large uploads may take minutes) and finalize
+            const completeToken = (await refreshToken()) ?? initialToken;
+            const completeAppCheck = await resolveAppCheckHeaders();
+
+            let completeResp: Response;
+            try {
+                completeResp = await fetch('/api/py/upload/signed/complete', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        Authorization: `Bearer ${completeToken}`,
+                        ...completeAppCheck,
+                    },
+                    body: JSON.stringify({
+                        session_id: sessionId,
+                        upload_id: initData.upload_id,
+                    }),
+                    signal: controller.signal,
+                    cache: 'no-store',
+                });
+            } catch (err) {
+                if (err instanceof DOMException && err.name === 'AbortError') {
+                    sendBestEffortAbort();
+                    throw err;
+                }
+                throw new UploadError(networkUploadFailure());
+            }
+
+            if (!completeResp.ok) {
+                const text = await completeResp.text().catch(() => '');
+                throw new UploadError(parseUploadError(completeResp.status, text));
+            }
+
+            try {
+                return (await completeResp.json()) as MediaAsset;
+            } catch {
+                throw new UploadError({ message: 'Risposta del server non valida.', retryable: false });
+            }
+        },
+        [refreshToken, roomId, sessionId, updateItem]
+    );
+
+    // ==========================================================================
     // PROCESS SINGLE UPLOAD
     // ==========================================================================
 
@@ -166,8 +357,9 @@ export function useUpload(options: UseUploadOptions = {}) {
                 }
 
                 let fileToUpload: File | Blob = item.file;
+                let effectiveMime = item.file.type;
 
-                // COMPRESSION STRATEGY: Compress images
+                // COMPRESSION STRATEGY: Compress images (and transcode HEIC -> JPEG when supported)
                 if (shouldCompress(item.file.type)) {
                     updateItem(item.id, { status: 'compressing', progress: 10 });
                     try {
@@ -175,10 +367,19 @@ export function useUpload(options: UseUploadOptions = {}) {
                         fileToUpload = new File([compressed], item.file.name, {
                             type: 'image/jpeg',
                         });
+                        effectiveMime = 'image/jpeg';
                         logger.debug(
                             `[useUpload] Compressed ${item.file.name}: ${(item.file.size / 1024 / 1024).toFixed(2)}MB -> ${(fileToUpload.size / 1024 / 1024).toFixed(2)}MB`
                         );
                     } catch (err) {
+                        if (HEIC_MIMES.has(item.file.type.toLowerCase())) {
+                            updateItem(item.id, {
+                                status: 'error',
+                                retryable: false,
+                                error: `Questo browser non supporta il formato HEIC/HEIF. Esporta la foto in JPG o PNG e riprova. ${CONTACT_SYD}`,
+                            });
+                            return;
+                        }
                         console.error('[useUpload] Compression failed, using original:', err);
                     }
                 }
@@ -187,7 +388,7 @@ export function useUpload(options: UseUploadOptions = {}) {
 
                 // Enforce the backend image size limit after client-side compression.
                 if (
-                    item.file.type.startsWith('image/') &&
+                    effectiveMime.startsWith('image/') &&
                     fileToUpload.size > Math.min(maxSize, MAX_IMAGE_SIZE)
                 ) {
                     updateItem(item.id, {
@@ -198,13 +399,10 @@ export function useUpload(options: UseUploadOptions = {}) {
                     return;
                 }
 
-                // GET UPLOAD ENDPOINT
-                const endpoint = getUploadEndpoint(item.file.type);
-
                 // GET AUTH TOKEN & ENSURE IDENTITY
                 updateItem(item.id, { status: 'uploading', progress: 20 });
 
-                // ⚡ Anonymous sign-in if guest
+                // Anonymous sign-in if guest
                 if (!user) {
                     logger.debug('[useUpload] No user found, attempting anonymous sign-in...');
                     await signInAnonymously();
@@ -216,84 +414,93 @@ export function useUpload(options: UseUploadOptions = {}) {
                     throw new UploadError(parseUploadError(401, ''));
                 }
 
-                // GET APP CHECK TOKEN (⚡ Production Protection)
-                let appCheckToken: string | undefined;
-                if (process.env.NEXT_PUBLIC_ENABLE_APP_CHECK === 'true' && appCheck) {
-                    try {
-                        const result = await getToken(appCheck, false);
-                        appCheckToken = result.token;
-                    } catch (error) {
-                        logger.debug('[useUpload] App Check suppressed:', error);
-                    }
-                }
+                // GET APP CHECK HEADER (shared helper with forceRefresh retry + X-AppCheck-Error)
+                const appCheckHeaders = await resolveAppCheckHeaders();
 
                 // Removed while it was being prepared: the request below only hears of a later abort.
                 if (controller.signal.aborted) return;
 
-                // BUILD FORM DATA
-                const formData = new FormData();
-                formData.append('file', fileToUpload);
-                // Images, videos, and PDF documents are stored under the session's Storage prefix.
-                if (
-                    sessionId &&
-                    (item.file.type.startsWith('image/') ||
-                        item.file.type.startsWith('video/') ||
-                        item.file.type === 'application/pdf')
-                ) {
-                    formData.append('session_id', sessionId);
-                    // The room active when the file was added (the backend checks it belongs to the project).
-                    if (roomId) formData.append('room_id', roomId);
+                let result: MediaAsset;
+
+                if (sessionId && shouldUseSignedUpload(fileToUpload.size, effectiveMime)) {
+                    // D1-B: Quarantined direct-to-GCS resumable upload (> 4 MiB)
+                    result = await uploadViaSignedResumable(
+                        item,
+                        fileToUpload,
+                        effectiveMime,
+                        token,
+                        appCheckHeaders,
+                        controller
+                    );
+                } else {
+                    // Fast-path single-RTT multipart upload (<= 4 MiB)
+                    const endpoint = getUploadEndpoint(effectiveMime);
+
+                    const formData = new FormData();
+                    formData.append('file', fileToUpload);
+                    if (
+                        sessionId &&
+                        (effectiveMime.startsWith('image/') ||
+                            effectiveMime.startsWith('video/') ||
+                            effectiveMime === 'application/pdf')
+                    ) {
+                        formData.append('session_id', sessionId);
+                        if (roomId) formData.append('room_id', roomId);
+                    }
+
+                    result = await new Promise<MediaAsset>((resolve, reject) => {
+                        const xhr = new XMLHttpRequest();
+
+                        xhr.upload.onprogress = (e) => {
+                            if (e.lengthComputable) {
+                                const percent = Math.round((e.loaded / e.total) * 80) + 20; // 20-100%
+                                updateItem(item.id, { progress: percent });
+                            }
+                        };
+
+                        xhr.onload = () => {
+                            if (xhr.status >= 200 && xhr.status < 300) {
+                                try {
+                                    const response = JSON.parse(xhr.responseText);
+                                    resolve(response as MediaAsset);
+                                } catch {
+                                    reject(new UploadError({ message: 'Risposta del server non valida.', retryable: false }));
+                                }
+                            } else {
+                                reject(new UploadError(parseUploadError(xhr.status, xhr.responseText)));
+                            }
+                        };
+
+                        xhr.onerror = () => reject(new UploadError(networkUploadFailure()));
+                        xhr.onabort = () => reject(new DOMException('Upload cancelled', 'AbortError'));
+
+                        controller.signal.addEventListener('abort', () => xhr.abort(), { once: true });
+
+                        xhr.open('POST', endpoint);
+                        xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+                        for (const [headerKey, headerValue] of Object.entries(appCheckHeaders)) {
+                            xhr.setRequestHeader(headerKey, headerValue);
+                        }
+                        xhr.send(formData);
+                    });
                 }
 
-                // UPLOAD with XHR for progress tracking
-                const result = await new Promise<MediaAsset>((resolve, reject) => {
-                    const xhr = new XMLHttpRequest();
-
-                    xhr.upload.onprogress = (e) => {
-                        if (e.lengthComputable) {
-                            const percent = Math.round((e.loaded / e.total) * 80) + 20; // 20-100%
-                            updateItem(item.id, { progress: percent });
-                        }
-                    };
-
-                    xhr.onload = () => {
-                        if (xhr.status >= 200 && xhr.status < 300) {
-                            try {
-                                const response = JSON.parse(xhr.responseText);
-                                resolve(response as MediaAsset);
-                            } catch {
-                                // The server accepted the file (2xx) but the answer is
-                                // unreadable: a retry could store it twice and spend the
-                                // quota again.
-                                reject(new UploadError({ message: 'Risposta del server non valida.', retryable: false }));
-                            }
-                        } else {
-                            reject(new UploadError(parseUploadError(xhr.status, xhr.responseText)));
-                        }
-                    };
-
-                    xhr.onerror = () => reject(new UploadError(networkUploadFailure()));
-                    xhr.onabort = () => reject(new DOMException('Upload cancelled', 'AbortError'));
-
-                    // Handle AbortController
-                    controller.signal.addEventListener('abort', () => xhr.abort());
-
-                    xhr.open('POST', endpoint);
-                    xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-                    if (appCheckToken) {
-                        xhr.setRequestHeader('X-Firebase-AppCheck', appCheckToken);
-                    }
-                    xhr.send(formData);
-                });
-
                 // SUCCESS
+                const completedItem: UploadItem = {
+                    ...item,
+                    status: 'success',
+                    progress: 100,
+                    serverData: result,
+                    roomId,
+                };
                 updateItem(item.id, {
                     status: 'success',
                     progress: 100,
                     serverData: result,
                     roomId,
                 });
-                logger.debug(`[useUpload] ✅ Upload complete: ${item.file.name}`);
+                onItemSuccessRef.current?.(completedItem, result);
+                logger.debug(`[useUpload] Upload complete: ${item.file.name}`);
 
             } catch (err: unknown) {
                 if (err instanceof DOMException && err.name === 'AbortError') {
@@ -301,12 +508,10 @@ export function useUpload(options: UseUploadOptions = {}) {
                     return; // Don't update state, item is being removed
                 }
 
-                // Server/network failures were already turned into user-facing text;
-                // anything else (e.g. compression, token) gets the generic one.
                 const failure: UploadFailure =
                     err instanceof UploadError ? err.failure : parseUploadError(0, '');
                 updateItem(item.id, { status: 'error', error: failure.message, retryable: failure.retryable });
-                console.error(`[useUpload] ❌ Upload failed: ${item.file.name}`, err);
+                console.error(`[useUpload] Upload failed: ${item.file.name}`, err);
 
             } finally {
                 activeUploadsRef.current--;
@@ -315,7 +520,18 @@ export function useUpload(options: UseUploadOptions = {}) {
                 }
             }
         },
-        [maxSize, refreshToken, sessionId, roomId, updateItem, requestWakeLock, releaseWakeLock, signInAnonymously, user]
+        [
+            maxSize,
+            refreshToken,
+            sessionId,
+            roomId,
+            updateItem,
+            requestWakeLock,
+            releaseWakeLock,
+            signInAnonymously,
+            uploadViaSignedResumable,
+            user,
+        ]
     );
 
     // ==========================================================================
@@ -328,7 +544,6 @@ export function useUpload(options: UseUploadOptions = {}) {
             const rejectedFiles: UploadItem[] = [];
 
             for (const file of files) {
-                // Validate type
                 if (!isAllowedType(file, allowedTypes)) {
                     console.warn(`[useUpload] Rejecting unsupported file: ${file.name} (${file.type})`);
                     rejectedFiles.push(
@@ -337,7 +552,6 @@ export function useUpload(options: UseUploadOptions = {}) {
                     continue;
                 }
 
-                // Validate size (PDF documents follow the backend 15MB cap)
                 const effectiveMaxSize =
                     file.type === 'application/pdf'
                         ? Math.min(maxSize, MAX_DOCUMENT_SIZE)
@@ -355,7 +569,6 @@ export function useUpload(options: UseUploadOptions = {}) {
                     continue;
                 }
 
-                // Create item with UUID
                 const id = crypto.randomUUID();
                 const item: UploadItem = {
                     id,
@@ -371,14 +584,12 @@ export function useUpload(options: UseUploadOptions = {}) {
 
             if (rejectedFiles.length === 0 && validFiles.length === 0) return;
 
-            // Optimistic UI update (includes rejected items so UploadErrorNotice renders reasons)
             const newUploads: Record<string, UploadItem> = {};
             [...rejectedFiles, ...validFiles].forEach((item) => {
                 newUploads[item.id] = item;
             });
             setUploads((prev) => ({ ...prev, ...newUploads }));
 
-            // Process valid uploads in parallel
             validFiles.forEach((item) => processUpload(item));
         },
         [allowedTypes, maxSize, processUpload]
@@ -393,17 +604,14 @@ export function useUpload(options: UseUploadOptions = {}) {
             const item = prev[id];
             if (!item) return prev;
 
-            // Abort pending request
             if (item.abortController) {
                 item.abortController.abort();
             }
 
-            // Revoke blob URL to free memory
             if (item.previewUrl) {
                 URL.revokeObjectURL(item.previewUrl);
             }
 
-            // Remove from state
             const next = { ...prev };
             delete next[id];
             return next;
@@ -420,7 +628,6 @@ export function useUpload(options: UseUploadOptions = {}) {
                 const item = prev[id];
                 if (!item || item.status !== 'error') return prev;
 
-                // Reset item state
                 return {
                     ...prev,
                     [id]: {
@@ -434,7 +641,6 @@ export function useUpload(options: UseUploadOptions = {}) {
                 };
             });
 
-            // Re-process after state update
             setTimeout(() => {
                 const item = uploads[id];
                 if (item) processUpload(item);

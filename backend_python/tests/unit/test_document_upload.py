@@ -8,6 +8,7 @@ from fastapi import HTTPException, UploadFile
 from google.genai import types
 from httpx import ASGITransport, AsyncClient
 from main import app
+from pypdf import PdfWriter
 from src.adk import adk_orchestrator
 from src.adk.adk_orchestrator import ADKOrchestrator, _attachment_labels, _RestoreContext
 from src.adk.media_model_plugin import _is_customer_media
@@ -23,7 +24,16 @@ from src.tools import quota, room_tools
 from src.utils.datetime_utils import utc_now
 from starlette.datastructures import Headers
 
-_VALID_PDF = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n"
+
+def _make_valid_pdf() -> bytes:
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    buf = BytesIO()
+    writer.write(buf)
+    return buf.getvalue()
+
+
+_VALID_PDF = _make_valid_pdf()
 
 
 def _own_session_repo(*, owner_uid: str = "owner-uid") -> ConversationRepository:

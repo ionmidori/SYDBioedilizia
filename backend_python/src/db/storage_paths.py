@@ -23,9 +23,10 @@ def _checked(value: str, kind: str) -> str:
 
 
 # The top-level folders that hold one sub-folder per project (= chat session id):
-# user-uploads/: chat photos and videos · projects/: dashboard uploads and
-# quote PDFs · renders/: generated renders · documents/: legacy documents.
-PROJECT_STORAGE_ROOTS = ("user-uploads/", "projects/", "renders/", "documents/")
+# user-uploads/: chat and dashboard media · projects/: legacy dashboard uploads and
+# quote PDFs · renders/: generated renders · documents/: legacy documents ·
+# upload-staging/: quarantined direct-to-GCS resumable uploads awaiting validation.
+PROJECT_STORAGE_ROOTS = ("user-uploads/", "projects/", "renders/", "documents/", "upload-staging/")
 
 
 def project_storage_prefixes(project_id: str) -> tuple[str, ...]:

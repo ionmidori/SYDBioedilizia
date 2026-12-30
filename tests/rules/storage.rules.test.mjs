@@ -31,7 +31,14 @@ const anon = { firebase: { sign_in_provider: 'anonymous' } };
 await env.withSecurityRulesDisabled(async (ctx) => {
   await setDoc(doc(ctx.firestore(), 'projects/p1'), { userId: 'owner' });
   const st = ctx.storage();
-  for (const p of ['projects/p1/uploads/a.png', 'renders/p1/r.png', 'user-uploads/p1/u.png', 'renders/p2/r.png', 'portfolio/p.webp']) {
+  for (const p of [
+    'projects/p1/uploads/a.png',
+    'renders/p1/r.png',
+    'user-uploads/p1/u.png',
+    'renders/p2/r.png',
+    'portfolio/p.webp',
+    'upload-staging/p1/staged.mp4',
+  ]) {
     await uploadBytes(ref(st, p), PNG, IMG);
   }
 });
@@ -43,19 +50,26 @@ const anonSelf = env.authenticatedContext('anon-1', anon).storage();
 const guest = env.unauthenticatedContext().storage();
 
 const cases = [
-  // projects/{id}/uploads
+  // projects/{id}/uploads (legacy read-only via get; writes/deletes/lists blocked)
   ['owner reads own upload', true, () => getBytes(ref(owner, 'projects/p1/uploads/a.png'))],
-  ['owner writes own upload', true, () => uploadBytes(ref(owner, 'projects/p1/uploads/b.png'), PNG, IMG)],
-  ['owner deletes own upload', true, () => deleteObject(ref(owner, 'projects/p1/uploads/b.png'))],
+  ['owner writes own upload', false, () => uploadBytes(ref(owner, 'projects/p1/uploads/b.png'), PNG, IMG)],
+  ['owner overwrites own upload', false, () => uploadBytes(ref(owner, 'projects/p1/uploads/a.png'), PNG, IMG)],
+  ['owner deletes own upload', false, () => deleteObject(ref(owner, 'projects/p1/uploads/a.png'))],
+  ['owner lists own uploads', false, () => listAll(ref(owner, 'projects/p1/uploads'))],
   ['other reads upload', false, () => getBytes(ref(other, 'projects/p1/uploads/a.png'))],
   ['other overwrites upload', false, () => uploadBytes(ref(other, 'projects/p1/uploads/a.png'), PNG, IMG)],
   ['other deletes upload', false, () => deleteObject(ref(other, 'projects/p1/uploads/a.png'))],
   ['other lists uploads', false, () => listAll(ref(other, 'projects/p1/uploads'))],
   ['upload to missing project', false, () => uploadBytes(ref(owner, 'projects/nope/uploads/x.png'), PNG, IMG)],
   ['anonymous token reads upload', false, () => getBytes(ref(anonOwner, 'projects/p1/uploads/a.png'))],
-  ['owner uploads a 15 MB PDF', true, () => uploadBytes(ref(owner, 'projects/p1/uploads/plan.pdf'), new Uint8Array(15 * 1000 * 1000), PDF)],
+  ['owner uploads a 15 MB PDF', false, () => uploadBytes(ref(owner, 'projects/p1/uploads/plan.pdf'), new Uint8Array(15 * 1000 * 1000), PDF)],
   ['owner uploads a PDF over 15 MB', false, () => uploadBytes(ref(owner, 'projects/p1/uploads/big.pdf'), new Uint8Array(15 * 1000 * 1000 + 1), PDF)],
   ['owner uploads wrong type', false, () => uploadBytes(ref(owner, 'projects/p1/uploads/x.exe'), PNG, { contentType: 'application/x-msdownload' })],
+  // upload-staging/{sessionId}: backend-only quarantine (default deny)
+  ['owner reads staged upload', false, () => getBytes(ref(owner, 'upload-staging/p1/staged.mp4'))],
+  ['owner writes staged upload directly', false, () => uploadBytes(ref(owner, 'upload-staging/p1/new.mp4'), PNG, IMG)],
+  ['owner deletes staged upload directly', false, () => deleteObject(ref(owner, 'upload-staging/p1/staged.mp4'))],
+  ['owner lists upload-staging', false, () => listAll(ref(owner, 'upload-staging/p1'))],
   // portfolio/{file}: public showcase, read-only for everyone
   ['guest reads a portfolio image', true, () => getBytes(ref(guest, 'portfolio/p.webp'))],
   ['user reads a portfolio image', true, () => getBytes(ref(other, 'portfolio/p.webp'))],

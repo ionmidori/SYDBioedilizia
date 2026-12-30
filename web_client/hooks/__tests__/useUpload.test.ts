@@ -15,6 +15,11 @@ jest.mock('../useAuth', () => ({
     }),
 }));
 
+const mockGetAppCheckHeader = jest.fn();
+jest.mock('@/lib/api-client', () => ({
+    getAppCheckHeader: (...args: unknown[]) => mockGetAppCheckHeader(...args),
+}));
+
 // Mock compression utils (keep real MIME/endpoint routing, mock canvas compression)
 jest.mock('@/lib/compression-utils', () => {
     const actual = jest.requireActual('@/lib/compression-utils');
@@ -98,6 +103,7 @@ describe('useUpload', () => {
         jest.clearAllMocks();
         MockXHR.instances = [];
         mockRefreshToken.mockResolvedValue('mock-jwt-token');
+        mockGetAppCheckHeader.mockResolvedValue({ 'X-Firebase-AppCheck': 'app-check-tok' });
     });
 
     it('keeps the chosen part of a video, also when the upload is tried again', async () => {
@@ -535,5 +541,167 @@ describe('useUpload', () => {
 
         expect(result.current.uploads).toEqual({});
         expect(MockXHR.instances).toHaveLength(0);
+    });
+
+    it('forwards App Check diagnostic headers from getAppCheckHeader on multipart uploads', async () => {
+        const prevFlag = process.env.NEXT_PUBLIC_ENABLE_APP_CHECK;
+        process.env.NEXT_PUBLIC_ENABLE_APP_CHECK = 'true';
+        mockGetAppCheckHeader.mockResolvedValueOnce({ 'X-AppCheck-Error': 'appCheck/fetch-status-error' });
+
+        try {
+            const { result } = renderHook(() => useUpload({ sessionId: 's1' }));
+            await act(async () => {
+                await result.current.addFiles([new File(['img'], 'foto.jpg', { type: 'image/jpeg' })]);
+            });
+            const xhr = MockXHR.instances[0];
+            expect(mockGetAppCheckHeader).toHaveBeenCalledTimes(1);
+            expect(xhr.setRequestHeader).toHaveBeenCalledWith('X-AppCheck-Error', 'appCheck/fetch-status-error');
+        } finally {
+            process.env.NEXT_PUBLIC_ENABLE_APP_CHECK = prevFlag;
+        }
+    });
+
+    it('rejects non-transcodable HEIC images with a clear non-retryable Italian error', async () => {
+        const compressionUtils = jest.requireMock('@/lib/compression-utils') as {
+            shouldCompress: jest.Mock;
+            compressImage: jest.Mock;
+        };
+        compressionUtils.shouldCompress.mockReturnValueOnce(true);
+        compressionUtils.compressImage.mockRejectedValueOnce(new Error('decode error'));
+
+        const { result } = renderHook(() => useUpload({ sessionId: 's1' }));
+        await act(async () => {
+            await result.current.addFiles([new File(['heic'], 'iphone.heic', { type: 'image/heic' })]);
+        });
+
+        await waitFor(() => {
+            const item = Object.values(result.current.uploads)[0];
+            expect(item?.status).toBe('error');
+            expect(item?.retryable).toBe(false);
+            expect(item?.error).toMatch(/HEIC\/HEIF/i);
+        });
+        expect(MockXHR.instances).toHaveLength(0);
+    });
+
+    it('routes files over 4 MiB through the 3-step D1-B signed resumable upload flow', async () => {
+        const origFetch = global.fetch;
+        const mockFetch = jest.fn()
+            .mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    upload_id: 'a'.repeat(32),
+                    upload_url: 'https://storage.googleapis.com/upload/storage/v1/b/app/o?upload_id=gcs-1',
+                    content_type: 'video/mp4',
+                    expires_at: '2026-12-30T22:00:00Z',
+                }),
+            })
+            .mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    id: 'a'.repeat(32),
+                    asset_type: 'video',
+                    url: 'https://storage.googleapis.com/app/user-uploads/s1/a.mp4',
+                    filename: 'tour.mp4',
+                    mime_type: 'video/mp4',
+                    size_bytes: 5 * 1024 * 1024,
+                    file_uri: 'gs://app/user-uploads/s1/a.mp4',
+                    file_path: 'user-uploads/s1/a.mp4',
+                    state: 'ACTIVE',
+                }),
+            });
+        global.fetch = mockFetch as unknown as typeof fetch;
+
+        try {
+            const largeVideo = new File(['v'], 'tour.mp4', { type: 'video/mp4' });
+            Object.defineProperty(largeVideo, 'size', { value: 5 * 1024 * 1024 });
+
+            const onItemSuccess = jest.fn();
+            const { result } = renderHook(() => useUpload({ sessionId: 's1', roomId: 'bagno', onItemSuccess }));
+
+            await act(async () => {
+                await result.current.addFiles([largeVideo]);
+            });
+
+            await waitFor(() => expect(MockXHR.instances).toHaveLength(1));
+            const putXhr = MockXHR.instances[0];
+            expect(putXhr.open).toHaveBeenCalledWith(
+                'PUT',
+                'https://storage.googleapis.com/upload/storage/v1/b/app/o?upload_id=gcs-1'
+            );
+            expect(putXhr.setRequestHeader).toHaveBeenCalledWith('Content-Type', 'video/mp4');
+            // Never leak Authorization to GCS resumable URL
+            expect(putXhr.setRequestHeader).not.toHaveBeenCalledWith('Authorization', expect.anything());
+
+            await act(async () => {
+                putXhr.simulateSuccess({});
+            });
+
+            await waitFor(() => {
+                const item = Object.values(result.current.uploads)[0];
+                expect(item?.status).toBe('success');
+                expect(item?.progress).toBe(100);
+            });
+
+            expect(mockFetch).toHaveBeenNthCalledWith(
+                1,
+                '/api/py/upload/signed/init',
+                expect.objectContaining({ method: 'POST' })
+            );
+            expect(mockFetch).toHaveBeenNthCalledWith(
+                2,
+                '/api/py/upload/signed/complete',
+                expect.objectContaining({ method: 'POST' })
+            );
+            expect(onItemSuccess).toHaveBeenCalledTimes(1);
+        } finally {
+            global.fetch = origFetch;
+        }
+    });
+
+    it('sends best-effort /signed/abort when a D1-B upload is cancelled mid-transfer', async () => {
+        const origFetch = global.fetch;
+        const mockFetch = jest.fn()
+            .mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    upload_id: 'b'.repeat(32),
+                    upload_url: 'https://storage.googleapis.com/upload/storage/v1/b/app/o?upload_id=gcs-2',
+                    content_type: 'application/pdf',
+                    expires_at: '2026-12-30T22:00:00Z',
+                }),
+            })
+            .mockResolvedValueOnce({ ok: true, status: 204 });
+        global.fetch = mockFetch as unknown as typeof fetch;
+
+        try {
+            const bigPdf = new File(['%PDF'], 'plan.pdf', { type: 'application/pdf' });
+            Object.defineProperty(bigPdf, 'size', { value: 6 * 1024 * 1024 });
+
+            const { result } = renderHook(() => useUpload({ sessionId: 's1' }));
+            await act(async () => {
+                await result.current.addFiles([bigPdf]);
+            });
+
+            await waitFor(() => expect(MockXHR.instances).toHaveLength(1));
+            const putXhr = MockXHR.instances[0];
+            putXhr.abort.mockImplementation(() => putXhr.simulateAbort());
+
+            const uploadId = Object.keys(result.current.uploads)[0];
+            act(() => {
+                result.current.removeFile(uploadId);
+            });
+
+            await waitFor(() => {
+                expect(mockFetch).toHaveBeenCalledWith(
+                    '/api/py/upload/signed/abort',
+                    expect.objectContaining({ method: 'POST' })
+                );
+            });
+        } finally {
+            global.fetch = origFetch;
+        }
     });
 });

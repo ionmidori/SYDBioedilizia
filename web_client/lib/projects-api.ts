@@ -1,5 +1,4 @@
 import { describeApiError, fetchWithAuth } from '@/lib/api-client';
-import type { ProjectFileMetadata } from '@/types/projects';
 import { projectSchema } from '@/lib/validation/project-schema';
 import { z } from 'zod';
 import { logger } from '@/lib/logger';
@@ -49,19 +48,4 @@ export const projectsApi = {
             throw new Error(describeApiError(body));
         }
     },
-
-    /**
-     * Add file metadata to a project.
-     */
-    addProjectFile: async (sessionId: string, fileMetadata: ProjectFileMetadata): Promise<void> => {
-        const response = await fetchWithAuth(`${API_ROOT}/projects/${sessionId}/files`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(fileMetadata),
-        });
-
-        if (!response.ok) {
-            throw new Error('Impossibile salvare i metadati del file');
-        }
-    }
 };

@@ -34,6 +34,10 @@ const USER_FACING_CODES = new Set([
     'DOCUMENT_SCAN_UNAVAILABLE',
     'DOCUMENT_TOO_LARGE',
     'IMAGE_TOO_LARGE',
+    'CHAT_FROZEN',
+    'FILE_METADATA_SAVE_FAILED',
+    'UPLOAD_SESSION_EXPIRED',
+    'UPLOAD_SESSION_NOT_FOUND',
 ]);
 
 /** Every refusal of a file says how to get help (owner, 20 Dec 2026). */
@@ -89,8 +93,25 @@ export function parseUploadError(status: number, responseText: string): UploadFa
             retryable: false,
         };
     }
+    if (status === 409) {
+        return {
+            message: shown ?? 'Questo progetto è momentaneamente in pausa. Riaprilo per continuare.',
+            code,
+            retryable: false,
+        };
+    }
+    if (status === 410) {
+        return {
+            message: shown ?? 'La sessione di caricamento è scaduta. Riprova.',
+            code,
+            retryable: true,
+        };
+    }
     if (status === 400 || status === 415 || status === 422) {
         return { message: shown ?? `File non valido o non supportato. ${CONTACT_SYD}`, code, retryable: false };
+    }
+    if (status === 502 && shown) {
+        return { message: shown, code, retryable: true };
     }
     return { ...GENERIC, code };
 }

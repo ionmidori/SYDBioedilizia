@@ -14,27 +14,40 @@ from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from typing import Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from firebase_admin import storage as fb_storage
+from google.api_core.exceptions import NotFound
 from pydantic import BaseModel
 from src.auth.jwt_handler import verify_token
 from src.core.client_ip import request_guest_network_key
-from src.core.exceptions import DocumentRejectedError, DocumentTooLargeError
+from src.core.exceptions import DocumentRejectedError, DocumentTooLargeError, FileMetadataSaveError
 from src.core.logger import get_logger
 from src.core.media_policy import (
+    DOCUMENT_MIME_EXTENSIONS,
+    IMAGE_MIME_EXTENSIONS,
     MAX_DOCUMENT_SIZE,
     MAX_IMAGE_SIZE,
     MAX_VIDEO_SIZE,
     VIDEO_MIME_EXTENSIONS,
 )
 from src.core.rate_limit import limiter
-from src.models.media import DocumentMediaAsset, ImageMediaAsset, VideoMediaAsset
+from src.middleware.app_check import charge_unattested
+from src.models.media import DocumentMediaAsset, ImageMediaAsset, MediaAsset, VideoMediaAsset
 from src.repositories.conversation_repository import get_conversation_repository
 from src.repositories.room_repository import get_room_repository
 from src.schemas.internal import UserSession
 from src.schemas.room import ROOM_ID_PATTERN
+from src.services.audit import AuditAction, AuditResourceType, emit_audit_event
 from src.services.model_armor.document_scan import ensure_pdf_is_safe
+from src.services.signed_upload import (
+    SignedUploadCompleteRequest,
+    SignedUploadInitRequest,
+    SignedUploadInitResponse,
+    abort_signed_upload,
+    complete_signed_upload,
+    init_signed_upload,
+)
 from src.services.support_contact import with_contact
 from src.tools.quota import release_quota, reserve_quota
 from src.utils.image_limits import ensure_image_within_limit
@@ -172,7 +185,8 @@ def _firebase_upload(
     # signed URL may fetch it. "private" prevents shared/CDN caches from
     # retaining the (authenticated) response.
     blob.cache_control = "private, max-age=3600"
-    blob.content_disposition = f'inline; filename="{safe_filename}"'
+    disposition_mode = "attachment" if content_type == "application/pdf" else "inline"
+    blob.content_disposition = f'{disposition_mode}; filename="{safe_filename}"'
     blob.patch()
 
     # 🔒 Security (H-2): do NOT call blob.make_public(). User uploads are
@@ -186,6 +200,16 @@ def _firebase_upload(
     )
 
     return signed_url, signed_url
+
+
+def _delete_blob_best_effort(file_path: str) -> None:
+    """Best-effort rollback of a newly uploaded blob when Firestore metadata write fails."""
+    try:
+        fb_storage.bucket().blob(file_path).delete()
+    except NotFound:
+        return
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("upload_rollback_blob_delete_failed", extra={"error_type": type(exc).__name__})
 
 
 def _spooled_size(file: UploadFile) -> int:
@@ -257,12 +281,12 @@ async def _validate_and_store(
     else:
         await run_in_threadpool(ensure_image_within_limit, content)
 
-    # Unique storage path
+    # Unique storage path (extension derived strictly from validated MIME, never filename)
     asset_id = uuid.uuid4().hex
     ext = (
-        default_ext
+        DOCUMENT_MIME_EXTENSIONS.get(validated_mime, default_ext)
         if media_kind == "document"
-        else (safe_filename.split(".")[-1] if "." in safe_filename else default_ext)
+        else IMAGE_MIME_EXTENSIONS.get(validated_mime, default_ext)
     )
     file_path = f"user-uploads/{session_id}/{asset_id}.{ext}"
 
@@ -336,7 +360,7 @@ async def _store_buffered_upload(
     # storing a (transient) signed URL here is acceptable. The document id is
     # the asset id: the file has one stable identity everywhere.
     repo = get_conversation_repository()
-    await repo.save_file_metadata(
+    saved_id = await repo.save_file_metadata(
         session_id,
         {
             "url": signed_url,
@@ -350,15 +374,30 @@ async def _store_buffered_upload(
         file_id=asset_id,
         room_id=room_id,
     )
+    if saved_id is None:
+        await run_in_threadpool(_delete_blob_best_effort, file_path)
+        await release_quota(user_id, tool_name, reservation)
+        raise FileMetadataSaveError()
+
+    emit_audit_event(
+        action=AuditAction.FILE_UPLOAD,
+        resource_type=AuditResourceType.FILE,
+        resource_id=f"{session_id}/{asset_id}",
+        user_id=user_id,
+        metadata={
+            "media_kind": media_kind,
+            "mime_type": validated_mime,
+            "size_bytes": file_size,
+            "flow": "multipart",
+        },
+    )
 
     logger.info(
         f"{media_kind}_upload_completed",
         extra={
-            "file_path": file_path,
             "file_size_bytes": file_size,
             "mime_type": validated_mime,
             "user_id": user_id,
-            "storage_url": signed_url.split("?")[0],
         },
     )
 
@@ -392,6 +431,7 @@ async def upload_image(
         QuotaUnavailableError (503, Retry-After): the quota store could not answer.
         Any other failure reaches the global handler as a logged 500.
     """
+    charge_unattested(request, f"{upload_image.__module__}.{upload_image.__name__}", cost=2)
     asset_id, signed_url, safe_filename, validated_mime, file_size, file_path = await _store_buffered_upload(
         request=request,
         file=file,
@@ -428,6 +468,7 @@ async def upload_document(
     user_session: UserSession = Depends(verify_token),
 ) -> DocumentMediaAsset:
     """Upload a PDF document to Firebase Storage after magic-bytes validation."""
+    charge_unattested(request, f"{upload_document.__module__}.{upload_document.__name__}", cost=2)
     asset_id, signed_url, safe_filename, validated_mime, file_size, file_path = await _store_buffered_upload(
         request=request,
         file=file,
@@ -484,6 +525,7 @@ async def upload_video(
         QuotaUnavailableError (503, Retry-After): the quota store could not answer.
         Any other failure reaches the global handler as a logged 500.
     """
+    charge_unattested(request, f"{upload_video.__module__}.{upload_video.__name__}", cost=2)
     await _check_target(session_id, room_id, user_session)
 
     # 1. Early rejection via Content-Length header (fast fail, advisory only)
@@ -524,7 +566,7 @@ async def upload_video(
         raise
 
     # 6. Register the video in the project files, like photos (gallery, rooms).
-    await get_conversation_repository().save_file_metadata(session_id, {
+    saved_id = await get_conversation_repository().save_file_metadata(session_id, {
         "url": signed_url,
         "type": "video",
         "name": safe_filename,
@@ -533,10 +575,27 @@ async def upload_video(
         "mimeType": detected_mime,
         "metadata": {"source": "user_upload", "storage_path": file_path},
     }, file_id=asset_id, room_id=room_id)
+    if saved_id is None:
+        await run_in_threadpool(_delete_blob_best_effort, file_path)
+        await release_quota(user_id, "upload_video", reservation)
+        raise FileMetadataSaveError()
+
+    emit_audit_event(
+        action=AuditAction.FILE_UPLOAD,
+        resource_type=AuditResourceType.FILE,
+        resource_id=f"{session_id}/{asset_id}",
+        user_id=user_id,
+        metadata={
+            "media_kind": "video",
+            "mime_type": detected_mime,
+            "size_bytes": file_size,
+            "flow": "multipart",
+        },
+    )
 
     logger.info(
         "video_upload_completed",
-        extra={"file_path": file_path, "file_size_bytes": file_size, "mime_type": detected_mime},
+        extra={"file_size_bytes": file_size, "mime_type": detected_mime},
     )
 
     return VideoMediaAsset(
@@ -549,3 +608,53 @@ async def upload_video(
         file_path=file_path,
         room_id=room_id,
     )
+
+
+# ── Resumable Large-File Upload (D1-B, quarantined upload-staging/) ─────────
+
+@router.post("/signed/init", response_model=SignedUploadInitResponse)
+@limiter.limit(UPLOAD_RATE_LIMIT)
+async def signed_upload_init(
+    request: Request,
+    body: SignedUploadInitRequest,
+    user_session: UserSession = Depends(verify_token),
+) -> SignedUploadInitResponse:
+    """Open a quarantined GCS resumable upload session for large files/videos."""
+    charge_unattested(request, f"{signed_upload_init.__module__}.{signed_upload_init.__name__}", cost=2)
+    return await init_signed_upload(
+        request=request,
+        body=body,
+        user_session=user_session,
+        check_target=_check_target,
+    )
+
+
+@router.post("/signed/complete", response_model=MediaAsset)
+@limiter.limit(UPLOAD_RATE_LIMIT)
+async def signed_upload_complete(
+    request: Request,
+    body: SignedUploadCompleteRequest,
+    user_session: UserSession = Depends(verify_token),
+) -> MediaAsset:
+    """Validate a staged upload and promote it into the project's media storage."""
+    return await complete_signed_upload(
+        body=body,
+        user_session=user_session,
+        check_target=_check_target,
+    )
+
+
+@router.post("/signed/abort", status_code=204)
+@limiter.limit(UPLOAD_RATE_LIMIT)
+async def signed_upload_abort(
+    request: Request,
+    body: SignedUploadCompleteRequest,
+    user_session: UserSession = Depends(verify_token),
+) -> Response:
+    """Cancel a pending staged upload, remove any staging object, and release quota."""
+    await abort_signed_upload(
+        body=body,
+        user_session=user_session,
+        check_target=_check_target,
+    )
+    return Response(status_code=204)

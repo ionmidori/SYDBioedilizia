@@ -39,11 +39,13 @@ from src.core.exceptions import DocumentNotScannableError, DocumentRejectedError
 from src.core.media_policy import MAX_SCANNED_DOCUMENT_SIZE
 from src.services.model_armor.model_armor_client import THREAT_FILTERS, ModelArmorService, get_model_armor_service
 from src.services.model_armor.pdf_splitter import (
+    PdfActiveContentError,
     PdfHasAttachmentsError,
     PdfPageTooLargeError,
     PdfSplitError,
     PdfTooManyPartsError,
     PdfUnreadableError,
+    inspect_pdf_structure,
     split_for_scan,
 )
 from src.services.support_contact import with_contact
@@ -154,17 +156,32 @@ async def ensure_pdf_is_safe(content: bytes) -> list[bytes]:
     """The PDF(s) the model may read, exactly as scanned; raise if none.
 
     One scan: `[content]`. Split: the scanned parts, in page order.
-    DocumentRejectedError: an attack found. DocumentNotScannableError: it could
-    not be scanned (the message says why). DocumentScanUnavailableError: no
-    answer (retry).
+    DocumentRejectedError: an attack or active content found.
+    DocumentNotScannableError: it could not be scanned (the message says why).
+    DocumentScanUnavailableError: no answer (retry).
     """
-    service = get_model_armor_service()
-    if service is None:
-        return [content]
-
     digest = hashlib.sha256(content).hexdigest()
     if digest in _clean_digests:
         _clean_digests.move_to_end(digest)
+        return [content]
+
+    # Structural check on EVERY PDF (including <= 4 MB and even when Model Armor
+    # is disabled): reject encrypted/corrupt PDFs, embedded attachments, and
+    # active JavaScript/Launch actions before storage or model ingestion.
+    try:
+        async with _splits:
+            await asyncio.to_thread(inspect_pdf_structure, content, timeout=SPLIT_TIMEOUT_SECONDS)
+    except PdfActiveContentError as exc:
+        logger.warning("document_structure_rejected", extra={"reason": type(exc).__name__})
+        raise DocumentRejectedError(
+            message=with_contact("Questo documento non può essere usato. Prova con un altro file.")
+        ) from exc
+    except PdfSplitError as exc:
+        logger.warning("document_structure_unscannable", extra={"reason": type(exc).__name__})
+        raise _split_refusal(exc) from exc
+
+    service = get_model_armor_service()
+    if service is None:
         return [content]
 
     started = time.perf_counter()

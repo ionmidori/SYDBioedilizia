@@ -160,6 +160,40 @@ class ProjectFileNotFoundError(ResourceNotFound):
         )
 
 
+class EndpointDeprecatedError(AppException):
+    """Legacy endpoint permanently retired (410 Gone)."""
+    status_code = 410
+    error_code = "ENDPOINT_DEPRECATED"
+    message = "This endpoint has been retired. Use /api/upload/* instead."
+
+
+class StorageDeleteError(ServiceError):
+    """Failed to delete the underlying object from Cloud Storage."""
+    status_code = 502
+    error_code = "STORAGE_DELETE_FAILED"
+    message = "Impossibile eliminare il file dallo storage. Riprova tra poco."
+
+
+class FileMetadataSaveError(ServiceError):
+    """Failed to persist uploaded file metadata in Firestore (blob rolled back)."""
+    status_code = 502
+    error_code = "FILE_METADATA_SAVE_FAILED"
+    message = "Impossibile completare il salvataggio del file. Riprova tra poco."
+
+
+class UploadSessionNotFoundError(ResourceNotFound):
+    """Pending resumable upload session does not exist or belongs to another caller."""
+    error_code = "UPLOAD_SESSION_NOT_FOUND"
+    message = "Sessione di caricamento non trovata. Riprova a caricare il file."
+
+
+class UploadSessionExpiredError(AppException):
+    """Pending resumable upload session expired before completion."""
+    status_code = 410
+    error_code = "UPLOAD_SESSION_EXPIRED"
+    message = "La sessione di caricamento è scaduta. Riprova a caricare il file."
+
+
 class QuoteAlreadyApprovedError(AppException):
     """Attempt to approve an already-approved quote (idempotency guard)."""
     status_code = 409

@@ -23,6 +23,28 @@ export interface CompressionConfig {
 }
 
 /**
+ * Threshold above which uploads switch from single-RTT multipart (`/api/py/upload/*`)
+ * to the 3-step quarantined GCS resumable upload flow (D1-B), bypassing Vercel's
+ * 4.5 MB proxy payload limit and Cloud Run's 32 MiB HTTP/1.1 cap.
+ *
+ * Golden Sync: `SIGNED_UPLOAD_THRESHOLD_BYTES` in `backend_python/src/core/media_policy.py`.
+ */
+export const SIGNED_UPLOAD_THRESHOLD_BYTES = 4 * 1024 * 1024; // 4 MiB
+
+/**
+ * Returns true when the file should use the direct-to-GCS resumable upload flow
+ * (`POST /api/py/upload/signed/init` -> `PUT` GCS -> `POST /api/py/upload/signed/complete`).
+ */
+export function shouldUseSignedUpload(fileSize: number, mimeType: string): boolean {
+    if (!mimeType) return false;
+    const supported =
+        mimeType.startsWith('image/') ||
+        mimeType.startsWith('video/') ||
+        mimeType === 'application/pdf';
+    return supported && fileSize > SIGNED_UPLOAD_THRESHOLD_BYTES;
+}
+
+/**
  * Gets the appropriate upload endpoint based on file MIME type.
  *
  * @param mimeType - The file's MIME type

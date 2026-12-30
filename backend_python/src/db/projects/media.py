@@ -56,9 +56,6 @@ async def sync_project_cover(session_id: str) -> bool:
         async for doc in docs:
             files.append({**(doc.to_dict() or {}), 'id': doc.id})
 
-        if not files:
-            return False
-
         new_thumbnail = None
         new_original = None
 
@@ -80,35 +77,24 @@ async def sync_project_cover(session_id: str) -> bool:
             elif isinstance(legacy_source, str) and legacy_source.startswith('http'):
                 new_original = legacy_source
 
-        # 2. If no renders, look for Photos (Oldest/First first? Or Latest?)
-        # User said "create project and upload photo -> cover". Usually "First" uploaded is cover?
-        # Or "Latest" uploaded?
-        # User said: "se c'è una foto... applicala... se ce ne sono più, ne scegli una".
-        # Let's pick the *First* uploaded photo to keep it stable, or *Latest* if we want dynamic?
-        # User said: "project cover udpates after... uploaded". Implies the NEW one becomes cover?
-        # Let's stick with LATEST for now as it feels more responsive.
+        # 2. If no renders, look for Photos (latest first)
         if not new_thumbnail:
             images = [f for f in files if f.get('type') == 'image']
             if images:
-                # Files are sorted DESC (Latest first)
                 new_thumbnail = images[0].get('url')
 
         # 3. If no images, look for Video
         if not new_thumbnail:
             videos = [f for f in files if f.get('type') == 'video']
             if videos:
-                # Use a specific thumbnail field or fallback
                 new_thumbnail = videos[0].get('thumbnailUrl')
 
-        if not new_thumbnail:
-            return False
-
-        # Update Project
-        # Retrieve current project to check if update needed
+        # Update Project (including clearing thumbnailUrl/originalImageUrl when the last
+        # visual media file was deleted).
         project_ref = db.collection(PROJECTS_COLLECTION).document(session_id)
         project_doc = await project_ref.get()
         if not project_doc.exists:
-             return False
+            return False
 
         current_data = project_doc.to_dict() or {}
 
@@ -118,26 +104,20 @@ async def sync_project_cover(session_id: str) -> bool:
 
             update_payload = {
                 "thumbnailUrl": new_thumbnail,
-                "originalImageUrl": new_original, # Can be None, which deletes it (FieldValue.delete())? No, None just sets null.
+                "originalImageUrl": new_original,
                 "updatedAt": utc_now()
             }
 
-            # Use dot notation or FieldValue.delete() if we want to remove fields? for now set null is fine (Pydantic allows optional)
-
-            # Update Session
             await project_ref.update(update_payload)
 
-            # Update 'projects' collection (public view)
-            # Only thumbnail is needed there? Original image url for hover? We added it to Pydantic/Frontend types.
-            # But 'projects' collection schema might be loose.
             public_ref = db.collection('projects').document(session_id)
             await public_ref.set({
-                 "thumbnailUrl": new_thumbnail,
-                 "originalImageUrl": new_original,
-                 "updatedAt": utc_now()
+                "thumbnailUrl": new_thumbnail,
+                "originalImageUrl": new_original,
+                "updatedAt": utc_now()
             }, merge=True)
 
-            logger.info(f"[Projects] 🖼️ Smart Cover: Updated -> {new_thumbnail}")
+            logger.info("[Projects] Smart Cover updated", extra={"has_thumbnail": new_thumbnail is not None})
             return True
 
         return False
