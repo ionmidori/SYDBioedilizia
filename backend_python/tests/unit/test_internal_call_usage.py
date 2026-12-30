@@ -226,3 +226,27 @@ async def test_a_dictation_logs_its_cost_and_never_its_text(
     assert record["agent"] == "transcription"
     assert record["estimated_cost_usd"] == pytest.approx((900 * 2.0 + 100 * 12.0) / 1_000_000, abs=1e-6)
     assert not [r for r in caplog.records if "massetto" in str(r.__dict__)]
+
+
+def test_record_genai_usage_logs_truncation_on_max_tokens(caplog: pytest.LogCaptureFixture) -> None:
+    truncated = SimpleNamespace(
+        candidates=[SimpleNamespace(finish_reason=types.FinishReason.MAX_TOKENS)],
+        usage_metadata=SimpleNamespace(
+            prompt_token_count=500, cached_content_token_count=0, thoughts_token_count=300, candidates_token_count=1024
+        ),
+    )
+    normal = SimpleNamespace(
+        candidates=[SimpleNamespace(finish_reason=types.FinishReason.STOP)],
+        usage_metadata=SimpleNamespace(
+            prompt_token_count=500, cached_content_token_count=0, thoughts_token_count=50, candidates_token_count=100
+        ),
+    )
+    with caplog.at_level(logging.WARNING, logger=chat_timing.__name__):
+        chat_timing.record_genai_usage("quote_change_check", "gemini-3.5-flash-lite", 120.0, normal)
+        chat_timing.record_genai_usage("quote_change_check", "gemini-3.5-flash-lite", 150.0, truncated)
+
+    warnings = [r.__dict__ for r in caplog.records if r.__dict__.get("event") == "llm_output_truncated"]
+    assert len(warnings) == 1
+    assert warnings[0]["agent"] == "quote_change_check"
+    assert warnings[0]["model"] == "gemini-3.5-flash-lite"
+    assert (warnings[0]["thoughts_tokens"], warnings[0]["output_tokens"]) == (300, 1024)

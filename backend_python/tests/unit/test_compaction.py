@@ -33,17 +33,26 @@ class _FakeLlm(BaseLlm):
     reply: str = ""
     error: Exception | None = None
     hang: bool = False
+    finish_reason: types.FinishReason | None = None
     prompts: list[str] = []
+    configs: list[types.GenerateContentConfig | None] = []
 
     async def generate_content_async(
         self, llm_request: LlmRequest, stream: bool = False
     ) -> AsyncGenerator[LlmResponse, None]:
         self.prompts.append(llm_request.contents[0].parts[0].text or "")
+        self.configs.append(llm_request.config)
         if self.hang:
             await asyncio.sleep(10)
         if self.error is not None:
             raise self.error
-        yield LlmResponse(content=types.Content(role="model", parts=[types.Part(text=self.reply)]))
+        yield LlmResponse(
+            content=types.Content(role="model", parts=[types.Part(text=self.reply)]),
+            finish_reason=self.finish_reason,
+            usage_metadata=types.GenerateContentResponseUsageMetadata(
+                prompt_token_count=200, thoughts_token_count=40, candidates_token_count=60
+            ),
+        )
 
 
 def _summarizer(llm: _FakeLlm, timeout: float = 5.0) -> RoomAwareEventSummarizer:
@@ -113,6 +122,25 @@ async def test_slow_model_is_cut_by_the_deadline(caplog):
 async def test_empty_summary_is_not_a_compaction():
     llm = _FakeLlm(model="summarizer", reply="")
     assert await _summarizer(llm).maybe_summarize_events(events=_events()) is None
+
+
+async def test_summarizer_applies_role_config_and_rejects_truncated_summary(caplog):
+    llm = _FakeLlm(
+        model="summarizer",
+        reply="## Bagno\n- Parziale...",
+        finish_reason=types.FinishReason.MAX_TOKENS,
+    )
+    summarizer = RoomAwareEventSummarizer(timeout_seconds=5.0, llm=llm)
+    with caplog.at_level("WARNING"):
+        event = await summarizer.maybe_summarize_events(events=_events())
+
+    assert event is None
+    assert llm.configs[-1] is not None
+    assert llm.configs[-1].max_output_tokens == 4096
+    assert llm.configs[-1].thinking_config == types.ThinkingConfig(thinking_level=types.ThinkingLevel.LOW)
+    compaction_log = next(r for r in caplog.records if getattr(r, "event", None) == "adk_compaction")
+    assert compaction_log.outcome == "truncated"
+    assert any(getattr(r, "event", None) == "llm_output_truncated" and getattr(r, "agent", None) == "compaction" for r in caplog.records)
 
 
 def test_config_comes_from_settings(monkeypatch):

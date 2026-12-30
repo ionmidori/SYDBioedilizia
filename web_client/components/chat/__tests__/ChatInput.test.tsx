@@ -805,4 +805,28 @@ describe('ChatInput', () => {
             expect(defaultProps.onFileSelect).toHaveBeenCalledTimes(1);
         });
     });
+
+    describe('message length limit (PR-3)', () => {
+        it('enforces maxLength=8000 on the composer textarea', () => {
+            render(<ChatInput {...defaultProps} />);
+            const textarea = screen.getByLabelText('Messaggio chat');
+            expect(textarea).toHaveAttribute('maxlength', '8000');
+        });
+
+        it('clamps voice transcript overflow to 8000 chars and shows a non-blocking alert', () => {
+            const setInputValue = jest.fn();
+            const existing = 'a'.repeat(7995);
+            render(<ChatInput {...defaultProps} inputValue={existing} setInputValue={setInputValue} />);
+
+            expect(capturedVoiceOptions).not.toBeNull();
+            act(() => {
+                capturedVoiceOptions?.onTranscript('parole oltre il limite consentito');
+            });
+
+            expect(setInputValue).toHaveBeenCalledTimes(1);
+            const updatedValue = setInputValue.mock.calls[0][0] as string;
+            expect(updatedValue).toHaveLength(8000);
+            expect(screen.getByText(/al massimo 8000 caratteri/i)).toBeInTheDocument();
+        });
+    });
 });

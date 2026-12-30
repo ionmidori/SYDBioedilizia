@@ -1,5 +1,5 @@
 import { renderHook } from '@testing-library/react';
-import { useChatTransport } from '../useChatTransport';
+import { MAX_TRANSPORT_MESSAGES, useChatTransport } from '../useChatTransport';
 
 const mockRefreshToken = jest.fn();
 jest.mock('@/hooks/useAuth', () => ({
@@ -164,6 +164,22 @@ describe('useChatTransport — request body', () => {
         });
 
         expect(body).toMatchObject({ sessionId: 'sess-9' });
+    });
+
+    it('slices the wire payload to the latest MAX_TRANSPORT_MESSAGES while preserving the last turn', () => {
+        const { prepareSendMessagesRequest } = buildTransport('sess-9');
+        const messages = Array.from({ length: MAX_TRANSPORT_MESSAGES + 15 }, (_, idx) => ({
+            id: `m-${idx}`,
+            role: idx % 2 === 0 ? 'user' : 'assistant',
+            parts: [{ type: 'text', text: `msg ${idx}` }],
+        }));
+
+        const { body } = prepareSendMessagesRequest({ id: 'req-1', messages });
+        const sent = body.messages as Array<{ id: string }>;
+
+        expect(sent).toHaveLength(MAX_TRANSPORT_MESSAGES);
+        expect(sent[0].id).toBe('m-15');
+        expect(sent[sent.length - 1].id).toBe(`m-${MAX_TRANSPORT_MESSAGES + 14}`);
     });
 });
 

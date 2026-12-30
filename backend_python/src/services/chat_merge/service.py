@@ -275,7 +275,7 @@ async def merge_chat(
     source_private = await room_private.load_all(_project_ref(db, source_id))
     dest_rooms = [data for _, data in await _docs(_project_ref(db, dest_id).collection(ROOMS))]
     rooms = map_rooms(source_id, source_rooms, dest_rooms)
-    if len(dest_rooms) + len(rooms.new_rooms) > MAX_ROOMS_PER_PROJECT:
+    if rooms.new_rooms and len(dest_rooms) + len(rooms.new_rooms) > MAX_ROOMS_PER_PROJECT:
         raise ChatMergeError("Too many rooms for one chat")
     files = await _docs(_project_ref(db, source_id).collection(FILES))
     file_ids = {fid: copied_file_id(source_id, fid) for fid, _ in files}

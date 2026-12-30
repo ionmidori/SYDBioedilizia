@@ -67,6 +67,8 @@ interface ChatInputProps {
 const MAX_FILES_PER_SELECTION = 3;
 /** Same as MAX_TURN_MEDIA in the backend (media_policy.py), which refuses the whole message beyond it. */
 const MAX_FILES_PER_MESSAGE = 10;
+/** Same as MAX_MESSAGE_CHARS in the backend (main.py). */
+export const MAX_MESSAGE_CHARS = 8_000;
 
 /**
  * Chat input component with unified composer card, auto-growing textarea,
@@ -128,9 +130,14 @@ export function ChatInput({
     const handleTranscript = useCallback(
         (transcript: string) => {
             const current = inputValueRef.current;
-            const nextValue = current.trim()
+            const combined = current.trim()
                 ? `${current.trimEnd()} ${transcript}`
                 : transcript;
+            let nextValue = combined;
+            if (combined.length > MAX_MESSAGE_CHARS) {
+                nextValue = combined.slice(0, MAX_MESSAGE_CHARS);
+                setFileError(`Il messaggio può contenere al massimo ${MAX_MESSAGE_CHARS} caratteri.`);
+            }
             inputValueRef.current = nextValue;
             setInputValue(nextValue);
 
@@ -586,6 +593,7 @@ export function ChatInput({
                             onPaste={handlePaste}
                             onFocus={handleFocus}
                             onBlur={() => setIsFocused(false)}
+                            maxLength={MAX_MESSAGE_CHARS}
                             enterKeyHint="send"
                             autoCapitalize="sentences"
                             autoCorrect="on"

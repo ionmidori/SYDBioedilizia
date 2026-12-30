@@ -400,6 +400,17 @@ class TestPreconditions:
         monkeypatch.setattr(service, "MAX_ROOMS_PER_PROJECT", 2)
         await self._refused(db, media)
 
+    async def test_legacy_destination_over_limit_merges_when_no_new_rooms_added(self, db, media, monkeypatch):
+        """A legacy project with > MAX_ROOMS_PER_PROJECT rooms can still absorb a guest chat
+        that adds no new rooms (e.g. messages only or rooms already mapped to existing ones)."""
+        monkeypatch.setattr(service, "MAX_ROOMS_PER_PROJECT", 1)
+        # Remove the only source room that doesn't already exist in DST ("Cucina").
+        db.docs.pop(("projects", SRC, "rooms", "r-src-kitchen"), None)
+        # DST already has 2 rooms ("Generale" + "Bagno"), exceeding the limit of 1.
+        report = await merge_chat(db, media, SRC, DST, now=NOW)
+        assert report.rooms_created == 0
+        assert report.messages > 0
+
 
 async def test_the_merge_is_logged_with_its_counts(db, media, caplog):
     caplog.set_level(logging.INFO, logger=service.__name__)

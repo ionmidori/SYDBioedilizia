@@ -52,8 +52,21 @@ class ModelRole(StrEnum):
 
 
 # Roles served by ADK chat agents: they get the per-call limits (timeout, retry,
-# max output tokens). Helpers keep their own call-site configuration.
+# max output tokens from settings.LLM_MAX_OUTPUT_TOKENS).
 _CHAT_ROLES = frozenset({ModelRole.ROUTER, ModelRole.TRIAGE, ModelRole.DESIGN, ModelRole.QUOTE})
+
+# Explicit output caps for non-chat helper roles (thinking tokens count toward
+# max_output_tokens on Gemini 3.x / 4.x; IMAGE includes image output tokens).
+_HELPER_MAX_OUTPUT_TOKENS: dict[ModelRole, int] = {
+    ModelRole.CHANGE_CHECK: 1024,
+    ModelRole.TRANSCRIBE: 1024,
+    ModelRole.ARCHITECT: 3072,
+    ModelRole.ROOM_SCOPE: 4096,
+    ModelRole.VISION: 4096,
+    ModelRole.SUMMARIZER: 4096,
+    ModelRole.IMAGE: 4096,
+    ModelRole.INSIGHT: 8192,
+}
 
 _THINKING_LEVELS = {
     "minimal": types.ThinkingLevel.MINIMAL,
@@ -76,7 +89,11 @@ class ModelProfile:
 def get_model_profile(role: ModelRole) -> ModelProfile:
     """Resolve the configured profile for `role` (read at call time, env-driven)."""
     if role is ModelRole.IMAGE:
-        return ModelProfile(role=role, model=settings.MODEL_IMAGE)
+        return ModelProfile(
+            role=role,
+            model=settings.MODEL_IMAGE,
+            max_output_tokens=_HELPER_MAX_OUTPUT_TOKENS[role],
+        )
     if role is ModelRole.TRANSCRIBE:
         return ModelProfile(
             role=role,
@@ -84,6 +101,7 @@ def get_model_profile(role: ModelRole) -> ModelProfile:
             thinking_level=None,
             timeout_seconds=settings.TRANSCRIBE_TIMEOUT_SECONDS,
             retry_attempts=settings.TRANSCRIBE_RETRY_ATTEMPTS,
+            max_output_tokens=_HELPER_MAX_OUTPUT_TOKENS[role],
         )
     key = role.value.upper()
     model = getattr(settings, f"MODEL_{key}") or settings.CHAT_MODEL_VERSION
@@ -95,7 +113,7 @@ def get_model_profile(role: ModelRole) -> ModelProfile:
         thinking_level=thinking.lower() if thinking else None,
         timeout_seconds=_timeout_seconds(role) if is_chat else None,
         retry_attempts=_retry_attempts(role) if is_chat else None,
-        max_output_tokens=settings.LLM_MAX_OUTPUT_TOKENS if is_chat else None,
+        max_output_tokens=settings.LLM_MAX_OUTPUT_TOKENS if is_chat else _HELPER_MAX_OUTPUT_TOKENS[role],
     )
 
 
@@ -115,6 +133,10 @@ def _retry_attempts(role: ModelRole) -> int | None:
 
 def get_model_id(role: ModelRole) -> str:
     return get_model_profile(role).model
+
+
+def get_max_output_tokens(role: ModelRole) -> int | None:
+    return get_model_profile(role).max_output_tokens
 
 
 def build_thinking_config(role: ModelRole) -> types.ThinkingConfig | None:

@@ -662,5 +662,33 @@ describe('RoomChips', () => {
             expect(screen.getByTestId('rooms-launcher')).toHaveAttribute('aria-expanded', 'true');
             expect(screen.getByRole('button', { name: 'Scheda Bagno' })).toBe(schedaBtn);
         });
+
+        it('shows a dedicated Italian message when room creation fails with ROOM_LIMIT_REACHED', async () => {
+            createRoom.mockRejectedValueOnce({
+                error_code: 'ROOM_LIMIT_REACHED',
+                message: 'Room limit reached',
+            });
+
+            render(
+                <RoomChips
+                    projectId="p1"
+                    rooms={ROOMS}
+                    activeRoomId="r_bagno"
+                    viewFilter="all"
+                    onSelect={jest.fn()}
+                    onSelectFilter={jest.fn()}
+                />,
+            );
+
+            fireEvent.click(screen.getByTestId('rooms-launcher'));
+            fireEvent.click(screen.getByRole('button', { name: 'Nuova stanza' }));
+            fireEvent.click(screen.getByRole('button', { name: 'Crea stanza' }));
+
+            expect(
+                await screen.findByText(
+                    'Hai raggiunto il numero massimo di stanze per questo progetto. Usa o rinomina una stanza esistente.',
+                ),
+            ).toBeInTheDocument();
+        });
     });
 });

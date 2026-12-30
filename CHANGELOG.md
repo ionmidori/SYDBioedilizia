@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Daily allowances, room cap, chat payload bounds, and helper output caps**: aligned daily
+  per-tier allowances for voice dictation and registered chat turns, reduced the per-project room
+  limit from 30 to 15 (keeping existing projects and guest-to-account merges working), tightened
+  chat message length and window limits with matching frontend guards, and set explicit
+  `max_output_tokens` caps with uniform `llm_output_truncated` telemetry across all non-chat
+  model helpers.
+
 ### Fixed
 - **Restarting a room no longer empties the quote**: only that room's lines leave the draft. The
   other rooms keep their lines, works quoted by hand and technician lines even when none of them has

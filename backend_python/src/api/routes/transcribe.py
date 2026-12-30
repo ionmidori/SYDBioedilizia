@@ -4,7 +4,7 @@ Security & privacy design:
 - Requires verified Firebase ID token (registered users + anonymous guests).
 - Protected by App Check middleware + ``charge_unattested`` (iPhone TIER_ACCOUNT fallback).
 - Rate-limited via ``slowapi`` (20/min) and metered via atomic Firestore daily quota
-  (100/day per user, 1000/day shared guest network limit per SYD-SEC-06).
+  (10/day guest, 40/day registered, 100/day shared guest network limit per SYD-SEC-06).
 - Enforces fast Content-Length rejection, binary Magic Bytes validation, and chunked RAM read.
 - Audio lives only in memory (never written to Firebase Storage/Firestore) and transcript
   text is never logged.

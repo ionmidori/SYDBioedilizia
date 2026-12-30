@@ -28,6 +28,7 @@ from src.core.logger import get_logger
 from src.core.models import (
     ModelRole,
     build_retry_options,
+    get_max_output_tokens,
     get_model_id,
     get_transcribe_client,
 )
@@ -83,6 +84,7 @@ async def transcribe_audio(
     )
 
     config = types.GenerateContentConfig(
+        max_output_tokens=get_max_output_tokens(ModelRole.TRANSCRIBE),
         audio_transcription_config=types.AudioTranscriptionConfig(
             language_codes=[language],
             custom_vocabulary=list(get_transcribe_vocabulary()),

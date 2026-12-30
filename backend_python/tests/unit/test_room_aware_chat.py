@@ -142,7 +142,7 @@ async def test_select_room_creates_a_missing_room_with_a_valid_type():
 
 
 @pytest.mark.parametrize("error, text", [
-    (RoomLimitError(PROJECT, 30), "massimo"),
+    (RoomLimitError(PROJECT, 15), "massimo"),
     (ServiceUnavailable("down"), "Riprova"),
 ])
 async def test_select_room_errors_are_returned(error, text):

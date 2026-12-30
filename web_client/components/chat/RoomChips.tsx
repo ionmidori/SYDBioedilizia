@@ -455,7 +455,12 @@ function NewRoomForm({ projectId, onCreated }: { projectId: string; onCreated: (
             onCreated(room.room_id);
         } catch (err) {
             logger.debug('[RoomChips] Room not created:', err);
-            setError('Non è stato possibile creare la stanza. Riprova.');
+            const errorCode = (err as { error_code?: unknown } | null | undefined)?.error_code;
+            if (errorCode === 'ROOM_LIMIT_REACHED') {
+                setError('Hai raggiunto il numero massimo di stanze per questo progetto. Usa o rinomina una stanza esistente.');
+            } else {
+                setError('Non è stato possibile creare la stanza. Riprova.');
+            }
             setIsSaving(false);
         }
     };

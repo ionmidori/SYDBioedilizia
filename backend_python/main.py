@@ -611,7 +611,7 @@ app.include_router(transcribe_router)
 _MESSAGE_ID = re.compile(r"(?!__.*__$)[A-Za-z0-9_-]{1,128}")
 
 
-MAX_MESSAGE_CHARS = 50_000
+MAX_MESSAGE_CHARS = 8_000
 
 
 class ChatMessage(BaseModel):
@@ -640,7 +640,7 @@ MAX_MEDIA_METADATA_ENTRIES = 2 * MAX_TURN_MEDIA
 
 
 class ChatRequest(BaseModel):
-    messages: list[ChatMessage] = Field(..., max_length=100)
+    messages: list[ChatMessage] = Field(..., max_length=60)
     session_id: str = Field(..., alias="sessionId", min_length=1, max_length=128, pattern=r'^[a-zA-Z0-9_-]+$')
     # ✅ Support both images and videos
     media_urls: list[str] | None = Field(None, alias="mediaUrls", max_length=MAX_TURN_MEDIA)

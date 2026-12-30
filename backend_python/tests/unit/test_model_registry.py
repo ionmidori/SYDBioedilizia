@@ -4,6 +4,7 @@ Gemini model registry (src/core/models.py, src/adk/model_factory.py).
 Model IDs live only in settings; code resolves them by role. These tests pin
 the resolution rules and guard against hardcoded IDs creeping back in.
 """
+import ast
 import asyncio
 import re
 from pathlib import Path
@@ -427,3 +428,63 @@ async def test_validate_looks_models_up_concurrently(clean_registry):
 def test_the_output_cap_is_on_by_default():
     """A looping answer is billed until the model's own limit (65k) without it."""
     assert type(settings).model_fields["LLM_MAX_OUTPUT_TOKENS"].default == 8192
+
+
+def test_every_model_role_has_an_explicit_max_output_tokens_cap():
+    """Every ModelRole (chat and helper) resolves a bounded max_output_tokens cap."""
+    expected = {
+        ModelRole.ROUTER: 8192,
+        ModelRole.TRIAGE: 8192,
+        ModelRole.DESIGN: 8192,
+        ModelRole.QUOTE: 8192,
+        ModelRole.CHANGE_CHECK: 1024,
+        ModelRole.TRANSCRIBE: 1024,
+        ModelRole.ARCHITECT: 3072,
+        ModelRole.ROOM_SCOPE: 4096,
+        ModelRole.VISION: 4096,
+        ModelRole.SUMMARIZER: 4096,
+        ModelRole.IMAGE: 4096,
+        ModelRole.INSIGHT: 8192,
+    }
+    assert set(expected) == set(ModelRole)
+    for role, cap in expected.items():
+        assert models.get_max_output_tokens(role) == cap, role
+
+
+def test_every_generate_content_call_sets_max_output_tokens():
+    """AST guard: every direct google-genai `generate_content` call under src/ must pass
+    a `config`, and every `GenerateContentConfig(...)` in those modules must explicitly
+    set `max_output_tokens` (never omitted or literal None)."""
+    offenders: list[str] = []
+    for path in sorted((BACKEND_ROOT / "src").rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        has_generate_content = False
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            name = node.func.attr if isinstance(node.func, ast.Attribute) else (
+                node.func.id if isinstance(node.func, ast.Name) else ""
+            )
+            if name == "generate_content":
+                has_generate_content = True
+                cfg_kw = next((kw for kw in node.keywords if kw.arg == "config"), None)
+                if cfg_kw is None or (isinstance(cfg_kw.value, ast.Constant) and cfg_kw.value.value is None):
+                    offenders.append(f"{path.relative_to(BACKEND_ROOT)}:{node.lineno}: generate_content missing config")
+        if not has_generate_content:
+            continue
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            name = node.func.attr if isinstance(node.func, ast.Attribute) else (
+                node.func.id if isinstance(node.func, ast.Name) else ""
+            )
+            if name == "GenerateContentConfig":
+                cap_kw = next((kw for kw in node.keywords if kw.arg == "max_output_tokens"), None)
+                if cap_kw is None or (isinstance(cap_kw.value, ast.Constant) and cap_kw.value.value is None):
+                    offenders.append(
+                        f"{path.relative_to(BACKEND_ROOT)}:{node.lineno}: GenerateContentConfig missing max_output_tokens"
+                    )
+    assert not offenders, (
+        "All direct generate_content helpers must set max_output_tokens via get_max_output_tokens(ModelRole.<ROLE>):\n"
+        + "\n".join(offenders)
+    )

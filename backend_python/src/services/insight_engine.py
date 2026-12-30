@@ -31,7 +31,14 @@ from pydantic import (
 
 from src.core.chat_timing import current_trace_id, record_genai_usage
 from src.core.config import settings
-from src.core.models import ModelRole, build_thinking_config, get_genai_client, get_model_id, get_model_profile
+from src.core.models import (
+    ModelRole,
+    build_thinking_config,
+    get_genai_client,
+    get_max_output_tokens,
+    get_model_id,
+    get_model_profile,
+)
 from src.schemas.assembly_library import (
     CODE_CONDITIONS,
     COMPUTED_MEASURES,
@@ -904,6 +911,7 @@ Analizza la conversazione e produci la risposta strutturata.
                 temperature=0.1,
                 response_mime_type="application/json",
                 response_schema=response_schema,  # enums for packages, SKUs, measures
+                max_output_tokens=get_max_output_tokens(ModelRole.INSIGHT),
                 # THINKING_LEVEL_INSIGHT from the registry when set, else a fixed budget.
                 thinking_config=build_thinking_config(ModelRole.INSIGHT)
                 or genai_types.ThinkingConfig(thinking_budget=_FALLBACK_THINKING_BUDGET),

@@ -27,7 +27,13 @@ from pydantic import BaseModel, Field, ValidationError
 from src.core.chat_timing import record_genai_usage
 from src.core.config import settings
 from src.core.logger import get_logger
-from src.core.models import ModelRole, build_thinking_config, get_genai_client, get_model_id
+from src.core.models import (
+    ModelRole,
+    build_thinking_config,
+    get_genai_client,
+    get_max_output_tokens,
+    get_model_id,
+)
 from src.schemas.quote import ManualWorkItem, QuoteItem, QuoteRoom
 from src.services.card_event import CARD_EVENT_TEXTS
 from src.utils.data_sanitizer import sanitize_block
@@ -154,6 +160,7 @@ async def asks_quote_change(
                     temperature=0.0,
                     response_mime_type="application/json",
                     response_schema=ChangeCheck,
+                    max_output_tokens=get_max_output_tokens(ModelRole.CHANGE_CHECK),
                     thinking_config=build_thinking_config(ModelRole.CHANGE_CHECK),
                 ),
             )
