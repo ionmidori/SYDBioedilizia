@@ -604,3 +604,10 @@ def test_the_facts_read_an_open_question_from_the_house_quote() -> None:
     facts = quote_facts([], "inv", None, {HOUSE_QUOTE_STATE_KEY: {"status": "draft", "question_open": True}})
 
     assert facts.question_open is True
+
+
+@pytest.mark.parametrize("words", ["grazie", "cambio anche il pavimento", "togli il bagno", "inviala"])
+def test_what_is_no_answer_keeps_its_own_step(words: str) -> None:
+    draft = {"quote_status": "draft", "client_words": words}
+
+    assert _step(**draft, question_open=True) is _step(**draft)

@@ -656,6 +656,9 @@ def test_a_question_on_number_or_size_of_windows(question: str) -> None:
     "Quante finestre sono e di che materiale le vuoi?",
     "A che piano sono le finestre e quanto sono grandi?",
     "Quanto è grande la camera?",
+    "Quanti metri quadri è la stanza con le finestre?",
+    "Quante porte interne e finestre vuoi cambiare?",
+    "Quanto misurano le pareti con le finestre?",
 ])
 def test_other_questions_stay(question: str) -> None:
     assert not asks_window_data(question)

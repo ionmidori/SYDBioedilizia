@@ -40,14 +40,22 @@ def is_acknowledgement(text: str) -> bool:
 
 
 # What may answer a question SYD asked ("tutte", "no, una sola", "non lo so"): short, no
-# question of its own and no new work ("aggiungi il bagno").
+# question of its own, and none of these.
 _SHORT_ANSWER_CHARS = 60
-_ADDS = re.compile(r"\baggiung", re.IGNORECASE)
+_NOT_AN_ANSWER = re.compile(
+    r"\baggiung"  # new work
+    r"|\banche\s+(?:(?:il|lo|la|i|gli|le)\s+|l['’]\s*)(?!altr|port[ae]|finestr|infiss|serrament)\w"
+    r"|\b(?:togli|rimuov|elimin|cancell)\w*"  # something to take out
+    r"|\b(?:invia|manda|spedisc|spedit)\w*"  # a request to send
+    r"|^\W*(?:ti\s+ringrazio|grazie(?:\s+mille)?|ciao|arrivederci)\W*$",  # thanks alone
+    re.IGNORECASE,
+)
 
 
 def short_answer(text: str) -> bool:
+    """A message that can only be the answer to what SYD asked."""
     text = text.strip()
-    return 0 < len(text) <= _SHORT_ANSWER_CHARS and "?" not in text and not _ADDS.search(text)
+    return 0 < len(text) <= _SHORT_ANSWER_CHARS and "?" not in text and not _NOT_AN_ANSWER.search(text)
 
 
 # "Togli la cucina", "elimina il bagno dal preventivo", "leva il paraschizzi", "senza

@@ -26,6 +26,7 @@ _FROM_THE_PHOTO = re.compile(
     r"\b(?:vedo|vediamo|si vede|si vedono|(?:nella|nelle|dalla|dalle) foto|la foto mostra|le foto mostrano)\b",
     re.IGNORECASE,
 )
+_A_WINDOW = re.compile(r"finestr|infiss|serrament", re.IGNORECASE)
 _SEVERAL = r"\d{1,2}|due|tre|quattro|cinque|sei|sette|otto|nove|dieci"
 _NOUNS: dict[WindowKind, str] = {
     "finestra": r"(?:(?<!port[ae][- ])finestr|infiss|serrament)",
@@ -59,6 +60,14 @@ class PhotoQuestion:
             return f"{where} vedo {shown} {noun}: le cambiamo tutte o una sola?"
         those = "quella" if shown == 1 else "quelle"
         return f"{where} vedo anche {shown} {noun}: cambiamo anche {those}?"
+
+
+def asks_about_photo(reply: str) -> bool:
+    """One of the reply's sentences is a question about windows a photo shows."""
+    return any(
+        "?" in sentence and _FROM_THE_PHOTO.search(sentence) and _A_WINDOW.search(sentence)
+        for sentence in _SENTENCES.split(reply)
+    )
 
 
 def _named_by_syd(

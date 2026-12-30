@@ -50,7 +50,10 @@ _WINDOWS_NAMED = re.compile(r"finestr|infiss|serrament", re.IGNORECASE)
 # How many windows, or how big: what a standard window stands in for (`reserve_notice`).
 _HOW_MANY_OR_BIG = re.compile(r"\bquant[ei]\b|\bnumero\b|misur|dimension|\bgrand[ei]\b|larghezz|altezz", re.IGNORECASE)
 _SOMETHING_ELSE = re.compile(
-    r"material|apertur|scorrevol|battente|color|vetr|\bpiano\b|oscurant|tapparell|persian|zanzarier", re.IGNORECASE
+    r"material|apertur|scorrevol|battente|color|vetr|\bpiano\b|oscurant|tapparell|persian|zanzarier"
+    # Another size or count asked beside the windows.
+    r"|metr\w+\s+quadr|\bmq\b|paviment|paret|soffitt|\bport[ae]\b(?![- ]?finestr)",
+    re.IGNORECASE
 )
 _THE_CLIENTS: frozenset[WindowSource] = frozenset({"confirmed", "declared"})
 _OPENINGS: tuple[WindowOpening, ...] = ("battente", "scorrevole")

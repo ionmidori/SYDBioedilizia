@@ -234,7 +234,11 @@ def test_the_answer_comes_with_what_syd_wrote() -> None:
     _answered("tutte", attachments={"images": ["a.jpg"]}),
     _answered("tutte", photos=["a.jpg"]),
     [*_answered("quanto durano i lavori?"), {"role": "user", "content": "comunque tutte"}],
-], ids=["a_question", "with_an_attachment", "with_a_photo", "not_the_first_message"])
+    [*_answered("x")[:-1], {"role": "assistant", "content": "Quanti metri quadri è il bagno?"},
+     {"role": "user", "content": "6 mq"}],
+    [{"role": "user", "content": "tutte"}],
+], ids=["a_question", "with_an_attachment", "with_a_photo", "not_the_first_message", "another_question_since",
+        "no_reply_at_all"])
 def test_anything_else_is_no_answer(history: list[dict[str, Any]]) -> None:
     assert answer_messages(history, failed=()) == []
 
@@ -293,3 +297,19 @@ async def test_a_question_left_open_on_a_sent_quote_still_runs_the_check() -> No
 
     mocks["check"].assert_awaited_once()
     mocks["analyze"].assert_not_awaited()
+
+
+@pytest.mark.parametrize("words", ["quanto durano i lavori?", "grazie"])
+async def test_another_message_with_an_open_question_runs_the_check(words: str) -> None:
+    with _after_the_question(words) as mocks:
+        await _quote()
+
+    mocks["check"].assert_awaited_once()
+    mocks["analyze"].assert_not_awaited()
+
+
+async def test_a_section_the_card_does_not_show_is_asked_in_words() -> None:
+    with _camera(), patch.object(quote_tools, "_save_spec", AsyncMock(return_value=None)):
+        reply = await _quote()
+
+    assert f"{ONE_COUNTED} Se me lo scrivi, aggiorno la richiesta." in reply

@@ -2063,8 +2063,8 @@ async def suggest_quote_items_wrapper(
             read_current_quote(db, target_project_id), read_photo_questions(db, target_project_id),
         )
         words = _client_words(history)
-        # A question about the photo waits for its answer only while the quote is a draft.
-        waiting_in = {q.section_key for q in photo_asked.open if current is not None and current.status == "draft"}
+        # A question about the photo: this message may answer it (else today's path).
+        waiting_in = quote_rounds.waiting_rooms(photo_asked.open, current.status if current else None, words)
         quote_number = current.quote_number if current is not None else None
         # A quote exists: a message that changes nothing ends here, before an analysis that
         # never gives the same lines twice (30 Nov 2026: two proposals for "aggiungi di
@@ -2116,8 +2116,7 @@ async def suggest_quote_items_wrapper(
                 owner = message_rooms(history, all_rooms)
                 # "Tutte" is the answer of the one room asked, unless it names another.
                 if len(waiting_in) == 1 and not _rooms_named([r for r in all_rooms if r.room_id not in waiting_in], words):
-                    answer = quote_rounds.answer_messages(history, failed=_FAILED_CALL_REPLIES)
-                    owner.update(dict.fromkeys(map(id, answer), min(waiting_in)))
+                    owner.update(quote_rounds.answer_owners(history, min(waiting_in), failed=_FAILED_CALL_REPLIES))
                 round_ = last_round(history, owner)
                 general = [m for m in history if owner[id(m)] in (None, DEFAULT_ROOM_ID)]
                 # What a room reads beyond its chip's messages in Firestore: the ones that name it
@@ -2411,7 +2410,8 @@ async def suggest_quote_items_wrapper(
             ))
 
         def standard_note() -> str:
-            return reserve_notice([row for r in results for row in r.expansion.windows], on_card=not relay)
+            on_card = not relay and all(r.on_card for r in results if r.expansion.windows)
+            return reserve_notice([row for r in results for row in r.expansion.windows], on_card=on_card)
 
         if relay:
             if model_slip():

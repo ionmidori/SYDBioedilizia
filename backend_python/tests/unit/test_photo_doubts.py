@@ -123,11 +123,17 @@ def test_what_the_client_wrote_is_not_syd_asking() -> None:
 # ── The short answer ──────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("text", ["tutte", "cambiale tutte", "no", "non lo so", "Una sola."])
+@pytest.mark.parametrize("text", [
+    "tutte", "cambiale tutte", "no", "non lo so", "Una sola.", "ok", "sì, anche quella", "anche le altre",
+    "anche la porta-finestra", "senza quella", "###\ntutte\n###",
+])
 def test_a_short_answer(text: str) -> None:
     assert short_answer(text)
 
 
-@pytest.mark.parametrize("text", ["", "   ", "quanto costa?", "aggiungi il bagno", "a" * 61])
+@pytest.mark.parametrize("text", [
+    "", "   ", "quanto costa?", "aggiungi il bagno", "a" * 61, "grazie", "###\nGrazie mille!\n###", "inviala pure",
+    "invia la richiesta", "togli il bagno", "cambio anche il pavimento", "rifacciamo anche l'ingresso",
+])
 def test_not_a_short_answer(text: str) -> None:
     assert not short_answer(text)
