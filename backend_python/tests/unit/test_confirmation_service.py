@@ -1460,3 +1460,54 @@ async def test_a_full_clear_of_a_quote_with_rooms_still_empties_the_draft() -> N
 
     assert _saved_quote(mocks["saved"]).items == []
     assert mocks["saved"].await_args.args[3].manual_work == []
+
+
+async def test_restarting_generale_keeps_the_site_lines_of_the_other_rooms() -> None:
+    """"Generale" holds the site costs of every room: restarting it takes its own works out."""
+    both = await _home_quote()
+    own = ManualWorkItem(room_id=DEFAULT_ROOM_ID, room_label=DEFAULT_ROOM_LABEL, work="Citofono",
+                         origin="client_request")
+    items = [*both.items, _old_line("OLD-GEN", DEFAULT_ROOM_ID), _by_team("TEAM-GEN", DEFAULT_ROOM_ID)]
+    current = replace(both, items=items, manual_work=[*both.manual_work, own])
+    cleared = [HOUSE[0].model_copy(update={"cleared_at": utc_now()}), HOUSE[1], HOUSE[2]]
+
+    with _project({}, _draft(), current=current, rooms=cleared) as mocks:
+        assert await recalculate_after_clear(PID, UID, restarted_room=DEFAULT_ROOM_ID)
+
+    quote, request = _saved_quote(mocks["saved"]), mocks["saved"].await_args.args[3]
+    assert _site_lines(quote) == sorted((i.sku, i.total) for i in current.items
+                                        if i.room_id == DEFAULT_ROOM_ID and i.sku != "OLD-GEN")
+    assert [m.work for m in request.manual_work] == ["Nicchia"]
+
+
+async def test_restarting_a_room_after_generale_keeps_the_site_lines() -> None:
+    """"Generale" restarted earlier stays marked cleared: its site costs are still the rooms'."""
+    both = await _home_quote()
+    cleared = [HOUSE[0].model_copy(update={"cleared_at": utc_now()}), *LIVING_CLEARED[1:]]
+    with _project({}, _draft(), current=both, rooms=cleared, archived={"salotto1": LIVING_FLOOR}) as mocks:
+        assert await recalculate_after_clear(PID, UID, restarted_room="salotto1")
+
+    once, _ = await _restart_living(both)
+    assert _site_lines(_saved_quote(mocks["saved"])) == _site_lines(once) != []
+
+
+async def test_restarting_a_room_whose_spec_is_newer_than_the_quote_keeps_generale() -> None:
+    """A confirmation can store a spec the draft never got (another section misses a measure)."""
+    both = await _home_quote()
+    newer = LIVING_FLOOR.model_copy(update={"measures": [
+        StoredMeasure(name="mq", value=30, source="confirmed"), LIVING_FLOOR.measures[1],
+    ]})
+
+    quote, request = await _restart_living(both, spec=newer)
+
+    assert _site_lines(quote) == _site_lines(both)
+    [check] = _restart_checks(request)
+    assert "SMAL-001" in check.skus
+
+
+async def test_restarting_a_room_saves_nothing_when_the_quote_cannot_be_read() -> None:
+    """An unreadable quote is not an empty one: saving now would drop the other rooms."""
+    with _project({}, _draft(), current=None, rooms=LIVING_CLEARED) as mocks:
+        assert await recalculate_after_clear(PID, UID, restarted_room="salotto1") is False
+
+    mocks["saved"].assert_not_awaited()

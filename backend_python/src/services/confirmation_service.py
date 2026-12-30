@@ -61,6 +61,7 @@ from src.services.quote_build import (
     build_draft_keeping,
     expand_stored_spec,
     price_book_units,
+    quoted_as_computed,
     section_skus,
     without_debris_of,
     without_removed,
@@ -129,8 +130,9 @@ class _Recalculation:
 class _Restarted:
     """The room the client restarted."""
 
+    room_id: str
     label: str
-    # What its spec gave the quote. None: nothing left of it there, or its spec does not read.
+    # What it gave the quote. None: nothing left of it there, or its spec does not tell it.
     expansion: Expansion | None
     # It still has works in the quote: once they are out, its share of "Generale" is too.
     quoted: bool
@@ -240,13 +242,29 @@ async def _restarted(
     quoted = room_id != DEFAULT_ROOM_ID and current is not None and room_id in (
         {i.room_id for i in current.items} | {w.room_id for w in current.manual_work}
     )
-    if not quoted or room is None:
-        return _Restarted(label, None, quoted)
+    if current is None or not quoted or room is None:
+        return _Restarted(room_id, label, None, quoted)
     spec = (await get_spec_store().load_all(project_id, include_archived=True)).get(room_id)
     if spec is None:
-        return _Restarted(label, None, quoted)
+        return _Restarted(room_id, label, None, quoted)
     [(_, expansion)] = _computed([_Section(room_id, label, spec, room.room_type)], library, prices, current)
-    return _Restarted(label, expansion, quoted)
+    if not quoted_as_computed(current, room_id, expansion):
+        return _Restarted(room_id, label, None, quoted)
+    return _Restarted(room_id, label, expansion, quoted)
+
+
+def _without_generale_works(current: CurrentQuote) -> CurrentQuote:
+    """`current` without the works of "Generale"'s own chat: its site costs are the other
+    rooms' and stay, as do the team's lines."""
+    project_wide = load_rules().project_wide_skus
+    return replace(
+        current,
+        items=[
+            i for i in current.items
+            if i.room_id != DEFAULT_ROOM_ID or i.manual_override or i.sku in project_wide
+        ],
+        manual_work=[w for w in current.manual_work if w.room_id != DEFAULT_ROOM_ID],
+    )
 
 
 def _restart_check(restarted: _Restarted, current: CurrentQuote, carried: CarriedSections) -> QuoteAiWarning | None:
@@ -443,12 +461,18 @@ async def _recalculate(
     # stay (a quote made before the rooms, a room without a spec), except the rooms the
     # client cleared (D7). The team's lines stay in the recomputed sections too.
     source = current
-    if restarted is not None and restarted.expansion is not None and current is not None:
-        source = without_debris_of(project_id, user_id, current, restarted.expansion)
+    archived = {r.room_id for r in units.rooms if r.cleared_at is not None}
+    if restarted is not None:
+        # "Generale" holds the site costs of the rooms that stay, restarted itself or not.
+        archived.discard(DEFAULT_ROOM_ID)
+        if current is not None and restarted.room_id == DEFAULT_ROOM_ID:
+            source = _without_generale_works(current)
+        elif current is not None and restarted.expansion is not None:
+            source = without_debris_of(project_id, user_id, current, restarted.expansion)
     built, carried = build_draft_keeping(
         project_id, user_id, builds, units.rooms, to_quote=to_quote,
         current=source,
-        archived_room_ids={r.room_id for r in units.rooms if r.cleared_at is not None},
+        archived_room_ids=archived,
         keep_archived=False,
         rest_of_home_quoted=any(b.section_id == DEFAULT_ROOM_ID and b.expansion.lines for b in builds),
         # As from the chat: once every other section has its spec, what "Generale" held and the
@@ -528,6 +552,10 @@ async def recalculate_after_clear(project_id: str, user_id: str, *, restarted_ro
         units, current = await asyncio.gather(
             _units(project_id), read_current_quote(get_async_firestore_client(), project_id)
         )
+        if restarted_room is not None and current is None:
+            # An unreadable quote is not an empty one: saving now would drop the other rooms.
+            logger.warning("[Confirmation] Draft after a room restart left as it is: quote not readable.")
+            return False
         computed = _computed(units.sections, library, prices, current, has_quote=status is not None)
         restarted = None if restarted_room is None else await _restarted(
             project_id, restarted_room, units.rooms, library, prices, current

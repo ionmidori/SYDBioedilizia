@@ -137,11 +137,12 @@ def _volume_mc(line: QuoteItem, rules: AggregationRules) -> Decimal:
 
 def _debris_lines(
     lines: Sequence[QuoteItem], rules: AggregationRules, units: Mapping[str, QuoteItem], *,
-    room_id: str | None, rooms: str = "",
+    room_id: str | None, rooms: str = "", shares: int | None = None,
 ) -> list[QuoteItem]:
     """The container and trip lines for the debris of `lines`. A container line's quantity is
     the share of a container its debris fills (0.4 = 40%), a trip line's the trips. `units`: a
-    line of one unit per code of the live price book, for a code none of `lines` has."""
+    line of one unit per code of the live price book, for a code none of `lines` has.
+    `shares`: the rounded room shares summed into `lines`, when not one each."""
     found = {**units, **{line.sku: line for line in reversed(lines)}}
     container = found.get(rules.container_sku)
     if container is None:
@@ -154,7 +155,7 @@ def _debris_lines(
         container_mc=rules.container_capacity_mc,
         trip_price=None if trip is None else to_decimal(trip.unit_price),
         trip_mc=rules.trip_capacity_mc,
-        slack_mc=rules.container_capacity_mc * _SHARE_ROUNDING * len(lines),
+        slack_mc=rules.container_capacity_mc * _SHARE_ROUNDING * (shares or len(lines)),
     )
     parts: list[tuple[QuoteItem, int]] = []
     texts: list[str] = []
@@ -222,7 +223,9 @@ def take_debris_out(
         item.model_copy(update={"debris_mc": float(left) if index == 0 else 0.0})
         for index, item in enumerate(debris)
     ]
-    return [*rest[:at], *_debris_lines(together, rules, units, room_id=DEFAULT_ROOM_ID), *rest[at:]]
+    rooms = {item.room_id for item in rest if item.room_id != DEFAULT_ROOM_ID}
+    again = _debris_lines(together, rules, units, room_id=DEFAULT_ROOM_ID, shares=len(rooms))
+    return [*rest[:at], *again, *rest[at:]]
 
 
 def _merge_room_lines(items: Sequence[QuoteItem], rules: AggregationRules) -> list[QuoteItem]:

@@ -13,6 +13,7 @@ from src.services.room_aggregation import (
     assign_sections,
     load_rules,
     room_sections,
+    take_debris_out,
     with_subtotals,
 )
 from src.utils.datetime_utils import utc_now
@@ -193,3 +194,14 @@ def test_an_admin_line_without_a_known_room_goes_to_generale():
 def test_an_emptied_section_stays_with_a_zero_subtotal():
     sections = [QuoteRoom(room_id="bagno1", room_label="Bagno", room_type="bagno")]
     assert [(s.room_id, s.room_subtotal) for s in with_subtotals(sections, [])] == [("bagno1", Decimal("0.00"))]
+
+
+def test_debris_taken_out_allows_for_the_rounded_share_of_every_room_left() -> None:
+    """Three rooms' shares, each rounded up, can pass one container by a few litres: no extra trip."""
+    container = _item("SMAL-001", 2, DEFAULT_ROOM_ID, unit_price=380).model_copy(update={"debris_mc": 10.09})
+    trip = _item("SMAL-003", 1, DEFAULT_ROOM_ID, unit_price=160).model_copy(update={"debris_mc": 0.0})
+    rooms = [_item("PAV-001", 1, room) for room in ("salotto", "camera", "bagno", "cucina")]
+
+    left = take_debris_out([*rooms, container, trip], Decimal("3.00"), {"SMAL-003": trip}, load_rules())
+
+    assert [(i.sku, i.qty) for i in left if i.room_id == DEFAULT_ROOM_ID] == [("SMAL-001", 1)]
