@@ -47,6 +47,11 @@ _WINDOW_REQUEST = re.compile(
 )
 # Any mention, accessories too: enough to look at the photo, not to tell what is asked.
 _WINDOWS_NAMED = re.compile(r"finestr|infiss|serrament", re.IGNORECASE)
+# How many windows, or how big: what a standard window stands in for (`reserve_notice`).
+_HOW_MANY_OR_BIG = re.compile(r"\bquant[ei]\b|\bnumero\b|misur|dimension|\bgrand[ei]\b|larghezz|altezz", re.IGNORECASE)
+_SOMETHING_ELSE = re.compile(
+    r"material|apertur|scorrevol|battente|color|vetr|\bpiano\b|oscurant|tapparell|persian|zanzarier", re.IGNORECASE
+)
 _THE_CLIENTS: frozenset[WindowSource] = frozenset({"confirmed", "declared"})
 _OPENINGS: tuple[WindowOpening, ...] = ("battente", "scorrevole")
 _OPENING_WORDS: dict[WindowOpening, str] = {"battente": "a battente", "scorrevole": "scorrevoli"}
@@ -402,6 +407,48 @@ def window_measures(rows: Sequence[StoredWindow]) -> WindowMeasures:
         "mq_porte_finestre_battente": _total([row for row in casement if row.kind == "porta_finestra"]),
         "mq_infissi_scorrevole": _total([row for row in rows if row.opening == "scorrevole"]),
     }
+
+
+# ── Number and size never given ───────────────────────────────────────────────
+
+
+def reserve_notice(rows: Sequence[StoredWindow], *, on_card: bool) -> str:
+    """What the client reads after a reply when the quote counts a standard window; "" when
+    every number and size comes from them or from a photo. No amount."""
+    sentences: list[str] = []
+    for kind in _KINDS:
+        of_kind = [row for row in rows if row.kind == kind]
+        uncounted = sum(row.count for row in of_kind if row.count_source == "reserve")
+        unsized = any(row.size_source == "reserve" for row in of_kind)
+        nouns = PLURAL[kind].lower()
+        if uncounted and unsized:
+            sentences.append(
+                f"Non mi hai indicato numero e misure delle {nouns}: per ora calcolo "
+                f"{uncounted} {window_noun(kind, uncounted)} di misura standard."
+            )
+        elif uncounted:
+            sentences.append(f"Non mi hai detto quante sono le {nouns}: per ora ne calcolo {uncounted}.")
+        elif unsized:
+            sentences.append(f"Non mi hai indicato le misure delle {nouns}: per ora uso una misura standard.")
+    if not sentences:
+        return ""
+    then = "Puoi completare il dato nella scheda qui sotto." if on_card else "Se me lo scrivi, aggiorno la richiesta."
+    return "\n\n" + " ".join([*sentences, then])
+
+
+def asks_window_data(question: str) -> bool:
+    """A question on how many windows there are or how big they are, and on nothing else."""
+    return bool(
+        _WINDOWS_NAMED.search(question)
+        and _HOW_MANY_OR_BIG.search(question)
+        and not _SOMETHING_ELSE.search(question)
+    )
+
+
+def other_questions(missing: Sequence[str], rows: Sequence[StoredWindow]) -> list[str]:
+    """The model's questions without those a standard window answers: once windows are
+    counted, their number and size never hold the quote."""
+    return [question for question in missing if not (rows and asks_window_data(question))]
 
 
 # ── The team's notes ──────────────────────────────────────────────────────────

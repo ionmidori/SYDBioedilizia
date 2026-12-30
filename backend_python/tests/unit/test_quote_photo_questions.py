@@ -232,3 +232,50 @@ def test_the_answer_comes_with_what_syd_wrote() -> None:
 ], ids=["a_question", "with_an_attachment", "with_a_photo", "not_the_first_message"])
 def test_anything_else_is_no_answer(history: list[dict[str, Any]]) -> None:
     assert answer_messages(history, failed=()) == []
+
+
+# ── Number and size never given ───────────────────────────────────────────────
+
+UNKNOWN = {"completeness_score": 0.5, "missing_info": ["Quante finestre sono e quanto sono grandi?"]}
+ONE_COUNTED = "Non mi hai detto quante sono le finestre: per ora ne calcolo 1."
+
+
+async def test_missing_window_data_never_holds_the_quote() -> None:
+    with _camera(_windows(**UNKNOWN)) as mocks:
+        reply = await _quote()
+
+    mocks["saved"].assert_awaited_once()
+    assert "quanto sono grandi" not in reply
+
+
+async def test_a_change_for_the_team_is_staged_without_window_data() -> None:
+    stage = AsyncMock(return_value=RELAYED)
+    with _camera(_windows(**UNKNOWN)), \
+         patch.object(quote_tools, "read_quote_status", AsyncMock(return_value=WITH_THE_TEAM)), \
+         patch.object(quote_tools, "stage_proposal", stage):
+        reply = await _quote()
+
+    stage.assert_awaited_once()
+    assert reply.endswith(f"\n\n{ONE_COUNTED} Se me lo scrivi, aggiorno la richiesta.")
+
+
+async def test_another_missing_detail_still_gates() -> None:
+    floor = "Quanti metri quadri misura il pavimento?"
+    with _camera(_windows(completeness_score=0.5, missing_info=[floor])) as mocks:
+        reply = await _quote()
+
+    mocks["saved"].assert_not_awaited()
+    assert floor in reply
+
+
+async def test_the_reply_says_one_standard_window() -> None:
+    with _camera(photo=_photo()):
+        unseen = await _quote()
+    with _camera():
+        seen = await _quote()
+
+    assert unseen.endswith(
+        "\n\nNon mi hai indicato numero e misure delle finestre: per ora calcolo 1 finestra di misura standard. "
+        "Puoi completare il dato nella scheda qui sotto."
+    )
+    assert seen.endswith(f"\n\n{ONE_COUNTED} Puoi completare il dato nella scheda qui sotto.\n\n{QUESTION}")

@@ -130,7 +130,9 @@ from src.services.spec_confirmation import (
 from src.services.window_measures import (
     about_windows,
     groups_note,
+    other_questions,
     photo_rows,
+    reserve_notice,
     unasked_notes,
     unit_windows,
     windows_need_the_photo,
@@ -1310,6 +1312,7 @@ async def _analyse(
         asked_out=asked, asked_notes=asked_notes,
     )
     expansion, spec = _checked(analysed, expansion, stored, spec)
+    analysis = analysis.model_copy(update={"missing_info": other_questions(analysis.missing_info, expansion.windows)})
     return _UnitResult(
         unit=unit, analysis=analysis, expansion=expansion, unknown_skus=unknown_skus, analysed=analysed,
         spec=spec, on_card=on_card, before=before,
@@ -2407,12 +2410,15 @@ async def suggest_quote_items_wrapper(
                 based_on_version=current_quote.version if current_quote is not None else None,
             ))
 
+        def standard_note() -> str:
+            return reserve_notice([row for r in results for row in r.expansion.windows], on_card=not relay)
+
         if relay:
             if model_slip():
                 return slip_reply()
             relayed = await relay_proposal()
             if relayed is not None:
-                return _kept_out_reply() if only_kept_out() else _staged_reply(relayed.quote_number)
+                return (_kept_out_reply() if only_kept_out() else _staged_reply(relayed.quote_number)) + standard_note()
             # The status changed during the analysis: draft as usual (the save
             # re-checks it), with the specs the card shows saved now.
             results = await _saved_for_the_card(results, target_project_id, stored_specs, priced_ids)
@@ -2451,7 +2457,7 @@ async def suggest_quote_items_wrapper(
                     f"Il preventivo{reference} è in preparazione da SYD Bioedilizia proprio in questo momento: "
                     "non ho potuto registrare la tua richiesta. Riprova tra qualche minuto."
                 )
-            return _kept_out_reply() if only_kept_out() else _staged_reply(relayed.quote_number)
+            return (_kept_out_reply() if only_kept_out() else _staged_reply(relayed.quote_number)) + standard_note()
 
         # What only the photo shows is asked once, the draft saved (a removal asks nothing).
         photo_units = [] if removed or only_kept_out() else [
@@ -2482,6 +2488,7 @@ async def suggest_quote_items_wrapper(
             )
         if only_kept_out():
             to_complete = f"\n\n{_CARD_DRAFT_NOTE}" if any(r.card_to_confirm for r in results) else ""
+            to_complete += standard_note()
             return _measures_block(results) + _kept_out_reply() + still_valid + _left_out_note(left_out) + to_complete
         headline += _manual_work_note(built.manual_work) + _left_out_note(left_out)
         # What this request analysed: the carried sections are the team's business.
@@ -2497,7 +2504,7 @@ async def suggest_quote_items_wrapper(
                 f"Ho preparato una nuova versione del preventivo{reference}, non ancora inviata: ho identificato "
                 f"{analysed_lines} lavorazioni{sections}.{still_valid}\n\n"
                 "Quando la invii a SYD Bioedilizia, riceverai il preventivo aggiornato via email.\n\n"
-                + _card_note(results) + question_note(asked)
+                + _card_note(results) + standard_note() + question_note(asked)
             )
         response = (
             _measures_block(results)
@@ -2505,7 +2512,7 @@ async def suggest_quote_items_wrapper(
             f"Ho registrato la tua richiesta di preventivo{reference}, non ancora inviata: ho identificato "
             f"{analysed_lines} lavorazioni{sections}.\n\n"
             "Quando la invii a SYD Bioedilizia, riceverai il preventivo dettagliato via email.\n\n"
-            + _card_note(results) + question_note(asked)
+            + _card_note(results) + standard_note() + question_note(asked)
         )
 
         # The team is notified only by the "Invia richiesta" button of the card (U1).
