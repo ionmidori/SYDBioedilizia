@@ -20,6 +20,8 @@ await env.withSecurityRulesDisabled(async (ctx) => {
   const db = ctx.firestore();
   await setDoc(doc(db, 'projects/p1'), { userId: 'owner', status: 'draft' });
   await setDoc(doc(db, 'testimonials/t1'), { userId: 'owner', text: 'Ottimo', rating: 5, status: 'approved' });
+  await setDoc(doc(db, 'portfolio_projects/pub1'), { title: 'Bagno Roma', active: true, order: 1 });
+  await setDoc(doc(db, 'portfolio_projects/draft1'), { title: 'Bozza', active: false, order: 2 });
   // Phase 128: quote dossier data is backend-only (Admin SDK), even for the owner.
   await setDoc(doc(db, 'projects/p1/private_data/quote'), { user_id: 'owner', status: 'draft', quote_number: 'PRV-2026-0001' });
   await setDoc(doc(db, 'projects/p1/private_data/quote/revisions/1'), { version: 1, actor_kind: 'ai' });
@@ -50,6 +52,7 @@ await env.withSecurityRulesDisabled(async (ctx) => {
 
 const owner = env.authenticatedContext('owner', google).firestore();
 const other = env.authenticatedContext('attacker', google).firestore();
+const admin = env.authenticatedContext('admin-1', { role: 'admin', ...google }).firestore();
 const guest = env.unauthenticatedContext().firestore();
 const anon = env.authenticatedContext('anon-1', { firebase: { sign_in_provider: 'anonymous' } }).firestore();
 
@@ -65,6 +68,14 @@ const cases = [
   ['signed-out reads approved testimonial', false, () => getDoc(doc(guest, 'testimonials/t1'))],
   ['user lists testimonials', false, () => getDocs(collection(other, 'testimonials'))],
   ['user creates testimonial', false, () => setDoc(doc(owner, 'testimonials/t2'), { userId: 'owner', text: 'x', rating: 5, status: 'pending' })],
+  // portfolio_projects/{id}: backend only (/api/content/portfolio, /api/admin/portfolio)
+  ['signed-out reads active portfolio project', false, () => getDoc(doc(guest, 'portfolio_projects/pub1'))],
+  ['signed-out lists portfolio projects', false, () => getDocs(collection(guest, 'portfolio_projects'))],
+  ['anonymous reads portfolio project', false, () => getDoc(doc(anon, 'portfolio_projects/pub1'))],
+  ['owner reads active portfolio project', false, () => getDoc(doc(owner, 'portfolio_projects/pub1'))],
+  ['owner reads draft portfolio project', false, () => getDoc(doc(owner, 'portfolio_projects/draft1'))],
+  ['admin client reads portfolio project', false, () => getDoc(doc(admin, 'portfolio_projects/pub1'))],
+  ['admin client writes portfolio project', false, () => setDoc(doc(admin, 'portfolio_projects/pub2'), { title: 'X', active: true })],
   // quote dossier (Phase 128): drafts, revisions, deliveries and the number counter
   // are read and written only by the backend — prices stay confidential until approval
   ['owner reads own quote draft', false, () => getDoc(doc(owner, 'projects/p1/private_data/quote'))],
@@ -99,7 +110,11 @@ const cases = [
   // writes it — a client-written storage_path was signed by the gallery
   ['owner reads its file metadata', true, () => getDoc(doc(owner, 'projects/p1/files/f1'))],
   ['owner lists its files', true, () => getDocs(collection(owner, 'projects/p1/files'))],
-  ['owner lists its uploads across projects', true, () => getDocs(query(collectionGroup(owner, 'files'), where('uploadedBy', '==', 'owner')))],
+  // collection group `files`: disabled for all clients (single-project subcollection reads only)
+  ['owner lists files via collectionGroup', false, () => getDocs(query(collectionGroup(owner, 'files'), where('uploadedBy', '==', 'owner')))],
+  ['other lists files via collectionGroup', false, () => getDocs(query(collectionGroup(other, 'files'), where('uploadedBy', '==', 'owner')))],
+  ['anonymous lists files via collectionGroup', false, () => getDocs(query(collectionGroup(anon, 'files'), where('uploadedBy', '==', 'anon-1')))],
+  ['admin client lists files via collectionGroup', false, () => getDocs(collectionGroup(admin, 'files'))],
   ['other reads file metadata', false, () => getDoc(doc(other, 'projects/p1/files/f1'))],
   ['owner creates file metadata', false, () => setDoc(doc(owner, 'projects/p1/files/f2'), {
     type: 'image', roomId: 'bagno', uploadedBy: 'owner', metadata: { storage_path: 'user-uploads/victim/a.jpg' },

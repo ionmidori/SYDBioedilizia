@@ -92,17 +92,11 @@ service cloud.firestore {
     // ==========================================
     // COLLECTION GROUP: FILES
     // ==========================================
-    // Global Gallery queries restricted to files the user uploaded.
-    // READ-ONLY: Firestore grants access if ANY matching rule allows it, so a
-    // permissive write here would override the project-ownership check in
-    // /projects/{projectId}/files (letting a user inject metadata into another
-    // user's project). All writes go through the Admin SDK, which bypasses
-    // these rules, so client writes are denied here.
+    // Project file metadata is read exclusively via /projects/{projectId}/files/{fileId}
+    // by the project owner. Collection-group queries on `files` are disabled for client
+    // SDKs (backend Admin SDK bypasses rules).
     match /{path=**}/files/{fileId} {
-      allow read: if request.auth != null
-        && resource.data.uploadedBy == request.auth.uid;
-
-      allow write, delete: if false;
+      allow read, write: if false;
     }
 
     // ==========================================
@@ -152,11 +146,11 @@ service cloud.firestore {
     // ==========================================
     // PORTFOLIO PROJECTS COLLECTION
     // ==========================================
-    // Public read — displayed on landing page (active items only filtered client-side)
-    // Write admin-only via Admin SDK (bypasses rules)
+    // Backend only: portfolio projects are served exclusively through backend
+    // REST endpoints (/api/content/portfolio and /api/admin/portfolio) via
+    // Admin SDK, mirroring the testimonials collection above.
     match /portfolio_projects/{id} {
-      allow read: if true;
-      allow write: if false;
+      allow read, write: if false;
     }
 
     // ==========================================

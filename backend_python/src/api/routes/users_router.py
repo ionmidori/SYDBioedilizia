@@ -7,11 +7,12 @@ Provides REST endpoints for user management:
 """
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import Response
 from src.auth.jwt_handler import verify_token
 from src.core.config import settings
 from src.core.exceptions import ErasureIncompleteError, RecentLoginRequiredError
+from src.core.rate_limit import limiter
 from src.core.trust_tiers import signed_in_recently
 from src.models.user import RevokeSessionsResponse
 from src.schemas.internal import UserSession
@@ -24,7 +25,9 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/users", tags=["users"])
 
 @router.delete("/me", status_code=204)
+@limiter.limit("5/hour")
 async def erase_my_account(
+    request: Request,  # pyright: ignore[reportUnusedParameter]  # required by slowapi
     user_session: UserSession = Depends(verify_token),
 ) -> Response:
     """
@@ -62,7 +65,9 @@ async def erase_my_account(
 
 
 @router.post("/me/sessions/revoke", response_model=RevokeSessionsResponse)
+@limiter.limit("10/hour")
 async def revoke_my_sessions(
+    request: Request,  # pyright: ignore[reportUnusedParameter]  # required by slowapi
     user_session: UserSession = Depends(verify_token),
 ) -> RevokeSessionsResponse:
     """Revoke all refresh tokens across every device for the authenticated user.

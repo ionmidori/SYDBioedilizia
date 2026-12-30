@@ -57,7 +57,9 @@ async def _require_owned_project(session_id: str, user_id: str) -> Any:
 
 
 @router.get("/{session_id}", response_model=ProjectDocument)
+@limiter.limit("60/minute")
 async def get_project(
+    request: Request,  # pyright: ignore[reportUnusedParameter]  # required by slowapi
     session_id: str,
     user_session: UserSession = Depends(verify_token)
 ) -> ProjectDocument:
@@ -89,7 +91,9 @@ async def get_project(
 
 
 @router.patch("/{session_id}/details", response_model=dict)
+@limiter.limit("20/minute")
 async def update_project_details(
+    request: Request,  # pyright: ignore[reportUnusedParameter]  # required by slowapi
     session_id: str,
     details: ProjectDetailsUpdate,
     user_session: UserSession = Depends(verify_token)
@@ -134,7 +138,9 @@ async def update_project_details(
 
 
 @router.post("/{session_id}/files", response_model=dict)
+@limiter.limit("30/minute")
 async def add_project_file(
+    request: Request,  # pyright: ignore[reportUnusedParameter]  # required by slowapi
     session_id: str,
     file_metadata: ProjectFileMetadata,
     user_session: UserSession = Depends(verify_token)
@@ -169,7 +175,9 @@ async def add_project_file(
 
 
 @router.delete("/{session_id}/files/{file_id}", response_model=dict)
+@limiter.limit("30/minute")
 async def delete_project_file(
+    request: Request,  # pyright: ignore[reportUnusedParameter]  # required by slowapi
     session_id: str,
     file_id: str,
     user_session: UserSession = Depends(verify_token),
@@ -201,7 +209,9 @@ async def delete_project_file(
 
 
 @router.get("/{session_id}/rooms", response_model=list[RoomSchema])
+@limiter.limit("60/minute")
 async def list_rooms(
+    request: Request,  # pyright: ignore[reportUnusedParameter]  # required by slowapi
     session_id: str,
     user_session: UserSession = Depends(verify_token),
 ) -> list[RoomSchema]:
@@ -217,7 +227,9 @@ async def list_rooms(
 
 
 @router.post("/{session_id}/rooms", response_model=RoomSchema, status_code=status.HTTP_201_CREATED)
+@limiter.limit("20/minute")
 async def create_room(
+    request: Request,  # pyright: ignore[reportUnusedParameter]  # required by slowapi
     session_id: str,
     data: RoomCreate,
     user_session: UserSession = Depends(verify_token),
@@ -228,7 +240,9 @@ async def create_room(
 
 
 @router.patch("/{session_id}/rooms/{room_id}", response_model=RoomSchema)
+@limiter.limit("30/minute")
 async def update_room(
+    request: Request,  # pyright: ignore[reportUnusedParameter]  # required by slowapi
     session_id: str,
     data: RoomUpdate,
     room_id: str = Path(pattern=ROOM_ID_PATTERN),
@@ -240,7 +254,9 @@ async def update_room(
 
 
 @router.patch("/{session_id}/files/{file_id}", response_model=dict)
+@limiter.limit("30/minute")
 async def assign_file_room(
+    request: Request,  # pyright: ignore[reportUnusedParameter]  # required by slowapi
     session_id: str,
     file_id: str,
     data: FileRoomUpdate,
@@ -264,7 +280,9 @@ async def _require_registered_owner(session_id: str, user_session: UserSession) 
 
 
 @router.get("/{session_id}/confirmations", response_model=ConfirmationState)
+@limiter.limit("60/minute")
 async def get_confirmations(
+    request: Request,  # pyright: ignore[reportUnusedParameter]  # required by slowapi
     session_id: str,
     user_session: UserSession = Depends(verify_token),
 ) -> ConfirmationState:
@@ -292,7 +310,9 @@ async def put_confirmation(
 
 
 @router.get("/{session_id}/rooms/{room_id}/sheet", response_model=RoomSheet)
+@limiter.limit("60/minute")
 async def get_room_sheet(
+    request: Request,  # pyright: ignore[reportUnusedParameter]  # required by slowapi
     session_id: str,
     room_id: str = Path(pattern=ROOM_ID_PATTERN),
     user_session: UserSession = Depends(verify_token),
