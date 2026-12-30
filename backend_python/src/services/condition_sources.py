@@ -27,15 +27,25 @@ def _conditions(assembly: Assembly, choices: frozenset[str] | None = None) -> se
     }
 
 
-def _unapplied_notes(assembly: Assembly, dropped: Sequence[str], stored: Sequence[str]) -> list[str]:
-    """A check where a dropped condition would have changed a stored one: it may be a change
-    the client did ask for, and the stored choice would hold without a word."""
-    return [
-        f"{choice.label}: la nuova analisi indica «{option.label}» senza le parole del cliente: "
-        "non applicato, verificare con il cliente"
-        for choice in assembly.choices for option in choice.options
-        if option.conditional in dropped and any(o.conditional in stored for o in choice.options)
-    ]
+def _hold_stored(assembly: Assembly, dropped: Sequence[str], kept: list[str], stored: Sequence[str]) -> list[str]:
+    """After a condition was dropped: every choice left without one takes back the stored one
+    (added to `kept`), as nothing the analysis says of it can be answered for. The team's
+    checks for what was left out and no "non indicato dal cliente" line would report."""
+    notes: list[str] = []
+    for choice in assembly.choices:
+        names = {option.conditional for option in choice.options if option.conditional}
+        if names.intersection(kept):
+            continue
+        held = [name for name in stored if name in names]
+        kept.extend(held)
+        lost = ", ".join(f"«{o.label}»" for o in choice.options if o.conditional in dropped)
+        if lost and (held or assembly.default_option(choice).conditional is None):
+            stays = ", ".join(f"«{o.label}»" for o in choice.options if o.conditional in held)
+            notes.append(
+                f"{choice.label}: la nuova analisi indica {lost} senza le parole del cliente: non applicato"
+                f"{f', resta {stays}' if stays else ''}. Verificare con il cliente"
+            )
+    return notes
 
 
 def with_sourced_conditions(
@@ -49,7 +59,7 @@ def with_sourced_conditions(
     """The analysis with only the choice conditions somebody can answer for: the client's
     words (`said`), their own request, the photo (the walls only) or the stored spec, when
     the model says them again. `condition_sources` keeps what the code accepted. With the
-    team's checks for the changes left out (`_unapplied_notes`)."""
+    team's checks for the changes left out (`_hold_stored`)."""
     by_id = {assembly.id: assembly for assembly in library.assemblies}
     requested = named_conditions(analysis.client_requests, said)
     before = {p.assembly_id: p for p in stored.packages} if stored is not None else {}
@@ -63,29 +73,28 @@ def with_sourced_conditions(
         told = {s.condition for s in package.condition_sources if s.source == "client" and wrote(s.words, said)}
         seen = {s.condition for s in package.condition_sources if s.source == "photo"} & visible
         old = before.get(package.assembly_id)
+        held = old.conditions if old is not None else []
+        photo = set(old.from_photo) if old is not None else set()
         kept: list[str] = []
-        sources: list[ConditionSource] = []
         for condition in package.conditions:
-            if condition not in choices:
+            said_now = condition in told or condition in requested
+            if condition not in choices or said_now or condition in seen or condition in held:
                 kept.append(condition)
-                continue
-            if condition in told or condition in requested:
-                source = "client"
-            elif condition in seen or (old is not None and condition in old.from_photo):
-                source = "photo"
-            elif old is not None and condition in old.conditions:
-                source = ""
-            else:
-                continue
-            kept.append(condition)
-            if source:
-                sources.append(ConditionSource.model_validate({"condition": condition, "source": source}))
         if dropped := sorted(set(package.conditions) - set(kept)):
-            notes.extend(_unapplied_notes(assembly, dropped, old.conditions if old is not None else []))
+            notes.extend(_hold_stored(assembly, dropped, kept, held))
             logger.info(
-                "[ConditionSources] Conditions without a source left to the default.",
+                "[ConditionSources] Conditions without a source left out.",
                 extra={"assembly_id": package.assembly_id, "conditions": dropped},
             )
+        sources: list[ConditionSource] = []
+        for condition in (c for c in kept if c in choices):
+            if condition in told or condition in requested:
+                source = "client"
+            elif condition in photo or (condition in seen and condition not in held):
+                source = "photo"  # what was stored as said stays said
+            else:
+                continue
+            sources.append(ConditionSource.model_validate({"condition": condition, "source": source}))
         return package.model_copy(update={"conditions": kept, "condition_sources": sources})
 
     packages = [checked(package) for package in analysis.packages]

@@ -150,3 +150,58 @@ def test_the_clients_choice_on_the_card_answers_the_photo(option, condition):
     assert (spec.packages[0].conditions, spec.packages[0].from_photo) == (condition, [])
     assert _notes(analysis_from_spec(spec, "")) == []
     assert _walls_state(spec) == (option, True, False, False)
+
+
+# ── What was stored holds, and nothing dropped goes unsaid ───────────────────
+
+
+def _checks(analysis: InsightAnalysis, stored: RoomInterventionSpec | None = None) -> tuple[list[str], list[str]]:
+    result, notes = with_sourced_conditions(analysis, LIBRARY, said=SAID, stored=stored, has_photo=True)
+    return result.packages[0].conditions, notes
+
+
+def test_a_stored_choice_holds_over_another_one_without_a_source():
+    stored = _stored(FLOOR, ["if_parquet"])
+    assert _checks(_analysis(FLOOR, ["if_resina"]), stored) == (["if_parquet"], [
+        "Materiale del pavimento: la nuova analisi indica «Resina» senza le parole del cliente: non applicato, "
+        "resta «Parquet». Verificare con il cliente",
+    ])
+
+
+def test_every_stored_choice_holds_when_the_model_gives_nothing_it_can_answer_for():
+    stored = _stored(FLOOR, ["if_sopra_esistente", "if_parquet"])
+    conditions, notes = _checks(_analysis(FLOOR, ["if_resina"]), stored)
+    assert sorted(conditions) == ["if_parquet", "if_sopra_esistente"]
+    assert len(notes) == 1
+
+
+def test_a_stored_choice_from_the_photo_holds_with_its_mark():
+    stored = _stored(WALLS, ["if_rasatura_zl"], from_photo=["if_rasatura_zl"])
+    assert _sourced(_analysis(WALLS, ["if_solo_pittura"]), stored=stored) == (
+        ["if_rasatura_zl"], {"if_rasatura_zl": "photo"},
+    )
+
+
+def test_a_change_the_client_said_replaces_the_stored_choice():
+    source = {"condition": "if_parquet", "source": "client", "words": "in parquet"}
+    stored = _stored(FLOOR, ["if_resina"])
+    assert _checks(_analysis(FLOOR, ["if_parquet"], [source]), stored) == (["if_parquet"], [])
+
+
+@pytest.mark.parametrize(("assembly", "condition", "told"), [
+    ("ASM-RISCALDAMENTO", "if_cambio_caldaia", "Caldaia: la nuova analisi indica «Da cambiare»"),
+    ("ASM-INFISSI", "if_colore_non_standard", "Colore degli infissi: la nuova analisi indica «Altro colore»"),
+])
+def test_a_dropped_choice_no_default_line_can_report_is_told_to_the_team(assembly, condition, told):
+    conditions, [note] = _checks(_analysis(assembly, [condition]))
+    assert conditions == [] and note.startswith(told) and "resta" not in note
+
+
+def test_a_dropped_choice_the_default_line_reports_adds_no_check():
+    assert _checks(_analysis(FLOOR, ["if_parquet"])) == ([], [])
+
+
+def test_what_was_said_is_not_turned_into_the_photos_word():
+    source = {"condition": "if_rasatura_zl", "source": "photo"}
+    stored = _stored(WALLS, ["if_rasatura_zl"])
+    assert _sourced(_analysis(WALLS, ["if_rasatura_zl"], [source]), stored=stored) == (["if_rasatura_zl"], {})

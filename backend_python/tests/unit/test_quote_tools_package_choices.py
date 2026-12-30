@@ -146,6 +146,7 @@ async def test_a_change_without_a_source_over_a_stored_choice_is_told_to_the_tea
     [note] = [w.message for w in warnings if "senza le parole del cliente" in w.message]
     assert note.startswith("Posa del pavimento: la nuova analisi indica «Togliere il vecchio»")
     assert note in [c.message for c in written["bagno1"].admin_checks]
+    assert written["bagno1"].packages[0].conditions == ["if_sopra_esistente"]
 
 
 async def test_a_default_nobody_said_over_nothing_stored_adds_no_note() -> None:
