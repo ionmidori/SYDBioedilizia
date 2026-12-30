@@ -17,7 +17,7 @@ from src.repositories import conversation_repository, room_repository, spec_stor
 from src.repositories.conversation_repository import ConversationRepository
 from src.schemas.chat_clear import ClearChatResponse
 from src.schemas.room import RoomBrief
-from src.services import chat_clear, quote_followup, room_brief
+from src.services import chat_clear, photo_question_store, quote_followup, room_brief
 from src.services.audit import AuditAction, AuditResourceType
 from src.services.chat_clear import clear_chat, quote_covers_scope
 from tests.unit.firestore_fakes import FakeDb, run_fake_transaction
@@ -38,6 +38,7 @@ def db(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeDb]:
     monkeypatch.setattr(room_repository, "get_async_firestore_client", lambda: fake)
     monkeypatch.setattr(spec_store, "get_async_firestore_client", lambda: fake)
     monkeypatch.setattr(quote_followup, "_transact", run_fake_transaction)
+    monkeypatch.setattr(photo_question_store, "_transact", run_fake_transaction)
     yield fake
 
 
@@ -582,3 +583,38 @@ async def test_a_change_that_cannot_be_dropped_stops_the_clear_before_it_starts(
 
     message = db.get_data("sessions", SID, "messages", "m1")
     assert message is not None and "archived" not in message
+
+
+# ── The question about the photo (1.1-bis) ────────────────────────────────────
+
+PHOTO_QUESTIONS = ("projects", SID, "private_data", "photo_questions")
+
+
+def _seed_photo_questions(db: FakeDb, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(chat_clear, "invalidate_adk_session", AsyncMock())
+    monkeypatch.setattr(chat_clear, "emit_audit_event", lambda *a, **kw: None)
+    db.put("sessions", SID, {"userId": UID, "messageCount": 0})
+    _seed_room(db, SID, "bagno", label="Bagno", room_type="bagno")
+    _seed_room(db, SID, "cucina", label="Cucina", room_type="cucina")
+    db.put(*PHOTO_QUESTIONS, {
+        "open": [{"section_key": "bagno", "key": "bagno:finestra:count", "text": "?"}],
+        "asked": ["bagno:finestra:count", "cucina:finestra:count"],
+    })
+
+
+async def test_clearing_a_room_forgets_its_questions(db: FakeDb, monkeypatch: pytest.MonkeyPatch) -> None:
+    _seed_photo_questions(db, monkeypatch)
+
+    await clear_chat(SID, UID, room_id="bagno")
+
+    stored = db.get_data(*PHOTO_QUESTIONS)
+    assert stored is not None and (stored["open"], stored["asked"]) == ([], ["cucina:finestra:count"])
+
+
+async def test_clearing_the_chat_forgets_them_all(db: FakeDb, monkeypatch: pytest.MonkeyPatch) -> None:
+    _seed_photo_questions(db, monkeypatch)
+
+    await clear_chat(SID, UID, room_id=None)
+
+    stored = db.get_data(*PHOTO_QUESTIONS)
+    assert stored is not None and (stored["open"], stored["asked"]) == ([], [])
