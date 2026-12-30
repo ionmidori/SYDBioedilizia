@@ -12,8 +12,8 @@ from dataclasses import dataclass
 
 from src.schemas.room import DEFAULT_ROOM_ID
 from src.schemas.windows import StoredWindow, WindowKind
-from src.services.quote_step import asks_to_register
-from src.services.window_measures import DoubtReason, WindowDoubt, window_doubts, window_noun
+from src.services.quote_step import SEND_BUTTON, asks_to_register
+from src.services.window_measures import DoubtReason, WindowDoubt, reserve_sentences, window_doubts, window_noun
 from src.utils.data_sanitizer import sanitize_line
 
 # "Prepara pure", "procedi pure": the client wants the request now, with what is there.
@@ -112,6 +112,21 @@ def photo_questions(
         (q for q in questions if not _named_by_syd(q, history, labels)),
         key=lambda q: q.doubt.reason is not DoubtReason.COUNT,
     )
+
+
+def waiting_card_note(to_complete: bool, rows: Sequence[StoredWindow]) -> str:
+    """How the reply points to the card while a question is open: the chat holds the card
+    back until the client answers, so nothing is "below" yet. Then which windows are counted
+    as standard ones (`rows`: the windows of the quote)."""
+    invitation = (
+        "Appena mi rispondi trovi qui sotto la scheda: completa le voci segnate «Da completare», "
+        f"poi premi «{SEND_BUTTON}» per inviarla."
+        if to_complete else
+        f"Appena mi rispondi trovi qui sotto la scheda con il riepilogo: se è tutto giusto, premi «{SEND_BUTTON}». "
+        "La richiesta parte solo allora."
+    )
+    counted = reserve_sentences(rows)
+    return f"{invitation}\n\n{counted}" if counted else invitation
 
 
 def question_note(questions: Sequence[PhotoQuestion]) -> str:
