@@ -138,6 +138,15 @@ def _orchestrator_without_rooms():
                     stack.enter_context(patch.object(module, "read_current_quote", new=AsyncMock(return_value=None)))
                 if hasattr(module, "get_spec_store"):
                     stack.enter_context(patch.object(module, "get_spec_store", return_value=specs))
+                # The photo questions: none waiting, none to ask (tests/unit/test_quote_photo_questions.py).
+                if hasattr(module, "read_photo_questions"):
+                    from src.services.photo_question_store import StoredPhotoQuestions  # loaded with the module
+
+                    stack.enter_context(patch.object(module, "read_photo_questions", new=AsyncMock(
+                        return_value=StoredPhotoQuestions()
+                    )))
+                if hasattr(module, "settle_photo_questions"):
+                    stack.enter_context(patch.object(module, "settle_photo_questions", new=AsyncMock(return_value=[])))
                 # What the house holds, read for the agent: nothing (tests/unit/test_house_facts.py).
                 if hasattr(module, "read_house_line"):
                     stack.enter_context(patch.object(module, "read_house_line", new=AsyncMock(return_value=None)))

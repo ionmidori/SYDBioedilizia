@@ -57,6 +57,7 @@ from src.services.intervention_expansion import (
     spec_from_analysis,
 )
 from src.services.package_choices import choice_texts, package_choice_checks, settled_analysis, settled_choices
+from src.services.photo_doubts import photo_questions, question_note
 from src.services.photo_measurement import (
     MeasurementFailedError,
     MeasurementPendingError,
@@ -65,6 +66,7 @@ from src.services.photo_measurement import (
     measure_photo_once,
     photo_hash,
 )
+from src.services.photo_question_store import settle_photo_questions
 from src.services.prezzario_fallback import price_unmapped
 from src.services.pricing_service import PricingService
 from src.services.quote_build import (
@@ -2444,6 +2446,13 @@ async def suggest_quote_items_wrapper(
                 )
             return _kept_out_reply() if only_kept_out() else _staged_reply(relayed.quote_number)
 
+        # What only the photo shows is asked once, the draft saved (a removal asks nothing).
+        photo_units = [] if removed or only_kept_out() else [
+            (r.unit.spec_key, r.unit.room.label if r.unit.room else None, r.expansion.windows, photo_rows(r.unit.photo))
+            for r in results
+        ]
+        asked = await settle_photo_questions(db, target_project_id, photo_questions(photo_units, history, words), now=now)
+
         # 10. Return a NEUTRAL Italian summary — the draft (items + prices) is
         # deliberately NOT shown to the client: the admin reviews and adjusts
         # it first in the dashboard, then the client receives the final quote
@@ -2481,7 +2490,7 @@ async def suggest_quote_items_wrapper(
                 f"Ho preparato una nuova versione del preventivo{reference}, non ancora inviata: ho identificato "
                 f"{analysed_lines} lavorazioni{sections}.{still_valid}\n\n"
                 "Quando la invii a SYD Bioedilizia, riceverai il preventivo aggiornato via email.\n\n"
-                + _card_note(results)
+                + _card_note(results) + question_note(asked)
             )
         response = (
             _measures_block(results)
@@ -2489,7 +2498,7 @@ async def suggest_quote_items_wrapper(
             f"Ho registrato la tua richiesta di preventivo{reference}, non ancora inviata: ho identificato "
             f"{analysed_lines} lavorazioni{sections}.\n\n"
             "Quando la invii a SYD Bioedilizia, riceverai il preventivo dettagliato via email.\n\n"
-            + _card_note(results)
+            + _card_note(results) + question_note(asked)
         )
 
         # The team is notified only by the "Invia richiesta" button of the card (U1).
