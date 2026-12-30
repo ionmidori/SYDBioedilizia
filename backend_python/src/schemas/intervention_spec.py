@@ -50,6 +50,9 @@ class StoredPackage(BaseModel):
 
     assembly_id: str
     conditions: list[str] = Field(default_factory=list)
+    # The conditions above read from the photo, not said by the client. Left out of a dump
+    # when empty, like `admin_checks` below: an older backend (extra="forbid") still reads the rest.
+    from_photo: list[str] = Field(default_factory=list, exclude_if=lambda names: not names)
 
 
 class StoredElementChoice(BaseModel):

@@ -20,7 +20,7 @@ from src.schemas.intervention_spec import (
 )
 from src.services.client_requests import without_left_options
 from src.services.insight_engine import InsightAnalysis, PackageChoice
-from src.services.intervention_expansion import chosen_items, merged_conditions
+from src.services.intervention_expansion import chosen_items, merged_conditions, merged_photo
 from src.services.room_sku_domain import assembly_allowed
 
 _Confirmed = tuple[Assembly, AssemblyChoice, AssemblyChoiceOption]
@@ -76,6 +76,7 @@ def choice_states(
     confirmed = {choice_key(c.assembly_id, c.choice): c.option for c in spec.package_choices}
     actions = {c.element: c.action for c in reversed(spec.element_choices)}  # the first of an element wins
     by_id = {assembly.id: assembly for assembly in library.assemblies}
+    photo = merged_photo(spec.packages)
     shown: list[tuple[Assembly, AssemblyChoice, AssemblyChoiceOption, bool, bool]] = []
     for assembly_id, conditions in merged_conditions(spec.packages).items():
         assembly = by_id.get(assembly_id)
@@ -93,6 +94,7 @@ def choice_states(
         PackageChoiceState(
             assembly_id=assembly.id, choice=choice.choice, label=label, option=option.option,
             confirmed=is_confirmed, defaulted=defaulted,
+            from_photo=not is_confirmed and option.conditional in photo.get(assembly.id, set()),
             options=[PackageOption(option=o.option, label=o.label) for o in choice.options],
         )
         for label, (assembly, choice, option, is_confirmed, defaulted) in zip(labels, shown, strict=True)
@@ -107,15 +109,21 @@ def with_confirmed_choices[P: (StoredPackage, PackageChoice)](
 
     def settled(package: P) -> P:
         conditions = list(package.conditions)
+        chosen_groups: set[str] = set()  # what the client chose is no longer the photo's word
         for assembly, choice, option in offered:
             if assembly.id != package.assembly_id:
                 continue
             group = {o.conditional for o in choice.options if o.conditional}
+            chosen_groups |= group
             at = next((i for i, name in enumerate(conditions) if name in group), len(conditions))
             conditions = [name for name in conditions if name not in group]
             if option.conditional:
                 conditions.insert(at, option.conditional)
-        return package.model_copy(update={"conditions": conditions})
+        if isinstance(package, StoredPackage):
+            marks = {"from_photo": [name for name in package.from_photo if name not in chosen_groups]}
+        else:
+            marks = {"condition_sources": [s for s in package.condition_sources if s.condition not in chosen_groups]}
+        return package.model_copy(update={"conditions": conditions, **marks})
 
     return [settled(package) for package in packages]
 

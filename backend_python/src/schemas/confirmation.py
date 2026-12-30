@@ -135,6 +135,8 @@ class PackageChoiceState(BaseModel):
     confirmed: bool
     # Nobody said it: the package's own default is shown.
     defaulted: bool = False
+    # Read from the photo, the client has not said it.
+    from_photo: bool = False
     options: list[PackageOption]
 
 

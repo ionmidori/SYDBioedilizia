@@ -37,7 +37,14 @@ from src.schemas.quote import REDUCED_WORKS_KIND, ManualWorkItem, QuoteAiWarning
 from src.schemas.room import DEFAULT_ROOM_ID
 from src.schemas.windows import StoredWindow
 from src.services.insight_engine import ElementChoice, InsightAnalysis, PackageChoice, SpecMeasure
-from src.services.intervention_expansion import MIN_QTY, ExpandedLine, Expansion, ExpansionWarning, KeptItem
+from src.services.intervention_expansion import (
+    MIN_QTY,
+    ExpandedLine,
+    Expansion,
+    ExpansionWarning,
+    KeptItem,
+    photo_sources,
+)
 from src.services.price_book_update import successors
 from src.services.pricing_service import PricingService
 from src.services.quote_carry_over import CurrentQuote
@@ -533,7 +540,8 @@ def add_quoted_works(
         widening = {c.conditional for c in by_id[pid].range_conditions} if pid in by_id else set()
         if stored is not None and stored.conditions and not set(choice.conditions) - widening and pid not in gone:
             conditions = list(dict.fromkeys([*stored.conditions, *choice.conditions]))
-            choice = choice.model_copy(update={"conditions": conditions})
+            told = [*choice.condition_sources, *photo_sources(stored.from_photo)]
+            choice = choice.model_copy(update={"conditions": conditions, "condition_sources": told})
         new_packages.append(choice)
 
     # A quoted package no spec tells of (an old quote, an applied proposal), asked again.
@@ -594,7 +602,10 @@ def add_quoted_works(
     return MergedWorks(
         analysis=analysis.model_copy(update={
             "packages": [*new_packages, *(
-                PackageChoice(assembly_id=p.assembly_id, conditions=list(p.conditions), reasoning=KEPT_REASON)
+                PackageChoice(
+                    assembly_id=p.assembly_id, conditions=list(p.conditions),
+                    condition_sources=photo_sources(p.from_photo), reasoning=KEPT_REASON,
+                )
                 for pid, p in quoted.packages.items() if pid in kept
             )],
             "suggestions": [*analysis.suggestions, *items],

@@ -108,11 +108,28 @@ class SpecMeasure(BaseModel):
     )
 
 
+class ConditionSource(BaseModel):
+    """Where a condition of a choice comes from, checked by code (`condition_sources`)."""
+    condition: str
+    source: str = Field("", description="client o photo")
+    words: str = Field("", description="Le parole del cliente, copiate dai suoi messaggi (solo con client)")
+
+
 class PackageChoice(BaseModel):
     """A package of the assembly library the room needs."""
     assembly_id: str = Field(..., description="Id of a package of the library (e.g. ASM-BAGNO-FULL)")
     conditions: list[str] = Field(
         default_factory=list, description="Conditions of the package that hold (e.g. if_cottura_gas)"
+    )
+    # The instructions are here, the prompt's rules are at their ceiling.
+    condition_sources: list[ConditionSource] = Field(
+        default_factory=list,
+        description=(
+            "Da dove viene ogni condizione di `conditions` che è una scelta (posa e materiale del pavimento, stato "
+            "delle pareti, materiale e colore degli infissi, caldaia): `client` con in `words` le parole del cliente "
+            "copiate dai suoi messaggi, oppure `photo` se la vedi nella foto (solo lo stato delle pareti). "
+            "Una condizione di una scelta senza fonte viene ignorata"
+        ),
     )
     reasoning: str = Field("", description="Why the package is needed")
 
@@ -339,9 +356,25 @@ def _build_response_schema(
             ..., description=_description(SpecMeasure, "name"), json_schema_extra=_one_of(sorted(FORMULA_VARIABLES))
         )),
     )
+    choice_conditions = sorted({
+        option.conditional
+        for assembly in (library.assemblies if library else ()) for choice in assembly.choices
+        for option in choice.options if option.conditional
+    })
+    source = create_model(
+        "ConditionSourceSchema",
+        __base__=ConditionSource,
+        condition=(str, Field(..., json_schema_extra=_one_of(choice_conditions))),
+        source=(str, Field(
+            ..., description=_description(ConditionSource, "source"), json_schema_extra=_one_of(("client", "photo"))
+        )),
+    )
     package = create_model(
         "PackageChoiceSchema",
         __base__=PackageChoice,
+        condition_sources=(_list_of(source), Field(
+            default_factory=list, description=_description(PackageChoice, "condition_sources")
+        )),
         assembly_id=(str, Field(
             ..., description=_description(PackageChoice, "assembly_id"), json_schema_extra=_one_of(package_ids)
         )),

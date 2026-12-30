@@ -402,7 +402,13 @@ def analysis_from_spec(spec: RoomInterventionSpec, summary: str) -> InsightAnaly
     # Validated from data: the response-schema models declare their defaults positionally.
     analysis = InsightAnalysis.model_validate({
         "summary": summary,
-        "packages": [{"assembly_id": p.assembly_id, "conditions": list(p.conditions)} for p in spec.packages],
+        "packages": [
+            {
+                "assembly_id": p.assembly_id, "conditions": list(p.conditions),
+                "condition_sources": [{"condition": c, "source": "photo"} for c in p.from_photo],
+            }
+            for p in spec.packages
+        ],
         "element_choices": [{"element": c.element, "action": c.action} for c in spec.element_choices],
         "unmapped_work_requests": list(spec.unmapped_work_requests),
     })

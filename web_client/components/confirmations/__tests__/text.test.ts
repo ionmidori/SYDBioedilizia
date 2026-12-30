@@ -29,9 +29,10 @@ describe('measure text', () => {
 
 describe('where a package choice comes from', () => {
   it.each([
-    [{ confirmed: false, defaulted: true }, 'scelta predefinita'],
-    [{ confirmed: false, defaulted: false }, 'dalla tua descrizione'],
-    [{ confirmed: true, defaulted: false }, undefined],
+    [{ confirmed: false, defaulted: true, from_photo: false }, 'scelta predefinita'],
+    [{ confirmed: false, defaulted: false, from_photo: false }, 'dalla tua descrizione'],
+    [{ confirmed: false, defaulted: false, from_photo: true }, 'dalle tue foto'],
+    [{ confirmed: true, defaulted: false, from_photo: false }, undefined],
   ])('%o reads %s', (from, note) => {
     expect(packageChoiceNote(from)).toBe(note);
   });

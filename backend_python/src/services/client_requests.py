@@ -139,19 +139,28 @@ def _plain(text: str) -> str:
     return " ".join(re.sub(r"\W+", " ", sanitize_line(text).casefold()).split())
 
 
-def asked_out(analysis: InsightAnalysis, library: AssemblyLibrary, said: Iterable[str]) -> set[str]:
+def wrote(words: str, said: Iterable[str]) -> bool:
+    """Whether the client wrote these words, whole, in one of their messages (`said`)."""
+    found = _plain(words)
+    return bool(found) and any(f" {found} " in f" {_plain(message)} " for message in said)
+
+
+def named_conditions(requests: Iterable[ClientRequest], said: Sequence[str]) -> set[str]:
+    """The conditions a request names (`covered_by`) with words the client wrote."""
+    return {
+        condition
+        for request in requests if wrote(request.words, said)
+        for reference in request.covered_by
+        for condition in _CONDITION.findall(reference)
+    }
+
+
+def asked_out(analysis: InsightAnalysis, library: AssemblyLibrary, said: Sequence[str]) -> set[str]:
     """The SKUs the client asked to leave out through a condition. All three hold: the package
     says the condition takes the line out (`unless`), the analysis chose it for that package,
     and a request names it (`covered_by`) with words the client wrote (`said`). A condition
     read from a photo, or one only the stored spec has, asks nothing."""
-    messages = [f" {_plain(message)} " for message in said]
-    named = {
-        condition
-        for request in analysis.client_requests
-        if (words := _plain(request.words)) and any(f" {words} " in message for message in messages)
-        for reference in request.covered_by
-        for condition in _CONDITION.findall(reference)
-    }
+    named = named_conditions(analysis.client_requests, said)
     by_id = {assembly.id: assembly for assembly in library.assemblies}
     return {
         item.sku

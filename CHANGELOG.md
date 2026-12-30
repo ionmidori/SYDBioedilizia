@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   model helpers.
 
 ### Fixed
+- **Card choices nobody said**: the analysis now says where each floor, wall, window or boiler
+  choice comes from, and one without the client's words (or, for the walls only, the photo) falls back
+  to the saved choice or to the default, and the technician is told. Before, such a choice could change
+  lines and price while the card read "dalla tua descrizione". Walls read from the photo now show
+  "dalle tue foto" and are flagged to the technician.
 - **Restarting a room no longer empties the quote**: only that room's lines leave the draft. The
   other rooms keep their lines, works quoted by hand and technician lines even when none of them has
   saved choices. The restarted room's debris comes off the site lines, and the technician is asked to
