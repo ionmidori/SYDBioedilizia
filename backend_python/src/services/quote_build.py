@@ -7,7 +7,7 @@ the project-wide lines), computes the totals and the price range, and names the
 room of each manual work and warning for the team. No I/O but the cached price
 book; never logs the project id (for guests it is an access token).
 """
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
@@ -15,7 +15,7 @@ from typing import Any
 
 from src.core.config import settings
 from src.core.logger import get_logger
-from src.core.money import line_total, sum_amounts, to_decimal
+from src.core.money import Amount, line_total, sum_amounts, sum_quantities, to_decimal
 from src.schemas.assembly_library import AssemblyLibrary
 from src.schemas.intervention_spec import ClientRequest, PrezzarioLine, RoomInterventionSpec, StoredMeasureSource
 from src.schemas.price_range import PriceEstimate
@@ -55,9 +55,11 @@ from src.services.quote_carry_over import (
 from src.services.quoted_works import team_line_checks
 from src.services.room_aggregation import (
     aggregate_rooms,
+    debris_volume_mc,
     load_rules,
     merge_room_less_debris,
     room_sections,
+    take_debris_out,
     with_subtotals,
 )
 from src.services.spec_confirmation import analysis_from_spec, spec_measures, team_checks
@@ -516,6 +518,32 @@ def _debris_units(project_id: str, user_id: str) -> dict[str, QuoteItem]:
     """A line of one unit of each debris code of the live price book (`aggregate_rooms`)."""
     skus = [{"sku": sku, "qty": 1} for sku in sorted(load_rules().debris_skus)]
     return {item.sku: item for item in PricingService.create_quote_from_skus(project_id, user_id, skus).items}
+
+
+def quoted_as_computed(current: CurrentQuote, room_id: str, expansion: Expansion) -> bool:
+    """Whether the room's lines in the quote are the ones its spec gives, the team's apart. A
+    spec can be newer than the quote (a confirmation waiting for another room's measure)."""
+    project_wide = load_rules().project_wide_skus
+    teams = {i.sku for i in current.items if i.room_id == room_id and i.manual_override}
+
+    def totals(lines: Iterable[tuple[str, Amount]]) -> dict[str, Decimal]:
+        by_sku: dict[str, list[Amount]] = {}
+        for sku, qty in lines:
+            if sku not in teams and sku not in project_wide:
+                by_sku.setdefault(sku, []).append(qty)
+        return {sku: sum_quantities(quantities) for sku, quantities in by_sku.items()}
+
+    return totals((i.sku, i.qty) for i in current.items if i.room_id == room_id) == totals(
+        (line.sku, line.qty) for line in expansion.lines
+    )
+
+
+def without_debris_of(project_id: str, user_id: str, current: CurrentQuote, expansion: Expansion) -> CurrentQuote:
+    """`current` without the debris of `expansion` in "Generale": a room the client restarted."""
+    volume = debris_volume_mc((line.sku, line.qty) for line in expansion.lines)
+    if not volume:
+        return current
+    return replace(current, items=take_debris_out(current.items, volume, _debris_units(project_id, user_id)))
 
 
 def build_draft(

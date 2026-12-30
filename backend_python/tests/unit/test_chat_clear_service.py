@@ -451,7 +451,7 @@ async def test_a_room_clear_archives_the_room_and_recomputes_the_draft(
     await clear_chat(SID, UID, room_id="bagno")
 
     assert db.get_data("projects", SID, "rooms", "bagno")["cleared_at"] == T1  # type: ignore[index]
-    recalc.assert_awaited_once_with(SID, UID)
+    recalc.assert_awaited_once_with(SID, UID, restarted_room="bagno")
     # The whole-chat spec from before the rooms would come back on the card (review finding): archived too.
     specs = db.get_data("projects", SID, "private_data", "intervention_specs")
     assert specs is not None and set(specs["archived"]) == {"chat"}
@@ -488,7 +488,7 @@ async def test_a_full_clear_archives_the_project_specs_too(
     stored = db.get_data("projects", SID, "private_data", "intervention_specs")
     assert stored is not None and stored["chat"] == {"measures": []}  # kept for the team
     assert set(stored["archived"]) == {"chat", "generale"}
-    recalc.assert_awaited_once_with(SID, UID)
+    recalc.assert_awaited_once_with(SID, UID, restarted_room=None)
 
 
 async def test_a_failed_recomputation_does_not_fail_the_clear(

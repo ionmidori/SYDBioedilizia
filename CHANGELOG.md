@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Restarting a room no longer empties the quote**: only that room's lines leave the draft. The
+  other rooms keep their lines, works quoted by hand and technician lines even when none of them has
+  saved choices. The restarted room's debris comes off the site lines, and the technician is asked to
+  check the site lines that may still be its own.
 - **Site debris after a change on the quote card**: choosing to lay the new floor over the old one,
   or restarting a room, now also removes the container and trip lines that are no longer needed, as
   the chat already did. Lines added or edited by the technician stay. A quote that also holds a room

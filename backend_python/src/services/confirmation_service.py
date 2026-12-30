@@ -49,7 +49,7 @@ from src.schemas.confirmation import (
     WindowState,
 )
 from src.schemas.intervention_spec import RoomInterventionSpec
-from src.schemas.quote import QuoteRequest
+from src.schemas.quote import QuoteAiWarning, QuoteRequest
 from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, RoomSchema
 from src.services.assembly_library import load_library, package_elements
 from src.services.intervention_expansion import ACTION_LABELS, Expansion
@@ -61,10 +61,12 @@ from src.services.quote_build import (
     build_draft_keeping,
     expand_stored_spec,
     price_book_units,
+    quoted_as_computed,
     section_skus,
+    without_debris_of,
     without_removed,
 )
-from src.services.quote_carry_over import CurrentQuote
+from src.services.quote_carry_over import CarriedSections, CurrentQuote
 from src.services.quote_dossier import gather_dossier_inputs
 from src.services.quote_drafts import (
     DraftGuard,
@@ -77,6 +79,7 @@ from src.services.quote_drafts import (
 from src.services.quote_followup import has_pending_proposal
 from src.services.quote_state import ai_draft_action
 from src.services.quoted_works import team_line_checks
+from src.services.room_aggregation import load_rules
 from src.services.site_details import with_site_checks
 from src.services.spec_confirmation import confirm, measure_needs_answer
 from src.services.window_measures import same_rows
@@ -121,6 +124,18 @@ class _Recalculation:
     blocked: list[str]
     recalculated: bool
     precision: int | None
+
+
+@dataclass(frozen=True)
+class _Restarted:
+    """The room the client restarted."""
+
+    room_id: str
+    label: str
+    # What it gave the quote. None: nothing left of it there, or its spec does not tell it.
+    expansion: Expansion | None
+    # It still has works in the quote: once they are out, its share of "Generale" is too.
+    quoted: bool
 
 
 def _sections_of(specs: dict[str, RoomInterventionSpec], rooms: Sequence[RoomSchema]) -> list[_Section]:
@@ -215,6 +230,70 @@ def _with_team_checks(
     unchosen = expand_stored_spec(all_replaced, library, units, room_type=section.room_type)
     checks = team_line_checks(current, section.section_id, expansion, unchosen)
     return replace(expansion, warnings=[*expansion.warnings, *checks])
+
+
+async def _restarted(
+    project_id: str, room_id: str, rooms: Sequence[RoomSchema], library: AssemblyLibrary,
+    prices: dict[str, str], current: CurrentQuote | None,
+) -> _Restarted:
+    """The restarted room: its spec is hidden, not deleted, and tells what it gave."""
+    room = next((r for r in rooms if r.room_id == room_id), None)
+    label = room.label if room is not None else room_id
+    quoted = room_id != DEFAULT_ROOM_ID and current is not None and room_id in (
+        {i.room_id for i in current.items} | {w.room_id for w in current.manual_work}
+    )
+    if current is None or not quoted or room is None:
+        return _Restarted(room_id, label, None, quoted)
+    spec = (await get_spec_store().load_all(project_id, include_archived=True)).get(room_id)
+    if spec is None:
+        return _Restarted(room_id, label, None, quoted)
+    [(_, expansion)] = _computed([_Section(room_id, label, spec, room.room_type)], library, prices, current)
+    if not quoted_as_computed(current, room_id, expansion):
+        return _Restarted(room_id, label, None, quoted)
+    return _Restarted(room_id, label, expansion, quoted)
+
+
+def _without_generale_works(current: CurrentQuote) -> CurrentQuote:
+    """`current` without the works of "Generale"'s own chat: its site costs are the other
+    rooms' and stay, as do the team's lines."""
+    project_wide = load_rules().project_wide_skus
+    return replace(
+        current,
+        items=[
+            i for i in current.items
+            if i.room_id != DEFAULT_ROOM_ID or i.manual_override or i.sku in project_wide
+        ],
+        manual_work=[w for w in current.manual_work if w.room_id != DEFAULT_ROOM_ID],
+    )
+
+
+def _restart_check(restarted: _Restarted, current: CurrentQuote, carried: CarriedSections) -> QuoteAiWarning | None:
+    """The team's check on the lines of "Generale" that stayed and may be the restarted room's:
+    a code the home has once, or debris nobody could compute again."""
+    rules = load_rules()
+    if restarted.expansion is None:
+        maybe_its = rules.project_wide_skus
+    else:
+        maybe_its = {line.sku for line in restarted.expansion.lines} & rules.project_wide_skus
+        if maybe_its & rules.debris_skus:
+            corrected = any(
+                i.manual_override and i.room_id == DEFAULT_ROOM_ID and i.sku in rules.debris_skus
+                for i in current.items
+            )
+            maybe_its = maybe_its | rules.debris_skus if corrected else maybe_its - rules.debris_skus
+    skus = sorted({i.sku for i in carried.items if i.room_id == DEFAULT_ROOM_ID and i.sku in maybe_its})
+    if not skus:
+        return None
+    return QuoteAiWarning(
+        kind="admin_check",
+        message=(
+            f"Il cliente ha ricominciato la stanza «{restarted.label}»: «{DEFAULT_ROOM_LABEL}» può "
+            "contenere ancora costi suoi, verificare."
+        ),
+        room_id=DEFAULT_ROOM_ID,
+        room_label=DEFAULT_ROOM_LABEL,
+        skus=skus,
+    )
 
 
 def _options(element: AssemblyElement) -> list[ElementAction]:
@@ -363,6 +442,7 @@ async def _recalculate(
     units: _Units,
     status: QuoteStatusView | None,
     current: CurrentQuote | None,
+    restarted: _Restarted | None = None,
 ) -> tuple[DraftSaveOutcome, int | None]:
     """Save the draft computed from the sections, only if the specs and the quote are still
     the ones read (STALE otherwise, nothing written); the outcome and the draft's
@@ -373,16 +453,26 @@ async def _recalculate(
         )
         for section, expansion in computed
     ]
-    # No section left (a full chat clear): a draft without lines.
-    to_quote = bool(builds) and builds[0].section_id is not None
+    # No section left after a full chat clear: a draft without lines. A room restart is not one:
+    # the other rooms stay, with a spec or without.
+    to_quote = restarted is not None or (bool(builds) and builds[0].section_id is not None)
     db = get_async_firestore_client()
     # Only the sections with a spec are recomputed: the others of the current draft
     # stay (a quote made before the rooms, a room without a spec), except the rooms the
     # client cleared (D7). The team's lines stay in the recomputed sections too.
-    built, _carried = build_draft_keeping(
+    source = current
+    archived = {r.room_id for r in units.rooms if r.cleared_at is not None}
+    if restarted is not None:
+        # "Generale" holds the site costs of the rooms that stay, restarted itself or not.
+        archived.discard(DEFAULT_ROOM_ID)
+        if current is not None and restarted.room_id == DEFAULT_ROOM_ID:
+            source = _without_generale_works(current)
+        elif current is not None and restarted.expansion is not None:
+            source = without_debris_of(project_id, user_id, current, restarted.expansion)
+    built, carried = build_draft_keeping(
         project_id, user_id, builds, units.rooms, to_quote=to_quote,
-        current=current,
-        archived_room_ids={r.room_id for r in units.rooms if r.cleared_at is not None},
+        current=source,
+        archived_room_ids=archived,
         keep_archived=False,
         rest_of_home_quoted=any(b.section_id == DEFAULT_ROOM_ID and b.expansion.lines for b in builds),
         # As from the chat: once every other section has its spec, what "Generale" held and the
@@ -390,6 +480,10 @@ async def _recalculate(
         stored_specs={section.key: section.spec for section, _ in computed},
         team_lines=[i for i in current.items if i.manual_override] if current is not None else (),
     )
+    if restarted is not None and restarted.quoted and current is not None:
+        check = _restart_check(restarted, current, carried)
+        if check is not None:
+            built = replace(built, ai_warnings=[*built.ai_warnings, check])
     now = utc_now()
     dossier = await gather_dossier_inputs(db, project_id, user_id, now)
     built = with_site_checks(built, dossier.site)
@@ -442,7 +536,7 @@ async def _recalculate_latest(
     return _Recalculation(computed, [], recalculated=False, precision=latest.precision if latest else None)
 
 
-async def recalculate_after_clear(project_id: str, user_id: str) -> bool:
+async def recalculate_after_clear(project_id: str, user_id: str, *, restarted_room: str | None = None) -> bool:
     """After a chat clear (D7): the editable draft is computed again without the rooms the
     client cleared (the store leaves them out), without the model; with none left, a draft
     without lines. A section still missing a measure does not stop it, unlike a confirmation:
@@ -458,9 +552,18 @@ async def recalculate_after_clear(project_id: str, user_id: str) -> bool:
         units, current = await asyncio.gather(
             _units(project_id), read_current_quote(get_async_firestore_client(), project_id)
         )
+        if restarted_room is not None and current is None:
+            # An unreadable quote is not an empty one: saving now would drop the other rooms.
+            logger.warning("[Confirmation] Draft after a room restart left as it is: quote not readable.")
+            return False
         computed = _computed(units.sections, library, prices, current, has_quote=status is not None)
+        restarted = None if restarted_room is None else await _restarted(
+            project_id, restarted_room, units.rooms, library, prices, current
+        )
         try:
-            outcome, _precision = await _recalculate(project_id, user_id, computed, units, status, current)
+            outcome, _precision = await _recalculate(
+                project_id, user_id, computed, units, status, current, restarted
+            )
         except QuoteNotEditableError:
             return False  # the team took the quote meanwhile: theirs as it is
         if outcome is not DraftSaveOutcome.STALE:
