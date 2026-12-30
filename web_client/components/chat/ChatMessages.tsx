@@ -7,6 +7,8 @@ import { ReasoningStep } from '@/types/reasoning'; // 🔥 CoT Types
 import { ThinkingIndicator } from '@/components/chat/ThinkingIndicator';
 import type { ChatEvent } from '@/lib/chat/hidden-message';
 import { useQuietReply } from '@/hooks/useQuietReply';
+import { useAuth } from '@/hooks/useAuth';
+import { useCardHold } from '@/hooks/use-card-hold';
 import { getVisibleText } from '@/lib/chat/message-text';
 import { lastQuoteToolIndex } from '@/lib/chat/tool-invocations';
 
@@ -44,6 +46,8 @@ interface ChatMessagesProps {
 const scrollStyle = { WebkitOverflowScrolling: 'touch' as const };
 // Module-level so MessageItem's memo sees the same function on every render.
 const noopImageClick = () => {};
+// Under the open questions, when the card is there without an answer.
+const SEND_ANYWAY = 'Puoi rispondermi qui, oppure inviare già la richiesta.';
 
 const ChatMessagesComponent = ({
     messages,
@@ -63,6 +67,7 @@ const ChatMessagesComponent = ({
     onShowAllMessages,
 }: ChatMessagesProps) => {
 
+    const { user } = useAuth();
     const historyById = React.useMemo(
         () => new Map((historyMessages ?? []).map(m => [m.id, m])),
         [historyMessages]
@@ -106,6 +111,23 @@ const ChatMessagesComponent = ({
         setLiveReplyIds(new Set(liveReplyIds).add(liveCandidate));
     }
 
+    // While SYD asks about the windows of the photo the card waits for the answer (1.1-bis).
+    const cardMessage = messages[confirmationsIndex];
+    const cardMessageId = cardMessage?.id ?? null;
+    const { held, reminder } = useCardHold({
+        // A guest has no card, and their project id is an access token.
+        projectId: user && !user.isAnonymous ? sessionId || null : null,
+        cardMessageId,
+        replyText: getVisibleText(cardMessage?.parts as { type: string; text?: unknown; data?: unknown }[] | undefined),
+        live: cardMessageId !== null && liveReplyIds.has(cardMessageId),
+        busy: isLoading,
+        answered: cardMessageId !== null && cardMessageId !== (replyId ?? lastMessage?.id),
+        // Saved by the backend with the stream, the reply may reach the history a moment after it.
+        replyPending: !!replyId && liveReplyIds.has(replyId) && !historyById.has(replyId),
+    });
+    // One string: MessageItem's memo compares it by value.
+    const cardReminder = reminder.length > 0 ? [...reminder, SEND_ANYWAY].join('\n') : undefined;
+
     return (
         <div
             ref={messagesContainerRef}
@@ -116,6 +138,8 @@ const ChatMessagesComponent = ({
             {/* Keep this flex-col div as the persistent firstElementChild so
                 useChatScroll's ResizeObserver never detaches when toggling the room empty state. */}
             <div className="flex flex-col space-y-3.5">
+                {/* Always there, so a screen reader hears what appears above the card. */}
+                <span className="sr-only" role="status">{cardReminder}</span>
                 {activeRoomLabel && (
                     <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
                         {messages.length === 0
@@ -155,7 +179,8 @@ const ChatMessagesComponent = ({
                                 onQuickPrompt={msg.id === 'welcome-msg' && !isLoading ? onQuickPrompt : undefined}
                                 historyMessage={msg.id ? historyById.get(msg.id) : undefined}
                                 animate={!!msg.id && liveReplyIds.has(msg.id)}
-                                showConfirmations={idx === confirmationsIndex}
+                                showConfirmations={idx === confirmationsIndex && !held}
+                                cardReminder={idx === confirmationsIndex ? cardReminder : undefined}
                                 onCardSignal={onCardSignal}
                             />
                         ))}

@@ -224,6 +224,23 @@ describe('MessageItem — confirmation card (Phase 140)', () => {
         expect(screen.queryByTestId('confirmation-card')).not.toBeInTheDocument();
     });
 
+    it('writes the question still open above the card, and only with a card', () => {
+        mockUser = { isAnonymous: false };
+        const reminder = 'In Camera vedo 3 finestre: le cambiamo tutte o una sola?\nPuoi rispondermi qui.';
+        const view = render(
+            <MessageItem message={reply} sessionId="s1" onImageClick={jest.fn()} showConfirmations cardReminder={reminder} />,
+        );
+
+        const note = screen.getByText(/le cambiamo tutte o una sola/);
+        expect(note.textContent).toBe(reminder);
+        expect(note.compareDocumentPosition(screen.getByTestId('confirmation-card'))).toBe(
+            Node.DOCUMENT_POSITION_FOLLOWING,
+        );
+
+        view.rerender(<MessageItem message={reply} sessionId="s1" onImageClick={jest.fn()} cardReminder={reminder} />);
+        expect(screen.queryByText(/le cambiamo tutte o una sola/)).not.toBeInTheDocument();
+    });
+
     it('draws no card when the chat did not ask for it', () => {
         mockUser = { isAnonymous: false };
         render(<MessageItem message={reply} sessionId="s1" onImageClick={jest.fn()} />);
