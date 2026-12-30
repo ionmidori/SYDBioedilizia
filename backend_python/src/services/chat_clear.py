@@ -60,11 +60,11 @@ def quote_covers_scope(quote_data: dict[str, Any] | None, room_id: str | None) -
     return room_id in referenced_rooms
 
 
-async def _recompute_draft(session_id: str, user_id: str) -> None:
+async def _recompute_draft(session_id: str, user_id: str, room_id: str | None) -> None:
     """The editable draft without the rooms just archived; a quote the team has is left as it
     is (D8). Best effort: the chat is cleared already, the next analysis brings the draft up."""
     try:
-        await recalculate_after_clear(session_id, user_id)
+        await recalculate_after_clear(session_id, user_id, restarted_room=room_id)
     except (AppException, GoogleAPIError, ValidationError) as exc:  # never undo a clear the client sees
         logger.warning("[ChatClear] Draft not recomputed after the clear.", extra={"error": type(exc).__name__})
 
@@ -133,7 +133,7 @@ async def clear_chat(
     await invalidate_adk_session(user_id, session_id)
     # Only a draft with lines of what was cleared changes (no new revision for nothing).
     if soft_archive:
-        await _recompute_draft(session_id, user_id)
+        await _recompute_draft(session_id, user_id, room_id)
 
     emit_audit_event(
         AuditAction.CHAT_CLEAR,

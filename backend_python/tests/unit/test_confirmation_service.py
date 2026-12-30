@@ -32,7 +32,7 @@ from src.schemas.intervention_spec import (
     StoredPackage,
     StoredPackageChoice,
 )
-from src.schemas.quote import QuoteItem, QuoteRoom, RevisionRoomSpec
+from src.schemas.quote import ManualWorkItem, QuoteItem, QuoteRoom, RevisionRoomSpec
 from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, RoomSchema
 from src.schemas.site_details import SiteDetails
 from src.schemas.windows import StoredWindow
@@ -84,7 +84,8 @@ def _draft(status: str = "draft", precision: int | None = None) -> QuoteStatusVi
 @contextmanager
 def _project(specs: dict[str, RoomInterventionSpec], status: QuoteStatusView | None = None,
              outcome: DraftSaveOutcome = DraftSaveOutcome.UPDATED, current: CurrentQuote | None = None,
-             rooms: list[RoomSchema] | None = None) -> Iterator[dict[str, Any]]:
+             rooms: list[RoomSchema] | None = None,
+             archived: dict[str, RoomInterventionSpec] | None = None) -> Iterator[dict[str, Any]]:
     """A project whose writers run their guards in a fake transaction: `status_in_transaction`
     is the quote the guards read (the team may take it after the first read), and each
     `meanwhile` hook runs just before a draft save (another writer's spec);
@@ -96,7 +97,9 @@ def _project(specs: dict[str, RoomInterventionSpec], status: QuoteStatusView | N
         "pending_proposal": False, "before_spec_write": [],
     }
     store = MagicMock()
-    store.load_all = AsyncMock(side_effect=lambda pid, transaction=None: dict(stored))
+    store.load_all = AsyncMock(side_effect=lambda pid, transaction=None, include_archived=False: {
+        **stored, **((archived or {}) if include_archived else {}),
+    })
 
     async def update(project_id, section_key, change, *, guard=None):
         assert project_id == PID
@@ -1333,3 +1336,127 @@ async def test_confirming_the_same_works_again_keeps_the_totals(option: str) -> 
     again = await _floor_chosen(option, _as_current(first), specs=both)
 
     assert (again.items, again.rooms, again.financials) == (first.items, first.rooms, first.financials)
+
+
+# ── «Ricomincia stanza»: only that room leaves the quote (30 Dec 2026) ───────
+
+BEDROOM_FLOOR = _spec(
+    StoredMeasure(name="mq", value=10, source="declared"),
+    StoredMeasure(name="ml_perimetro", value=13, source="declared"),
+    package="ASM-PAVIMENTO",
+)
+LIVING_CLEARED = [HOUSE[0], HOUSE[1].model_copy(update={"cleared_at": utc_now()}), HOUSE[2]]
+
+
+def _by_team(sku: str, room_id: str) -> QuoteItem:
+    return _old_line(sku, room_id).model_copy(update={"manual_override": True})
+
+
+async def _quote_of(specs: dict[str, RoomInterventionSpec]) -> CurrentQuote:
+    with _project(specs, _draft(), rooms=HOUSE) as mocks:
+        assert await recalculate_after_clear(PID, UID)
+    return _as_current(_saved_quote(mocks["saved"]))
+
+
+async def _home_quote(*extra: QuoteItem) -> CurrentQuote:
+    """Living room and bedroom quoted, with a work by hand in the bedroom."""
+    current = await _quote_of({"salotto1": LIVING_FLOOR, "camera1": BEDROOM_FLOOR})
+    work = ManualWorkItem(room_id="camera1", room_label="Camera", work="Nicchia", origin="client_request")
+    return replace(current, items=[*current.items, *extra], manual_work=[work])
+
+
+async def _restart_living(
+    current: CurrentQuote, spec: RoomInterventionSpec | None = LIVING_FLOOR
+) -> tuple[Any, Any]:
+    """The draft and the request after the living room restarts: no room left has a spec."""
+    archived = {"salotto1": spec} if spec is not None else {}
+    with _project({}, _draft(), current=current, rooms=LIVING_CLEARED, archived=archived) as mocks:
+        assert await recalculate_after_clear(PID, UID, restarted_room="salotto1")
+    return _saved_quote(mocks["saved"]), mocks["saved"].await_args.args[3]
+
+
+def _restart_checks(request: Any) -> list[Any]:
+    return [w for w in request.ai_warnings if w.room_id == DEFAULT_ROOM_ID and "Salotto" in w.message]
+
+
+async def test_restarting_a_room_keeps_the_other_rooms() -> None:
+    current = await _home_quote(
+        _by_team("TEAM-SAL", "salotto1"), _by_team("TEAM-CAM", "camera1"), _by_team("TEAM-GEN", DEFAULT_ROOM_ID),
+    )
+    bedroom = sorted((i.sku, i.total) for i in current.items if i.room_id == "camera1")
+
+    quote, request = await _restart_living(current)
+
+    assert sorted((i.sku, i.total) for i in quote.items if i.room_id == "camera1") == bedroom
+    assert [m.work for m in request.manual_work] == ["Nicchia"]
+    assert "salotto1" not in {i.room_id for i in quote.items} | {r.room_id for r in quote.rooms}
+    assert "TEAM-GEN" in {i.sku for i in quote.items if i.room_id == DEFAULT_ROOM_ID}
+
+
+async def test_restarting_a_room_takes_its_debris_out_of_generale() -> None:
+    both = await _home_quote()
+    bedroom_alone = await _quote_of({"camera1": BEDROOM_FLOOR})
+    assert _site_lines(both) != _site_lines(bedroom_alone)  # the living room has debris of its own
+
+    quote, request = await _restart_living(both)
+
+    assert _site_lines(quote) == _site_lines(bedroom_alone)
+    assert _restart_checks(request) == []
+
+
+async def test_restarting_the_same_room_again_takes_nothing_more_out() -> None:
+    once, _ = await _restart_living(await _home_quote())
+
+    twice, _ = await _restart_living(_as_current(once))
+
+    assert _site_lines(twice) == _site_lines(once) != []
+
+
+async def test_restarting_a_room_leaves_the_debris_the_team_corrected() -> None:
+    both = await _home_quote()
+    items = [_edited(i, unit_price=400.0) if i.sku == "SMAL-001" else i for i in both.items]
+
+    quote, request = await _restart_living(replace(both, items=items))
+
+    assert _site_lines(quote) == sorted((i.sku, i.total) for i in items if i.room_id == DEFAULT_ROOM_ID)
+    assert len(_restart_checks(request)) == 1
+
+
+async def test_restarting_a_room_without_its_spec_keeps_generale_and_tells_the_team() -> None:
+    both = await _home_quote()
+
+    quote, request = await _restart_living(both, spec=None)
+
+    assert _site_lines(quote) == _site_lines(both)
+    [check] = _restart_checks(request)
+    assert "SMAL-001" in check.skus
+
+
+async def test_restarting_a_room_tells_the_team_a_project_wide_line_may_be_its_own() -> None:
+    panel = LIVING_FLOOR.model_copy(update={"extra_items": [StoredExtraItem(sku="IMP-EL-002", qty=1)]})
+    current = await _quote_of({"salotto1": panel, "camera1": BEDROOM_FLOOR})
+
+    quote, request = await _restart_living(current, spec=panel)
+
+    assert "IMP-EL-002" in {i.sku for i in quote.items if i.room_id == DEFAULT_ROOM_ID}
+    [check] = _restart_checks(request)
+    assert check.skus == ["IMP-EL-002"]
+
+
+async def test_restarting_the_only_quoted_room_leaves_only_the_team_lines_of_generale() -> None:
+    current = await _quote_of({"salotto1": LIVING_FLOOR})
+    team = _by_team("TEAM-GEN", DEFAULT_ROOM_ID)
+
+    quote, _request_ = await _restart_living(replace(current, items=[*current.items, team]))
+
+    assert [i.sku for i in quote.items] == ["TEAM-GEN"]
+
+
+async def test_a_full_clear_of_a_quote_with_rooms_still_empties_the_draft() -> None:
+    current = await _home_quote(_by_team("TEAM-CAM", "camera1"))
+    cleared = [r.model_copy(update={"cleared_at": utc_now()}) for r in HOUSE]
+    with _project({}, _draft(), current=current, rooms=cleared) as mocks:
+        assert await recalculate_after_clear(PID, UID)
+
+    assert _saved_quote(mocks["saved"]).items == []
+    assert mocks["saved"].await_args.args[3].manual_work == []

@@ -22,7 +22,7 @@ no rule: the rooms are only concatenated.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from functools import lru_cache
@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from src.core.logger import get_logger
-from src.core.money import line_total, sum_amounts, sum_quantities, to_decimal
+from src.core.money import Amount, line_total, sum_amounts, sum_quantities, to_decimal
 from src.schemas.quote import QuoteItem, QuoteRoom
 from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, RoomSchema
 from src.services.debris import cheapest_mix
@@ -188,6 +188,41 @@ def merge_room_less_debris(
     rest = [item for item in items if item.sku not in rules.debris_skus]
     at = next(index for index, item in enumerate(items) if item.sku in rules.debris_skus)
     return [*rest[:at], *_debris_lines(debris, rules, units, room_id=None), *rest[at:]]
+
+
+def debris_volume_mc(quantities: Iterable[tuple[str, Amount]], rules: AggregationRules | None = None) -> Decimal:
+    """The m³ of debris the containers and trips among `quantities` (code, quantity) take away."""
+    rules = rules or load_rules()
+    return sum_quantities(
+        to_decimal(qty) * _capacity_mc(sku, rules) for sku, qty in quantities if sku in rules.debris_skus
+    )
+
+
+def take_debris_out(
+    items: Sequence[QuoteItem], volume_mc: Decimal, units: Mapping[str, QuoteItem], rules: AggregationRules | None = None
+) -> list[QuoteItem]:
+    """The quote's lines with `volume_mc` m³ less debris in "Generale" (a room the client
+    restarted): containers and trips again for what is left, none when nothing is. Unchanged
+    when the team edited a debris line there: theirs stands for the group. `units`: see
+    `_debris_lines`."""
+    rules = rules or load_rules()
+
+    def is_debris(item: QuoteItem) -> bool:
+        return item.room_id == DEFAULT_ROOM_ID and item.sku in rules.debris_skus
+
+    debris = [item for item in items if is_debris(item)]
+    if not debris or any(item.manual_override for item in debris):
+        return list(items)
+    left = sum_quantities(_volume_mc(item, rules) for item in debris) - volume_mc
+    at = next(index for index, item in enumerate(items) if is_debris(item))
+    rest = [item for item in items if not is_debris(item)]
+    if left <= rules.container_capacity_mc * _SHARE_ROUNDING:  # what a rounded share leaves behind
+        return rest
+    together = [
+        item.model_copy(update={"debris_mc": float(left) if index == 0 else 0.0})
+        for index, item in enumerate(debris)
+    ]
+    return [*rest[:at], *_debris_lines(together, rules, units, room_id=DEFAULT_ROOM_ID), *rest[at:]]
 
 
 def _merge_room_lines(items: Sequence[QuoteItem], rules: AggregationRules) -> list[QuoteItem]:
