@@ -82,6 +82,7 @@ passed. Results saved with `--output` are timestamped JSON files in
 | `multi_room/room_correction.test.json` | `bathroom_floor_corrected_untagged` |
 | `multi_room/floor_area_asked.test.json` | `bedroom_without_floor_area` |
 | `multi_room/windows_quote.test.json` | `bedroom_windows` (windows to change: one question per turn in order, registered only after the last answer) |
+| `multi_room/photo_windows.test.json` | `all_the_windows` (the question about the windows of the photo is repeated word for word, "tutte" registers three; fake vision) |
 | `multi_room/bathroom_checklist.test.json` | `bathroom_checklist` (room playbook reaches the quote agent) |
 | `multi_room/guest_bathroom_checklist.test.json` | `guest_bathroom_checklist` (a guest has no rooms: same checklist) |
 | `multi_room/open_space_with_bathroom.test.json` | `open_space_with_bathroom` (no bathroom checklist for another room) |

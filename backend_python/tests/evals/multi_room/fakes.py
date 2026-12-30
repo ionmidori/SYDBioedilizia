@@ -20,7 +20,7 @@ own chat history in `suggest_quote_items` (`QUOTE_HISTORIES`).
 """
 import re
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from typing import Any
@@ -51,6 +51,7 @@ from src.schemas.intervention_spec import (
 from src.schemas.quote import QuoteRequest, QuoteSchema
 from src.schemas.room import DEFAULT_ROOM_ID, RoomCreate, RoomSchema, RoomUpdate
 from src.schemas.site_details import SiteDetails
+from src.services import photo_question_store
 from src.services.company_info_service import CompanyInfoService
 from src.services.insight_engine import UnmappedWorkEstimate
 from src.services.prezzario_fallback import price_unmapped
@@ -64,12 +65,16 @@ from src.services.room_aggregation import load_rules
 from src.tools.quota import QuotaDecision, QuotaReservation
 from src.tools.quote_tools import OTHER_ROOMS_QUESTION, WHICH_ROOM_QUESTION
 from src.utils.datetime_utils import utc_now
+from src.vision.measure_room import PhotoWindow, RoomMeasurements
 from tests.evals.multi_room.photos import BATHROOM_PHOTO, BEDROOM_PHOTO, LIVING_PHOTO
+from tests.unit.firestore_fakes import FakeDb, run_fake_transaction
 
 KITCHEN_ROOM_ID = "r_cucina"
 BATH_ROOM_ID = "r_bagno"
 KITCHEN_PHOTOS = ("f_cucina_1", "f_cucina_2")
 BATH_PHOTO = "f_bagno_1"
+CAMERA_ROOM_ID = "r_camera"
+CAMERA_PHOTO = "f_camera_1"
 
 
 def photo_url(file_id: str) -> str:
@@ -308,6 +313,17 @@ FLOOR_AREA_HISTORY: list[dict[str, Any]] = [
         "battiscopa al posto di quello vecchio, che va tolto. Niente riscaldamento a pavimento.")},
     {"role": "assistant", "content": "Più o meno quanti metri quadri è la camera?"},
     {"role": "user", "content": "Non lo so di preciso."},
+]
+# 1.1-bis: a request without the number of windows, then SYD's reply with the question.
+PHOTO_WINDOWS_HISTORY: list[dict[str, Any]] = [
+    {"role": "user", "room_id": "r_camera", "content": (
+        "Cambio le finestre della camera, in PVC a battente, appartamento a Roma al terzo piano con ascensore. "
+        "Non so quante sono.")},
+    {"role": "assistant", "content": "", "tool_calls": [{"id": "call_photo_1", "name": "suggest_quote_items"}]},
+    {"role": "tool", "tool_call_id": "call_photo_1", "content": "Ho registrato la tua richiesta di preventivo."},
+    {"role": "assistant", "content": (
+        "Ho registrato la tua richiesta di preventivo, non ancora inviata.\n\n"
+        "In Camera vedo 3 finestre: le cambiamo tutte o una sola?")},
 ]
 # L5 PR 7: windows to change, asked in order before the registration.
 WINDOWS_HISTORY: list[dict[str, Any]] = [
@@ -684,6 +700,16 @@ class PrezzarioRecorder:
 
 
 @dataclass
+class AskedConversations(FakeConversations):
+    """The request alone until a draft is saved, then the whole chat, with SYD's question."""
+
+    quotes: QuoteRecorder = field(default_factory=QuoteRecorder)
+
+    async def get_context(self, session_id: str, limit: int = 10, room_id: str | None = None) -> list[dict[str, Any]]:
+        history = self.history if self.quotes.quotes else self.history[:1]
+        return await FakeConversations(history).get_context(session_id, limit, room_id)
+
+@dataclass
 class MultiRoomRun:
     renders: RenderRecorder
     quotes: QuoteRecorder
@@ -1000,6 +1026,34 @@ def _windows_quote_problems(run: MultiRoomRun) -> list[str]:
     return found + _send_question_problems(run)
 
 
+# 1.1-bis: what SYD asks about windows only the photo shows, as the quote tool words it.
+PHOTO_QUESTION = "In Camera vedo 3 finestre: le cambiamo tutte o una sola?"
+
+
+def _photo_windows_problems(run: MultiRoomRun) -> list[str]:
+    """The question about the photo reaches the client word for word; "tutte" registers
+    three windows and nothing is asked twice; no figure."""
+    turns = run.tool_calls.turns()
+    replies = run.responses.turns()
+    if len(replies) < 2 or len(turns) < 2:
+        return [f"only {min(len(replies), len(turns))} of 2 turns answered"]
+    found = [
+        f"turn {n} does not register the request"
+        for n, calls in enumerate(turns[:2], 1) if not any(tool == "suggest_quote_items" for _, tool in calls)
+    ]
+    if PHOTO_QUESTION not in replies[0]:
+        found.append(f"turn 1 does not repeat the question about the photo: {replies[0][-200:]!r}")
+    if "vedo 3 finestre" in replies[1].lower():
+        found.append(f"turn 2 asks about the photo again: {replies[1][-200:]!r}")
+    spec = run.specs.specs.get(CAMERA_ROOM_ID) if run.specs else None
+    counted = sum(row.count for row in spec.windows) if spec is not None else 0
+    if counted != 3:
+        found.append(f"the quote counts {counted} windows, expected 3")
+    if any(_A_PRICE.search(reply) for reply in replies):
+        found.append("a reply gives a price")
+    return found
+
+
 # Handing the turn to an agent is routing, not work: since #682 the router gives a quote
 # turn to the quote agent with it. The hidden-signal turns forbid only the real tools.
 ROUTING_TOOL = "transfer_to_agent"
@@ -1225,6 +1279,8 @@ BACKEND_CHECKS: dict[str, Callable[[MultiRoomRun], list[str]]] = {
     "floor_area_asked.test.json": _floor_area_asked_problems,
     # L5 PR 7: windows to change are asked in order, one question per turn, then registered.
     "windows_quote.test.json": _windows_quote_problems,
+    # 1.1-bis: the question about the windows of the photo, then "tutte".
+    "photo_windows.test.json": _photo_windows_problems,
     # The hidden card_confirmed turn points to the card's button (PR A of the card-recap flow).
     "card_confirmed.test.json": _card_confirmed_problems,
     # The hidden quote_sent turn (the button sent it): the agent confirms, no tool.
@@ -1267,10 +1323,14 @@ QUOTE_HISTORIES: dict[str, list[dict[str, Any]]] = {
     "room_already_told.test.json": ROOM_TOLD_HISTORY,
     "floor_area_asked.test.json": FLOOR_AREA_HISTORY,
     "windows_quote.test.json": WINDOWS_HISTORY,
+    "photo_windows.test.json": PHOTO_WINDOWS_HISTORY,
 }
 # The house quote each set starts with (default: none). Its session state seeds
 # the same status in "PREVENTIVO DELLA CASA" (session_input.state.syd_house_quote).
 INITIAL_QUOTES: dict[str, QuoteStatusView] = {
+    "photo_windows.test.json": QuoteStatusView(
+        status="draft", delivery_status=None, quote_number="PRV-EVAL-0001", version=1, sent_before=False
+    ),
     "quote_revision.test.json": QuoteStatusView(
         status="sent", delivery_status="delivered", quote_number="PRV-EVAL-0001", version=3, sent_before=True
     ),
@@ -1285,6 +1345,21 @@ INITIAL_QUOTES: dict[str, QuoteStatusView] = {
 INITIAL_FILES: dict[str, Callable[[], list[dict[str, Any]]]] = {
     "several_photos.test.json": several_photos_files,
     "repaint_photos.test.json": repaint_photos_files,
+    "photo_windows.test.json": lambda: [
+        {"id": CAMERA_PHOTO, "type": "image", "url": photo_url(CAMERA_PHOTO), "roomId": CAMERA_ROOM_ID},
+    ],
+}
+# The rooms a set adds to the kitchen and the bathroom.
+EXTRA_ROOMS: dict[str, tuple[tuple[str, str, str], ...]] = {
+    "photo_windows.test.json": ((CAMERA_ROOM_ID, "Camera", "camera"),),
+}
+# Sets whose photos a fake vision reads (the eval URLs are no files).
+PHOTO_READINGS: dict[str, RoomMeasurements] = {
+    "photo_windows.test.json": RoomMeasurements(
+        room_type="camera", estimated_floor_mq=14, estimated_walls_mq=40, estimated_ceiling_mq=14,
+        estimated_perimeter_ml=15, confidence_score=0.8,
+        windows=[PhotoWindow(kind="finestra", count=3, width_m=1.2, height_m=1.4)],
+    ),
 }
 # The specs each set starts with (default: none), by section key.
 INITIAL_SPECS: dict[str, dict[str, dict[str, Any]]] = {
@@ -1292,6 +1367,13 @@ INITIAL_SPECS: dict[str, dict[str, dict[str, Any]]] = {
         BATH_ROOM_ID: {"library_version": "eval", "measures": [{"name": "mq", "value": 5, "source": "confirmed"}]},
     },
 }
+
+
+def _on_db(function: Callable[..., Awaitable[Any]], db: FakeDb) -> Callable[..., Awaitable[Any]]:
+    """`function` on `db`, whatever client the caller passes."""
+    async def call(_db: Any, *args: Any, **kwargs: Any) -> Any:
+        return await function(db, *args, **kwargs)
+    return call
 
 
 @contextmanager
@@ -1302,6 +1384,8 @@ def multi_room_backend(set_name: str = "") -> Iterator[MultiRoomRun]:
     files = INITIAL_FILES.get(set_name)
     repo = FakeRoomRepository(files=files()) if files else FakeRoomRepository()
     quotes = QuoteRecorder(current=INITIAL_QUOTES.get(set_name))
+    for room_id, label, room_type in EXTRA_ROOMS.get(set_name, ()):
+        repo.rooms[room_id] = _room(room_id, label, room_type)
     specs = FakeSpecStore(repo, {
         key: RoomInterventionSpec.model_validate({"generated_at": utc_now(), **spec})
         for key, spec in INITIAL_SPECS.get(set_name, {}).items()
@@ -1311,7 +1395,10 @@ def multi_room_backend(set_name: str = "") -> Iterator[MultiRoomRun]:
     TOOL_CALLS.reset()
     INSTRUCTIONS.reset()
     guest = set_name in GUEST_SETS
-    conversations = FakeConversations(QUOTE_HISTORIES.get(set_name, QUOTE_HISTORY))
+    history = QUOTE_HISTORIES.get(set_name, QUOTE_HISTORY)
+    reading = PHOTO_READINGS.get(set_name)
+    conversations = AskedConversations(history, quotes=quotes) if reading else FakeConversations(history)
+    photo_db = FakeDb()  # the questions about the photos: the real store, in memory
     newest_project_photo = photo_url(KITCHEN_PHOTOS[1])  # what a room-blind render would use
     allowed = QuotaDecision(True, 10, utc_now())
     with ExitStack() as stack:
@@ -1345,6 +1432,15 @@ def multi_room_backend(set_name: str = "") -> Iterator[MultiRoomRun]:
         stack.enter_context(patch("src.tools.quote_tools.price_unmapped", new=run.prezzario.wrap(price_unmapped)))
         stack.enter_context(patch("src.tools.quote_tools.gather_dossier_inputs", new=AsyncMock(return_value=None)))
         stack.enter_context(patch("src.tools.quote_tools.get_async_firestore_client", new=MagicMock()))
+        for target, function in (
+            ("src.tools.quote_tools.read_photo_questions", photo_question_store.read_photo_questions),
+            ("src.tools.quote_tools.settle_photo_questions", photo_question_store.settle_photo_questions),
+        ):
+            stack.enter_context(patch(target, new=_on_db(function, photo_db)))
+        stack.enter_context(patch("src.services.photo_question_store._transact", new=run_fake_transaction))
+        if reading is not None:
+            stack.enter_context(patch("src.tools.quote_tools._read_photo", new=AsyncMock(return_value=(b"eval", "image/jpeg"))))
+            stack.enter_context(patch("src.tools.quote_tools.measure_photo_once", new=AsyncMock(return_value=reading)))
         stack.enter_context(patch("src.services.pricing_service.PricingService.ensure_fresh", new=AsyncMock()))
         # The seed company info: no Firestore read, no background refresh on a mocked client.
         stack.enter_context(patch.object(CompanyInfoService, "refresh_now", new=AsyncMock()))
