@@ -1102,6 +1102,23 @@ async def test_walls_only_painted_and_asked_again_are_not_painted_twice(walls):
     assert works == {PAINT: walls}
 
 
+@pytest.mark.parametrize("repeated", [True, False], ids=["asked_again", "kept"])
+async def test_walls_read_from_the_photo_stay_marked_in_the_quote(repeated):
+    """The stored conditions come back into the new request: with them, where they came from."""
+    walls = {"assembly_id": "ASM-PARETI-BIANCHE", "conditions": ["if_rasatura_zl"], "from_photo": ["if_rasatura_zl"]}
+    stored = _stored(packages=[walls], measures=[{"name": "mq_pareti", "value": 40, "source": "declared"}])
+    current = _quoted(_line("MUR-008", 40), _line(PAINT, 40))
+    analysis = (
+        _analysis("ASM-PARETI-BIANCHE", measures={"mq_pareti": 40}) if repeated
+        else _analysis("ASM-SOFFITTO", measures={"mq": 13})
+    )
+
+    built = await _proposal(analysis, current=current, spec=stored, words="Anche il soffitto")
+
+    assert "MUR-008" in _works(built)
+    assert any("ricavato dalla foto" in w.message for w in built.ai_warnings)
+
+
 @pytest.mark.parametrize("stored", [True, False], ids=["with_spec", "without_spec"])
 async def test_a_whole_bathroom_takes_the_hand_works_of_the_light_one(stored):
     current = await _quoted_by_us(_analysis("ASM-BAGNO-LIGHT", measures=_BATH_MEASURES), BAGNO)

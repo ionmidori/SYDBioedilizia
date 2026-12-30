@@ -1,9 +1,16 @@
 """A condition of a choice the card shows holds only with a source the code accepts."""
+from decimal import Decimal
+
 import pytest
-from src.schemas.intervention_spec import RoomInterventionSpec, StoredPackage
+from src.schemas.intervention_spec import RoomInterventionSpec, StoredPackage, StoredPackageChoice
 from src.services.assembly_library import load_library
 from src.services.condition_sources import with_sourced_conditions
 from src.services.insight_engine import InsightAnalysis, response_schema_for
+from src.services.intervention_expansion import expand, spec_from_analysis
+from src.services.package_choices import choice_states, settled_choices
+from src.services.quote_build import price_book_units
+from src.services.spec_confirmation import analysis_from_spec
+from src.utils.datetime_utils import utc_now
 
 LIBRARY = load_library()
 assert LIBRARY is not None
@@ -92,3 +99,54 @@ def test_the_model_is_offered_only_the_choices_and_the_two_sources():
     assert source["source"]["enum"] == ["client", "photo"]
     assert {"if_parquet", "if_rasatura_zl", "if_pvc", "if_cambio_caldaia"} <= set(source["condition"]["enum"])
     assert "if_cottura_gas" not in source["condition"]["enum"]
+
+
+# ── The mark of the photo: stored, told to the team, shown on the card ────────
+
+_NOTE = "Stato delle pareti: «Da rasare tutte» ricavato dalla foto, non detto dal cliente"
+_WALL_MEASURES = {"mq_pareti": Decimal(48)}
+
+
+def _seen() -> InsightAnalysis:
+    return _analysis(WALLS, ["if_rasatura_zl"], [{"condition": "if_rasatura_zl", "source": "photo"}])
+
+
+def _spec(analysis: InsightAnalysis) -> RoomInterventionSpec:
+    return spec_from_analysis(analysis, _WALL_MEASURES, library_version=LIBRARY.version, now=utc_now())
+
+
+def _notes(analysis: InsightAnalysis) -> list[str]:
+    expansion = expand(analysis, LIBRARY, price_book_units(), _WALL_MEASURES)
+    return [w.message for w in expansion.warnings if "dalla foto" in w.message]
+
+
+def _walls_state(spec: RoomInterventionSpec) -> tuple[str, bool, bool, bool]:
+    [state] = choice_states(spec, LIBRARY)
+    return state.option, state.confirmed, state.defaulted, state.from_photo
+
+
+def test_the_spec_keeps_what_came_from_the_photo():
+    assert _spec(_seen()).packages[0].from_photo == ["if_rasatura_zl"]
+    said = _analysis(WALLS, ["if_rasatura_zl"], [{"condition": "if_rasatura_zl", "source": "client", "words": "x"}])
+    assert _spec(said).packages[0].from_photo == []
+    assert "from_photo" not in _spec(said).packages[0].model_dump()
+
+
+def test_the_team_and_the_card_are_told_it_came_from_the_photo():
+    assert _notes(_seen()) == [_NOTE]
+    assert _walls_state(_spec(_seen())) == ("rasatura", False, False, True)
+
+
+def test_a_recalculation_from_the_spec_keeps_both():
+    again = analysis_from_spec(_spec(_seen()), "")
+    assert _notes(again) == [_NOTE]
+
+
+@pytest.mark.parametrize(("option", "condition"), [("rasatura", ["if_rasatura_zl"]), ("pittura", ["if_solo_pittura"])])
+def test_the_clients_choice_on_the_card_answers_the_photo(option, condition):
+    chosen = StoredPackageChoice(assembly_id=WALLS, choice="stato_pareti", option=option)
+    spec = settled_choices(_spec(_seen()).model_copy(update={"package_choices": [chosen]}), LIBRARY)
+
+    assert (spec.packages[0].conditions, spec.packages[0].from_photo) == (condition, [])
+    assert _notes(analysis_from_spec(spec, "")) == []
+    assert _walls_state(spec) == (option, True, False, False)

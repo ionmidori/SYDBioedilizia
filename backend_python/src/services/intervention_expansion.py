@@ -51,7 +51,14 @@ from src.schemas.quote import ManualWorkOriginType
 from src.schemas.room import RoomBrief
 from src.schemas.windows import StoredWindow
 from src.services.assembly_library import referenced_skus
-from src.services.insight_engine import InsightAnalysis, PackageChoice, SKUItemSuggestion, SpecMeasure, WindowSaid
+from src.services.insight_engine import (
+    ConditionSource,
+    InsightAnalysis,
+    PackageChoice,
+    SKUItemSuggestion,
+    SpecMeasure,
+    WindowSaid,
+)
 from src.services.price_book_update import load_update, successors
 from src.services.room_geometry import (
     DEFAULT_HEIGHT_M,
@@ -556,6 +563,29 @@ def merged_conditions(packages: Sequence[PackageChoice] | Sequence[StoredPackage
     return merged
 
 
+def merged_photo(packages: Sequence[PackageChoice] | Sequence[StoredPackage]) -> dict[str, set[str]]:
+    """Package id → the conditions read from the photo, not said by the client."""
+    merged: dict[str, set[str]] = {}
+    for package in packages:
+        found = package.from_photo if isinstance(package, StoredPackage) else [
+            s.condition for s in package.condition_sources if s.source == "photo"
+        ]
+        merged.setdefault(package.assembly_id, set()).update(found)
+    return merged
+
+
+def photo_sources(conditions: Sequence[str]) -> list[ConditionSource]:
+    """Stored `from_photo` conditions as an analysis says them."""
+    return [ConditionSource.model_validate({"condition": c, "source": "photo"}) for c in conditions]
+
+
+def _photo_notes(assembly: Assembly, seen: set[str]) -> list[str]:
+    return [
+        f"{choice.label}: «{option.label}» ricavato dalla foto, non detto dal cliente"
+        for choice in assembly.choices for option in choice.options if option.conditional in seen
+    ]
+
+
 # ── Windows: rows, computed measures, the team's notes ──
 
 
@@ -1014,6 +1044,7 @@ def expand(
     by_id = {assembly.id: assembly for assembly in library.assemblies}
     chosen: list[Assembly] = []
     repeated = repeated_packages(analysis, library)
+    photo = merged_photo(analysis.packages)
     for assembly_id, conditions in merged_conditions(analysis.packages).items():
         assembly = by_id.get(assembly_id)
         if assembly is None:
@@ -1033,6 +1064,8 @@ def expand(
             draft.warnings.append(ExpansionWarning("admin_check", repeated[assembly_id]))
         chosen.append(assembly)
         conditions = conditions - CODE_CONDITIONS
+        seen = photo.get(assembly_id, set()) & conditions
+        draft.warnings.extend(ExpansionWarning("admin_check", note) for note in _photo_notes(assembly, seen))
         if _uses_windows(assembly):
             rows = windows or resolve_windows(analysis.windows, (), ())
             _expand_windows(assembly, conditions, measures, rows, draft)
@@ -1112,13 +1145,17 @@ def spec_from_analysis(
     sources: dict[str, StoredMeasureSource] = {
         name: source for name, (_, source) in _resolved(analysis, brief, photo).items()
     }
+    photo_read = merged_photo(analysis.packages)
     return RoomInterventionSpec(
         measures=[
             StoredMeasure(name=name, value=float(value), source=sources.get(name, "brief"))
             for name, value in measures.items()
         ],
         packages=[
-            StoredPackage(assembly_id=assembly_id, conditions=sorted(conditions))
+            StoredPackage(
+                assembly_id=assembly_id, conditions=sorted(conditions),
+                from_photo=sorted(photo_read.get(assembly_id, set()) & conditions),
+            )
             for assembly_id, conditions in merged_conditions(analysis.packages).items()
         ],
         element_choices=[

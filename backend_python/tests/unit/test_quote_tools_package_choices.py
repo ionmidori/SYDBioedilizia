@@ -11,7 +11,7 @@ from src.schemas.intervention_spec import (
     StoredPackageChoice,
 )
 from src.services.insight_engine import ConditionSource, InsightAnalysis, PackageChoice, SpecMeasure
-from tests.unit.test_room_quote import HISTORY, ROOMS, _project, _quote
+from tests.unit.test_room_quote import FILES, HISTORY, ROOMS, _project, _quote
 
 pytestmark = pytest.mark.usefixtures("price_book_with_old_codes")
 
@@ -110,3 +110,24 @@ async def test_choices_of_a_chat_without_rooms_are_named_to_the_team() -> None:
 
     [note] = [message for message in checks if "non assegnate" in message]
     assert "Posa del pavimento: Posare sopra" in note
+
+
+async def test_walls_read_from_the_photo_are_priced_and_told_to_the_team() -> None:
+    analysis = InsightAnalysis(
+        summary="Pareti della cucina", completeness_score=0.9,
+        measures=[SpecMeasure(name="mq_pareti", value=40, source="declared")],
+        packages=[PackageChoice(
+            assembly_id="ASM-PARETI-BIANCHE", conditions=["if_rasatura_zl"],
+            condition_sources=[ConditionSource(condition="if_rasatura_zl", source="photo")],
+        )],
+    )
+    history = [m for m in HISTORY if m.get("room_id") == "cucina1"]
+    rooms = [room for room in ROOMS if room.room_id == "cucina1"]
+    files = [f for f in FILES if f["roomId"] == "cucina1" and f["type"] == "image"]
+    with _project(rooms=rooms, files=files, history=history, analyses={"Cucina": analysis}) as mocks:
+        await _quote()
+    quote, request = mocks["saved"].await_args.args[2:4]
+
+    assert "MUR-008" in {item.sku for item in quote.items}
+    assert any("ricavato dalla foto, non detto dal cliente" in w.message for w in request.ai_warnings)
+    assert mocks["store"].written["cucina1"].packages[0].from_photo == ["if_rasatura_zl"]
