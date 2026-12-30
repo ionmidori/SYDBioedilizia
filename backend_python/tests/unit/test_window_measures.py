@@ -12,6 +12,7 @@ from src.services.window_measures import (
     photo_rows,
     reference_note,
     reserve_notice,
+    reserve_sentences,
     resolve_windows,
     same_rows,
     unit_windows,
@@ -629,6 +630,16 @@ def test_with_the_team_the_client_is_asked_to_write_it() -> None:
     notice = reserve_notice([_row(size="reserve", number="reserve")], on_card=False)
 
     assert notice.endswith("di misura standard. Se me lo scrivi, aggiorno la richiesta.")
+
+
+def test_the_sentences_do_not_point_to_the_card() -> None:
+    assert reserve_sentences([_row(width=1.2, height=1.4, number="reserve")]) == (
+        "Non mi hai detto quante sono le finestre: per ora ne calcolo 1."
+    )
+
+
+def test_confirmed_rows_have_no_sentence() -> None:
+    assert reserve_sentences([_row(width=1.2, height=1.4, size="confirmed", number="confirmed")]) == ""
 
 
 @pytest.mark.parametrize("rows", [
