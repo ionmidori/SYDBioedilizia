@@ -66,7 +66,7 @@ from src.services.photo_measurement import (
     measure_photo_once,
     photo_hash,
 )
-from src.services.photo_question_store import settle_photo_questions
+from src.services.photo_question_store import read_photo_questions, settle_photo_questions
 from src.services.prezzario_fallback import price_unmapped
 from src.services.pricing_service import PricingService
 from src.services.quote_build import (
@@ -135,6 +135,7 @@ from src.services.window_measures import (
     unit_windows,
     windows_need_the_photo,
 )
+from src.tools import quote_rounds
 from src.tools.message_photos import rooms_by_media_path, rooms_of_media
 from src.tools.quota import (
     QuotaExceededError,
@@ -2054,17 +2055,19 @@ async def suggest_quote_items_wrapper(
         history = with_turn_message(
             await repo.get_context(session_id, limit=_QUOTE_HISTORY_MESSAGES), turn_message
         )
-        (to_quote, all_rooms, project_files), stored_specs, current_quote = await asyncio.gather(
+        (to_quote, all_rooms, project_files), stored_specs, current_quote, photo_asked = await asyncio.gather(
             _rooms_to_quote(target_project_id, history), _stored_specs(target_project_id),
-            read_current_quote(db, target_project_id),
+            read_current_quote(db, target_project_id), read_photo_questions(db, target_project_id),
         )
         words = _client_words(history)
+        # A question about the photo waiting for its answer (none counts once the team has the quote).
+        waiting_in = set() if relay else {q.section_key for q in photo_asked.open}
         quote_number = current.quote_number if current is not None else None
         # A quote exists: a message that changes nothing ends here, before an analysis that
         # never gives the same lines twice (30 Nov 2026: two proposals for "aggiungi di
         # nuovo la cucina"). A removal always goes on (its own rules below).
         # In doubt the client is asked what to change: no analysis, no proposal (decision of 30 Nov 2026).
-        if current_quote is not None and not asks_removal(words):
+        if current_quote is not None and not asks_removal(words) and not waiting_in:
             chip_room = _turn_room(history, all_rooms)
             # Works already asked for a room the quote lacks are analysed whatever the latest
             # message says, so no model reads it. An "unclear" latest message counts too,
@@ -2108,6 +2111,10 @@ async def suggest_quote_items_wrapper(
             if to_quote:
                 # "Il bagno è 8 mq" is the bathroom's talk whatever chip it was typed in.
                 owner = message_rooms(history, all_rooms)
+                # "Tutte" is the answer of the one room asked, unless it names another.
+                if len(waiting_in) == 1 and not _rooms_named([r for r in all_rooms if r.room_id not in waiting_in], words):
+                    answer = quote_rounds.answer_messages(history, failed=_FAILED_CALL_REPLIES)
+                    owner.update(dict.fromkeys(map(id, answer), min(waiting_in)))
                 round_ = last_round(history, owner)
                 general = [m for m in history if owner[id(m)] in (None, DEFAULT_ROOM_ID)]
                 # What a room reads beyond its chip's messages in Firestore: the ones that name it

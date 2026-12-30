@@ -5,12 +5,17 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from src.services.insight_engine import InsightAnalysis
+from src.schemas.room import RoomSchema
+from src.services.insight_engine import InsightAnalysis, InsightEngineError
 from src.services.photo_doubts import PhotoQuestion
+from src.services.photo_question_store import OpenPhotoQuestion, StoredPhotoQuestions
+from src.services.quote_carry_over import CurrentQuote
 from src.services.quote_drafts import DraftSaveOutcome, DraftSaveResult
 from src.tools import quote_tools
+from src.tools.quote_rounds import answer_messages
 from src.vision.measure_room import PhotoWindow, RoomMeasurements
-from tests.unit.test_quote_no_change import HOME_QUOTED, NO_KITCHEN_WORK, REMOVE, _with
+from tests.unit.test_quote_no_change import HOME_QUOTED, NO_KITCHEN_WORK, REMOVE, _line, _with
+from tests.unit.test_quote_no_change import _room as _quoted_room
 from tests.unit.test_quote_relay_proposal import RELAYED, WITH_THE_TEAM
 from tests.unit.test_room_quote import ANALYSES, ROOMS, _file, _project, _quote, _room
 
@@ -47,14 +52,16 @@ def _ask_all(db: Any, project_id: str, candidates: list[PhotoQuestion], *, now: 
 @contextmanager
 def _camera(
     analysis: InsightAnalysis | None = None, *, history: list[dict[str, Any]] | None = None,
-    photo: RoomMeasurements = THREE_SEEN, settle: Any = _ask_all,
+    photo: RoomMeasurements = THREE_SEEN, settle: Any = _ask_all, waiting: StoredPhotoQuestions | None = None,
+    rooms: list[RoomSchema] | None = None, engine: AsyncMock | None = None,
 ) -> Iterator[dict[str, Any]]:
-    """A home with one room, "Camera", whose photo shows `photo`."""
+    """A home with one room, "Camera", whose photo shows `photo`. `waiting`: the questions open."""
     store = AsyncMock(side_effect=settle)
     with _project(
-        rooms=[GENERALE, CAMERA], files=[_file("f_camera", "camera1")], history=history or [ASKS_WINDOWS],
-        analyses={"Camera": analysis or _windows(), "Generale": ANALYSES["Generale"]},
+        rooms=rooms or [GENERALE, CAMERA], files=[_file("f_camera", "camera1")], history=history or [ASKS_WINDOWS],
+        analyses={"Camera": analysis or _windows(), "Generale": ANALYSES["Generale"]}, engine=engine,
     ) as mocks, \
+         patch.object(quote_tools, "read_photo_questions", AsyncMock(return_value=waiting or StoredPhotoQuestions())), \
          patch.object(quote_tools, "settle_photo_questions", store):
         mocks["measure"].return_value = quote_tools._Measurement("", photo)
         yield {**mocks, "settle": store}
@@ -111,3 +118,117 @@ async def test_a_removal_closes_the_old_questions_and_asks_none() -> None:
 
     assert reply.startswith("Ho tolto **Cucina**")
     assert settle.await_args.args[2] == []
+
+
+# ── The answer ────────────────────────────────────────────────────────────────
+
+WAITING = StoredPhotoQuestions(
+    open=[OpenPhotoQuestion(section_key="camera1", key="camera1:finestra:count", text=QUESTION)],
+    asked=["camera1:finestra:count"],
+)
+REGISTERED = "Ho registrato la tua richiesta di preventivo, non ancora inviata."
+CAMERA_QUOTED = CurrentQuote(
+    items=[_line("INF-FIN-003", "camera1", 1.4)], rooms=[_quoted_room("camera1", "Camera")], manual_work=[], version=1,
+)
+
+
+def _answered(words: str, **fields: Any) -> list[dict[str, Any]]:
+    """The chat after a registration that asked the question, then the client's `words`."""
+    return [
+        ASKS_WINDOWS,
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "name": "suggest_quote_items"}]},
+        {"role": "tool", "tool_call_id": "c1", "content": REGISTERED},
+        {"role": "assistant", "content": f"{REGISTERED}\n\n{QUESTION}"},
+        {"role": "user", "content": words, **fields},
+    ]
+
+
+@contextmanager
+def _after_the_question(
+    words: str = "tutte", *, waiting: StoredPhotoQuestions = WAITING, verdict: str = "NO_CHANGE", **camera: Any
+) -> Iterator[dict[str, Any]]:
+    """`verdict`: what the change check would answer."""
+    check = AsyncMock(return_value=quote_tools.QuoteChange[verdict])
+    scope = AsyncMock()
+    with _camera(history=_answered(words), waiting=waiting, **camera) as mocks, \
+         patch.object(quote_tools, "read_current_quote", AsyncMock(return_value=CAMERA_QUOTED)), \
+         patch.object(quote_tools, "asks_quote_change", check), \
+         patch.object(quote_tools, "classify_room_scope", scope):
+        yield {**mocks, "check": check, "scope": scope}
+
+
+def _camera_context(analyze: AsyncMock) -> str:
+    return next(
+        c.args[0][0]["content"] for c in analyze.await_args_list
+        if "Stanza da quotare: Camera (" in c.args[0][0]["content"]
+    )
+
+
+async def test_a_short_answer_is_analysed_without_the_change_check() -> None:
+    with _after_the_question() as mocks:
+        await _quote()
+
+    mocks["check"].assert_not_awaited()
+    mocks["analyze"].assert_awaited()
+
+
+async def test_question_and_answer_reach_the_room_together() -> None:
+    with _after_the_question() as mocks:
+        await _quote()
+
+    talk = _camera_context(mocks["analyze"]).split("## Conversazione della stanza Camera")[1]
+    talk = talk.split("## Contesto generale")[0]
+    assert QUESTION in talk and "USER: tutte" in talk
+    mocks["scope"].assert_not_awaited()
+
+
+async def test_an_answer_naming_another_room_is_routed_as_today() -> None:
+    living = _room("salotto1", "Salotto", "soggiorno")
+    analyses_of = AsyncMock(return_value=_windows())
+    with _after_the_question("anche in salotto", rooms=[GENERALE, CAMERA, living], engine=analyses_of) as mocks:
+        await _quote()
+
+    assert "anche in salotto" not in _camera_context(mocks["analyze"]).split("## Contesto generale")[0]
+
+
+async def test_a_failed_analysis_keeps_the_question_open() -> None:
+    broken = AsyncMock(side_effect=InsightEngineError("down"))
+    with _after_the_question(engine=broken) as mocks:
+        await _quote()
+
+    mocks["settle"].assert_not_awaited()
+
+
+async def test_without_an_open_question_the_check_still_runs() -> None:
+    with _after_the_question(waiting=StoredPhotoQuestions()) as mocks:
+        reply = await _quote()
+
+    mocks["check"].assert_awaited_once()
+    mocks["analyze"].assert_not_awaited()
+    assert "già nel preventivo" in reply
+
+
+async def test_a_quote_with_the_team_still_runs_the_check() -> None:
+    """A question left open when the request was sent must not let every message reach the team."""
+    with _after_the_question() as mocks, \
+         patch.object(quote_tools, "read_quote_status", AsyncMock(return_value=WITH_THE_TEAM)):
+        await _quote()
+
+    mocks["check"].assert_awaited_once()
+    mocks["analyze"].assert_not_awaited()
+
+
+def test_the_answer_comes_with_what_syd_wrote() -> None:
+    history = _answered("tutte")
+
+    assert answer_messages(history, failed=()) == [history[-2], history[-1]]
+
+
+@pytest.mark.parametrize("history", [
+    _answered("quanto durano i lavori?"),
+    _answered("tutte", attachments={"images": ["a.jpg"]}),
+    _answered("tutte", photos=["a.jpg"]),
+    [*_answered("quanto durano i lavori?"), {"role": "user", "content": "comunque tutte"}],
+], ids=["a_question", "with_an_attachment", "with_a_photo", "not_the_first_message"])
+def test_anything_else_is_no_answer(history: list[dict[str, Any]]) -> None:
+    assert answer_messages(history, failed=()) == []
