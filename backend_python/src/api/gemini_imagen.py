@@ -10,7 +10,7 @@ from google.genai import errors as genai_errors
 from google.genai import types
 from src.core.chat_timing import record_genai_usage
 from src.core.config import settings
-from src.core.models import ModelRole, get_genai_client, get_model_id
+from src.core.models import ModelRole, get_genai_client, get_max_output_tokens, get_model_id
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +52,7 @@ async def _generate_image(
             config=types.GenerateContentConfig(
                 response_modalities=["IMAGE", "TEXT"],
                 temperature=0.4,
+                max_output_tokens=get_max_output_tokens(ModelRole.IMAGE),
                 image_config=_image_config(aspect_ratio, jpeg=jpeg),
             ),
         )

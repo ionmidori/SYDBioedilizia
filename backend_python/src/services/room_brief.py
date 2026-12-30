@@ -43,7 +43,13 @@ from pydantic import BaseModel, Field, ValidationError
 from src.adk.background import run_in_background
 from src.core.chat_timing import record_genai_usage
 from src.core.config import settings
-from src.core.models import ModelRole, build_thinking_config, get_genai_client, get_model_id
+from src.core.models import (
+    ModelRole,
+    build_thinking_config,
+    get_genai_client,
+    get_max_output_tokens,
+    get_model_id,
+)
 from src.prompts.components.room_brief import (
     GENERAL_SCOPE,
     ROOM_BRIEF_INSTRUCTION,
@@ -344,6 +350,7 @@ async def _ask_model(room: RoomSchema, messages: list[dict[str, Any]]) -> _Brief
             temperature=0.1,
             response_mime_type="application/json",
             response_schema=_BriefUpdate,
+            max_output_tokens=get_max_output_tokens(ModelRole.SUMMARIZER),
             thinking_config=build_thinking_config(ModelRole.SUMMARIZER),
         ),
     )

@@ -42,7 +42,7 @@ FILES = "files"
 
 # A home, not a building: bounds the room index the model reads every turn.
 # Soft cap (count then write): concurrent creations may pass it by a few.
-MAX_ROOMS_PER_PROJECT = 30
+MAX_ROOMS_PER_PROJECT = 15
 # Newest files searched for a photo without a room (render source fallback).
 _UNFILED_SCAN = 50
 

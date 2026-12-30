@@ -443,6 +443,16 @@ def _image_output_tokens(usage: object, output_tokens: int | None) -> int | None
     return output_tokens - sum(_safe_int(d.token_count) or 0 for d in details if d.modality != "IMAGE")
 
 
+def _is_max_tokens(response: object) -> bool:
+    """True when a google-genai response or ADK LlmResponse hit max_output_tokens."""
+    reason = getattr(response, "finish_reason", None)
+    if reason is None:
+        candidates = getattr(response, "candidates", None)
+        if isinstance(candidates, list) and candidates:
+            reason = getattr(candidates[0], "finish_reason", None)
+    return getattr(reason, "value", reason) == "MAX_TOKENS"
+
+
 def record_genai_usage(service: str, model: str, duration_ms: float, response: object) -> None:
     """Record token usage & cost from a google-genai response on the active turn (or log directly off-turn)."""
     usage = getattr(response, "usage_metadata", None)
@@ -451,6 +461,17 @@ def record_genai_usage(service: str, model: str, duration_ms: float, response: o
     thoughts_tokens = _safe_int(getattr(usage, "thoughts_token_count", None))
     output_tokens = _safe_int(getattr(usage, "candidates_token_count", None))
     image_output_tokens = _image_output_tokens(usage, output_tokens)
+    if _is_max_tokens(response):
+        logger.warning(
+            "llm_output_truncated",
+            extra={
+                "event": "llm_output_truncated",
+                "agent": service,
+                "model": model,
+                "thoughts_tokens": thoughts_tokens,
+                "output_tokens": output_tokens,
+            },
+        )
     turn = current_turn()
     if turn is not None:
         turn.add_internal_llm(

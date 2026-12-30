@@ -146,19 +146,26 @@ def _parts(length: int) -> list[Any]:
 
 
 def test_parts_are_measured_together_as_the_chat_reads_them() -> None:
-    longest = _parts(50_000)
-    assert len(str(longest)) == 50_000
+    longest = _parts(8_000)
+    assert len(str(longest)) == 8_000
     assert _chat(longest).messages[-1].content == longest
-    with pytest.raises(ValidationError, match="50000 chars"):
-        _chat(_parts(50_001))
-    with pytest.raises(ValidationError, match="50000 chars"):  # whatever key the text is under
-        _chat([{"type": "text", "note": "a" * 50_001}])
+    with pytest.raises(ValidationError, match="8000 chars"):
+        _chat(_parts(8_001))
+    with pytest.raises(ValidationError, match="8000 chars"):  # whatever key the text is under
+        _chat([{"type": "text", "note": "a" * 8_001}])
 
 
-def test_a_long_history_is_accepted() -> None:
-    assert len(_chat(*["a" * 50_000] * 100).messages) == 100
+def test_a_long_history_is_accepted_up_to_limit() -> None:
+    assert len(_chat(*["a" * 8_000] * 60).messages) == 60
+    with pytest.raises(ValidationError):
+        _chat(*["ok"] * 61)
 
 
 async def test_a_message_over_the_limit_is_a_422() -> None:
-    body = {"sessionId": PID, "messages": [{"role": "user", "content": _parts(50_001)}]}
+    body = {"sessionId": PID, "messages": [{"role": "user", "content": _parts(8_001)}]}
+    assert (await _send("POST", "/chat/stream", body)).status_code == 422
+
+
+async def test_too_many_messages_is_a_422() -> None:
+    body = {"sessionId": PID, "messages": [{"role": "user", "content": "ok"}] * 61}
     assert (await _send("POST", "/chat/stream", body)).status_code == 422

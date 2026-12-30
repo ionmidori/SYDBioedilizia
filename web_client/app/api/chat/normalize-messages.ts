@@ -8,6 +8,10 @@
  * assistant bubble from re-mounting and flickering on post-turn sync.
  */
 
+/** Matches backend ChatRequest.messages max_length and ChatMessage MAX_MESSAGE_CHARS. */
+export const MAX_BACKEND_MESSAGES = 60;
+export const MAX_BACKEND_MESSAGE_CHARS = 8_000;
+
 export interface SDKMessagePart {
     type: string;
     text?: string;
@@ -54,13 +58,24 @@ export function normalizeMessagesForBackend(messages: SDKMessage[] | undefined):
     // non-array value (would throw on .filter) and null/undefined entries.
     // Tool messages are already merged into assistant toolInvocations by
     // useChatHistory and are not needed by the backend for processing.
-    return (Array.isArray(messages) ? messages : [])
+    // Keep only the latest MAX_BACKEND_MESSAGES and clamp prior context messages
+    // (messages[:-1], never read by the backend) to MAX_BACKEND_MESSAGE_CHARS so
+    // long historical turns never cause 422 on subsequent turns; the last message
+    // is left untouched so over-limit direct submissions are still validated by FastAPI.
+    const filtered = (Array.isArray(messages) ? messages : [])
         .filter((msg) => msg && typeof msg === 'object' && typeof msg.role === 'string' && msg.role !== 'tool')
-        .map((msg) => {
-            const normalized: NormalizedMessage = { role: msg.role, content: toTextContent(msg) };
-            if (msg.id) {
-                normalized.id = msg.id;
-            }
-            return normalized;
-        });
+        .slice(-MAX_BACKEND_MESSAGES);
+    const lastIndex = filtered.length - 1;
+    return filtered.map((msg, index) => {
+        const rawContent = toTextContent(msg);
+        const content =
+            index < lastIndex && rawContent.length > MAX_BACKEND_MESSAGE_CHARS
+                ? rawContent.slice(0, MAX_BACKEND_MESSAGE_CHARS)
+                : rawContent;
+        const normalized: NormalizedMessage = { role: msg.role, content };
+        if (msg.id) {
+            normalized.id = msg.id;
+        }
+        return normalized;
+    });
 }

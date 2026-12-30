@@ -178,8 +178,8 @@ def test_stt_domain_exceptions_match_api_error_contract():
 
 
 def test_transcribe_quota_invariants():
-    assert quota.QUOTA_LIMITS_AUTHENTICATED["transcribe_audio"] == 100
-    assert quota.QUOTA_LIMITS_ANONYMOUS["transcribe_audio"] == 100
-    assert quota.QUOTA_LIMITS_GUEST_NETWORK["transcribe_audio"] == 1000
+    assert quota.QUOTA_LIMITS_AUTHENTICATED["transcribe_audio"] == 40
+    assert quota.QUOTA_LIMITS_ANONYMOUS["transcribe_audio"] == 10
+    assert quota.QUOTA_LIMITS_GUEST_NETWORK["transcribe_audio"] == 100
     assert quota._TOOL_LABELS["transcribe_audio"] == "dettature vocali"
     assert set(quota.QUOTA_LIMITS_ANONYMOUS) == set(quota.QUOTA_LIMITS_AUTHENTICATED)

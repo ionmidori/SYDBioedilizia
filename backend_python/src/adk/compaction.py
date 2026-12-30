@@ -23,12 +23,16 @@ Compaction runs only after a turn, never inside one:
 import asyncio
 import logging
 import time
+from collections.abc import AsyncGenerator
 
 import httpx
 from google.adk.agents.invocation_context import InvocationContext
 from google.adk.apps.app import EventsCompactionConfig
 from google.adk.apps.llm_event_summarizer import LlmEventSummarizer
 from google.adk.events import Event
+from google.adk.models.base_llm import BaseLlm
+from google.adk.models.llm_request import LlmRequest
+from google.adk.models.llm_response import LlmResponse
 from google.adk.plugins.base_plugin import BasePlugin
 from google.api_core.exceptions import GoogleAPIError
 from google.genai import errors as genai_errors
@@ -36,18 +40,54 @@ from google.genai import errors as genai_errors
 from src.adk.model_factory import build_adk_model
 from src.core.chat_timing import record_genai_usage
 from src.core.config import settings
-from src.core.models import ModelRole, get_model_id
+from src.core.models import ModelRole, build_generate_content_config, get_model_id
 from src.prompts.components.compaction import COMPACTION_PROMPT_TEMPLATE
 
 logger = logging.getLogger(__name__)
+
+
+class _SummaryTruncatedError(Exception):
+    """Raised when the compaction summarizer hits MAX_TOKENS so partial summaries are discarded."""
+
+    def __init__(self, response: LlmResponse) -> None:
+        super().__init__("Compaction summary hit MAX_TOKENS")
+        self.response = response
+
+
+class _ConfiguredSummarizerLlm(BaseLlm):
+    """Applies `ModelRole.SUMMARIZER` generation config and rejects truncated summaries."""
+
+    delegate: BaseLlm
+
+    async def generate_content_async(
+        self, llm_request: LlmRequest, stream: bool = False
+    ) -> AsyncGenerator[LlmResponse, None]:
+        role_cfg = build_generate_content_config(ModelRole.SUMMARIZER)
+        if role_cfg is not None:
+            if llm_request.config is None:
+                llm_request.config = role_cfg
+            else:
+                if llm_request.config.thinking_config is None and role_cfg.thinking_config is not None:
+                    llm_request.config.thinking_config = role_cfg.thinking_config
+                if llm_request.config.max_output_tokens is None and role_cfg.max_output_tokens is not None:
+                    llm_request.config.max_output_tokens = role_cfg.max_output_tokens
+        async for response in self.delegate.generate_content_async(llm_request, stream=stream):
+            reason = getattr(response, "finish_reason", None)
+            if getattr(reason, "value", reason) == "MAX_TOKENS":
+                raise _SummaryTruncatedError(response)
+            yield response
 
 
 class RoomAwareEventSummarizer(LlmEventSummarizer):
     """`LlmEventSummarizer` with the room-by-room template, a deadline and no
     error propagation (None = no compaction this time)."""
 
-    def __init__(self, timeout_seconds: float) -> None:
-        super().__init__(llm=build_adk_model(ModelRole.SUMMARIZER), prompt_template=COMPACTION_PROMPT_TEMPLATE)
+    def __init__(self, timeout_seconds: float, llm: BaseLlm | None = None) -> None:
+        delegate = llm if llm is not None else build_adk_model(ModelRole.SUMMARIZER)
+        super().__init__(
+            llm=_ConfiguredSummarizerLlm(model=delegate.model, delegate=delegate),
+            prompt_template=COMPACTION_PROMPT_TEMPLATE,
+        )
         self._timeout_seconds = timeout_seconds
 
     async def maybe_summarize_events(self, *, events: list[Event]) -> Event | None:
@@ -59,6 +99,14 @@ class RoomAwareEventSummarizer(LlmEventSummarizer):
                 event = await super().maybe_summarize_events(events=events)
         except TimeoutError:
             outcome, event = "timeout", None
+        except _SummaryTruncatedError as exc:
+            outcome, event = "truncated", None
+            record_genai_usage(
+                "compaction",
+                get_model_id(ModelRole.SUMMARIZER),
+                (time.perf_counter() - started) * 1000,
+                exc.response,
+            )
         except (genai_errors.APIError, GoogleAPIError, httpx.HTTPError) as exc:
             outcome, event = f"error:{type(exc).__name__}", None
         else:

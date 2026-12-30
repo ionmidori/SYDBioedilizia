@@ -38,7 +38,7 @@ async def test_architect_bounds_thinking_json_and_times_out_cleanly(sample_image
     cfg = kwargs["config"]
     assert cfg.thinking_config == build_thinking_config(ModelRole.ARCHITECT)
     assert cfg.response_mime_type == "application/json"
-    assert cfg.max_output_tokens is None
+    assert cfg.max_output_tokens == 3072
 
     # Slow response must fall back cleanly within 12s rather than hanging until the 180s ADK timeout
     from src.vision import architect as architect_mod

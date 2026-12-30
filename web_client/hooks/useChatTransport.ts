@@ -6,6 +6,9 @@ import { getAppCheckHeader } from '@/lib/api-client';
 import { getMessageText } from '@/lib/chat/messages';
 import { logger } from '@/lib/logger';
 
+/** Window sent on the wire (backend accepts up to 60 and only reads the last message). */
+export const MAX_TRANSPORT_MESSAGES = 50;
+
 interface UseChatTransportOptions {
     /** `null` while the chat id is not known: ChatProvider sends nothing then. */
     sessionId: string | null;
@@ -77,9 +80,10 @@ export function useChatTransport({
             // sdkBody = { ...transport.body (static), ...options.body (per-request) }
             // options.body carries mediaUrls, mediaMetadata, videoFileUris from ChatWidget.
             const extra = (sdkBody ?? {}) as Record<string, unknown>;
+            const wireMessages = messages.slice(-MAX_TRANSPORT_MESSAGES);
             const body: Record<string, unknown> = {
                 id,
-                messages,
+                messages: wireMessages,
                 ...extra,
                 sessionId,
                 // A room set by the caller wins, "no room" included (a turn tried again):

@@ -71,10 +71,36 @@ async def test_create_get_and_list_in_creation_order(db):
 
 
 async def test_room_limit(db):
+    assert MAX_ROOMS_PER_PROJECT == 15
     for i in range(MAX_ROOMS_PER_PROJECT):
         db.put("projects", PID, "rooms", f"r{i}", {})
     with pytest.raises(RoomLimitError):
         await RoomRepository().create_room(PID, RoomCreate(label="Altra", room_type="altro"))
+
+
+async def test_legacy_project_over_room_limit_stays_readable_and_editable(db):
+    repo = RoomRepository()
+    for i in range(20):
+        db.put(
+            "projects",
+            PID,
+            "rooms",
+            f"r{i}",
+            {
+                "room_id": f"r{i}",
+                "label": f"Stanza {i}",
+                "room_type": "altro",
+                "created_at": T0 + timedelta(minutes=i),
+                "updated_at": T0 + timedelta(minutes=i),
+            },
+        )
+    rooms = await repo.list_rooms(PID)
+    assert len(rooms) == 20
+    assert (await repo.get_room(PID, "r0")) is not None
+    updated = await repo.update_room(PID, "r0", RoomUpdate(label="Stanza 0 rinominata"))
+    assert updated.label == "Stanza 0 rinominata"
+    with pytest.raises(RoomLimitError):
+        await repo.create_room(PID, RoomCreate(label="Nuova", room_type="altro"))
 
 
 async def test_update_renames_and_retypes(db):

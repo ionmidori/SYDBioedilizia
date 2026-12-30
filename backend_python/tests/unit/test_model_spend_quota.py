@@ -53,7 +53,7 @@ def _refused(tool: str, reason: QuotaReason = QuotaReason.LIMIT_REACHED) -> Exce
 
 class TestThresholds:
     def test_the_owner_thresholds(self):
-        assert (QUOTA_LIMITS_AUTHENTICATED["chat_turn"], QUOTA_LIMITS_ANONYMOUS["chat_turn"]) == (300, 40)
+        assert (QUOTA_LIMITS_AUTHENTICATED["chat_turn"], QUOTA_LIMITS_ANONYMOUS["chat_turn"]) == (150, 40)
         assert (QUOTA_LIMITS_AUTHENTICATED["save_quote"], QUOTA_LIMITS_ANONYMOUS["save_quote"]) == (15, 0)
 
     def test_the_refusal_names_what_was_used_up(self):
@@ -137,7 +137,7 @@ class TestChatTurns:
 
         assert resp.status_code == 429
         assert resp.json()["message"].endswith(
-            "Con un account gratuito puoi scrivere fino a 300 messaggi al giorno."
+            "Con un account gratuito puoi scrivere fino a 150 messaggi al giorno."
         )
 
     async def test_a_guest_on_a_used_up_network_gets_one_account_hint(self, chat):

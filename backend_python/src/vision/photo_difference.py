@@ -9,7 +9,13 @@ import time
 
 from google.genai import types
 from src.core.chat_timing import record_genai_usage
-from src.core.models import ModelRole, build_thinking_config, get_genai_client, get_model_id
+from src.core.models import (
+    ModelRole,
+    build_thinking_config,
+    get_genai_client,
+    get_max_output_tokens,
+    get_model_id,
+)
 from src.prompts.components.photo_difference import NOTHING_NEW, PHOTO_DIFFERENCE_PROMPT
 from src.utils.vision_image import prepare_vision_image
 
@@ -40,6 +46,7 @@ async def photo_difference(reference: bytes, reference_mime: str, other: bytes, 
         config=types.GenerateContentConfig(
             temperature=0.1,
             media_resolution=types.MediaResolution.MEDIA_RESOLUTION_MEDIUM,
+            max_output_tokens=get_max_output_tokens(ModelRole.VISION),
             thinking_config=build_thinking_config(ModelRole.VISION),
         ),
     )
