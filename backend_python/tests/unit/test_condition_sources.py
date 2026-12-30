@@ -4,7 +4,7 @@ import pytest
 from src.schemas.intervention_spec import RoomInterventionSpec, StoredPackage
 from src.services.assembly_library import load_library
 from src.services.condition_sources import with_sourced_conditions
-from src.services.insight_engine import InsightAnalysis
+from src.services.insight_engine import InsightAnalysis, response_schema_for
 
 LIBRARY = load_library()
 assert LIBRARY is not None
@@ -85,3 +85,11 @@ def test_a_stored_condition_from_the_photo_stays_marked():
 
 def test_a_condition_outside_the_cards_choices_is_not_touched():
     assert _sourced(_analysis("ASM-CUCINA-FULL", ["if_cottura_gas", "if_parquet"])) == (["if_cottura_gas"], {})
+
+
+def test_the_model_is_offered_only_the_choices_and_the_two_sources():
+    schema = response_schema_for(LIBRARY, ["DEM-001"]).model_json_schema()
+    source = schema["$defs"]["ConditionSourceSchema"]["properties"]
+    assert source["source"]["enum"] == ["client", "photo"]
+    assert {"if_parquet", "if_rasatura_zl", "if_pvc", "if_cambio_caldaia"} <= set(source["condition"]["enum"])
+    assert "if_cottura_gas" not in source["condition"]["enum"]

@@ -356,9 +356,25 @@ def _build_response_schema(
             ..., description=_description(SpecMeasure, "name"), json_schema_extra=_one_of(sorted(FORMULA_VARIABLES))
         )),
     )
+    choice_conditions = sorted({
+        option.conditional
+        for assembly in (library.assemblies if library else ()) for choice in assembly.choices
+        for option in choice.options if option.conditional
+    })
+    source = create_model(
+        "ConditionSourceSchema",
+        __base__=ConditionSource,
+        condition=(str, Field(..., json_schema_extra=_one_of(choice_conditions))),
+        source=(str, Field(
+            ..., description=_description(ConditionSource, "source"), json_schema_extra=_one_of(("client", "photo"))
+        )),
+    )
     package = create_model(
         "PackageChoiceSchema",
         __base__=PackageChoice,
+        condition_sources=(_list_of(source), Field(
+            default_factory=list, description=_description(PackageChoice, "condition_sources")
+        )),
         assembly_id=(str, Field(
             ..., description=_description(PackageChoice, "assembly_id"), json_schema_extra=_one_of(package_ids)
         )),
