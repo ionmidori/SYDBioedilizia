@@ -17,6 +17,7 @@ from src.schemas.quote import ManualWorkItem, QuoteItem, QuoteRoom
 from src.schemas.room import RoomSchema
 from src.services import assembly_library
 from src.services.insight_engine import (
+    ConditionSource,
     ElementChoice,
     InsightAnalysis,
     PackageChoice,
@@ -1045,8 +1046,15 @@ async def _quoted_by_us(analysis: InsightAnalysis, room: RoomSchema) -> CurrentQ
     return CurrentQuote(items=first.quote.items, rooms=first.quote.rooms, manual_work=first.manual_work, version=2)
 
 
-def _with_conditions(analysis: InsightAnalysis, *conditions: str) -> InsightAnalysis:
-    package = analysis.packages[0].model_copy(update={"conditions": list(conditions)})
+def _client_said(words: str, *conditions: str) -> list[ConditionSource]:
+    return [ConditionSource(condition=c, source="client", words=words) for c in conditions]
+
+
+def _with_conditions(analysis: InsightAnalysis, *conditions: str, words: str) -> InsightAnalysis:
+    """The first package with `conditions`, said by the client with `words`."""
+    package = analysis.packages[0].model_copy(update={
+        "conditions": list(conditions), "condition_sources": _client_said(words, *conditions),
+    })
     return analysis.model_copy(update={"packages": [package]})
 
 
@@ -1066,7 +1074,7 @@ async def test_the_floor_asked_again_in_a_whole_room_is_not_added(package, room,
 
 async def test_a_new_material_replaces_a_floor_no_spec_tells_of():
     current = await _quoted_by_us(_analysis("ASM-PAVIMENTO", measures={"mq": 12}), CAMERA)
-    parquet = _with_conditions(_analysis("ASM-PAVIMENTO", measures={"mq": 12}), "if_parquet")
+    parquet = _with_conditions(_analysis("ASM-PAVIMENTO", measures={"mq": 12}), "if_parquet", words="il parquet")
 
     works = _works(await _proposal(parquet, current=current, spec=None, words="Meglio il parquet"))
 
@@ -1087,7 +1095,7 @@ async def test_a_ceiling_adds_to_walls_whose_spec_the_quote_no_longer_matches():
 
 @pytest.mark.parametrize("walls", [37, 40])
 async def test_walls_only_painted_and_asked_again_are_not_painted_twice(walls):
-    again = _with_conditions(_analysis("ASM-PARETI-BIANCHE", measures={"mq_pareti": walls}), "if_solo_pittura")
+    again = _with_conditions(_analysis("ASM-PARETI-BIANCHE", measures={"mq_pareti": walls}), "if_solo_pittura", words="Le pareti")
 
     works = _works(await _proposal(again, current=_quoted(_line(PAINT, 37)), spec=None, words="Le pareti"))
 
@@ -1164,7 +1172,10 @@ async def test_new_works_keep_the_quoted_windows_as_they_are(real_windows):
 async def test_a_new_material_takes_the_quoted_windows_out(real_windows):
     """No spec tells of the quoted lines: the PVC one leaves, the aluminium work comes in."""
     analysis = _analysis("ASM-INFISSI", measures={"n_finestre": 2}).model_copy(update={
-        "packages": [PackageChoice(assembly_id="ASM-INFISSI", conditions=["if_alluminio"])],
+        "packages": [PackageChoice(
+            assembly_id="ASM-INFISSI", conditions=["if_alluminio"],
+            condition_sources=_client_said("in alluminio", "if_alluminio"),
+        )],
     })
 
     built = await _proposal(analysis, current=_new_windows(), spec=None, words="Le voglio in alluminio")
@@ -1217,7 +1228,10 @@ def _aluminium_windows() -> CurrentQuote:
 
 async def test_a_change_of_colour_keeps_the_quoted_material(real_windows):
     analysis = _analysis().model_copy(update={
-        "packages": [PackageChoice(assembly_id="ASM-INFISSI", conditions=["if_colore_non_standard"])],
+        "packages": [PackageChoice(
+            assembly_id="ASM-INFISSI", conditions=["if_colore_non_standard"],
+            condition_sources=_client_said("grigie", "if_colore_non_standard"),
+        )],
     })
 
     built = await _proposal(analysis, current=_aluminium_windows(), spec=_new_windows_spec("if_alluminio"),

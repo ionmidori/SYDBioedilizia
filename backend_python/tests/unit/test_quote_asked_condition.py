@@ -13,7 +13,13 @@ import pytest
 from src.schemas.intervention_spec import ClientRequest
 from src.services.assembly_library import load_library
 from src.services.client_requests import request_warnings
-from src.services.insight_engine import InsightAnalysis, PackageChoice, SKUItemSuggestion, SpecMeasure
+from src.services.insight_engine import (
+    ConditionSource,
+    InsightAnalysis,
+    PackageChoice,
+    SKUItemSuggestion,
+    SpecMeasure,
+)
 from src.services.intervention_expansion import expand
 from src.services.quote_build import price_book_units
 from src.services.quote_carry_over import CurrentQuote
@@ -53,9 +59,21 @@ def _rooms(analysis: InsightAnalysis) -> dict[str, InsightAnalysis]:
     return {"Cucina": analysis, "Generale": ANALYSES["Generale"]}
 
 
+def _said(analysis: InsightAnalysis, words: str) -> InsightAnalysis:
+    """Every condition of the analysis said by the client with `words`."""
+    return analysis.model_copy(update={"packages": [
+        p.model_copy(update={"condition_sources": [
+            ConditionSource(condition=c, source="client", words=words) for c in p.conditions
+        ]})
+        for p in analysis.packages
+    ]})
+
+
 async def _drafted(packages: dict[str, list[str]]) -> tuple[CurrentQuote, dict]:
     """The quote the team has, as SYD drafted it, and the specs stored with it."""
-    with _with(None, relay=False, analyses=_rooms(_analysis(packages)), **_kitchen_chat("Voglio i lavori")) as mocks:
+    words = "Voglio i lavori"
+    analyses = _rooms(_said(_analysis(packages), words))
+    with _with(None, relay=False, analyses=analyses, **_kitchen_chat(words)) as mocks:
         await _quote()
     draft = mocks["saved"].await_args.args[2]
     current = CurrentQuote(items=draft.items, rooms=draft.rooms, manual_work=[], version=5)
@@ -121,14 +139,26 @@ async def test_the_client_s_words_count_whatever_the_case_and_punctuation():
     pytest.param([ClientRequest(intent="do", words="cambiate il colore")], id="request-without-the-condition"),
 ])
 async def test_a_condition_the_client_did_not_ask_reaches_nobody(requests):
-    """The model reads it from a photo, or makes it up: the team's quote stays."""
+    """The model gives it as said, with words that do not ask it: the team's quote stays."""
     current, _ = await _drafted({_WALLS: []})
+    words = "Alle pareti cambiate il colore"
 
-    reply, relay = await _asked_to_team(current, _analysis({_WALLS: ["if_solo_pittura"]}, *requests),
-                                        "Alle pareti cambiate il colore")
+    reply, relay = await _asked_to_team(
+        current, _said(_analysis({_WALLS: ["if_solo_pittura"]}, *requests), words), words,
+    )
 
     relay.assert_not_awaited()
     assert reply.startswith("**Cucina** è già nel preventivo")
+
+
+async def test_a_condition_without_a_source_takes_no_line_from_the_team_s_quote():
+    """It is left out before the draft: what goes to the team for the colour keeps every line."""
+    current, _ = await _drafted({_WALLS: []})
+
+    _, relay = await _asked_to_team(current, _analysis({_WALLS: ["if_solo_pittura"]}),
+                                    "Alle pareti cambiate il colore")
+
+    assert _skus(relay.await_args.kwargs["proposal"].built.quote) == _skus(current)
 
 
 async def test_a_line_nobody_asked_still_stops_the_change_next_to_an_asked_one():
@@ -136,7 +166,7 @@ async def test_a_line_nobody_asked_still_stops_the_change_next_to_an_asked_one()
     analysis = _analysis({_FLOOR: ["if_sopra_esistente"], _WALLS: ["if_solo_pittura"]},
                          _request("if_sopra_esistente", FLOOR_WORDS))
 
-    _, relay = await _asked_to_team(current, analysis, FLOOR_WORDS)
+    _, relay = await _asked_to_team(current, _said(analysis, FLOOR_WORDS), FLOOR_WORDS)
 
     relay.assert_not_awaited()
 
@@ -145,7 +175,10 @@ async def test_words_of_another_room_s_chat_ask_nothing_here():
     """The kitchen's analysis never read what was said about the bathroom."""
     current, _ = await _drafted({_WALLS: []})
     analyses = {
-        **_rooms(_analysis({_WALLS: ["if_solo_pittura"]}, _request("if_solo_pittura", WALL_WORDS))),
+        **_rooms(_said(
+            _analysis({_WALLS: ["if_solo_pittura"]}, _request("if_solo_pittura", WALL_WORDS)),
+            "Alle pareti cambiate il colore",
+        )),
         "Bagno": InsightAnalysis(summary="Bagno", completeness_score=0.9),
     }
     chat = _kitchen_chat("Alle pareti cambiate il colore")

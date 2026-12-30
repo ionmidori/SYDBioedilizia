@@ -38,6 +38,7 @@ from src.services.client_requests import (
     with_constraints,
     without_requests,
 )
+from src.services.condition_sources import with_sourced_conditions
 from src.services.insight_engine import InsightAnalysis, InsightEngineError, SKUItemSuggestion, get_insight_engine
 from src.services.intervention_expansion import (
     MAX_QTY,
@@ -1236,6 +1237,12 @@ async def _analyse(
         "suggestions": valid, "unmapped_work_requests": [*analysis.unmapped_work_requests, *off_book],
     })
     library = load_library()
+    before = stored_specs.get(unit.spec_key) if stored_specs is not None else None
+    # Before anything reads them: a choice nobody said or showed goes back to its default.
+    if library is not None:
+        validated = with_sourced_conditions(
+            validated, library, said=unit.said, stored=before, has_photo=bool(unit.media),
+        )
     # The works the price book lacks, priced from the regional prezzario for the team's
     # draft: looked up once here and stored on the spec (re-expansions never search again).
     searched = validated.unmapped_work_requests
@@ -1264,7 +1271,7 @@ async def _analyse(
     asked_notes = merged.asked_notes if merged is not None else ()
     # "Generale" has no brief of its own measures: its floor is not the rest of the home's.
     measures = resolve_measures(validated, unit.room.brief if unit.room else None, unit.photo)
-    stored = before = stored_specs.get(unit.spec_key) if stored_specs is not None else None
+    stored = before
     expansion = _expansion(
         validated, measures, library, stored, room_type, prezzario, quoted_skus, photo=unit.photo,
     )

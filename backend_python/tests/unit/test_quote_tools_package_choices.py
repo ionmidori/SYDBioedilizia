@@ -10,7 +10,7 @@ from src.schemas.intervention_spec import (
     StoredPackage,
     StoredPackageChoice,
 )
-from src.services.insight_engine import InsightAnalysis, PackageChoice, SpecMeasure
+from src.services.insight_engine import ConditionSource, InsightAnalysis, PackageChoice, SpecMeasure
 from tests.unit.test_room_quote import HISTORY, ROOMS, _project, _quote
 
 pytestmark = pytest.mark.usefixtures("price_book_with_old_codes")
@@ -29,22 +29,48 @@ def _stored(option: str | None = None) -> RoomInterventionSpec:
     )
 
 
-async def _draft_after_the_chat(condition: str, **specs: Any) -> tuple[dict[str, float], list[str], dict[str, Any]]:
-    """The quote tool on a bathroom floor the model reads with `condition`: the draft's lines,
-    its checks for the team, and the specs written."""
+_LAYING_SAID = "Il pavimento lo rifacciamo: posatelo pure sopra, o togliete il vecchio"
+
+
+async def _draft(*conditions: str, words: str = "", **specs: Any) -> tuple[dict[str, float], list[Any], dict[str, Any]]:
+    """The quote tool on a bathroom floor the model reads with `conditions`, giving as their
+    source the client's `words` (none: no source): the draft's lines, its warnings, the specs written."""
+    sources = [ConditionSource(condition=c, source="client", words=words) for c in conditions if words]
     analysis = InsightAnalysis(
         summary="Pavimento del bagno", completeness_score=0.9,
         measures=[SpecMeasure(name="mq", value=10, source="declared")],
-        packages=[PackageChoice(assembly_id="ASM-PAVIMENTO", conditions=[condition])],
+        packages=[PackageChoice(assembly_id="ASM-PAVIMENTO", conditions=list(conditions), condition_sources=sources)],
     )
     history = [m for m in HISTORY if m.get("room_id") == "bagno1"]
+    history.append({"role": "user", "content": _LAYING_SAID, "room_id": "bagno1"})
     rooms = [room for room in ROOMS if room.room_id == "bagno1"]
     with _project(rooms=rooms, files=[], history=history, analyses={"Bagno": analysis}, **specs) as mocks:
         await _quote()
     quote, request = mocks["saved"].await_args.args[2:4]
-    lines = {item.sku: item.qty for item in quote.items}
-    checks = [w.message for w in request.ai_warnings if w.kind == "admin_check"]
-    return lines, checks, mocks["store"].written
+    return {item.sku: item.qty for item in quote.items}, list(request.ai_warnings), mocks["store"].written
+
+
+async def _draft_after_the_chat(condition: str, **specs: Any) -> tuple[dict[str, float], list[str], dict[str, Any]]:
+    """`_draft` for a laying the client said in the chat: its checks for the team."""
+    lines, warnings, written = await _draft(condition, words=_LAYING_SAID, **specs)
+    return lines, [w.message for w in warnings if w.kind == "admin_check"], written
+
+
+async def test_choices_nobody_said_are_left_to_the_default() -> None:
+    lines, warnings, written = await _draft("if_sopra_esistente", "if_parquet")
+
+    assert lines["DEM-002"] == 10 and lines["PAV-001"] == 10 and "PAV-002" not in lines
+    assert len([w for w in warnings if w.kind == "choice_defaulted"]) == 2
+    assert written["bagno1"].packages[0].conditions == []
+
+
+async def test_a_choice_the_client_said_is_priced() -> None:
+    lines, warnings, written = await _draft("if_sopra_esistente", words=_LAYING_SAID)
+
+    assert "DEM-002" not in lines and lines["PAV-001"] == 10
+    assert written["bagno1"].packages[0].conditions == ["if_sopra_esistente"]
+    [laying_left] = [w for w in warnings if w.kind == "choice_defaulted"]  # the material only
+    assert "PAV-004" in laying_left.message or "gres" in laying_left.message.lower()
 
 
 async def test_the_lines_follow_the_card_not_the_chat() -> None:

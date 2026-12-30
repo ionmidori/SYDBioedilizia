@@ -1,6 +1,5 @@
 """A condition of a choice the card shows holds only with a source the code accepts."""
 import pytest
-
 from src.schemas.intervention_spec import RoomInterventionSpec, StoredPackage
 from src.services.assembly_library import load_library
 from src.services.condition_sources import with_sourced_conditions
