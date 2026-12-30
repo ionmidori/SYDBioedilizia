@@ -40,6 +40,7 @@ from src.services import confirmation_service
 from src.services.assembly_library import load_library
 from src.services.confirmation_service import confirm_section, confirmation_state, recalculate_after_clear
 from src.services.intervention_expansion import ACTION_LABELS
+from src.services.photo_question_store import OpenPhotoQuestion, StoredPhotoQuestions
 from src.services.pricing_service import PricingService
 from src.services.quote_build import expand_stored_spec, price_book_units
 from src.services.quote_carry_over import LEGACY_SECTION_ID, CurrentQuote
@@ -94,7 +95,7 @@ def _project(specs: dict[str, RoomInterventionSpec], status: QuoteStatusView | N
     transaction = object()
     mocks: dict[str, Any] = {
         "stored": stored, "status": status, "status_in_transaction": status, "meanwhile": [], "outcome": outcome,
-        "pending_proposal": False, "before_spec_write": [],
+        "pending_proposal": False, "before_spec_write": [], "questions": StoredPhotoQuestions(),
     }
     store = MagicMock()
     store.load_all = AsyncMock(side_effect=lambda pid, transaction=None, include_archived=False: {
@@ -140,6 +141,8 @@ def _project(specs: dict[str, RoomInterventionSpec], status: QuoteStatusView | N
                       AsyncMock(side_effect=lambda _db, _pid, *, version: mocks["pending_proposal"])), \
          patch.object(PricingService, "ensure_fresh", AsyncMock()), \
          patch.object(confirmation_service, "close_photo_questions", closed), \
+         patch.object(confirmation_service, "read_photo_questions",
+                      AsyncMock(side_effect=lambda _db, _pid: mocks["questions"])), \
          patch("src.services.insight_engine.get_insight_engine", side_effect=model), \
          patch("src.core.models.get_genai_client", side_effect=model):
         mocks.update(store=store, saved=saved, closed=closed)
@@ -1533,3 +1536,53 @@ async def test_confirming_a_measure_leaves_it_open() -> None:
         await confirm_section(PID, UID, "bagno1", _measure("mq", 8))
 
     mocks["closed"].assert_not_awaited()
+
+
+# ── What the card waits for (1.1-bis) ─────────────────────────────────────────
+
+_ASKED = "In Bagno vedo 3 finestre: le cambiamo tutte o una sola?"
+_WAITING = StoredPhotoQuestions(
+    open=[OpenPhotoQuestion(section_key="bagno1", key="bagno1:finestra:count", text=_ASKED)],
+    asked=["bagno1:finestra:count"],
+)
+_STANDARD = _with_windows(_stored_window(count=1, size_source="declared", count_source="reserve"))
+_ONE_COUNTED = "Non mi hai detto quante sono le finestre: per ora ne calcolo 1."
+
+
+async def test_the_state_carries_the_open_questions() -> None:
+    with _project({"bagno1": BAGNO}, _draft()) as mocks:
+        mocks["questions"] = _WAITING
+        state = await confirmation_state(PID)
+
+    assert state.photo_questions == [_ASKED]
+
+
+@pytest.mark.parametrize("status", [None, "pending_review"], ids=["no_draft", "with_the_team"])
+async def test_an_old_question_waits_only_on_a_draft(status: str | None) -> None:
+    with _project({"bagno1": BAGNO}, _draft(status) if status else None) as mocks:
+        mocks["questions"] = _WAITING
+        state = await confirmation_state(PID)
+
+    assert state.photo_questions == []
+
+
+async def test_the_state_says_a_standard_window_is_counted() -> None:
+    with _project({"bagno1": _STANDARD}, _draft()):
+        state = await confirmation_state(PID)
+
+    assert state.window_notice == _ONE_COUNTED
+
+
+async def test_a_quote_with_the_team_has_no_window_notice() -> None:
+    with _project({"bagno1": _STANDARD}, _draft("pending_review")):
+        state = await confirmation_state(PID)
+
+    assert state.window_notice == ""
+
+
+async def test_confirming_the_number_drops_the_notice() -> None:
+    update = ConfirmationUpdate.model_validate({"windows": [_TWO_WINDOWS]})
+    with _project({"bagno1": _STANDARD}, _draft()):
+        result = await confirm_section(PID, UID, "bagno1", update)
+
+    assert result.state.window_notice == ""

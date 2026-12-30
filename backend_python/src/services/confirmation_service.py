@@ -54,7 +54,7 @@ from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, RoomSchema
 from src.services.assembly_library import load_library, package_elements
 from src.services.intervention_expansion import ACTION_LABELS, Expansion
 from src.services.package_choices import choice_states, settled_choices
-from src.services.photo_question_store import close_photo_questions
+from src.services.photo_question_store import close_photo_questions, read_photo_questions
 from src.services.pricing_service import PricingService
 from src.services.quote_build import (
     BuiltDraft,
@@ -83,7 +83,7 @@ from src.services.quoted_works import team_line_checks
 from src.services.room_aggregation import load_rules
 from src.services.site_details import with_site_checks
 from src.services.spec_confirmation import confirm, measure_needs_answer
-from src.services.window_measures import same_rows
+from src.services.window_measures import reserve_sentences, same_rows
 from src.utils.datetime_utils import utc_now
 
 logger = get_logger(__name__)
@@ -388,13 +388,16 @@ def _section_state(section: _Section, expansion: Expansion, library: AssemblyLib
 
 def _state(
     computed: Sequence[tuple[_Section, Expansion]], library: AssemblyLibrary, *, editable: bool, precision: int | None,
-    proposal_pending: bool = False,
+    proposal_pending: bool = False, photo_questions: Sequence[str] = (),
 ) -> ConfirmationState:
+    windows = [row for _, expansion in computed for row in expansion.windows]
     return ConfirmationState(
         sections=[_section_state(s, expansion, library) for s, expansion in computed],
         editable=editable,
         precision=precision,
         proposal_pending=proposal_pending,
+        photo_questions=list(photo_questions),
+        window_notice=reserve_sentences(windows) if editable else "",
     )
 
 
@@ -405,17 +408,22 @@ def _with_admin(status: QuoteStatusView | None) -> bool:
 async def confirmation_view(project_id: str) -> tuple[ConfirmationState, list[RoomSchema]]:
     """The card's state and the rooms it was built from (the room sheet reads both)."""
     db = get_async_firestore_client()
-    units, status = await asyncio.gather(_units(project_id), read_quote_status(db, project_id))
+    units, status, asked = await asyncio.gather(
+        _units(project_id), read_quote_status(db, project_id), read_photo_questions(db, project_id)
+    )
     # Read only while the admin has the quote; a change left from an earlier round (another
     # version) or from before the admin sent the quote back is not offered (the button would 409).
     waiting = status is not None and _with_admin(status) and await has_pending_proposal(
         db, project_id, version=status.version
     )
     library = _library()
+    editable = _editable(status)
+    # A question left open waits only on a draft: none yet, or with the team, and nothing is held.
+    questions = [q.text for q in asked.open] if status is not None and editable else []
     state = _state(
         _computed(units.sections, library, price_book_units()), library,
-        editable=_editable(status), precision=status.precision if status else None,
-        proposal_pending=waiting,
+        editable=editable, precision=status.precision if status else None,
+        proposal_pending=waiting, photo_questions=questions,
     )
     return state, units.rooms
 
