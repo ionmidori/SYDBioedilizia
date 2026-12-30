@@ -119,7 +119,8 @@ const ChatMessagesComponent = ({
         projectId: user && !user.isAnonymous ? sessionId || null : null,
         cardMessageId,
         replyText: getVisibleText(cardMessage?.parts as { type: string; text?: unknown; data?: unknown }[] | undefined),
-        live: cardMessageId !== null && liveReplyIds.has(cardMessageId),
+        // With the reply being written now, not yet in the state: it was never read from the history.
+        live: cardMessageId !== null && (liveReplyIds.has(cardMessageId) || cardMessageId === liveCandidate),
         busy: isLoading,
         answered: cardMessageId !== null && cardMessageId !== (replyId ?? lastMessage?.id),
         // Saved by the backend with the stream, the reply may reach the history a moment after it.

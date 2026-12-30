@@ -241,6 +241,38 @@ describe('useCardHold — the card waits for the answer', () => {
     expect(view.result.current).toEqual({ held: false, reminder: [] });
   });
 
+  // "Invia richiesta" sends a signal that adds no message: the old reply then counts as written now.
+  it.each([
+    ['says the question', ASKING, []],
+    ['does not say it', 'Ho registrato la tua richiesta.', [QUESTION]],
+  ])('never hides a card read from the history, whose reply %s', async (_label, replyText, reminder) => {
+    const view = setup({ live: false, replyText });
+    await wait(1);
+
+    view.update({ live: true, busy: true });
+    expect(view.result.current.held).toBe(false);
+    view.update({ busy: false });
+    await wait(1);
+
+    expect(view.result.current).toEqual({ held: false, reminder });
+  });
+
+  it('does not write again a question the client has already read and passed over', async () => {
+    const view = await turn();
+
+    // The client says something else: SYD's next reply takes the card and does not repeat it.
+    view.update({ busy: true, answered: true });
+    view.update({
+      cardMessageId: 'b',
+      replyText: 'È già tutto nel preventivo.',
+      busy: false,
+      answered: false,
+    });
+    await wait(1);
+
+    expect(view.result.current).toEqual({ held: false, reminder: [] });
+  });
+
   it('drops the question above the card once it is answered on the card', async () => {
     const view = await turn();
     await wait(CARD_WAIT_MS);

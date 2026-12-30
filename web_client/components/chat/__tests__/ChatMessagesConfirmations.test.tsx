@@ -162,6 +162,8 @@ describe('ChatMessages — the card that waits for an answer', () => {
   it('knows a reply written in this page, and SYD answering', () => {
     const view = render(chat({ isLoading: true, replyId: 'b' }));
     expect(told()).toMatchObject({ live: true, busy: true });
+    // From the first render: a reply seen as read from the history is never held.
+    expect(useHold.mock.calls.map(([input]) => input.live)).not.toContain(false);
 
     view.rerender(chat({ replyId: 'b' }));
 

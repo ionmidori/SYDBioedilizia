@@ -14,8 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   never given, the client is told that a standard window is counted and the request is not held back.
 - **The summary card waits for the answer**: while the chat asks about the windows of a photo, the
   card with "Invia richiesta" appears only after the reply, or after two minutes of silence with the
-  question repeated above it. Reloading or coming back to the page shows it at once. The card also
-  says which windows are counted as standard ones.
+  question repeated above it. Reloading the page, or leaving it while the card waits, shows it at
+  once. The card also says which windows are counted as standard ones.
 
 ### Changed
 - **Daily allowances, room cap, chat payload bounds, and helper output caps**: aligned daily

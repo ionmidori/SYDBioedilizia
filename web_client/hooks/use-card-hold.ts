@@ -42,9 +42,9 @@ function repeats(reply: string, questions: readonly string[]): boolean {
 
 /**
  * The card with "Invia richiesta" waits while SYD asks about the windows the photo shows
- * (1.1-bis), only in the page where the reply was written: a reload, another device or coming
- * back to the page shows it. In doubt it is shown: a failure never leaves the client without
- * the button.
+ * (1.1-bis), only in the page where the reply was written: a reload or another device shows it,
+ * as does leaving the page while it waits. In doubt it is shown: a failure never leaves the
+ * client without the button.
  */
 export function useCardHold({
   projectId,
@@ -58,11 +58,23 @@ export function useCardHold({
   // The cards already shown in this page, never hidden again (the send dialog may be open on
   // one), each with whether the open question goes above it.
   const [shown, setShown] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  // Cards on screen for a reply read from the history. The signals of the card add no message, so
+  // the turn one starts counts that reply as written now: its card must not be taken away.
+  const [fromHistory, setFromHistory] = useState<ReadonlySet<string>>(() => new Set());
+  if (cardMessageId !== null && !live && !fromHistory.has(cardMessageId)) {
+    setFromHistory(new Set(fromHistory).add(cardMessageId));
+  }
+  const writtenNow = live && cardMessageId !== null && !fromHistory.has(cardMessageId);
+  // The questions a reply has already put in front of the client on this page.
+  const [read, setRead] = useState<ReadonlySet<string>>(() => new Set());
   const reading = projectId !== null && cardMessageId !== null && !busy && !answered;
   const { data, isError, isFetchedAfterMount, refetch } = useConfirmations(reading ? projectId : null);
   const questions = (reading && data?.photo_questions) || NONE;
   const said = repeats(replyText, questions);
-  const waiting = live && projectId !== null && cardMessageId !== null && !shown.has(cardMessageId);
+  if (said && questions.some((question) => !read.has(question))) setRead(new Set([...read, ...questions]));
+  // Neither this reply nor an earlier one shows it: it goes above the card.
+  const missed = !said && !questions.every((question) => read.has(question));
+  const waiting = writtenNow && projectId !== null && !shown.has(cardMessageId);
 
   // Only the state read after the turn decides (`isFetchedAfterMount`): a copy from before is not enough.
   useEffect(() => {
@@ -76,9 +88,12 @@ export function useCardHold({
     if (answered) after = replyPending ? READ_LIMIT_MS : 0;
     else if (!isFetchedAfterMount) after = READ_LIMIT_MS;
     else if (isError || questions.length === 0) after = 0;
-    else {
-      after = said ? CARD_WAIT_MS : 0;
+    else if (said) {
+      after = CARD_WAIT_MS;
       remind = true;
+    } else {
+      after = 0;
+      remind = missed;
     }
   }
 
@@ -111,6 +126,6 @@ export function useCardHold({
     };
   }, [after, remind, cardMessageId]);
 
-  const remindNow = live ? cardMessageId !== null && shown.get(cardMessageId) === true : !said;
+  const remindNow = writtenNow ? shown.get(cardMessageId) === true : missed;
   return { held: waiting, reminder: !waiting && remindNow ? questions : NONE };
 }
