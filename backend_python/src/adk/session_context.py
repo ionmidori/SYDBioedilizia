@@ -154,7 +154,7 @@ def room_index_entry(
     return entry if measured_at is None else {**entry, "measured_at": measured_at.isoformat()}
 
 
-def house_quote_entry(view: QuoteStatusView | None) -> dict[str, Any]:
+def house_quote_entry(view: QuoteStatusView | None, *, question_open: bool = False) -> dict[str, Any]:
     """The house quote as kept in the session state ({} when there is none)."""
     if view is None:
         return {}
@@ -167,6 +167,8 @@ def house_quote_entry(view: QuoteStatusView | None) -> dict[str, Any]:
         # Not shown to the model: a draft without lines is collected again, never sent (quote_step).
         "empty": view.empty,
         "priced_sections": list(view.priced_sections),
+        # Not shown to the model: a short message answers the question about the photo (quote_step).
+        "question_open": question_open,
     }
 
 

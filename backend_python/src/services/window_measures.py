@@ -7,7 +7,9 @@ Pure but for the regional references, read once from their data file.
 import re
 from collections import Counter
 from collections.abc import Collection, Iterable, Sequence
+from dataclasses import dataclass
 from decimal import Decimal
+from enum import StrEnum
 from functools import cache
 from pathlib import Path
 
@@ -45,6 +47,14 @@ _WINDOW_REQUEST = re.compile(
 )
 # Any mention, accessories too: enough to look at the photo, not to tell what is asked.
 _WINDOWS_NAMED = re.compile(r"finestr|infiss|serrament", re.IGNORECASE)
+# How many windows, or how big: what a standard window stands in for (`reserve_notice`).
+_HOW_MANY_OR_BIG = re.compile(r"\bquant[ei]\b|\bnumero\b|misur|dimension|\bgrand[ei]\b|larghezz|altezz", re.IGNORECASE)
+_SOMETHING_ELSE = re.compile(
+    r"material|apertur|scorrevol|battente|color|vetr|\bpiano\b|oscurant|tapparell|persian|zanzarier"
+    # Another size or count asked beside the windows.
+    r"|metr\w+\s+quadr|\bmq\b|paviment|paret|soffitt|\bport[ae]\b(?![- ]?finestr)",
+    re.IGNORECASE
+)
 _THE_CLIENTS: frozenset[WindowSource] = frozenset({"confirmed", "declared"})
 _OPENINGS: tuple[WindowOpening, ...] = ("battente", "scorrevole")
 _OPENING_WORDS: dict[WindowOpening, str] = {"battente": "a battente", "scorrevole": "scorrevoli"}
@@ -275,28 +285,60 @@ def _matches(entry: WindowSaid, rows: Sequence[StoredWindow]) -> bool:
     return bool(alike) and (entry.count is None or entry.count in counts)
 
 
-def unasked_notes(rows: Sequence[StoredWindow], seen: Sequence[StoredWindow]) -> list[str]:
-    """The team's checks on what the photo shows and the quote does not count: a kind the client
-    did not ask, or more windows than counted when they gave no number. None once the client
-    confirmed the rows on the card: they have decided."""
+class DoubtReason(StrEnum):
+    COUNT = "count"  # more windows than counted, and no number from the client
+    KIND = "kind"  # a kind the client did not ask
+
+
+@dataclass(frozen=True)
+class WindowDoubt:
+    kind: WindowKind
+    reason: DoubtReason
+    shown: int  # how many of the kind the photo shows
+    counted: int  # how many the quote counts
+
+
+def window_doubts(rows: Sequence[StoredWindow], seen: Sequence[StoredWindow]) -> list[WindowDoubt]:
+    """What the photo shows and the quote does not count: a kind the client did not ask, or
+    more windows than counted when they gave no number. None once the client confirmed the
+    rows on the card: they have decided."""
     if confirmed_group(rows):
         return []
-    notes: list[str] = []
+    doubts: list[WindowDoubt] = []
     for kind in _KINDS:
         counted = [row for row in rows if row.kind == kind]
         shown = sum(row.count for row in seen if row.kind == kind)
-        noun = PLURAL[kind].lower()
-        if rows and not counted and shown:
-            notes.append(f"La foto mostra anche {noun} che il cliente non ha chiesto: non calcolate, da chiedere")
         number = sum(row.count for row in counted)
+        if rows and not counted and shown:
+            doubts.append(WindowDoubt(kind, DoubtReason.KIND, shown, number))
         if any(row.count_source == "reserve" for row in counted) and shown > number:
-            notes.append(f"La foto mostra {shown} {noun}, il cliente non ha detto quante: calcolate {number}, da chiedere")
+            doubts.append(WindowDoubt(kind, DoubtReason.COUNT, shown, number))
+    return doubts
+
+
+def unasked_notes(rows: Sequence[StoredWindow], seen: Sequence[StoredWindow]) -> list[str]:
+    """The team's checks on the doubts of `window_doubts`."""
+    notes: list[str] = []
+    for doubt in window_doubts(rows, seen):
+        noun = PLURAL[doubt.kind].lower()
+        if doubt.reason is DoubtReason.KIND:
+            notes.append(f"La foto mostra anche {noun} che il cliente non ha chiesto: non calcolate, da chiedere")
+        else:
+            notes.append(
+                f"La foto mostra {doubt.shown} {noun}, il cliente non ha detto quante: "
+                f"calcolate {doubt.counted}, da chiedere"
+            )
     return notes
+
+
+def window_noun(kind: WindowKind, number: int | None) -> str:
+    """"finestra" or "finestre", as a sentence writes it."""
+    return (_SINGULAR if number == 1 else PLURAL)[kind].lower()
 
 
 def window_text(entry: WindowSaid | WindowRow) -> str:
     """A group of windows as the team reads it, with what is known of it."""
-    noun = (_SINGULAR if entry.count == 1 else PLURAL)[entry.kind].lower()
+    noun = window_noun(entry.kind, entry.count)
     text = f"{entry.count} {noun}" if entry.count is not None else noun
     if sides := [metres(side) for side in (entry.width_m, entry.height_m) if side is not None]:
         text += f" {' × '.join(sides)} m"
@@ -368,6 +410,48 @@ def window_measures(rows: Sequence[StoredWindow]) -> WindowMeasures:
         "mq_porte_finestre_battente": _total([row for row in casement if row.kind == "porta_finestra"]),
         "mq_infissi_scorrevole": _total([row for row in rows if row.opening == "scorrevole"]),
     }
+
+
+# ── Number and size never given ───────────────────────────────────────────────
+
+
+def reserve_notice(rows: Sequence[StoredWindow], *, on_card: bool) -> str:
+    """What the client reads after a reply when the quote counts a standard window; "" when
+    every number and size comes from them or from a photo. No amount."""
+    sentences: list[str] = []
+    for kind in _KINDS:
+        of_kind = [row for row in rows if row.kind == kind]
+        uncounted = sum(row.count for row in of_kind if row.count_source == "reserve")
+        unsized = any(row.size_source == "reserve" for row in of_kind)
+        nouns = PLURAL[kind].lower()
+        if uncounted and unsized:
+            sentences.append(
+                f"Non mi hai indicato numero e misure delle {nouns}: per ora calcolo "
+                f"{uncounted} {window_noun(kind, uncounted)} di misura standard."
+            )
+        elif uncounted:
+            sentences.append(f"Non mi hai detto quante sono le {nouns}: per ora ne calcolo {uncounted}.")
+        elif unsized:
+            sentences.append(f"Non mi hai indicato le misure delle {nouns}: per ora uso una misura standard.")
+    if not sentences:
+        return ""
+    then = "Puoi completare il dato nella scheda qui sotto." if on_card else "Se me lo scrivi, aggiorno la richiesta."
+    return "\n\n" + " ".join([*sentences, then])
+
+
+def asks_window_data(question: str) -> bool:
+    """A question on how many windows there are or how big they are, and on nothing else."""
+    return bool(
+        _WINDOWS_NAMED.search(question)
+        and _HOW_MANY_OR_BIG.search(question)
+        and not _SOMETHING_ELSE.search(question)
+    )
+
+
+def other_questions(missing: Sequence[str], rows: Sequence[StoredWindow]) -> list[str]:
+    """The model's questions without those a standard window answers: once windows are
+    counted, their number and size never hold the quote."""
+    return [question for question in missing if not (rows and asks_window_data(question))]
 
 
 # ── The team's notes ──────────────────────────────────────────────────────────

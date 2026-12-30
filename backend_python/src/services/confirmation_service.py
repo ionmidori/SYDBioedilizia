@@ -54,6 +54,7 @@ from src.schemas.room import DEFAULT_ROOM_ID, DEFAULT_ROOM_LABEL, RoomSchema
 from src.services.assembly_library import load_library, package_elements
 from src.services.intervention_expansion import ACTION_LABELS, Expansion
 from src.services.package_choices import choice_states, settled_choices
+from src.services.photo_question_store import close_photo_questions
 from src.services.pricing_service import PricingService
 from src.services.quote_build import (
     BuiltDraft,
@@ -611,6 +612,8 @@ async def confirm_section(
         raise ConfirmationSectionNotFoundError(section_key) from exc
     if written is None:  # the stored spec stopped reading (a newer format): never overwritten
         raise ConfirmationSectionNotFoundError(section_key)
+    if update.windows is not None:  # the card answered the question about the photo
+        await close_photo_questions(get_async_firestore_client(), project_id, section_key=section_key)
     result = await _recalculate_latest(project_id, user_id, library, prices, status)
     logger.info(
         "[Confirmation] Section confirmed.",

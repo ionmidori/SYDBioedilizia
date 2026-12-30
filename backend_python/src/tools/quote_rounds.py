@@ -11,11 +11,14 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from src.services.photo_doubts import asks_about_photo
+from src.services.photo_question_store import OpenPhotoQuestion
 from src.services.quote_step import REGISTER_TOOL
+from src.services.reply_reading import short_answer
 
 
 def gate_line(label: str, questions: str) -> str:
@@ -78,6 +81,37 @@ def client_messages_since(history: list[dict[str, Any]], *, failed: Collection[s
         -1,
     )
     return [m for m in history[last + 1:] if m.get("role") == "user"]
+
+
+def answer_messages(history: list[dict[str, Any]], *, failed: Collection[str]) -> list[dict[str, Any]]:
+    """SYD's last reply and the client's short answer to it, when that reply asks about a photo
+    and the answer is the only message no quote call read, with no attachment; else nothing."""
+    unread = client_messages_since(history, failed=failed)
+    if len(unread) != 1:
+        return []
+    answer = unread[0]
+    if answer.get("attachments") or answer.get("photos") or not short_answer(str(answer.get("content") or "")):
+        return []
+    before = next(i for i, m in enumerate(history) if m is answer)
+    reply = next(
+        (m for m in reversed(history[:before]) if m.get("role") == "assistant" and m.get("content")), None,
+    )
+    if reply is None or not asks_about_photo(str(reply["content"])):
+        return []  # the answer to something else: today's path
+    return [reply, answer]
+
+
+def answer_owners(history: list[dict[str, Any]], room: str, *, failed: Collection[str]) -> dict[int, str]:
+    """The question and its answer, as messages of the one room asked (by `id(message)`)."""
+    return dict.fromkeys(map(id, answer_messages(history, failed=failed)), room)
+
+
+def waiting_rooms(questions: Sequence[OpenPhotoQuestion], status: str | None, words: str) -> set[str]:
+    """The rooms whose question about the photo this message may answer: a short answer, while
+    the quote is still the draft the question came with."""
+    if status != "draft" or not short_answer(words):
+        return set()
+    return {question.section_key for question in questions}
 
 
 def last_round(history: list[dict[str, Any]], owner: Mapping[int, str | None]) -> LastRound | None:

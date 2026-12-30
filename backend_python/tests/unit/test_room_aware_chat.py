@@ -33,6 +33,7 @@ from src.core.exceptions import ProjectFileNotFoundError, RoomLimitError, RoomNo
 from src.schemas.confirmation import ConfirmationState, SectionState
 from src.schemas.room import PhotoEstimate, RoomSchema
 from src.services import house_facts
+from src.services.photo_question_store import OpenPhotoQuestion, StoredPhotoQuestions
 from src.services.quote_drafts import QuoteStatusView
 from src.tools import room_tools
 from src.utils.datetime_utils import utc_now
@@ -768,3 +769,13 @@ async def test_a_firestore_client_that_cannot_start_does_not_fail_the_turn(monke
     # No credentials (e.g. CI, a broken secret): the turn goes on without the quote line.
     monkeypatch.setattr(adk_orchestrator, "get_async_firestore_client", MagicMock(side_effect=DefaultCredentialsError("x")))
     assert await adk_orchestrator._house_quote(PROJECT) is None
+
+
+async def test_state_delta_says_a_photo_question_waits(monkeypatch):
+    waiting = StoredPhotoQuestions(open=[OpenPhotoQuestion(section_key="r1", key="r1:finestra:count", text="?")])
+    monkeypatch.setattr(adk_orchestrator, "read_photo_questions", AsyncMock(return_value=waiting))
+    repo = _repo(list_rooms=[KITCHEN], find_file_by_storage_path=None)
+
+    _, kwargs, _ = await _run_turn(_request(), [], repo, quote=SENT_QUOTE)
+
+    assert kwargs["state_delta"][HOUSE_QUOTE_STATE_KEY]["question_open"] is True

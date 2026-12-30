@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Questions about windows only the photo shows**: once the draft is saved, the chat asks a single
+  time whether to change all the windows seen in the photo, or a door-window the client never
+  mentioned, and a short answer updates the draft. When the number or the size of the windows was
+  never given, the client is told that a standard window is counted and the request is not held back.
+
 ### Changed
 - **Daily allowances, room cap, chat payload bounds, and helper output caps**: aligned daily
   per-tier allowances for voice dictation and registered chat turns, reduced the per-project room

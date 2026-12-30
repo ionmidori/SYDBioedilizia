@@ -79,6 +79,7 @@ from src.services.chat_attachments import turn_photos
 from src.services.confirmation_service import confirmation_state
 from src.services.house_facts import read_house_line
 from src.services.model_armor.document_scan import ensure_pdf_is_safe
+from src.services.photo_question_store import read_photo_questions
 from src.services.quote_drafts import read_quote_status
 from src.services.quote_state import QuoteStatus
 from src.services.room_brief import BriefTurn, schedule_room_brief_refresh
@@ -463,7 +464,9 @@ async def _house_quote(session_id: str) -> dict[str, Any] | None:
     """Where the house quote stands, for the session block; None when it cannot
     be read (the turn goes on without the line). A read error never fails the turn."""
     try:
-        return house_quote_entry(await read_quote_status(get_async_firestore_client(), session_id))
+        db = get_async_firestore_client()
+        view, asked = await asyncio.gather(read_quote_status(db, session_id), read_photo_questions(db, session_id))
+        return house_quote_entry(view, question_open=bool(asked.open))
     # ValueError: bad service-account credentials or a malformed stored version;
     # GoogleAuthError: no default credentials. Firestore down: GoogleAPIError.
     except (GoogleAPIError, GoogleAuthError, ValueError) as e:

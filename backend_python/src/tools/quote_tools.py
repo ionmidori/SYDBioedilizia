@@ -57,6 +57,7 @@ from src.services.intervention_expansion import (
     spec_from_analysis,
 )
 from src.services.package_choices import choice_texts, package_choice_checks, settled_analysis, settled_choices
+from src.services.photo_doubts import photo_questions, question_note
 from src.services.photo_measurement import (
     MeasurementFailedError,
     MeasurementPendingError,
@@ -65,6 +66,7 @@ from src.services.photo_measurement import (
     measure_photo_once,
     photo_hash,
 )
+from src.services.photo_question_store import read_photo_questions, settle_photo_questions
 from src.services.prezzario_fallback import price_unmapped
 from src.services.pricing_service import PricingService
 from src.services.quote_build import (
@@ -128,11 +130,14 @@ from src.services.spec_confirmation import (
 from src.services.window_measures import (
     about_windows,
     groups_note,
+    other_questions,
     photo_rows,
+    reserve_notice,
     unasked_notes,
     unit_windows,
     windows_need_the_photo,
 )
+from src.tools import quote_rounds
 from src.tools.message_photos import rooms_by_media_path, rooms_of_media
 from src.tools.quota import (
     QuotaExceededError,
@@ -1307,6 +1312,7 @@ async def _analyse(
         asked_out=asked, asked_notes=asked_notes,
     )
     expansion, spec = _checked(analysed, expansion, stored, spec)
+    analysis = analysis.model_copy(update={"missing_info": other_questions(analysis.missing_info, expansion.windows)})
     return _UnitResult(
         unit=unit, analysis=analysis, expansion=expansion, unknown_skus=unknown_skus, analysed=analysed,
         spec=spec, on_card=on_card, before=before,
@@ -2052,17 +2058,19 @@ async def suggest_quote_items_wrapper(
         history = with_turn_message(
             await repo.get_context(session_id, limit=_QUOTE_HISTORY_MESSAGES), turn_message
         )
-        (to_quote, all_rooms, project_files), stored_specs, current_quote = await asyncio.gather(
+        (to_quote, all_rooms, project_files), stored_specs, current_quote, photo_asked = await asyncio.gather(
             _rooms_to_quote(target_project_id, history), _stored_specs(target_project_id),
-            read_current_quote(db, target_project_id),
+            read_current_quote(db, target_project_id), read_photo_questions(db, target_project_id),
         )
         words = _client_words(history)
+        # A question about the photo: this message may answer it (else today's path).
+        waiting_in = quote_rounds.waiting_rooms(photo_asked.open, current.status if current else None, words)
         quote_number = current.quote_number if current is not None else None
         # A quote exists: a message that changes nothing ends here, before an analysis that
         # never gives the same lines twice (30 Nov 2026: two proposals for "aggiungi di
         # nuovo la cucina"). A removal always goes on (its own rules below).
         # In doubt the client is asked what to change: no analysis, no proposal (decision of 30 Nov 2026).
-        if current_quote is not None and not asks_removal(words):
+        if current_quote is not None and not asks_removal(words) and not waiting_in:
             chip_room = _turn_room(history, all_rooms)
             # Works already asked for a room the quote lacks are analysed whatever the latest
             # message says, so no model reads it. An "unclear" latest message counts too,
@@ -2106,6 +2114,9 @@ async def suggest_quote_items_wrapper(
             if to_quote:
                 # "Il bagno è 8 mq" is the bathroom's talk whatever chip it was typed in.
                 owner = message_rooms(history, all_rooms)
+                # "Tutte" is the answer of the one room asked, unless it names another.
+                if len(waiting_in) == 1 and not _rooms_named([r for r in all_rooms if r.room_id not in waiting_in], words):
+                    owner.update(quote_rounds.answer_owners(history, min(waiting_in), failed=_FAILED_CALL_REPLIES))
                 round_ = last_round(history, owner)
                 general = [m for m in history if owner[id(m)] in (None, DEFAULT_ROOM_ID)]
                 # What a room reads beyond its chip's messages in Firestore: the ones that name it
@@ -2398,12 +2409,16 @@ async def suggest_quote_items_wrapper(
                 based_on_version=current_quote.version if current_quote is not None else None,
             ))
 
+        def standard_note() -> str:
+            on_card = not relay and all(r.on_card for r in results if r.expansion.windows)
+            return reserve_notice([row for r in results for row in r.expansion.windows], on_card=on_card)
+
         if relay:
             if model_slip():
                 return slip_reply()
             relayed = await relay_proposal()
             if relayed is not None:
-                return _kept_out_reply() if only_kept_out() else _staged_reply(relayed.quote_number)
+                return (_kept_out_reply() if only_kept_out() else _staged_reply(relayed.quote_number)) + standard_note()
             # The status changed during the analysis: draft as usual (the save
             # re-checks it), with the specs the card shows saved now.
             results = await _saved_for_the_card(results, target_project_id, stored_specs, priced_ids)
@@ -2442,7 +2457,14 @@ async def suggest_quote_items_wrapper(
                     f"Il preventivo{reference} è in preparazione da SYD Bioedilizia proprio in questo momento: "
                     "non ho potuto registrare la tua richiesta. Riprova tra qualche minuto."
                 )
-            return _kept_out_reply() if only_kept_out() else _staged_reply(relayed.quote_number)
+            return (_kept_out_reply() if only_kept_out() else _staged_reply(relayed.quote_number)) + standard_note()
+
+        # What only the photo shows is asked once, the draft saved (a removal asks nothing).
+        photo_units = [] if removed or only_kept_out() else [
+            (r.unit.spec_key, r.unit.room.label if r.unit.room else None, r.expansion.windows, photo_rows(r.unit.photo))
+            for r in results
+        ]
+        asked = await settle_photo_questions(db, target_project_id, photo_questions(photo_units, history, words), now=now)
 
         # 10. Return a NEUTRAL Italian summary — the draft (items + prices) is
         # deliberately NOT shown to the client: the admin reviews and adjusts
@@ -2466,6 +2488,7 @@ async def suggest_quote_items_wrapper(
             )
         if only_kept_out():
             to_complete = f"\n\n{_CARD_DRAFT_NOTE}" if any(r.card_to_confirm for r in results) else ""
+            to_complete += standard_note()
             return _measures_block(results) + _kept_out_reply() + still_valid + _left_out_note(left_out) + to_complete
         headline += _manual_work_note(built.manual_work) + _left_out_note(left_out)
         # What this request analysed: the carried sections are the team's business.
@@ -2481,7 +2504,7 @@ async def suggest_quote_items_wrapper(
                 f"Ho preparato una nuova versione del preventivo{reference}, non ancora inviata: ho identificato "
                 f"{analysed_lines} lavorazioni{sections}.{still_valid}\n\n"
                 "Quando la invii a SYD Bioedilizia, riceverai il preventivo aggiornato via email.\n\n"
-                + _card_note(results)
+                + _card_note(results) + standard_note() + question_note(asked)
             )
         response = (
             _measures_block(results)
@@ -2489,7 +2512,7 @@ async def suggest_quote_items_wrapper(
             f"Ho registrato la tua richiesta di preventivo{reference}, non ancora inviata: ho identificato "
             f"{analysed_lines} lavorazioni{sections}.\n\n"
             "Quando la invii a SYD Bioedilizia, riceverai il preventivo dettagliato via email.\n\n"
-            + _card_note(results)
+            + _card_note(results) + standard_note() + question_note(asked)
         )
 
         # The team is notified only by the "Invia richiesta" button of the card (U1).

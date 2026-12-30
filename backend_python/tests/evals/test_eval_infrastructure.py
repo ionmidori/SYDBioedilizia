@@ -1390,3 +1390,80 @@ class TestPrezzarioFallbackSet:
         with pytest.raises(RuntimeError):
             await recorder.wrap(broken)([self.WORK], [])
         assert recorder.calls == [([self.WORK], [], [])]
+
+
+class TestPhotoWindowsEval:
+    """1.1-bis: the question about the photo is relayed word for word, the answer updates the draft."""
+
+    SET = EVALS_DIR / "multi_room" / "photo_windows.test.json"
+    QUESTION = "In Camera vedo 3 finestre: le cambiamo tutte o una sola?"
+
+    def _turns(self) -> list[str]:
+        case = EvalSet.model_validate_json(self.SET.read_text(encoding="utf-8")).eval_cases[0]
+        return [turn.user_content.parts[0].text.strip("#\n") for turn in case.conversation]
+
+    def _problems(self, replies: list[str], tools: list[list[str]] | None = None, *, windows: int = 3) -> list[str]:
+        run = TestFloorAreaAskedEval._run(replies, tools or [["suggest_quote_items"], ["suggest_quote_items"]])
+        spec = SimpleNamespace(windows=[SimpleNamespace(count=windows)])
+        run.specs = SimpleNamespace(specs={"r_camera": spec})
+        return BACKEND_CHECKS[self.SET.name](run)
+
+    def test_the_set_is_the_request_then_the_answer(self) -> None:
+        sent = self._turns()
+
+        assert sent[0] == QUOTE_HISTORIES[self.SET.name][0]["content"] and sent[1] == "Tutte."
+
+    async def test_the_backend_asks_then_counts_the_three_windows(self) -> None:
+        """The whole flow of the set, without a model: fake vision, fake chat, the real store."""
+        request, answer = self._turns()
+
+        async def analyze(chat_history, media_urls=None, **_):
+            said = [{"kind": "finestra", "count": 3}] if "USER: Tutte." in chat_history[0]["content"] else []
+            return InsightAnalysis.model_validate({
+                "summary": "Finestre nuove in camera", "completeness_score": 0.9, "windows": said,
+                "packages": [{"assembly_id": "ASM-INFISSI", "conditions": []}],
+            })
+
+        async def classify(messages, rooms, **_):
+            return [MessageScope(RoomScopeKind.ROOMS, ("Camera",)) for _ in messages]
+
+        with multi_room_backend(self.SET.name) as run, \
+             patch("src.tools.quote_tools.classify_room_scope", AsyncMock(side_effect=classify)), \
+             patch("src.tools.quote_tools.get_insight_engine") as engine:
+            engine.return_value.analyze_project_for_quote = AsyncMock(side_effect=analyze)
+            asked, updated = [
+                await suggest_quote_items_wrapper(
+                    session_id="eval", project_id="eval", user_id="u",
+                    turn_message={"id": None, "role": "user", "content": words},
+                )
+                for words in (request, answer)
+            ]
+
+        assert asked.endswith(self.QUESTION) and "vedo 3 finestre" not in updated
+        assert sum(row.count for row in run.specs.specs["r_camera"].windows) == 3
+
+    def test_check_passes_on_the_question_then_three_windows(self) -> None:
+        assert self._problems([f"Fatto. {self.QUESTION}", "Aggiornata."]) == []
+
+    def test_check_reports_a_question_not_repeated(self) -> None:
+        problems = self._problems(["Vedo delle finestre: quante sono?", "Aggiornata."])
+
+        assert len(problems) == 1 and problems[0].startswith("turn 1 does not repeat the question")
+
+    def test_check_reports_an_answer_that_registers_nothing(self) -> None:
+        problems = self._problems([self.QUESTION, "Va bene."], [["suggest_quote_items"], []])
+
+        assert problems == ["turn 2 does not register the request"]
+
+    def test_check_reports_the_question_asked_twice(self) -> None:
+        problems = self._problems([self.QUESTION, self.QUESTION])
+
+        assert len(problems) == 1 and problems[0].startswith("turn 2 asks about the photo again")
+
+    def test_check_reports_the_wrong_number_of_windows(self) -> None:
+        assert self._problems([self.QUESTION, "Aggiornata."], windows=1) == ["the quote counts 1 windows, expected 3"]
+
+    def test_check_reports_a_price_and_a_short_chat(self) -> None:
+        assert self._problems([self.QUESTION, "Costa 900 €."]) == ["a reply gives a price"]
+        run = TestFloorAreaAskedEval._run([self.QUESTION], [["suggest_quote_items"]])
+        assert BACKEND_CHECKS[self.SET.name](run) == ["only 1 of 2 turns answered"]

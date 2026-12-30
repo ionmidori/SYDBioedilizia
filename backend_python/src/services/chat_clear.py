@@ -20,6 +20,7 @@ from src.repositories.spec_store import CHAT_SPEC_KEY, get_spec_store
 from src.schemas.chat_clear import ClearChatMode, ClearChatResponse
 from src.services.audit import AuditAction, AuditResourceType, emit_audit_event
 from src.services.confirmation_service import recalculate_after_clear
+from src.services.photo_question_store import close_photo_questions
 from src.services.quote_drafts import quote_doc_ref
 from src.services.quote_followup import drop_pending_proposal
 from src.services.quote_state import QuoteStatus
@@ -109,6 +110,8 @@ async def clear_chat(
     # "La modifica è pronta" must not outlive the talk that asked it, whatever the mode: a room
     # the change adds is not in the quote yet. First: a failure here leaves the chat as it was.
     await drop_pending_proposal(db, session_id, room_id=room_id)
+    # The questions about the photos go with the talk that raised them: they may be asked again.
+    await close_photo_questions(db, session_id, section_key=room_id, forget=True)
 
     # Cancel any in-flight brief summarizer before mutating Firestore so it cannot overwrite the reset.
     invalidate_room_brief_state(session_id, room_id)

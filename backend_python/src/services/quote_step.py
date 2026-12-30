@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from src.services.quote_state import ai_draft_action
-from src.services.reply_reading import asks_removal, without_courtesies
+from src.services.reply_reading import asks_removal, short_answer, without_courtesies
 
 REGISTER_TOOL = "suggest_quote_items"
 LOGIN_TOOL = "request_login"
@@ -58,6 +58,7 @@ class QuoteFacts:
     change_sent: bool = False  # ...and what it sent is a change of a quote the admin has (proposal_sent)
     quote_empty: bool = False  # the draft has no line (a full chat clear emptied it)
     register_refused: bool = False  # the gate refused a registration in this turn (a guest's)
+    question_open: bool = False  # a question about the photo waits for its answer (services/photo_doubts.py)
 
 
 _QUOTE_OBJECT = re.compile(r"\b(preventivo|richiesta)\b", re.IGNORECASE)
@@ -138,6 +139,8 @@ def _with_team(f: QuoteFacts) -> QuoteStep:
 def _on_draft(f: QuoteFacts) -> QuoteStep:
     if f.card_confirmed:
         return QuoteStep.RIEPILOGO  # the client closed the card: the signal is no request
+    if f.question_open and short_answer(f.client_words):
+        return QuoteStep.REGISTRA  # "tutte", "no", "non lo so": the draft follows the answer
     if asks_to_register(f.client_words):
         return QuoteStep.REGISTRA
     if _asks_change(f.client_words):

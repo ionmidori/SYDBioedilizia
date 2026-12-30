@@ -59,4 +59,5 @@ def quote_facts(
         change_sent=event == PROPOSAL_SENT_EVENT,
         quote_empty=bool(quote.get("empty")),
         register_refused=REGISTER_TOOL in refused_calls(events, invocation_id),
+        question_open=bool(quote.get("question_open")),
     )

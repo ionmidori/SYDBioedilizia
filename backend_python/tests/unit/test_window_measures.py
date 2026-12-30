@@ -7,9 +7,11 @@ from src.schemas.windows import StoredWindow, WindowKind, WindowOpening, WindowS
 from src.services import window_measures as module
 from src.services.insight_engine import InsightAnalysis, WindowSaid
 from src.services.window_measures import (
+    asks_window_data,
     confirmed_group,
     photo_rows,
     reference_note,
+    reserve_notice,
     resolve_windows,
     same_rows,
     unit_windows,
@@ -571,3 +573,92 @@ def test_a_window_the_photo_could_not_size_does_not_hide_the_size_of_the_others(
         ("finestra", 1, "reserve", 1.20, "photo", None)
     ]
 
+
+
+# ── The doubts the photo leaves, as data (1.1-bis) ────────────────────────────
+
+
+def test_more_windows_than_counted_is_a_count_doubt() -> None:
+    reserve = _row(1, size="reserve", number="reserve")
+
+    assert module.window_doubts([reserve], [_row(3, 1.20, 1.40)]) == [
+        module.WindowDoubt("finestra", module.DoubtReason.COUNT, shown=3, counted=1)
+    ]
+
+
+def test_a_kind_not_asked_is_a_kind_doubt() -> None:
+    door = _row(1, kind="porta_finestra")
+
+    assert module.window_doubts([_row(number="declared")], [_row(), door]) == [
+        module.WindowDoubt("porta_finestra", module.DoubtReason.KIND, shown=1, counted=0)
+    ]
+
+
+def test_confirmed_rows_leave_no_doubt() -> None:
+    confirmed = _row(1, size="reserve", number="confirmed")
+
+    assert module.window_doubts([confirmed], [_row(3), _row(1, kind="porta_finestra")]) == []
+
+
+# ── The client's notice of a standard window (1.1-bis) ────────────────────────
+
+_CARD = "Puoi completare il dato nella scheda qui sotto."
+
+
+@pytest.mark.parametrize(("row", "sentence"), [
+    (_row(size="reserve", number="reserve"),
+     "Non mi hai indicato numero e misure delle finestre: per ora calcolo 1 finestra di misura standard."),
+    (_row(width=1.2, height=1.4, number="reserve"),
+     "Non mi hai detto quante sono le finestre: per ora ne calcolo 1."),
+    (_row(count=3, size="reserve", number="declared"),
+     "Non mi hai indicato le misure delle finestre: per ora uso una misura standard."),
+    (_row(kind="porta_finestra", size="reserve", number="reserve"),
+     "Non mi hai indicato numero e misure delle porte-finestre: per ora calcolo 1 porta-finestra di misura standard."),
+], ids=["nothing", "no_number", "no_size", "porta_finestra"])
+def test_the_client_is_told_what_is_counted_as_standard(row: StoredWindow, sentence: str) -> None:
+    assert reserve_notice([row], on_card=True) == f"\n\n{sentence} {_CARD}"
+
+
+def test_two_rooms_without_a_number_are_two_windows() -> None:
+    rows = [_row(width=1.2, height=1.4, number="reserve")] * 2
+
+    assert "per ora ne calcolo 2." in reserve_notice(rows, on_card=True)
+
+
+def test_with_the_team_the_client_is_asked_to_write_it() -> None:
+    notice = reserve_notice([_row(size="reserve", number="reserve")], on_card=False)
+
+    assert notice.endswith("di misura standard. Se me lo scrivi, aggiorno la richiesta.")
+
+
+@pytest.mark.parametrize("rows", [
+    [], [_row(width=1.2, height=1.4, size="declared", number="declared")],
+    [_row(width=1.2, height=1.4, size="confirmed", number="confirmed")],
+], ids=["no_windows", "declared", "confirmed"])
+def test_known_windows_need_no_notice(rows: list[StoredWindow]) -> None:
+    assert reserve_notice(rows, on_card=True) == ""
+
+
+@pytest.mark.parametrize("question", [
+    "Quante finestre sono e quanto sono grandi?",
+    "Che dimensioni hanno le porte-finestre?",
+    "Puoi indicarmi le misure degli infissi?",
+    "Quanti serramenti vuoi sostituire?",
+])
+def test_a_question_on_number_or_size_of_windows(question: str) -> None:
+    assert asks_window_data(question)
+
+
+@pytest.mark.parametrize("question", [
+    "A battente o scorrevoli?",
+    "Quanti metri quadri misura il pavimento?",
+    "Di che materiale vuoi gli infissi?",
+    "Quante finestre sono e di che materiale le vuoi?",
+    "A che piano sono le finestre e quanto sono grandi?",
+    "Quanto è grande la camera?",
+    "Quanti metri quadri è la stanza con le finestre?",
+    "Quante porte interne e finestre vuoi cambiare?",
+    "Quanto misurano le pareti con le finestre?",
+])
+def test_other_questions_stay(question: str) -> None:
+    assert not asks_window_data(question)

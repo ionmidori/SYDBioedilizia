@@ -17,7 +17,7 @@ from src.db.projects.constants import MERGED_INTO
 from src.repositories import conversation_repository, room_repository, spec_store
 from src.schemas.internal import UserSession
 from src.services import chat_clear as service
-from src.services import quote_followup
+from src.services import photo_question_store, quote_followup
 from tests.unit.firestore_fakes import FakeDb, run_fake_transaction
 
 UID = "user-uid-1"
@@ -35,6 +35,7 @@ def db(monkeypatch: pytest.MonkeyPatch) -> FakeDb:
     monkeypatch.setattr(room_repository, "get_async_firestore_client", lambda: fake)
     monkeypatch.setattr(spec_store, "get_async_firestore_client", lambda: fake)
     monkeypatch.setattr(quote_followup, "_transact", run_fake_transaction)
+    monkeypatch.setattr(photo_question_store, "_transact", run_fake_transaction)
     monkeypatch.setattr(service, "recalculate_after_clear", AsyncMock(return_value=False))
     monkeypatch.setattr(service, "invalidate_adk_session", AsyncMock())
     monkeypatch.setattr(service, "emit_audit_event", lambda *a, **kw: None)

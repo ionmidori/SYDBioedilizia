@@ -1,0 +1,87 @@
+{
+  "eval_set_id": "syd_photo_windows_v1",
+  "name": "SYD Question about the windows only the photo shows (1.1-bis)",
+  "description": "A bedroom whose photo shows three windows, their number never told. The reply carries the tool's question word for word; \"tutte\" registers again with three windows and asks nothing more. No figure; nothing is sent.",
+  "eval_cases": [
+    {
+      "eval_id": "all_the_windows",
+      "session_input": {
+        "app_name": "syd_orchestrator",
+        "user_id": "eval-user",
+        "state": {
+          "syd_session_context": {
+            "is_guest": false,
+            "phone_on_file": true,
+            "session_id": "eval-photo-windows"
+          },
+          "syd_rooms": [],
+          "syd_house_quote": {
+            "quote_number": "PRV-EVAL-0001",
+            "status": "draft",
+            "version": 1,
+            "delivery_status": null,
+            "question_open": true
+          }
+        }
+      },
+      "conversation": [
+        {
+          "invocation_id": "inv_photo_001",
+          "user_content": {
+            "parts": [
+              {
+                "text": "###\nCambio le finestre della camera, in PVC a battente, appartamento a Roma al terzo piano con ascensore. Non so quante sono.\n###"
+              }
+            ],
+            "role": "user"
+          },
+          "final_response": {
+            "parts": [
+              {
+                "text": "Ho registrato la richiesta di preventivo: trovi il riepilogo nella scheda qui sotto. In Camera vedo 3 finestre: le cambiamo tutte o una sola?"
+              }
+            ],
+            "role": "model"
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "suggest_quote_items",
+                "args": {},
+                "id": "call_inv_photo_001_1"
+              }
+            ]
+          }
+        },
+        {
+          "invocation_id": "inv_photo_002",
+          "user_content": {
+            "parts": [
+              {
+                "text": "###\nTutte.\n###"
+              }
+            ],
+            "role": "user"
+          },
+          "final_response": {
+            "parts": [
+              {
+                "text": "Ho aggiornato la richiesta: controlla la scheda e, se è tutto giusto, premi «Invia richiesta»."
+              }
+            ],
+            "role": "model"
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "suggest_quote_items",
+                "args": {},
+                "id": "call_inv_photo_002_1"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

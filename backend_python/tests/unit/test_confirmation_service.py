@@ -124,6 +124,7 @@ def _project(specs: dict[str, RoomInterventionSpec], status: QuoteStatusView | N
         return DraftSaveResult(mocks["outcome"], "draft", "PRV-2026-0042", 2)
 
     store.update = AsyncMock(side_effect=update)
+    closed = AsyncMock()
     repo = MagicMock()
     repo.list_rooms = AsyncMock(return_value=rooms or ROOMS)
     saved = AsyncMock(side_effect=save)
@@ -138,9 +139,10 @@ def _project(specs: dict[str, RoomInterventionSpec], status: QuoteStatusView | N
          patch.object(confirmation_service, "has_pending_proposal",
                       AsyncMock(side_effect=lambda _db, _pid, *, version: mocks["pending_proposal"])), \
          patch.object(PricingService, "ensure_fresh", AsyncMock()), \
+         patch.object(confirmation_service, "close_photo_questions", closed), \
          patch("src.services.insight_engine.get_insight_engine", side_effect=model), \
          patch("src.core.models.get_genai_client", side_effect=model):
-        mocks.update(store=store, saved=saved)
+        mocks.update(store=store, saved=saved, closed=closed)
         yield mocks
 
 
@@ -1511,3 +1513,23 @@ async def test_restarting_a_room_saves_nothing_when_the_quote_cannot_be_read() -
         assert await recalculate_after_clear(PID, UID, restarted_room="salotto1") is False
 
     mocks["saved"].assert_not_awaited()
+
+
+# ── The question about the photo (1.1-bis) ────────────────────────────────────
+
+
+async def test_confirming_the_windows_closes_the_question() -> None:
+    update = ConfirmationUpdate.model_validate({"windows": [{"count": 3, "kind": "finestra"}]})
+    with _project({"bagno1": _with_windows(_stored_window())}, _draft()) as mocks:
+        await confirm_section(PID, UID, "bagno1", update)
+
+    mocks["closed"].assert_awaited_once()
+    assert mocks["closed"].await_args.args[1] == PID
+    assert mocks["closed"].await_args.kwargs == {"section_key": "bagno1"}
+
+
+async def test_confirming_a_measure_leaves_it_open() -> None:
+    with _project({"bagno1": BAGNO}, _draft()) as mocks:
+        await confirm_section(PID, UID, "bagno1", _measure("mq", 8))
+
+    mocks["closed"].assert_not_awaited()
