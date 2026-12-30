@@ -360,14 +360,101 @@ async def test_rejection_logs_are_rate_limited_and_never_leak_secret(
             assert attacker_guess not in str(rec.__dict__)
             assert enforced_secret not in str(rec.__dict__)
 
-        # Advance past the 60s window: next rejection reports 30 suppressed events.
+        # Advance past the 60s window: next rejection for the same verdict reports 30 suppressed events.
         now[0] += 61.0
-        await _run_asgi(mw, method="GET", path="/api/projects")
+        await _run_asgi(
+            mw,
+            method="GET",
+            path="/api/projects",
+            headers=[(b"x-syd-edge-secret", attacker_guess.encode())],
+        )
         after_window = [r for r in caplog.records if r.message == "edge_origin_rejected"]
         assert len(after_window) == 21
-        assert getattr(after_window[-1], "reason", None) == "missing"
+        assert getattr(after_window[-1], "reason", None) == "invalid"
         assert getattr(after_window[-1], "suppressed", None) == 30
-        assert getattr(after_window[-1], "suppressed_by_reason", None) == {"invalid": 30}
+
+
+async def test_missing_flood_does_not_suppress_invalid_or_duplicate_alerts(
+    enforced_secret, caplog: pytest.LogCaptureFixture
+):
+    now = [100.0]
+    mw = EdgeOriginMiddleware(_ok_app, clock=lambda: now[0], max_logs_per_window=5, log_window_seconds=60.0)
+
+    with caplog.at_level(logging.WARNING, logger="src.middleware.edge_origin"):
+        # Exhaust the `missing` bucket completely.
+        for _ in range(25):
+            status, _, _ = await _run_asgi(mw, method="GET", path="/api/content/portfolio")
+            assert status == 403
+
+        # `invalid` (secret drift) and `duplicate` must still emit on their own buckets.
+        await _run_asgi(
+            mw,
+            method="GET",
+            path="/api/projects",
+            headers=[(b"x-syd-edge-secret", b"wrong-secret")],
+        )
+        await _run_asgi(
+            mw,
+            method="GET",
+            path="/api/projects",
+            headers=[
+                (b"x-syd-edge-secret", enforced_secret.encode()),
+                (b"x-syd-edge-secret", b"dup"),
+            ],
+        )
+
+    records = [r for r in caplog.records if r.message == "edge_origin_rejected"]
+    reasons = [getattr(r, "reason", None) for r in records]
+    assert reasons.count("missing") == 5
+    assert reasons.count("invalid") == 1
+    assert reasons.count("duplicate") == 1
+
+
+async def test_rejection_log_redacts_dynamic_path_segments(
+    enforced_secret, caplog: pytest.LogCaptureFixture
+):
+    mw = EdgeOriginMiddleware(_ok_app)
+
+    with caplog.at_level(logging.WARNING, logger="src.middleware.edge_origin"):
+        await _run_asgi(mw, method="GET", path="/api/projects/guest_abc123/files")
+        await _run_asgi(mw, method="GET", path="/api/quote/sess_xyz987/pdf")
+        await _run_asgi(mw, method="GET", path="/api/content/portfolio")
+
+    records = [r for r in caplog.records if r.message == "edge_origin_rejected"]
+    paths = [getattr(r, "path", None) for r in records]
+    assert paths == [
+        "/api/projects/:id/files",
+        "/api/quote/:id/pdf",
+        "/api/content/portfolio",
+    ]
+    assert all("guest_abc123" not in str(r.__dict__) for r in records)
+    assert all("sess_xyz987" not in str(r.__dict__) for r in records)
+
+
+async def test_empty_raw_path_does_not_bypass_wire_check(enforced_secret):
+    assert is_exempt_origin_request("GET", "/health", b"") is False
+    mw = EdgeOriginMiddleware(_ok_app)
+    status, _, body = await _run_asgi(mw, method="GET", path="/health", raw_path=b"")
+    assert status == 403
+    assert json.loads(body)["error_code"] == "EDGE_ORIGIN_REQUIRED"
+
+
+async def test_head_rejection_sends_empty_body_with_content_length(
+    enforced_secret, monkeypatch: pytest.MonkeyPatch
+):
+    mw = EdgeOriginMiddleware(_ok_app)
+    status, headers, body = await _run_asgi(mw, method="HEAD", path="/api/health", raw_path=b"/api/health")
+    assert status == 403
+    assert body == b""
+    assert int(headers[b"content-length"]) > 0
+
+    monkeypatch.setattr(settings, "EDGE_PROXY_SECRET", None)
+    status_503, headers_503, body_503 = await _run_asgi(
+        mw, method="HEAD", path="/api/health", raw_path=b"/api/health"
+    )
+    assert status_503 == 503
+    assert body_503 == b""
+    assert int(headers_503[b"content-length"]) > 0
 
 
 # ── Full main.app integration (stack order, X-Request-ID, SecurityHeaders, CORS)

@@ -106,6 +106,7 @@ export function ChatInput({
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const attachButtonRef = useRef<HTMLButtonElement>(null);
     const inputValueRef = useRef(inputValue);
+    const justWarnedPasteRef = useRef(false);
     const focusCleanupRef = useRef<(() => void) | null>(null);
 
     const cameraInputRef = useRef<HTMLInputElement>(null);
@@ -287,6 +288,19 @@ export function ChatInput({
         if (clipboardFiles.length > 0) {
             e.preventDefault();
             void processSelectedFiles(clipboardFiles);
+            return;
+        }
+
+        const pastedText = e.clipboardData?.getData('text/plain');
+        if (pastedText) {
+            const target = e.currentTarget;
+            const start = target.selectionStart ?? inputValue.length;
+            const end = target.selectionEnd ?? inputValue.length;
+            const nextLength = inputValue.length - (end - start) + pastedText.length;
+            if (nextLength > MAX_MESSAGE_CHARS) {
+                justWarnedPasteRef.current = true;
+                setFileError(`Il messaggio può contenere al massimo ${MAX_MESSAGE_CHARS} caratteri.`);
+            }
         }
     };
 
@@ -341,7 +355,10 @@ export function ChatInput({
         }
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
-            if (!isSendDisabled) onSubmit(e);
+            if (!isSendDisabled) {
+                setFileError(null);
+                onSubmit(e);
+            }
         }
     };
 
@@ -588,7 +605,14 @@ export function ChatInput({
                         <textarea
                             ref={textareaRef}
                             value={inputValue}
-                            onChange={(e) => setInputValue(e.target.value)}
+                            onChange={(e) => {
+                                if (justWarnedPasteRef.current) {
+                                    justWarnedPasteRef.current = false;
+                                } else if (fileError) {
+                                    setFileError(null);
+                                }
+                                setInputValue(e.target.value);
+                            }}
                             onKeyDown={handleKeyDown}
                             onPaste={handlePaste}
                             onFocus={handleFocus}
@@ -648,6 +672,7 @@ export function ChatInput({
                                         <Button
                                             type="button"
                                             onClick={() => {
+                                                setFileError(null);
                                                 triggerHaptic();
                                                 onSubmit();
                                             }}

@@ -2,7 +2,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { logger } from '@/lib/logger';
 import { PASSKEY_DEVICE_COOKIE } from '@/lib/auth/passkey-device';
-import { EDGE_SECRET_HEADER, edgeProxySecret } from '@/lib/security/headers';
+import { appendBackendForwardHeaders } from '@/lib/security/headers';
 
 export const maxDuration = 60; // Standard duration for auth requests
 export const dynamic = 'force-dynamic';
@@ -38,46 +38,29 @@ async function handler(req: NextRequest, { params }: { params: Promise<{ path: s
 
     try {
         // 2. Prepare headers
-        // Forward Authorization and App Check headers to backend
-        const headers = new Headers();
+        // Forward Authorization, App Check, User-Agent, client IP, and edge secret
+        const forwardHeaders: Record<string, string> = {
+            'Content-Type': 'application/json',
+        };
         const authHeader = req.headers.get('Authorization');
-        const appCheckHeader = req.headers.get('X-Firebase-AppCheck');
-
         if (authHeader) {
-            headers.set('Authorization', authHeader);
+            forwardHeaders['Authorization'] = authHeader;
         }
-        if (appCheckHeader) {
-            headers.set('X-Firebase-AppCheck', appCheckHeader);
-        }
+        appendBackendForwardHeaders(req.headers, forwardHeaders);
 
         // 🚨 CRITICAL: Forward Origin and Host for WebAuthn RP_ID detection
         const origin = req.headers.get('origin');
         const host = req.headers.get('host');
-
         if (origin) {
             // Forward original origin (e.g. https://sydbioedilizia.vercel.app)
-            headers.set('Origin', origin);
+            forwardHeaders['Origin'] = origin;
         }
-
         if (host) {
             // Forward original host (e.g. sydbioedilizia.vercel.app)
-            headers.set('X-Forwarded-Host', host);
+            forwardHeaders['X-Forwarded-Host'] = host;
         }
 
-        // The backend rate-limits passkey calls per client IP. Without this every
-        // request would carry this function's IP and all users would share one
-        // bucket. Vercel sets x-forwarded-for itself, so the client cannot spoof it.
-        const clientIp = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
-        if (clientIp) {
-            headers.set('X-Forwarded-For', clientIp);
-        }
-        // SYD-SEC-06: without it the backend trusts only the last hop, this function's IP.
-        const edgeSecret = edgeProxySecret();
-        if (edgeSecret) {
-            headers.set(EDGE_SECRET_HEADER, edgeSecret);
-        }
-
-        headers.set('Content-Type', 'application/json');
+        const headers = new Headers(forwardHeaders);
 
         // 3. Extract body (if present)
         let body = null;

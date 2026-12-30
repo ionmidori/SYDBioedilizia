@@ -828,5 +828,47 @@ describe('ChatInput', () => {
             expect(updatedValue).toHaveLength(8000);
             expect(screen.getByText(/al massimo 8000 caratteri/i)).toBeInTheDocument();
         });
+
+        it('warns when pasted text exceeds 8000 chars and clears the alert on subsequent edit or submit', () => {
+            const onSubmit = jest.fn();
+            const setInputValue = jest.fn();
+            render(
+                <ChatInput
+                    {...defaultProps}
+                    inputValue="ciao"
+                    setInputValue={setInputValue}
+                    onSubmit={onSubmit}
+                />,
+            );
+            const textarea = screen.getByLabelText('Messaggio chat');
+
+            fireEvent.paste(textarea, {
+                clipboardData: {
+                    items: [],
+                    files: [],
+                    getData: (type: string) => (type === 'text/plain' ? 'x'.repeat(8005) : ''),
+                },
+            });
+            // Immediate synthetic change from the same paste keeps the warning visible
+            fireEvent.change(textarea, { target: { value: 'x'.repeat(8000) } });
+            expect(screen.getByText(/al massimo 8000 caratteri/i)).toBeInTheDocument();
+
+            // Subsequent user edit clears the alert
+            fireEvent.change(textarea, { target: { value: 'nuovo testo' } });
+            expect(screen.queryByText(/al massimo 8000 caratteri/i)).not.toBeInTheDocument();
+
+            // Re-trigger alert and verify submitting clears it
+            fireEvent.paste(textarea, {
+                clipboardData: {
+                    items: [],
+                    files: [],
+                    getData: (type: string) => (type === 'text/plain' ? 'y'.repeat(8005) : ''),
+                },
+            });
+            expect(screen.getByText(/al massimo 8000 caratteri/i)).toBeInTheDocument();
+            fireEvent.click(screen.getByLabelText('Invia messaggio'));
+            expect(onSubmit).toHaveBeenCalledTimes(1);
+            expect(screen.queryByText(/al massimo 8000 caratteri/i)).not.toBeInTheDocument();
+        });
     });
 });

@@ -21,6 +21,7 @@ import logging
 import re
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from src.core.client_ip import EdgeSecretVerdict, verify_edge_secret_headers
 from src.core.config import settings
@@ -51,6 +52,72 @@ _EXEMPT_POST_DISPATCH_RE: re.Pattern[str] = re.compile(
 _CONTROL_CHAR_RE: re.Pattern[str] = re.compile(r"[\x00-\x1f\x7f]")
 _METHOD_STRIP_RE: re.Pattern[str] = re.compile(r"[^A-Z]")
 
+# Known static route path segments: any other segment (UUIDs, non-UUID guest
+# session IDs, outbox IDs, arbitrary probe paths) is redacted to `:id` before
+# logging so unrouted middleware logs never leak user/session identifiers.
+_STATIC_PATH_SEGMENTS: frozenset[str] = frozenset({
+    "api",
+    "health",
+    "startup",
+    "ready",
+    "chat",
+    "chats",
+    "stream",
+    "clear",
+    "content",
+    "portfolio",
+    "testimonials",
+    "company-info",
+    "projects",
+    "quote",
+    "quotes",
+    "user",
+    "users",
+    "pdf",
+    "history",
+    "submit",
+    "proposal",
+    "passkey",
+    "register",
+    "authenticate",
+    "options",
+    "verify",
+    "check",
+    "credentials",
+    "me",
+    "sessions",
+    "revoke",
+    "guest-claim",
+    "ticket",
+    "internal",
+    "lifecycle",
+    "run",
+    "email",
+    "sweep",
+    "dispatch",
+    "webhooks",
+    "brevo",
+    "transcribe",
+    "upload",
+    "uploads",
+    "update-file-metadata",
+    "admin",
+    "dashboard",
+    "kpis",
+    "pricing",
+    "rooms",
+    "files",
+    "leads",
+    "outbox",
+    "feedback",
+    "consent",
+    "export",
+    "docs",
+    "redoc",
+    "openapi.json",
+    "favicon.ico",
+})
+
 _MAX_LOG_PATH_LENGTH = 120
 _MAX_LOG_METHOD_LENGTH = 16
 _LOG_WINDOW_SECONDS = 60.0
@@ -71,8 +138,8 @@ def is_exempt_origin_request(method: str, path: str, raw_path: bytes | None = No
     except UnicodeEncodeError:
         return False
 
-    # Reject any percent-encoding or wire/decoded mismatch (%2f, %2e, %68ealth, ...).
-    if raw_path:
+    # Reject any percent-encoding or wire/decoded mismatch (%2f, %2e, %68ealth, empty raw_path).
+    if raw_path is not None:
         wire_path = raw_path.split(b"?", 1)[0]
         if wire_path != path_bytes:
             return False
@@ -86,9 +153,17 @@ def is_exempt_origin_request(method: str, path: str, raw_path: bytes | None = No
     return False
 
 
-def _sanitize_log_path(path: str) -> str:
+def sanitize_log_path(path: str) -> str:
+    """Strip control characters and redact dynamic segments (e.g. session/project IDs) to `:id`."""
     cleaned = _CONTROL_CHAR_RE.sub("", path)
-    return clip_start(cleaned, _MAX_LOG_PATH_LENGTH)
+    if not cleaned:
+        return ""
+    segments = cleaned.split("/")
+    redacted = [
+        "" if seg == "" else (seg if seg in _STATIC_PATH_SEGMENTS else ":id")
+        for seg in segments
+    ]
+    return clip_start("/".join(redacted), _MAX_LOG_PATH_LENGTH)
 
 
 def _sanitize_log_method(method: str) -> str:
@@ -96,9 +171,17 @@ def _sanitize_log_method(method: str) -> str:
     return cleaned or "UNKNOWN"
 
 
+@dataclass
+class _VerdictBucket:
+    window_start: float
+    emitted: int = 0
+    suppressed: int = 0
+
+
 class _RejectionLogLimiter:
-    """Fixed-window per-instance log limiter to prevent Cloud Logging bill spikes
-    under direct *.run.app floods while preserving full incident visibility."""
+    """Fixed-window per-instance, per-verdict log limiter to prevent Cloud Logging
+    bill spikes under direct *.run.app floods without letting a `missing` flood
+    suppress `invalid` (secret-drift) or `duplicate` alerts."""
 
     def __init__(
         self,
@@ -110,16 +193,14 @@ class _RejectionLogLimiter:
         self._window_seconds = window_seconds
         self._max_per_window = max_per_window
         self._clock = clock
-        self._window_start = clock()
-        self._emitted = 0
-        self._suppressed: dict[str, int] = {}
+        self._buckets: dict[EdgeSecretVerdict, _VerdictBucket] = {}
         self._misconfigured_window_start: float | None = None
         self._misconfigured_suppressed = 0
 
     def record(self, verdict: EdgeSecretVerdict, *, method: str, path: str) -> None:
         now = self._clock()
         safe_method = _sanitize_log_method(method)
-        safe_path = _sanitize_log_path(path)
+        safe_path = sanitize_log_path(path)
 
         if verdict is EdgeSecretVerdict.MISCONFIGURED:
             if (
@@ -141,17 +222,20 @@ class _RejectionLogLimiter:
                 self._misconfigured_suppressed += 1
             return
 
-        prev_suppressed = 0
-        prev_by_reason: dict[str, int] = {}
-        if now - self._window_start >= self._window_seconds:
-            prev_suppressed = sum(self._suppressed.values())
-            prev_by_reason = dict(self._suppressed)
-            self._window_start = now
-            self._emitted = 0
-            self._suppressed.clear()
+        bucket = self._buckets.get(verdict)
+        if bucket is None:
+            bucket = _VerdictBucket(window_start=now)
+            self._buckets[verdict] = bucket
 
-        if self._emitted < self._max_per_window:
-            self._emitted += 1
+        prev_suppressed = 0
+        if now - bucket.window_start >= self._window_seconds:
+            prev_suppressed = bucket.suppressed
+            bucket.window_start = now
+            bucket.emitted = 0
+            bucket.suppressed = 0
+
+        if bucket.emitted < self._max_per_window:
+            bucket.emitted += 1
             extra = {
                 "event": "edge_origin_rejected",
                 "reason": verdict.value,
@@ -160,13 +244,19 @@ class _RejectionLogLimiter:
             }
             if prev_suppressed > 0:
                 extra["suppressed"] = prev_suppressed
-                extra["suppressed_by_reason"] = prev_by_reason
             logger.warning("edge_origin_rejected", extra=extra)
         else:
-            self._suppressed[verdict.value] = self._suppressed.get(verdict.value, 0) + 1
+            bucket.suppressed += 1
 
 
-async def _send_json_error(send: Send, *, status: int, error_code: str, message: str) -> None:
+async def _send_json_error(
+    send: Send,
+    *,
+    method: str,
+    status: int,
+    error_code: str,
+    message: str,
+) -> None:
     body = json.dumps(
         APIErrorResponse(error_code=error_code, message=message).model_dump()
     ).encode("utf-8")
@@ -180,7 +270,7 @@ async def _send_json_error(send: Send, *, status: int, error_code: str, message:
     })
     await send({
         "type": "http.response.body",
-        "body": body,
+        "body": b"" if method == "HEAD" else body,
         "more_body": False,
     })
 
@@ -231,6 +321,7 @@ class EdgeOriginMiddleware:
         if verdict is EdgeSecretVerdict.MISCONFIGURED:
             await _send_json_error(
                 send,
+                method=method,
                 status=503,
                 error_code="EDGE_ORIGIN_MISCONFIGURED",
                 message="Service temporarily unavailable.",
@@ -239,6 +330,7 @@ class EdgeOriginMiddleware:
 
         await _send_json_error(
             send,
+            method=method,
             status=403,
             error_code="EDGE_ORIGIN_REQUIRED",
             message="Access denied.",

@@ -23,21 +23,27 @@ jest.mock('@/lib/logger', () => ({
   logger: { debug: jest.fn(), warn: jest.fn(), error: jest.fn() },
 }));
 
-import { POST } from '../route';
+import { MAX_CHAT_BODY_BYTES, POST } from '../route';
 
-function makeChatRequest(headersInit: Record<string, string> = {}): Request {
+function makeChatRequest(
+  headersInit: Record<string, string> = {},
+  bodyPayload: unknown = {
+    sessionId: 'sess-1',
+    messages: [{ id: 'm1', role: 'user', parts: [{ type: 'text', text: 'ciao' }] }],
+  },
+): Request {
   const headers = new Headers({
     Authorization: 'Bearer test-jwt',
     ...headersInit,
   });
   const ac = new AbortController();
+  const raw = typeof bodyPayload === 'string' ? bodyPayload : JSON.stringify(bodyPayload);
   return {
     headers,
     signal: ac.signal,
-    json: async () => ({
-      sessionId: 'sess-1',
-      messages: [{ id: 'm1', role: 'user', parts: [{ type: 'text', text: 'ciao' }] }],
-    }),
+    body: null,
+    text: async () => raw,
+    json: async () => JSON.parse(raw),
   } as unknown as Request;
 }
 
@@ -122,5 +128,41 @@ describe('POST /api/chat proxy header forwarding', () => {
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     const forwardedHeaders = init.headers as Record<string, string>;
     expect(forwardedHeaders['X-Forwarded-For']).toBeUndefined();
+  });
+
+  it('rejects requests whose Content-Length exceeds MAX_CHAT_BODY_BYTES with 413', async () => {
+    const fetchMock = jest.fn();
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const res = await POST(
+      makeChatRequest({ 'content-length': String(MAX_CHAT_BODY_BYTES + 1) }),
+    );
+    expect(res.status).toBe(413);
+    const data = await res.json();
+    expect(data.error_code).toBe('PAYLOAD_TOO_LARGE');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects streamed bodies exceeding MAX_CHAT_BODY_BYTES without Content-Length with 413', async () => {
+    const fetchMock = jest.fn();
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const oversized = 'a'.repeat(MAX_CHAT_BODY_BYTES + 16);
+    const res = await POST(makeChatRequest({}, oversized));
+    expect(res.status).toBe(413);
+    const data = await res.json();
+    expect(data.error_code).toBe('PAYLOAD_TOO_LARGE');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects malformed JSON bodies with 400 INVALID_JSON', async () => {
+    const fetchMock = jest.fn();
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const res = await POST(makeChatRequest({}, '{not valid json'));
+    expect(res.status).toBe(400);
+    const data = await res.json();
+    expect(data.error_code).toBe('INVALID_JSON');
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

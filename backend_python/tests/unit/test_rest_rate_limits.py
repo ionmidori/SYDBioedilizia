@@ -9,12 +9,14 @@ Verifies that:
 """
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Iterator
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import main
 import pytest
+from fastapi import Request
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from google.cloud.storage import Bucket
@@ -62,10 +64,12 @@ def _as_registered(uid: str = "rate-limit-user") -> None:
         claims={"name": "Mario Rossi", "auth_time": int(time.time()) - 30},
     )
 
-    async def _verify() -> UserSession:
+    async def _verify(request: Request) -> UserSession:
+        request.state.uid = uid
         return session
 
-    async def _uid() -> str:
+    async def _uid(request: Request) -> str:
+        request.state.uid = uid
         return uid
 
     app.dependency_overrides[verify_token] = _verify
@@ -188,16 +192,44 @@ def test_update_file_metadata_rate_limit_without_request_param_collision(client:
 def test_internal_lifecycle_run_is_rate_limited_before_secret_verification(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """POST /internal/lifecycle/run throttles repeated unauthenticated probes at 10/minute per IP."""
+    """POST /internal/lifecycle/run throttles repeated unauthenticated probes at 10/minute per PEER IP
+    even when EDGE_PROXY_SECRET is unset and the caller rotates spoofed first XFF hops."""
     monkeypatch.setattr(main.settings, "LIFECYCLE_SECRET", "expected-secret-value")
+    monkeypatch.setattr(main.settings, "EDGE_PROXY_SECRET", None)
+    monkeypatch.setattr(main.settings, "EDGE_PROXY_SECRET_PREVIOUS", None)
 
     statuses = [
         client.post(
             "/internal/lifecycle/run",
-            headers={"X-Lifecycle-Secret": "wrong-guess", "X-Forwarded-For": "203.0.113.50"},
+            headers={
+                "X-Lifecycle-Secret": "wrong-guess",
+                "X-Forwarded-For": f"10.0.0.{idx}, 203.0.113.50",
+            },
         ).status_code
-        for _ in range(11)
+        for idx in range(11)
     ]
 
     assert statuses[:10] == [401] * 10
     assert statuses[10] == 429
+
+
+def test_rate_limit_handler_logs_route_template_not_raw_id(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    """rate_limit_exception_handler logs the matched route template, never raw path IDs."""
+    _as_registered("template-log-user")
+    secret_passkey_id = "secret_credential_id_999"
+
+    with (
+        caplog.at_level(logging.WARNING, logger="main"),
+        patch("src.api.routes.passkey._remove_passkey_sync", return_value=True),
+    ):
+        # DELETE /api/passkey/credentials/{passkey_id} is capped at 10/minute.
+        for _ in range(11):
+            resp = client.delete(f"/api/passkey/credentials/{secret_passkey_id}")
+
+    assert resp.status_code == 429
+    records = [r for r in caplog.records if getattr(r, "event", None) == "rate_limit_exceeded"]
+    assert records
+    assert getattr(records[-1], "path", None) == "/api/passkey/credentials/{passkey_id}"
+    assert secret_passkey_id not in str(records[-1].__dict__)

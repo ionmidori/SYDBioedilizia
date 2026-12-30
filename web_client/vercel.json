@@ -6,7 +6,7 @@
     "installCommand": "npm ci",
     "routes": [
         {
-            "src": "/api/py(/.*)?",
+            "src": "/api/py(?:/.*)?",
             "continue": true,
             "transforms": [
                 {
