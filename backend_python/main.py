@@ -3,12 +3,13 @@ from dotenv import load_dotenv
 load_dotenv(".env")  # Load .env into os.environ before any other imports (required by google-adk, google-genai)
 
 import asyncio
+import math
 import re
 import time
 import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from typing import Annotated, Any, cast
+from typing import Annotated, Any
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -22,7 +23,6 @@ from google.api_core.exceptions import (
     ServiceUnavailable,
 )
 from pydantic import BaseModel, Field, StringConstraints, ValidationError, field_validator, model_validator
-from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from src.auth.jwt_handler import verify_token
 from src.core.chat_timing import start_turn
@@ -157,10 +157,6 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="SYD Brain", version=APP_VERSION, lifespan=lifespan)
 app.state.limiter = limiter
-# slowapi's handler is typed (Request, RateLimitExceeded) -> Response; starlette's
-# add_exception_handler wants (Request, Exception) -> Response. The narrower exc
-# type is a stub incompatibility for this documented-correct registration.
-app.add_exception_handler(RateLimitExceeded, cast(Any, _rate_limit_exceeded_handler))
 
 # 🔒 CORS Middleware (Hardened)
 from fastapi.middleware.cors import CORSMiddleware
@@ -242,6 +238,34 @@ async def app_exception_handler(request: Request, exc: AppException):
         ).model_dump(),
         headers=headers or None,
     )
+
+@app.exception_handler(RateLimitExceeded)
+async def rate_limit_exception_handler(
+    request: Request,
+    exc: RateLimitExceeded,  # pyright: ignore[reportUnusedParameter]
+) -> JSONResponse:
+    """Return slowapi 429s in our standard APIErrorResponse envelope with Retry-After."""
+    retry_after = 60
+    view_limit = getattr(request.state, "view_rate_limit", None)
+    if isinstance(view_limit, tuple) and len(view_limit) == 2:
+        try:
+            window_stats = limiter.limiter.get_window_stats(view_limit[0], *view_limit[1])
+            retry_after = max(1, math.ceil(float(window_stats[0]) - time.time()))
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+            retry_after = 60
+    logger.warning(
+        "rate_limit_exceeded",
+        extra={"event": "rate_limit_exceeded", "path": request.url.path, "retry_after": retry_after},
+    )
+    return JSONResponse(
+        status_code=429,
+        content=APIErrorResponse(
+            error_code="RATE_LIMIT_EXCEEDED",
+            message="Troppe richieste ravvicinate. Attendi qualche istante e riprova.",
+        ).model_dump(),
+        headers={"Retry-After": str(retry_after)},
+    )
+
 
 # A location can hold a key chosen by the client (a dict of the body): cut in the log and the response.
 MAX_VALIDATION_LOC_LENGTH = 100

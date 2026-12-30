@@ -208,3 +208,26 @@ def test_legacy_origin_preflight_is_refused(client: TestClient, origin: str) -> 
     )
 
     assert "access-control-allow-origin" not in response.headers
+
+
+def test_rate_limit_exceeded_uses_api_error_envelope_with_retry_after_and_cors(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """slowapi 429 responses must follow the same APIErrorResponse + security + CORS contract."""
+    monkeypatch.setattr(main.limiter, "enabled", True)
+    main.limiter.reset()
+    try:
+        # GET /api/content/company-info is a public cached GET limited to 60/minute.
+        for _ in range(60):
+            ok = client.get("/api/content/company-info", headers={"Origin": ALLOWED_ORIGIN})
+            assert ok.status_code == 200, ok.text
+
+        throttled = client.get("/api/content/company-info", headers={"Origin": ALLOWED_ORIGIN})
+    finally:
+        main.limiter.reset()
+
+    body = _assert_envelope(throttled, 429, "RATE_LIMIT_EXCEEDED")
+    assert int(throttled.headers["retry-after"]) >= 1
+    assert throttled.headers["access-control-allow-origin"] == ALLOWED_ORIGIN
+    assert "60 per 1 minute" not in throttled.text
+    assert body["detail"] is None

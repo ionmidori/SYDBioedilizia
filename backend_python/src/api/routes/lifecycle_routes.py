@@ -28,9 +28,10 @@ from __future__ import annotations
 import logging
 import secrets
 
-from fastapi import APIRouter, Header, HTTPException, status
+from fastapi import APIRouter, Header, HTTPException, Request, status
 from pydantic import BaseModel
 from src.core.config import settings
+from src.core.rate_limit import limiter
 from src.db.firebase_client import get_async_firestore_client
 from src.schemas.admin_content import RetentionSummary
 from src.services.account_lifecycle_service import get_account_lifecycle_service
@@ -57,7 +58,9 @@ class LifecycleRunResponse(BaseModel):
     response_model=LifecycleRunResponse,
     summary="Run GDPR account lifecycle pass (Cloud Scheduler only)",
 )
+@limiter.limit("10/minute")
 async def run_lifecycle(
+    request: Request,  # pyright: ignore[reportUnusedParameter]  # required by slowapi
     x_lifecycle_secret: str | None = Header(None, alias="X-Lifecycle-Secret"),
 ) -> LifecycleRunResponse:
     """

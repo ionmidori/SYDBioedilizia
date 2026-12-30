@@ -22,6 +22,7 @@ const env = await initializeTestEnvironment({
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const IMG = { contentType: 'image/png' };
+const WEBP = { contentType: 'image/webp' };
 const PDF = { contentType: 'application/pdf' };
 const google = { firebase: { sign_in_provider: 'google.com' } };
 const anon = { firebase: { sign_in_provider: 'anonymous' } };
@@ -38,6 +39,7 @@ await env.withSecurityRulesDisabled(async (ctx) => {
 const owner = env.authenticatedContext('owner', google).storage();
 const other = env.authenticatedContext('attacker', google).storage();
 const anonOwner = env.authenticatedContext('owner', anon).storage();
+const anonSelf = env.authenticatedContext('anon-1', anon).storage();
 const guest = env.unauthenticatedContext().storage();
 
 const cases = [
@@ -72,9 +74,18 @@ const cases = [
   // user-uploads/{sessionId}
   ['owner reads own chat attachment', true, () => getBytes(ref(owner, 'user-uploads/p1/u.png'))],
   ['other reads chat attachment', false, () => getBytes(ref(other, 'user-uploads/p1/u.png'))],
-  // unchanged areas
-  ['owner writes own avatar', true, () => uploadBytes(ref(owner, 'users/owner/avatar.webp'), PNG, IMG)],
+  // users/{uid}/avatar.webp: non-anonymous owner only, valid image <= 5 MiB
+  ['owner writes own avatar (png)', true, () => uploadBytes(ref(owner, 'users/owner/avatar.webp'), PNG, IMG)],
+  ['owner writes own avatar (webp)', true, () => uploadBytes(ref(owner, 'users/owner/avatar.webp'), PNG, WEBP)],
+  ['owner writes own avatar at 5 MiB limit', true, () => uploadBytes(ref(owner, 'users/owner/avatar.webp'), new Uint8Array(5 * 1024 * 1024), WEBP)],
+  ['owner writes own avatar over 5 MiB', false, () => uploadBytes(ref(owner, 'users/owner/avatar.webp'), new Uint8Array(5 * 1024 * 1024 + 1), WEBP)],
+  ['owner writes own avatar with invalid MIME', false, () => uploadBytes(ref(owner, 'users/owner/avatar.webp'), PNG, PDF)],
+  ['owner deletes own avatar directly', false, () => deleteObject(ref(owner, 'users/owner/avatar.webp'))],
+  ['anonymous user writes own avatar', false, () => uploadBytes(ref(anonSelf, 'users/anon-1/avatar.webp'), PNG, WEBP)],
+  ['anonymous token with owner uid writes avatar', false, () => uploadBytes(ref(anonOwner, 'users/owner/avatar.webp'), PNG, IMG)],
   ['other writes avatar', false, () => uploadBytes(ref(other, 'users/owner/avatar.webp'), PNG, IMG)],
+  ['signed-out writes avatar', false, () => uploadBytes(ref(guest, 'users/owner/avatar.webp'), PNG, IMG)],
+  // unchanged areas
   ['signed-out reads upload', false, () => getBytes(ref(guest, 'projects/p1/uploads/a.png'))],
   ['default deny', false, () => getBytes(ref(owner, 'elsewhere/x.png'))],
 ];

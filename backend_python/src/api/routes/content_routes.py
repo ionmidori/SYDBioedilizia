@@ -72,7 +72,9 @@ async def get_approved_testimonials(
 
 
 @router.post("/testimonials", status_code=201)
+@limiter.limit("5/hour")
 async def submit_testimonial(
+    request: Request,  # pyright: ignore[reportUnusedParameter]  # required by slowapi
     body: TestimonialSubmit,
     user_session: UserSession = Depends(verify_token),
 ):

@@ -5,13 +5,14 @@ Allows users to correct AI-assigned metadata (room type, status).
 import re
 from typing import Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from google.api_core.exceptions import GoogleAPIError
 from google.auth.exceptions import GoogleAuthError
 from pydantic import BaseModel, Field, field_validator, model_validator
 from src.auth.jwt_handler import get_current_user_id
 from src.core.exceptions import ChatFrozen, PermissionDenied, ResourceNotFound, ServiceError
 from src.core.logger import get_logger
+from src.core.rate_limit import limiter
 from src.db.firebase_client import get_storage_client
 from src.db.projects.freeze import is_frozen
 from src.schemas.room import RoomType
@@ -66,9 +67,11 @@ def _patch_blob_metadata(file_path: str, update: dict[str, str]) -> bool:
 
 
 @router.post("/update-file-metadata")
+@limiter.limit("30/minute")
 async def update_file_metadata(
-    request: UpdateMetadataRequest,
-    user_id: str = Depends(get_current_user_id)
+    request: Request,  # pyright: ignore[reportUnusedParameter]  # required by slowapi
+    body: UpdateMetadataRequest,
+    user_id: str = Depends(get_current_user_id),
 ):
     """
     Update custom metadata (room, status) of one media file of the caller's project.
@@ -81,15 +84,15 @@ async def update_file_metadata(
     """
     # Checked before any I/O: a path outside the project is refused without
     # revealing whether it exists.
-    if not request.file_path.startswith(media_prefixes(request.project_id)):
+    if not body.file_path.startswith(media_prefixes(body.project_id)):
         logger.warning("[UpdateMetadata] Refused: file outside the project's media folders")
         raise PermissionDenied("You don't have permission to edit this file")
 
-    update = {k: v for k, v in (("room", request.room), ("status", request.status)) if v is not None}
+    update = {k: v for k, v in (("room", body.room), ("status", body.status)) if v is not None}
 
     try:
         try:
-            project = await run_in_threadpool(project_document, request.project_id)
+            project = await run_in_threadpool(project_document, body.project_id)
         except ProjectNotFoundError as e:
             raise ResourceNotFound("Project not found") from e
         if project_owner(project) != user_id:
@@ -99,7 +102,7 @@ async def update_file_metadata(
         if is_frozen(project):
             raise ChatFrozen()
 
-        if not await run_in_threadpool(_patch_blob_metadata, request.file_path, update):
+        if not await run_in_threadpool(_patch_blob_metadata, body.file_path, update):
             raise ResourceNotFound("File not found in storage")
     except (GoogleAPIError, GoogleAuthError) as e:
         logger.error(f"[UpdateMetadata] Firebase call failed: {type(e).__name__}")
@@ -108,6 +111,6 @@ async def update_file_metadata(
     logger.info(f"[UpdateMetadata] Updated fields: {sorted(update)}")
     return {
         "success": True,
-        "file_path": request.file_path,
+        "file_path": body.file_path,
         "updated_metadata": update,
     }

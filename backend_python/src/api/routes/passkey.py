@@ -522,7 +522,11 @@ async def verify_authentication(
 
 
 @router.get("/check")
-async def check_has_passkeys(uid: str = Depends(get_current_user_id)):
+@limiter.limit("60/minute")
+async def check_has_passkeys(
+    request: Request,  # pyright: ignore[reportUnusedParameter]  # required by slowapi
+    uid: str = Depends(get_current_user_id),
+):
     """Check if the authenticated user has any registered passkeys."""
     try:
         db = get_firestore_client()

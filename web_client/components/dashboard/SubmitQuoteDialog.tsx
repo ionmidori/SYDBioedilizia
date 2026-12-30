@@ -31,6 +31,7 @@ const ERROR_MESSAGES: Record<string, string> = {
     PERMISSION_DENIED: 'Accedi con il tuo account per inviare la richiesta.',
     PROPOSAL_NOT_PENDING: 'Non c’è nessuna modifica da inviare: forse l’hai già inviata.',
     QUOTE_NO_LONGER_PENDING: 'Il preventivo è cambiato nel frattempo: scrivi di nuovo la modifica in chat.',
+    RATE_LIMIT_EXCEEDED: 'Troppi tentativi ravvicinati. Riprova tra qualche minuto.',
 };
 
 function submitErrorMessage(error: unknown): string {
