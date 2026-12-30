@@ -92,6 +92,8 @@ export const packageChoiceStateSchema = z.object({
   confirmed: z.boolean(),
   // Nobody said it: the package's own default is shown.
   defaulted: z.boolean().default(false),
+  // Read from the photo, the client has not said it.
+  from_photo: z.boolean().default(false),
   options: z.array(packageOptionSchema),
 });
 export type PackageChoiceState = z.infer<typeof packageChoiceStateSchema>;

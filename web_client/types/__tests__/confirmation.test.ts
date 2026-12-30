@@ -208,7 +208,9 @@ describe('package choices (L5, PR 5)', () => {
       ...STATE,
       sections: [{ ...STATE.sections[0], package_choices: [{ ...CHOICE, label: 'Posa', confirmed: false, options: [] }] }],
     };
-    expect(confirmationStateSchema.parse(state).sections[0].package_choices[0].defaulted).toBe(false);
+    expect(confirmationStateSchema.parse(state).sections[0].package_choices[0]).toMatchObject({
+      defaulted: false, from_photo: false,
+    });
   });
 });
 

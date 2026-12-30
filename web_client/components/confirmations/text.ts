@@ -43,9 +43,12 @@ export const SOURCE_LABEL: Record<MeasureSource, string> = {
 };
 
 /** Where the option of a package comes from, while the client has not confirmed it. */
-export function packageChoiceNote({ confirmed, defaulted }: Pick<PackageChoiceState, 'confirmed' | 'defaulted'>) {
+export function packageChoiceNote(
+  { confirmed, defaulted, from_photo }: Pick<PackageChoiceState, 'confirmed' | 'defaulted' | 'from_photo'>,
+) {
   if (defaulted) return 'scelta predefinita';
-  return confirmed ? undefined : SOURCE_LABEL.brief;
+  if (confirmed) return undefined;
+  return from_photo ? SOURCE_LABEL.photo : SOURCE_LABEL.brief;
 }
 
 /** A side as the client reads it ("1,20"). */
