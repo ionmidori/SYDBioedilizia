@@ -29,6 +29,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   model helpers.
 
 ### Fixed
+- **Video-only messages in chat**: sending a video without text now goes through instead of being
+  silently blocked after clearing the composer preview.
+- **Videos and PDFs in the gallery viewer**: videos now play in a native player with inline mobile
+  playback outside the zoom gesture container, and PDFs show a clean document panel with an open or
+  download action instead of a broken image element.
+- **Video upload size limit**: aligned client-side video validation and chat menu copy from 50 MB
+  to 100 MB to match the upload schema and backend limit.
 - **Card choices nobody said**: the analysis now says where each floor, wall, window or boiler
   choice comes from, and one without the client's words (or, for the walls only, the photo) falls back
   to the saved choice or to the default, and the technician is told. Before, such a choice could change

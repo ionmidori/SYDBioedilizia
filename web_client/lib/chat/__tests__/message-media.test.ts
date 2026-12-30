@@ -1,5 +1,5 @@
 import type { UploadItem, ImageMediaAsset, VideoMediaAsset, DocumentMediaAsset } from '@/types/media';
-import { buildMediaPayload } from '../message-media';
+import { buildMediaPayload, hasTurnMedia } from '../message-media';
 
 function makeImageUpload(overrides: Partial<ImageMediaAsset> = {}): UploadItem {
     const serverData: ImageMediaAsset = {
@@ -182,5 +182,33 @@ describe('buildMediaPayload — room of the uploads (Phase 138)', () => {
             fileSize: 4096,
             originalFileName: 'pianta.pdf',
         });
+    });
+});
+
+describe('hasTurnMedia', () => {
+    it('returns false when text-only (no attachments, no videoFileUris)', () => {
+        expect(hasTurnMedia()).toBe(false);
+        expect(hasTurnMedia([], {})).toBe(false);
+        expect(hasTurnMedia([], { videoFileUris: [] })).toBe(false);
+    });
+
+    it('returns true for URL attachments (images or PDFs)', () => {
+        expect(hasTurnMedia(['https://cdn.example.com/a.jpg'])).toBe(true);
+    });
+
+    it('returns true for video-only turns with empty attachments', () => {
+        expect(hasTurnMedia([], { videoFileUris: ['gs://bucket/video.mp4'] })).toBe(true);
+        expect(hasTurnMedia(undefined, { videoFileUris: ['files/vid-1'] })).toBe(true);
+    });
+
+    it('returns true for URL arrays inside data (mediaUrls, imageUrls)', () => {
+        expect(hasTurnMedia([], { mediaUrls: ['https://cdn.example.com/a.jpg'] })).toBe(true);
+        expect(hasTurnMedia([], { imageUrls: ['https://cdn.example.com/b.jpg'] })).toBe(true);
+    });
+
+    it('returns false when videoFileUris contains only invalid or blank entries', () => {
+        expect(hasTurnMedia([], { videoFileUris: 'gs://bucket/video.mp4' })).toBe(false);
+        expect(hasTurnMedia([], { videoFileUris: ['', '   '] })).toBe(false);
+        expect(hasTurnMedia([], { videoFileUris: [null, undefined, 123] })).toBe(false);
     });
 });

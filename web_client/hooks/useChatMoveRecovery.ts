@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { isChatMovedError } from '@/lib/chat/chat-moved';
+import { hasTurnMedia } from '@/lib/chat/message-media';
 
 /** What `sendMessage` was called with: enough to send the same turn again. */
 export interface SentTurn {
@@ -26,14 +27,8 @@ interface UseChatMoveRecoveryOptions {
     lastTurn: () => SentTurn | null;
 }
 
-const MEDIA_FIELDS = ['mediaUrls', 'imageUrls', 'videoFileUris'] as const;
-
 export function hasMedia({ attachments, data }: SentTurn): boolean {
-    if (attachments?.length) return true;
-    return MEDIA_FIELDS.some((field) => {
-        const value = data?.[field];
-        return Array.isArray(value) && value.length > 0;
-    });
+    return hasTurnMedia(attachments, data);
 }
 
 /** The turn's room belonged to the old chat: the new chat's active room is used. */

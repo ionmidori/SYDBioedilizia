@@ -24,6 +24,22 @@ export type ChatMediaPayload = {
     roomId?: string;
 };
 
+const TURN_MEDIA_FIELDS = ['mediaUrls', 'imageUrls', 'videoFileUris'] as const;
+
+function hasNonEmptyString(value: unknown): boolean {
+    return Array.isArray(value) && value.some((entry) => typeof entry === 'string' && entry.trim().length > 0);
+}
+
+/**
+ * True when a chat turn carries any non-empty media attachment — either URL-based
+ * (images, PDFs) in `attachments` or `data.mediaUrls`/`data.imageUrls`, or
+ * Gemini/GCS video URIs in `data.videoFileUris`.
+ */
+export function hasTurnMedia(attachments?: readonly string[], data?: Record<string, unknown>): boolean {
+    if (hasNonEmptyString(attachments)) return true;
+    return TURN_MEDIA_FIELDS.some((field) => hasNonEmptyString(data?.[field]));
+}
+
 /**
  * `roomId` is the active room; when the uploads were filed in a room, the turn
  * goes to that room instead (the chip may have moved since the upload).

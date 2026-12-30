@@ -22,6 +22,7 @@ import { GlobalAuthListener } from '@/components/auth/GlobalAuthListener';
 import { logger } from '@/lib/logger';
 import { chatClearApi } from '@/lib/chat-clear-api';
 import { markChatFinish, markChatFirstText, markChatSend } from '@/lib/chat/latency';
+import { hasTurnMedia } from '@/lib/chat/message-media';
 import { isChatFrozenError } from '@/lib/chat/chat-moved';
 import { hasVisibleText } from '@/lib/chat/message-text';
 import { getMessageText, WELCOME_MESSAGE } from '@/lib/chat/messages';
@@ -222,8 +223,12 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         const trimmed = content.trim();
         const hasAttachments = attachments && attachments.length > 0;
 
-        if ((!trimmed || trimmed === '...') && !hasAttachments) {
-            console.warn('[ChatProvider] Blocked empty/invalid message send:', { content, attachments });
+        if ((!trimmed || trimmed === '...') && !hasTurnMedia(attachments, data)) {
+            console.warn('[ChatProvider] Blocked empty/invalid message send:', {
+                content,
+                attachments,
+                videoFileUrisCount: Array.isArray(data?.videoFileUris) ? data.videoFileUris.length : 0,
+            });
             return;
         }
         // The chat id is not known yet (the input is disabled meanwhile).
