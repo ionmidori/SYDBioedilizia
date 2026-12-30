@@ -542,6 +542,8 @@ async def complete_signed_upload(
         await _delete_pending_best_effort(db, target_id, body.upload_id)
         raise
     except BaseException:
+        if final_path is not None:
+            await asyncio.to_thread(_delete_blob_best_effort_sync, final_path)
         await asyncio.to_thread(_delete_blob_best_effort_sync, staging_path)
         await _delete_pending_best_effort(db, target_id, body.upload_id)
         await release_quota(user_session.uid, tool_name, reservation)

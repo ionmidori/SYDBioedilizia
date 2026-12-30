@@ -106,8 +106,9 @@ export function useUpload(options: UseUploadOptions = {}) {
     } = options;
     const { user, refreshToken, signInAnonymously } = useAuth();
 
-    // State: Record of uploads keyed by ID
+    // State: Record of uploads keyed by ID (mirrored in a ref to avoid stale closures in retry/clear)
     const [uploads, setUploads] = useState<Record<string, UploadItem>>({});
+    const uploadsRef = useRef<Record<string, UploadItem>>({});
     const onItemSuccessRef = useRef(onItemSuccess);
     useEffect(() => {
         onItemSuccessRef.current = onItemSuccess;
@@ -169,7 +170,12 @@ export function useUpload(options: UseUploadOptions = {}) {
     const updateItem = useCallback(
         (id: string, partial: Partial<UploadItem>) => {
             // A file removed meanwhile (by the user, or by a change of chat) does not come back.
-            setUploads((prev) => (prev[id] ? { ...prev, [id]: { ...prev[id], ...partial } } : prev));
+            setUploads((prev) => {
+                if (!prev[id]) return prev;
+                const next = { ...prev, [id]: { ...prev[id], ...partial } };
+                uploadsRef.current = next;
+                return next;
+            });
         },
         []
     );
@@ -588,7 +594,11 @@ export function useUpload(options: UseUploadOptions = {}) {
             [...rejectedFiles, ...validFiles].forEach((item) => {
                 newUploads[item.id] = item;
             });
-            setUploads((prev) => ({ ...prev, ...newUploads }));
+            setUploads((prev) => {
+                const next = { ...prev, ...newUploads };
+                uploadsRef.current = next;
+                return next;
+            });
 
             validFiles.forEach((item) => processUpload(item));
         },
@@ -614,6 +624,7 @@ export function useUpload(options: UseUploadOptions = {}) {
 
             const next = { ...prev };
             delete next[id];
+            uploadsRef.current = next;
             return next;
         });
     }, []);
@@ -624,29 +635,23 @@ export function useUpload(options: UseUploadOptions = {}) {
 
     const retryUpload = useCallback(
         (id: string) => {
-            setUploads((prev) => {
-                const item = prev[id];
-                if (!item || item.status !== 'error') return prev;
+            const current = uploadsRef.current[id];
+            if (!current || current.status !== 'error') return;
 
-                return {
-                    ...prev,
-                    [id]: {
-                        ...item,
-                        status: 'idle' as UploadStatus,
-                        progress: 0,
-                        error: undefined,
-                        retryable: undefined,
-                        abortController: undefined,
-                    },
-                };
-            });
+            const resetItem: UploadItem = {
+                ...current,
+                status: 'idle' as UploadStatus,
+                progress: 0,
+                error: undefined,
+                retryable: undefined,
+                abortController: undefined,
+            };
 
-            setTimeout(() => {
-                const item = uploads[id];
-                if (item) processUpload(item);
-            }, 0);
+            uploadsRef.current = { ...uploadsRef.current, [id]: resetItem };
+            setUploads((prev) => (prev[id] ? { ...prev, [id]: resetItem } : prev));
+            void processUpload(resetItem);
         },
-        [uploads, processUpload]
+        [processUpload]
     );
 
     // ==========================================================================
@@ -654,12 +659,13 @@ export function useUpload(options: UseUploadOptions = {}) {
     // ==========================================================================
 
     const clearAll = useCallback(() => {
-        Object.values(uploads).forEach((item) => {
+        Object.values(uploadsRef.current).forEach((item) => {
             if (item.abortController) item.abortController.abort();
             if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
         });
+        uploadsRef.current = {};
         setUploads({});
-    }, [uploads]);
+    }, []);
 
     // ==========================================================================
     // COMPUTED VALUES

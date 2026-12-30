@@ -212,10 +212,12 @@ async def test_delete_file_rejects_foreign_project_and_missing_file(env) -> None
 
     forbidden = await _call("DELETE", "/api/projects/foreign/files/f1")
     missing = await _call("DELETE", f"/api/projects/{PID}/files/does-not-exist")
+    reserved = await _call("DELETE", f"/api/projects/{PID}/files/__reserved__")
 
     assert forbidden.status_code == 403
     assert missing.status_code == 404
     assert missing.json()["error_code"] == "FILE_NOT_FOUND"
+    assert reserved.status_code == 422
     bucket.blob.assert_not_called()
 
 

@@ -704,4 +704,29 @@ describe('useUpload', () => {
             global.fetch = origFetch;
         }
     });
+
+    it('guards retryUpload against rapid double-clicks so duplicate uploads never start', async () => {
+        const { result } = renderHook(() => useUpload({ sessionId: 's1' }));
+
+        await act(async () => {
+            await result.current.addFiles([new File(['img'], 'foto.jpg', { type: 'image/jpeg' })]);
+        });
+        await waitFor(() => expect(MockXHR.instances).toHaveLength(1));
+
+        await act(async () => {
+            MockXHR.instances[0].simulateError();
+        });
+        await waitFor(() => {
+            expect(Object.values(result.current.uploads)[0]?.status).toBe('error');
+        });
+
+        const uploadId = Object.keys(result.current.uploads)[0];
+        await act(async () => {
+            result.current.retryUpload(uploadId);
+            result.current.retryUpload(uploadId);
+        });
+
+        await waitFor(() => expect(MockXHR.instances).toHaveLength(2));
+        expect(MockXHR.instances).toHaveLength(2);
+    });
 });

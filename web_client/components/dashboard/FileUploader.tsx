@@ -165,7 +165,15 @@ export function FileUploader({ projectId, roomId = null, onUploadComplete, maxFi
 
             setStagedFiles((prev) => {
                 const remainingSlots = Math.max(0, maxFiles - uploadItems.length - prev.length);
-                return [...prev, ...nextStaged.slice(0, remainingSlots)];
+                const accepted = nextStaged.slice(0, remainingSlots);
+                const discarded = nextStaged.slice(remainingSlots);
+                for (const item of discarded) {
+                    if (item.preview) {
+                        URL.revokeObjectURL(item.preview);
+                        previewUrlsRef.current.delete(item.preview);
+                    }
+                }
+                return [...prev, ...accepted];
             });
         },
         [maxFiles, uploadItems.length]

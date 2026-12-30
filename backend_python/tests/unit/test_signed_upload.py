@@ -473,3 +473,67 @@ async def test_multipart_image_rolls_back_blob_and_quota_when_save_metadata_fail
     assert resp.json()["error_code"] == "FILE_METADATA_SAVE_FAILED"
     rollback.assert_called_once()
     release.assert_awaited_once()
+
+
+async def test_signed_upload_rolls_back_final_blob_if_patch_fails_after_copy_blob(ctx) -> None:
+    _, bucket, repo, _, release, _ = ctx
+
+    init = await _post(
+        "/api/upload/signed/init",
+        json={
+            "session_id": PID,
+            "media_kind": "image",
+            "filename": "bagno.png",
+            "mime_type": "image/png",
+            "size_bytes": len(_PNG),
+        },
+    )
+    upload_id = init.json()["upload_id"]
+    staging_path = f"upload-staging/{PID}/{upload_id}.png"
+    final_path = f"user-uploads/{PID}/{upload_id}.png"
+    bucket.blobs[staging_path] = _FakeStagedBlob(_PNG)
+
+    orig_copy = bucket.copy_blob
+
+    def _copy_then_fail_patch(source, dest_bucket, new_name: str, **kwargs):
+        copied = orig_copy(source, dest_bucket, new_name, **kwargs)
+        copied.patch = MagicMock(side_effect=RuntimeError("transient GCS patch error"))  # type: ignore[method-assign]
+        return copied
+
+    bucket.copy_blob = _copy_then_fail_patch  # type: ignore[method-assign]
+
+    complete = await _post("/api/upload/signed/complete", json={"session_id": PID, "upload_id": upload_id})
+    assert complete.status_code == 500
+    assert final_path not in bucket.blobs
+    assert staging_path not in bucket.blobs
+    repo.save_file_metadata.assert_not_awaited()
+    release.assert_awaited_once()
+
+
+async def test_upload_routes_invoke_charge_unattested(ctx) -> None:
+    with (
+        patch("src.api.routes.upload.charge_unattested") as charge,
+        patch("src.api.routes.upload.reserve_quota", new=AsyncMock(return_value=QuotaReservation(QuotaDecision(True, 5, utc_now()), utc_now()))),
+        patch("src.api.routes.upload._firebase_upload", return_value=("https://signed", "https://signed")),
+    ):
+        init = await _post(
+            "/api/upload/signed/init",
+            json={
+                "session_id": PID,
+                "media_kind": "video",
+                "filename": "tour.mp4",
+                "mime_type": "video/mp4",
+                "size_bytes": len(_MP4),
+            },
+        )
+        img = await _post(
+            "/api/upload/image",
+            data={"session_id": PID},
+            files={"file": ("photo.png", _PNG, "image/png")},
+        )
+
+    assert init.status_code == 200, init.text
+    assert img.status_code == 200, img.text
+    charged_keys = [call.args[1] for call in charge.call_args_list]
+    assert "src.api.routes.upload.signed_upload_init" in charged_keys
+    assert "src.api.routes.upload.upload_image" in charged_keys

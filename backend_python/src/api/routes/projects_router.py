@@ -162,7 +162,8 @@ async def delete_project_file(
     """
     if not is_safe_id(session_id):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid project identifier")
-    if not file_id or file_id in (".", "..") or "/" in file_id or len(file_id) > 300:
+    is_reserved_id = file_id.startswith("__") and file_id.endswith("__")
+    if not file_id or file_id in (".", "..") or is_reserved_id or "/" in file_id or len(file_id) > 300:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid file identifier")
 
     user_id = user_session.uid
