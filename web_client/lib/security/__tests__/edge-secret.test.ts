@@ -68,7 +68,13 @@ describe('buildBackendServerHeaders (SSR / ISR fetches)', () => {
 describe('vercel.json /api/py rewrite', () => {
   it('deletes any client-supplied edge secret before setting it from the environment', () => {
     const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../vercel.json'), 'utf8'));
-    const route = config.routes.find((r: { src: string }) => r.src === '/api/py(/.*)?');
+    const route = config.routes.find((r: { src: string }) => r.src === '/api/py(?:/.*)?');
+    expect(route).toBeDefined();
+
+    const pattern = new RegExp(`^${route.src}$`);
+    expect(pattern.test('/api/py')).toBe(true);
+    expect(pattern.test('/api/py/health')).toBe(true);
+    expect(pattern.test('/api/pyfoo')).toBe(false);
 
     const deleteTransform = {
       type: 'request.headers',
