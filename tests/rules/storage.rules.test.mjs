@@ -38,6 +38,7 @@ await env.withSecurityRulesDisabled(async (ctx) => {
     'renders/p2/r.png',
     'portfolio/p.webp',
     'upload-staging/p1/staged.mp4',
+    'users/owner/avatar.webp',
   ]) {
     await uploadBytes(ref(st, p), PNG, IMG);
   }
@@ -89,6 +90,10 @@ const cases = [
   ['owner reads own chat attachment', true, () => getBytes(ref(owner, 'user-uploads/p1/u.png'))],
   ['other reads chat attachment', false, () => getBytes(ref(other, 'user-uploads/p1/u.png'))],
   // users/{uid}/avatar.webp: non-anonymous owner only, valid image <= 5 MiB
+  ['owner reads own avatar', true, () => getBytes(ref(owner, 'users/owner/avatar.webp'))],
+  ['other reads avatar', false, () => getBytes(ref(other, 'users/owner/avatar.webp'))],
+  ['anonymous token with owner uid reads avatar', false, () => getBytes(ref(anonOwner, 'users/owner/avatar.webp'))],
+  ['signed-out reads avatar', false, () => getBytes(ref(guest, 'users/owner/avatar.webp'))],
   ['owner writes own avatar (png)', true, () => uploadBytes(ref(owner, 'users/owner/avatar.webp'), PNG, IMG)],
   ['owner writes own avatar (webp)', true, () => uploadBytes(ref(owner, 'users/owner/avatar.webp'), PNG, WEBP)],
   ['owner writes own avatar at 5 MiB limit', true, () => uploadBytes(ref(owner, 'users/owner/avatar.webp'), new Uint8Array(5 * 1024 * 1024), WEBP)],

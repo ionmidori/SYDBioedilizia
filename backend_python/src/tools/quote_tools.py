@@ -15,7 +15,7 @@ from google.cloud.storage.exceptions import DataCorruption
 from google.genai import errors as genai_errors
 from google.genai import types as genai_types
 from pydantic import BaseModel, Field, ValidationError
-from src.core.chat_timing import record_genai_usage
+from src.core.chat_timing import is_max_tokens, record_genai_usage
 from src.core.config import settings
 from src.core.exceptions import ChatFrozen
 from src.core.models import ModelRole, build_thinking_config, get_genai_client, get_max_output_tokens, get_model_id
@@ -537,6 +537,9 @@ async def _compare_with_render(photo_ref: str, render_ref: str, session_id: str)
         ),
     )
     record_genai_usage("structural_delta", model, (time.perf_counter() - started) * 1000, response)
+    if is_max_tokens(response):
+        logger.warning("[StructuralVision] Structural delta truncated at max_output_tokens, discarding.")
+        return ""
 
     text = ""
     content = response.candidates[0].content if response.candidates else None

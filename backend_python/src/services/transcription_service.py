@@ -17,7 +17,7 @@ from google.auth.exceptions import GoogleAuthError
 from google.genai import errors as genai_errors
 from google.genai import types
 
-from src.core.chat_timing import record_genai_usage
+from src.core.chat_timing import is_max_tokens, record_genai_usage
 from src.core.config import settings
 from src.core.exceptions import (
     AudioEmptyError,
@@ -106,6 +106,16 @@ async def transcribe_audio(
                 config=config,
             )
         record_genai_usage("transcription", model_id, (time.perf_counter() - started_at) * 1000, response)
+        if is_max_tokens(response):
+            outcome = "truncated"
+            logger.warning(
+                "[Transcribe] Vertex AI transcription truncated at max_output_tokens",
+                extra={
+                    "event": "voice_transcription_truncated",
+                    "location": settings.TRANSCRIBE_LOCATION,
+                },
+            )
+            raise TranscriptionServiceError()
         transcript = (response.text or "").strip()
         outcome = "ok" if transcript else "empty"
         latency_ms = max(0, round((time.perf_counter() - started_at) * 1000))

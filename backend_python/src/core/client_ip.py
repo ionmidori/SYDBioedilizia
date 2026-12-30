@@ -101,18 +101,33 @@ def single_edge_secret(values: Sequence[str]) -> str | None:
     return values[0] if len(values) == 1 else None
 
 
-def single_edge_secret_bytes(raw_headers: Sequence[tuple[bytes, bytes]]) -> str | None:
-    """Extract a lone, well-formed X-SYD-Edge-Secret header from raw ASGI headers."""
+def _extract_edge_secret_header(
+    raw_headers: Sequence[tuple[bytes, bytes]],
+) -> tuple[EdgeSecretVerdict | None, str | None]:
+    """Extract and validate the syntactic shape of X-SYD-Edge-Secret from raw ASGI headers.
+
+    Returns ``(None, decoded_value)`` when exactly one well-formed UTF-8 value is
+    present, or ``(verdict, None)`` for MISSING / DUPLICATE / INVALID.
+    """
     values = [value for name, value in raw_headers if name.lower() == EDGE_SECRET_HEADER_BYTES]
-    if len(values) != 1:
-        return None
+    if not values:
+        return EdgeSecretVerdict.MISSING, None
+    if len(values) > 1:
+        return EdgeSecretVerdict.DUPLICATE, None
+
     raw_value = values[0]
     if not raw_value or len(raw_value) > _MAX_SECRET_LENGTH or _has_control_bytes(raw_value):
-        return None
+        return EdgeSecretVerdict.INVALID, None
     try:
-        return raw_value.decode("utf-8")
+        return None, raw_value.decode("utf-8")
     except UnicodeDecodeError:
-        return None
+        return EdgeSecretVerdict.INVALID, None
+
+
+def single_edge_secret_bytes(raw_headers: Sequence[tuple[bytes, bytes]]) -> str | None:
+    """Extract a lone, well-formed X-SYD-Edge-Secret header from raw ASGI headers."""
+    _, decoded = _extract_edge_secret_header(raw_headers)
+    return decoded
 
 
 def _secret_matches(presented: str | None, expected: tuple[str, ...]) -> bool:
@@ -138,19 +153,9 @@ def verify_edge_secret_headers(
     if not expected:
         return EdgeSecretVerdict.MISCONFIGURED
 
-    values = [value for name, value in raw_headers if name.lower() == EDGE_SECRET_HEADER_BYTES]
-    if not values:
-        return EdgeSecretVerdict.MISSING
-    if len(values) > 1:
-        return EdgeSecretVerdict.DUPLICATE
-
-    raw_value = values[0]
-    if not raw_value or len(raw_value) > _MAX_SECRET_LENGTH or _has_control_bytes(raw_value):
-        return EdgeSecretVerdict.INVALID
-    try:
-        presented = raw_value.decode("utf-8")
-    except UnicodeDecodeError:
-        return EdgeSecretVerdict.INVALID
+    error_verdict, presented = _extract_edge_secret_header(raw_headers)
+    if error_verdict is not None:
+        return error_verdict
 
     return EdgeSecretVerdict.VALID if _secret_matches(presented, expected) else EdgeSecretVerdict.INVALID
 
@@ -160,12 +165,18 @@ def resolve_client_ip(
     edge_secret: str | None,
     *,
     expected_secrets: Callable[[], tuple[str, ...]] = _configured_secrets,
+    allow_legacy: bool = True,
 ) -> ClientIp:
     """Pick the client IP from X-Forwarded-For and the edge secret header.
 
     ``forwarded_for`` must hold every X-Forwarded-For header joined with
     commas: with two headers, reading only one could hand the caller the hop
     it wrote instead of the one Google appended.
+
+    Pass ``allow_legacy=False`` for direct server-to-server routes (e.g.
+    ``/internal/lifecycle/run``) that must always use the last hop (``PEER``)
+    and never fall back to the spoofable first hop (``LEGACY``) when
+    ``EDGE_PROXY_SECRET`` is unset.
     """
     hops = [hop.strip() for hop in (forwarded_for or "").split(",") if hop.strip()]
     if not hops:
@@ -173,7 +184,9 @@ def resolve_client_ip(
 
     expected = expected_secrets()
     if not expected:
-        return _seen(ClientIp(_valid_ip(hops[0]), IpSource.LEGACY))
+        if allow_legacy:
+            return _seen(ClientIp(_valid_ip(hops[0]), IpSource.LEGACY))
+        return _seen(ClientIp(_valid_ip(hops[-1]), IpSource.PEER))
 
     if _secret_matches(edge_secret, expected) and (ip := _valid_ip(hops[0])):
         return _seen(ClientIp(ip, IpSource.EDGE))

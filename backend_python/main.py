@@ -38,6 +38,7 @@ from src.core.schemas import APIErrorResponse
 from src.core.version import APP_VERSION
 from src.core.warmup import WarmupStep, run_warmup
 from src.db.firebase_client import get_async_firestore_client, init_firebase
+from src.middleware.edge_origin import sanitize_log_path
 from src.repositories.room_repository import get_room_repository
 from src.schemas.internal import UserSession
 from src.schemas.room import ROOM_ID_PATTERN
@@ -253,9 +254,11 @@ async def rate_limit_exception_handler(
             retry_after = max(1, math.ceil(float(window_stats[0]) - time.time()))
         except (AttributeError, IndexError, KeyError, TypeError, ValueError):
             retry_after = 60
+    route_obj = request.scope.get("route")
+    safe_path = getattr(route_obj, "path", None) or sanitize_log_path(request.url.path)
     logger.warning(
         "rate_limit_exceeded",
-        extra={"event": "rate_limit_exceeded", "path": request.url.path, "retry_after": retry_after},
+        extra={"event": "rate_limit_exceeded", "path": safe_path, "retry_after": retry_after},
     )
     return JSONResponse(
         status_code=429,
@@ -614,6 +617,35 @@ _MESSAGE_ID = re.compile(r"(?!__.*__$)[A-Za-z0-9_-]{1,128}")
 MAX_MESSAGE_CHARS = 8_000
 
 
+def _content_exceeds_max_chars(value: object, limit: int) -> bool:
+    """Return True if ``value`` exceeds ``limit`` characters without materializing ``str(value)``."""
+    if isinstance(value, str):
+        return len(value) > limit
+    total = 0
+    stack: list[object] = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            total += len(item)
+        elif isinstance(item, list):
+            # Account for list brackets/separators (", ") as a lower bound on str() size.
+            total += 2 + max(0, len(item) - 1) * 2
+            stack.extend(reversed(item))
+        elif isinstance(item, dict):
+            total += 2 + max(0, len(item) - 1) * 2
+            for k, v in item.items():
+                total += 2  # ": "
+                stack.append(k)
+                stack.append(v)
+        elif item is None or isinstance(item, (bool, int, float)):
+            total += len(str(item))
+        else:
+            total += len(str(item))
+        if total > limit:
+            return True
+    return False
+
+
 class ChatMessage(BaseModel):
     # Client-supplied AI SDK message id. Persisted as the Firestore document id
     # for the user message so the streamed (optimistic) bubble and its stored row
@@ -627,8 +659,11 @@ class ChatMessage(BaseModel):
     def validate_content_size(cls, v):
         if isinstance(v, list) and len(v) > 20:
             raise ValueError('Message content exceeds maximum parts (20)')
-        # The chat reads a list as its text (`str(content)`): that is what is measured.
-        if len(v if isinstance(v, str) else str(v)) > MAX_MESSAGE_CHARS:
+        # Check size incrementally before calling str(v) so a huge multipart list
+        # cannot spike memory prior to validation.
+        if _content_exceeds_max_chars(v, MAX_MESSAGE_CHARS):
+            raise ValueError(f'Message content exceeds maximum length ({MAX_MESSAGE_CHARS} chars)')
+        if not isinstance(v, str) and len(str(v)) > MAX_MESSAGE_CHARS:
             raise ValueError(f'Message content exceeds maximum length ({MAX_MESSAGE_CHARS} chars)')
         return v
 

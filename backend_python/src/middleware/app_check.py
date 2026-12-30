@@ -24,6 +24,7 @@ from src.core.exceptions import AppCheckError
 from src.core.rate_limit import charge_extra
 from src.core.trust_tiers import TIER_ACCOUNT, TIER_ATTESTED, TIER_GUEST, TIER_WEAK_ACCOUNT
 from src.db.firebase_client import init_firebase
+from src.middleware.edge_origin import sanitize_log_path
 
 logger = logging.getLogger(__name__)
 
@@ -156,10 +157,12 @@ async def validate_app_check_token(request: Request) -> dict | None:
         if not app_check_token:
             # X-AppCheck-Error: why the browser has no token (SDK error code, set by
             # web_client/lib/api-client.ts) — the diagnosis on iPhone.
+            route_obj = request.scope.get("route")
+            safe_path = getattr(route_obj, "path", None) or sanitize_log_path(request.url.path)
             diagnosis = {
                 "client_error": request.headers.get("X-AppCheck-Error", "")[:80],
                 "user_agent": request.headers.get("User-Agent", "")[:200],
-                "path": request.url.path,
+                "path": safe_path,
             }
             decoded = await _verified_identity(request)
             tier = _fallback_tier(decoded, request.method, request.url.path) if decoded else None

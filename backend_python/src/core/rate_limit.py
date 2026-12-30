@@ -44,6 +44,24 @@ def _client_key(request: Request) -> str:
     return f"ip:{get_remote_address(request)}"
 
 
+def peer_client_key(request: Request) -> str:
+    """Rate-limit key for direct server-to-server endpoints (e.g. Cloud Scheduler).
+
+    Always uses the last X-Forwarded-For hop (``PEER``, appended by Google's
+    front end) and never falls back to the spoofable first hop (``LEGACY``),
+    even when ``EDGE_PROXY_SECRET`` is unset.
+    """
+    client = resolve_client_ip(
+        ",".join(request.headers.getlist("x-forwarded-for")) or None,
+        None,
+        allow_legacy=False,
+    )
+    if client.ip:
+        return f"ip:{client.ip}"
+
+    return f"ip:{get_remote_address(request)}"
+
+
 limiter = Limiter(key_func=_client_key)
 
 

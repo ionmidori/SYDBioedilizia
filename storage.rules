@@ -38,13 +38,14 @@ service firebase.storage {
     // ==========================================
     
     match /users/{userId}/avatar.webp {
-      allow write: if isAuthenticated()
+      allow create, update: if isAuthenticated()
         && isNonAnonymous()
         && isOwner(userId)
         && isValidImage()
         && isWithinSizeLimit(5);
+      allow delete: if false;
 
-      allow read: if isAuthenticated();
+      allow read: if isAuthenticated() && isNonAnonymous() && isOwner(userId);
     }
     
     // ==========================================

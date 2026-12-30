@@ -8,7 +8,7 @@ import asyncio
 import time
 
 from google.genai import types
-from src.core.chat_timing import record_genai_usage
+from src.core.chat_timing import is_max_tokens, record_genai_usage
 from src.core.models import (
     ModelRole,
     build_thinking_config,
@@ -51,6 +51,8 @@ async def photo_difference(reference: bytes, reference_mime: str, other: bytes, 
         ),
     )
     record_genai_usage("photo_difference", model, (time.perf_counter() - started) * 1000, response)
+    if is_max_tokens(response):
+        return ""
     text = " ".join((response.text or "").split())
     if not text or text.strip(" .").upper() == NOTHING_NEW:
         return ""

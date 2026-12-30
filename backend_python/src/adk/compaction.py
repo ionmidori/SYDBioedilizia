@@ -38,7 +38,7 @@ from google.api_core.exceptions import GoogleAPIError
 from google.genai import errors as genai_errors
 
 from src.adk.model_factory import build_adk_model
-from src.core.chat_timing import record_genai_usage
+from src.core.chat_timing import is_max_tokens, record_genai_usage
 from src.core.config import settings
 from src.core.models import ModelRole, build_generate_content_config, get_model_id
 from src.prompts.components.compaction import COMPACTION_PROMPT_TEMPLATE
@@ -72,8 +72,7 @@ class _ConfiguredSummarizerLlm(BaseLlm):
                 if llm_request.config.max_output_tokens is None and role_cfg.max_output_tokens is not None:
                     llm_request.config.max_output_tokens = role_cfg.max_output_tokens
         async for response in self.delegate.generate_content_async(llm_request, stream=stream):
-            reason = getattr(response, "finish_reason", None)
-            if getattr(reason, "value", reason) == "MAX_TOKENS":
+            if is_max_tokens(response):
                 raise _SummaryTruncatedError(response)
             yield response
 

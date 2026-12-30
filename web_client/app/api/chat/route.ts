@@ -20,15 +20,117 @@ import { logger } from '@/lib/logger';
 
 const PYTHON_BACKEND_URL = process.env.PYTHON_BACKEND_URL || 'http://127.0.0.1:8080';
 
+/**
+ * Upper bound on the raw JSON body accepted by the chat proxy before parsing
+ * (60 messages × 8,000 chars ≈ 480 KB + media metadata overhead).
+ */
+export const MAX_CHAT_BODY_BYTES = 1_000_000;
+
+class PayloadTooLargeError extends Error {
+    constructor() {
+        super('Chat request payload exceeds maximum allowed size');
+        this.name = 'PayloadTooLargeError';
+    }
+}
+
+async function readBoundedText(req: Request, maxBytes: number): Promise<string> {
+    const contentLengthHeader = req.headers.get('content-length');
+    if (contentLengthHeader) {
+        const declared = Number(contentLengthHeader);
+        if (Number.isFinite(declared) && declared > maxBytes) {
+            throw new PayloadTooLargeError();
+        }
+    }
+
+    if (!req.body) {
+        const text = await req.text();
+        if (new TextEncoder().encode(text).byteLength > maxBytes) {
+            throw new PayloadTooLargeError();
+        }
+        return text;
+    }
+
+    const reader = req.body.getReader();
+    const decoder = new TextDecoder();
+    let totalBytes = 0;
+    let text = '';
+    try {
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value) {
+                totalBytes += value.byteLength;
+                if (totalBytes > maxBytes) {
+                    await reader.cancel();
+                    throw new PayloadTooLargeError();
+                }
+                text += decoder.decode(value, { stream: true });
+            }
+        }
+        text += decoder.decode();
+        return text;
+    } finally {
+        reader.releaseLock();
+    }
+}
+
 logger.debug('[Proxy Config] URL:', PYTHON_BACKEND_URL);
 
 export async function POST(req: Request) {
     logger.debug('----> [Proxy] Chat request received');
 
     try {
-        // Extract request body
-        const body = await req.json();
-        const { messages, images, imageUrls, mediaUrls, mediaTypes, mediaMetadata, videoFileUris, sessionId, is_authenticated } = body;
+        // Extract request body with an explicit raw byte bound before JSON.parse
+        let rawBody: string;
+        try {
+            rawBody = await readBoundedText(req, MAX_CHAT_BODY_BYTES);
+        } catch (err) {
+            if (err instanceof PayloadTooLargeError) {
+                return new Response(JSON.stringify({
+                    error_code: 'PAYLOAD_TOO_LARGE',
+                    message: 'Il messaggio è troppo lungo. Riduci il testo e riprova.',
+                }), {
+                    status: 413,
+                    headers: { 'Content-Type': 'application/json' },
+                });
+            }
+            throw err;
+        }
+
+        let body: Record<string, unknown>;
+        try {
+            const parsed: unknown = JSON.parse(rawBody);
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+                return new Response(JSON.stringify({
+                    error_code: 'INVALID_JSON',
+                    message: 'Corpo della richiesta non valido.',
+                }), {
+                    status: 400,
+                    headers: { 'Content-Type': 'application/json' },
+                });
+            }
+            body = parsed as Record<string, unknown>;
+        } catch {
+            return new Response(JSON.stringify({
+                error_code: 'INVALID_JSON',
+                message: 'Corpo della richiesta non valido.',
+            }), {
+                status: 400,
+                headers: { 'Content-Type': 'application/json' },
+            });
+        }
+
+        const { messages, images, imageUrls, mediaUrls, mediaTypes, mediaMetadata, videoFileUris, sessionId, is_authenticated } = body as {
+            messages?: unknown[];
+            images?: unknown;
+            imageUrls?: unknown[];
+            mediaUrls?: unknown[];
+            mediaTypes?: unknown[];
+            mediaMetadata?: unknown;
+            videoFileUris?: unknown[];
+            sessionId?: unknown;
+            is_authenticated?: unknown;
+        };
 
         logger.debug('[Proxy] Request details:', {
             messagesCount: messages?.length || 0,
@@ -61,7 +163,7 @@ export async function POST(req: Request) {
         // (tool rows are filtered out — their data lives inside the assistant message).
         // Preserving the id lets the backend persist the user message under the same
         // identity the streamed bubble already has, keeping the chat from flickering.
-        const pythonPayload = buildBackendPayload(body as ChatProxyBody);
+        const pythonPayload = buildBackendPayload(body as unknown as ChatProxyBody);
 
         // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
         // 🔒 AUTH: Forward Token (Verification is in Python)
