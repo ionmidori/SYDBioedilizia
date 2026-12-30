@@ -4,6 +4,7 @@
 #   - email outbox (`email_dead_letter`, #478): 1 metric + dead-letter alert
 #   - App Check fallback (`app_check_auth_fallback`): 1 metric, no alert
 #   - failed chat turns (`chat_turn_failed`): 1 metric + alert; Cloud Run 5xx alert
+#   - edge origin protection (`edge_origin_rejected`): 1 metric + alert
 #   - uptime check on /health (every 5 min, 30 s timeout) + alert
 #
 # Run AFTER the code emitting those log lines is deployed. Idempotent: metrics
@@ -28,7 +29,7 @@ PROJECT="${PROJECT:-chatbotluca-a8a73}"
 # (the uptime check then gets a 403 and the alert fires for nothing). No effect elsewhere.
 export MSYS2_ARG_CONV_EXCL='--path='
 
-for spec in chat_ttft_ms chat_total_ms chat_llm_ms chat_queued_ms email_dead_letter app_check_auth_fallback chat_turn_failed; do
+for spec in chat_ttft_ms chat_total_ms chat_llm_ms chat_queued_ms email_dead_letter app_check_auth_fallback chat_turn_failed edge_origin_rejected; do
   if gcloud logging metrics describe "$spec" --project="$PROJECT" >/dev/null 2>&1; then
     gcloud logging metrics update "$spec" --project="$PROJECT" --config-from-file="$spec.yaml"
   else
@@ -74,6 +75,7 @@ ensure_policy "Chat TTFT p95 > 3s (syd-brain)" alert-ttft.yaml
 ensure_policy "Email dead-letter (syd-brain)" alert-email-dead-letter.yaml
 ensure_policy "Chat turn failed (syd-brain)" alert-chat-turn-failed.yaml
 ensure_policy "Cloud Run 5xx (syd-brain)" alert-cloud-run-5xx.yaml
+ensure_policy "Edge origin rejected (syd-brain)" alert-edge-origin-rejected.yaml
 
 # Uptime check on /health: created only if missing (by displayName). The service scales to
 # zero and a cold start takes up to ~30 s, hence the 30 s timeout; the alert waits for two

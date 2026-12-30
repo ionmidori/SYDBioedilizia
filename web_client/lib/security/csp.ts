@@ -68,7 +68,7 @@ const SCRIPT_FALLBACK_ORIGINS =
 const CONNECT_ORIGINS =
   "'self' https://*.googleapis.com https://*.firebaseio.com https://*.google-analytics.com " +
   'https://vitals.vercel-insights.com https://*.vercel-insights.com ' +
-  'https://syd-brain-w6yrkh3gfa-ew.a.run.app https://www.google.com https://www.gstatic.com ' +
+  'https://www.google.com https://www.gstatic.com ' +
   `wss://*.firebaseio.com ${TOOLBAR_CONNECT_ORIGINS}`;
 
 /**

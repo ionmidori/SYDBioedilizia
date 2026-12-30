@@ -19,6 +19,7 @@
 import { cache } from 'react';
 import { PHASE_PRODUCTION_BUILD } from 'next/constants';
 import type { CompanyInfo } from '@/types/company-info';
+import { buildBackendServerHeaders } from '@/lib/security/headers';
 import { requestCompanyInfo } from './api';
 import { COMPANY_INFO_REVALIDATE_SECONDS } from './config';
 import { isBrowser } from './runtime';
@@ -61,7 +62,9 @@ async function readCompanyInfo(): Promise<CompanyInfo> {
     const isBuild = process.env.NEXT_PHASE === PHASE_PRODUCTION_BUILD;
     const timeout = !isBuild ? RUNTIME_TIMEOUT_MS : buildFailed ? BUILD_RETRY_TIMEOUT_MS : BUILD_TIMEOUT_MS;
 
+    const headers = buildBackendServerHeaders();
     const info = await requestCompanyInfo(`${BACKEND_URL}/api`, {
+        ...(headers ? { headers } : {}),
         next: { revalidate: COMPANY_INFO_REVALIDATE_SECONDS },
         signal: AbortSignal.timeout(timeout),
     });

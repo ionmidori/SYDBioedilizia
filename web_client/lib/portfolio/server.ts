@@ -18,6 +18,7 @@
  * Import this only from Server Components: it reads a server-only env var.
  */
 import { PHASE_PRODUCTION_BUILD } from 'next/constants';
+import { buildBackendServerHeaders } from '@/lib/security/headers';
 import { requestPortfolio } from './api';
 import { PORTFOLIO_REVALIDATE_SECONDS } from './config';
 import { isBrowser } from './runtime';
@@ -59,7 +60,9 @@ export async function getPortfolio(): Promise<PortfolioItem[]> {
         console.error('[portfolio] PYTHON_BACKEND_URL is not set: the portfolio cannot be server-rendered');
     }
     const isBuild = process.env.NEXT_PHASE === PHASE_PRODUCTION_BUILD;
+    const headers = buildBackendServerHeaders();
     const projects = await requestPortfolio(`${BACKEND_URL}/api`, {
+        ...(headers ? { headers } : {}),
         next: { revalidate: PORTFOLIO_REVALIDATE_SECONDS },
         signal: AbortSignal.timeout(isBuild ? BUILD_TIMEOUT_MS : RUNTIME_TIMEOUT_MS),
     });

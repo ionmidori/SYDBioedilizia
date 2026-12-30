@@ -366,6 +366,7 @@ class GlobalErrorCatcherMiddleware:
 # ⚠️  Uses raw ASGI protocol to avoid buffering StreamingResponse for /chat/stream
 from src.core.exceptions import AppCheckError
 from src.middleware.app_check import charge_unattested, validate_app_check_token
+from src.middleware.edge_origin import EdgeOriginMiddleware
 from src.middleware.idempotency import IdempotencyMiddleware
 
 
@@ -455,28 +456,31 @@ class AppCheckMiddleware:
 # are registered here, innermost first, so the order is explicit.
 # Request flow, outermost -> innermost:
 #
-#   RequestID -> SecurityHeaders -> CORS -> GlobalErrorCatcher -> AppCheck
-#   -> Idempotency -> Metrics -> routes
+#   RequestID -> SecurityHeaders -> CORS -> GlobalErrorCatcher -> EdgeOrigin
+#   -> AppCheck -> Idempotency -> Metrics -> routes
 #
-# - RequestID outermost: every response — App Check 403s and catcher 500s
+# - RequestID outermost: every response — EdgeOrigin/App Check 403s and catcher 500s
 #   included — carries X-Request-ID, and the error envelope's request_id
 #   (read from the same ContextVar) matches it.
 # - SecurityHeaders next: security headers on every response, errors included.
-# - CORS outside the catcher and App Check: their 403/500 carry
+# - CORS outside the catcher, EdgeOrigin and App Check: their 403/500 carry
 #   Access-Control-Allow-Origin, so a browser calling the backend directly can
 #   read error_code/request_id instead of an opaque CORS error (#482). It
 #   answers preflights itself, inside RequestID/SecurityHeaders.
-# - GlobalErrorCatcher wraps AppCheck and Idempotency, so a crash there is
-#   answered by it from INSIDE RequestID/SecurityHeaders (X-Request-ID, security
-#   headers, correlatable request_id). Anything that escapes the catcher is
-#   still answered in JSON by Starlette's ServerErrorMiddleware (the
+# - GlobalErrorCatcher wraps EdgeOrigin, AppCheck and Idempotency, so a crash
+#   there is answered by it from INSIDE RequestID/SecurityHeaders (X-Request-ID,
+#   security headers, correlatable request_id). Anything that escapes the catcher
+#   is still answered in JSON by Starlette's ServerErrorMiddleware (the
 #   @app.exception_handler(Exception) above), but without those.
+# - EdgeOrigin before AppCheck: direct *.run.app requests bypassing Vercel WAF
+#   are rejected before Firebase App Check/Auth, Idempotency cache or Metrics.
 # - AppCheck before Idempotency: a cached replay is never served to an
 #   unverified client; App Check rejections are not counted by Metrics.
 # Guarded by tests/unit/test_middleware_order.py and test_api_error_contract.py.
 app.add_middleware(MetricsMiddleware)
 app.add_middleware(IdempotencyMiddleware)
 app.add_middleware(AppCheckMiddleware)
+app.add_middleware(EdgeOriginMiddleware)
 app.add_middleware(GlobalErrorCatcherMiddleware)
 app.add_middleware(
     CORSMiddleware,

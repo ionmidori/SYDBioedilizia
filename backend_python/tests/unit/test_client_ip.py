@@ -180,3 +180,33 @@ def test_idempotency_namespace_trusts_the_edge_hop(edge_secret):
     other = [(b"x-forwarded-for", b"198.51.100.2, 34.1.2.3"), (EDGE_SECRET_HEADER.encode(), SECRET.encode())]
 
     assert _identity_prefix(headers) != _identity_prefix(other)
+
+
+def test_duplicate_edge_secret_header_is_untrusted_in_limiter_and_idempotency(edge_secret):
+    client = _limited_client()
+    # Two X-SYD-Edge-Secret headers (even if one matches) must fall back to the
+    # last XFF hop so an attacker cannot sneak a spoofed first hop past slowapi.
+    statuses = [
+        client.post(
+            "/guest",
+            headers=[
+                ("x-forwarded-for", f"10.0.0.{n}, 203.0.113.9"),
+                (EDGE_SECRET_HEADER, "spoofed"),
+                (EDGE_SECRET_HEADER, edge_secret),
+            ],
+        ).status_code
+        for n in range(3)
+    ]
+    assert statuses == [200, 200, 429]
+
+    dup_a = _identity_prefix([
+        (b"x-forwarded-for", b"10.0.0.1, 203.0.113.9"),
+        (EDGE_SECRET_HEADER.encode(), b"spoofed"),
+        (EDGE_SECRET_HEADER.encode(), SECRET.encode()),
+    ])
+    dup_b = _identity_prefix([
+        (b"x-forwarded-for", b"10.0.0.2, 203.0.113.9"),
+        (EDGE_SECRET_HEADER.encode(), SECRET.encode()),
+        (EDGE_SECRET_HEADER.encode(), b"spoofed"),
+    ])
+    assert dup_a == dup_b != "anon"

@@ -1,0 +1,20 @@
+# Log-based counter over HTTP requests rejected by EdgeOriginMiddleware
+# (src/middleware/edge_origin.py) because they lacked a valid X-SYD-Edge-Secret.
+# Labelled by `reason` (missing | invalid | duplicate | misconfigured) so alerts
+# distinguish direct *.run.app scans from Vercel<->Cloud Run secret drift.
+name: edge_origin_rejected
+description: "HTTP requests rejected by EdgeOriginMiddleware (direct *.run.app bypass or secret mismatch)."
+filter: >-
+  resource.type="cloud_run_revision"
+  AND resource.labels.service_name="syd-brain"
+  AND jsonPayload.event="edge_origin_rejected"
+labelExtractors:
+  reason: "EXTRACT(jsonPayload.reason)"
+metricDescriptor:
+  metricKind: DELTA
+  valueType: INT64
+  unit: "1"
+  labels:
+  - key: reason
+    valueType: STRING
+    description: "Rejection reason (missing, invalid, duplicate, misconfigured)."

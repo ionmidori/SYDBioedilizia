@@ -82,11 +82,15 @@ describe('buildCspHeader — directives shared by both policies', () => {
     ["frame-ancestors 'none'"],
     ['upgrade-insecure-requests'],
     ["style-src 'self' 'unsafe-inline'"],
-    ['https://syd-brain-w6yrkh3gfa-ew.a.run.app'],
     ['wss://*.firebaseio.com'],
   ])('both policies contain %s', (directive) => {
     expect(buildCspHeader()).toContain(directive);
     expect(buildCspHeader({ nonce: 'abc' })).toContain(directive);
+  });
+
+  it('does not allow direct browser connections to Cloud Run (*.run.app)', () => {
+    expect(buildCspHeader()).not.toContain('run.app');
+    expect(buildCspHeader({ nonce: 'abc' })).not.toContain('run.app');
   });
 });
 

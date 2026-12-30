@@ -42,6 +42,32 @@ describe('getTestimonials (server)', () => {
     );
   });
 
+  it('sends X-SYD-Edge-Secret when EDGE_PROXY_SECRET is set and omits it when unset', async () => {
+    const previous = process.env.EDGE_PROXY_SECRET;
+    const items = [makeTestimonial()];
+    try {
+      process.env.EDGE_PROXY_SECRET = 'ssr-edge-secret';
+      global.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => items });
+      await getTestimonials();
+      expect(global.fetch).toHaveBeenCalledWith(
+        expect.stringMatching(/\/api\/content\/testimonials$/),
+        expect.objectContaining({
+          headers: { 'X-SYD-Edge-Secret': 'ssr-edge-secret' },
+          next: { revalidate: TESTIMONIALS_REVALIDATE_SECONDS },
+        }),
+      );
+
+      delete process.env.EDGE_PROXY_SECRET;
+      global.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => items });
+      await getTestimonials();
+      const [, init] = (global.fetch as jest.Mock).mock.calls[0];
+      expect(init.headers).toBeUndefined();
+    } finally {
+      if (previous === undefined) delete process.env.EDGE_PROXY_SECRET;
+      else process.env.EDGE_PROXY_SECRET = previous;
+    }
+  });
+
   it('never throws when backend is down: returns [] first, then lastGood', async () => {
     global.fetch = jest.fn().mockRejectedValue(new Error('timeout'));
     await expect(getTestimonials()).resolves.toEqual([]);

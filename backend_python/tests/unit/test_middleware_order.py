@@ -13,6 +13,7 @@ from main import (
     RequestIDMiddleware,
     app,
 )
+from src.middleware.edge_origin import EdgeOriginMiddleware
 from src.middleware.idempotency import IdempotencyMiddleware
 from src.middleware.metrics import MetricsMiddleware
 from src.middleware.security_headers import SecurityHeadersMiddleware
@@ -22,6 +23,7 @@ EXPECTED_OUTERMOST_FIRST = [
     SecurityHeadersMiddleware,
     CORSMiddleware,
     GlobalErrorCatcherMiddleware,
+    EdgeOriginMiddleware,
     AppCheckMiddleware,
     IdempotencyMiddleware,
     MetricsMiddleware,

@@ -41,6 +41,32 @@ describe('getPortfolio (server)', () => {
         );
     });
 
+    it('sends X-SYD-Edge-Secret when EDGE_PROXY_SECRET is set and omits it when unset', async () => {
+        const previous = process.env.EDGE_PROXY_SECRET;
+        const projects = [makeProject()];
+        try {
+            process.env.EDGE_PROXY_SECRET = 'ssr-edge-secret';
+            global.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => projects });
+            await getPortfolio();
+            expect(global.fetch).toHaveBeenCalledWith(
+                expect.stringMatching(/\/api\/content\/portfolio$/),
+                expect.objectContaining({
+                    headers: { 'X-SYD-Edge-Secret': 'ssr-edge-secret' },
+                    next: { revalidate: PORTFOLIO_REVALIDATE_SECONDS },
+                }),
+            );
+
+            delete process.env.EDGE_PROXY_SECRET;
+            global.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => projects });
+            await getPortfolio();
+            const [, init] = (global.fetch as jest.Mock).mock.calls[0];
+            expect(init.headers).toBeUndefined();
+        } finally {
+            if (previous === undefined) delete process.env.EDGE_PROXY_SECRET;
+            else process.env.EDGE_PROXY_SECRET = previous;
+        }
+    });
+
     it('never throws when the backend is down: no project, then the last real list', async () => {
         global.fetch = jest.fn().mockRejectedValue(new Error('timeout'));
         await expect(getPortfolio()).resolves.toEqual([]);
