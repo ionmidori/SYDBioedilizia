@@ -131,3 +131,24 @@ async def test_walls_read_from_the_photo_are_priced_and_told_to_the_team() -> No
     assert "MUR-008" in {item.sku for item in quote.items}
     assert any("ricavato dalla foto, non detto dal cliente" in w.message for w in request.ai_warnings)
     assert mocks["store"].written["cucina1"].packages[0].from_photo == ["if_rasatura_zl"]
+
+
+async def test_a_change_without_a_source_over_a_stored_choice_is_told_to_the_team() -> None:
+    """Said long ago and stored; the model now gives the other one and no source: it is not
+    applied, and it may be a change the client did ask for."""
+    stored = RoomInterventionSpec(
+        measures=[StoredMeasure(name="mq", value=10, source="declared")],
+        packages=[StoredPackage(assembly_id="ASM-PAVIMENTO", conditions=["if_sopra_esistente"])],
+        library_version="3.2.0", generated_at=NOW,
+    )
+    _, warnings, written = await _draft("if_demolizione", specs={"bagno1": stored})
+
+    [note] = [w.message for w in warnings if "senza le parole del cliente" in w.message]
+    assert note.startswith("Posa del pavimento: la nuova analisi indica «Togliere il vecchio»")
+    assert note in [c.message for c in written["bagno1"].admin_checks]
+
+
+async def test_a_default_nobody_said_over_nothing_stored_adds_no_note() -> None:
+    _, warnings, _ = await _draft("if_sopra_esistente", "if_parquet")
+
+    assert not [w for w in warnings if "senza le parole del cliente" in w.message]

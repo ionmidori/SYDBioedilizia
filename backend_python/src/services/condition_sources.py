@@ -27,6 +27,17 @@ def _conditions(assembly: Assembly, choices: frozenset[str] | None = None) -> se
     }
 
 
+def _unapplied_notes(assembly: Assembly, dropped: Sequence[str], stored: Sequence[str]) -> list[str]:
+    """A check where a dropped condition would have changed a stored one: it may be a change
+    the client did ask for, and the stored choice would hold without a word."""
+    return [
+        f"{choice.label}: la nuova analisi indica «{option.label}» senza le parole del cliente: "
+        "non applicato, verificare con il cliente"
+        for choice in assembly.choices for option in choice.options
+        if option.conditional in dropped and any(o.conditional in stored for o in choice.options)
+    ]
+
+
 def with_sourced_conditions(
     analysis: InsightAnalysis,
     library: AssemblyLibrary,
@@ -34,13 +45,15 @@ def with_sourced_conditions(
     said: Sequence[str],
     stored: RoomInterventionSpec | None,
     has_photo: bool,
-) -> InsightAnalysis:
+) -> tuple[InsightAnalysis, list[str]]:
     """The analysis with only the choice conditions somebody can answer for: the client's
     words (`said`), their own request, the photo (the walls only) or the stored spec, when
-    the model says them again. `condition_sources` keeps what the code accepted."""
+    the model says them again. `condition_sources` keeps what the code accepted. With the
+    team's checks for the changes left out (`_unapplied_notes`)."""
     by_id = {assembly.id: assembly for assembly in library.assemblies}
     requested = named_conditions(analysis.client_requests, said)
     before = {p.assembly_id: p for p in stored.packages} if stored is not None else {}
+    notes: list[str] = []
 
     def checked(package: PackageChoice) -> PackageChoice:
         if (assembly := by_id.get(package.assembly_id)) is None:
@@ -68,10 +81,12 @@ def with_sourced_conditions(
             if source:
                 sources.append(ConditionSource.model_validate({"condition": condition, "source": source}))
         if dropped := sorted(set(package.conditions) - set(kept)):
+            notes.extend(_unapplied_notes(assembly, dropped, old.conditions if old is not None else []))
             logger.info(
                 "[ConditionSources] Conditions without a source left to the default.",
                 extra={"assembly_id": package.assembly_id, "conditions": dropped},
             )
         return package.model_copy(update={"conditions": kept, "condition_sources": sources})
 
-    return analysis.model_copy(update={"packages": [checked(package) for package in analysis.packages]})
+    packages = [checked(package) for package in analysis.packages]
+    return analysis.model_copy(update={"packages": packages}), notes

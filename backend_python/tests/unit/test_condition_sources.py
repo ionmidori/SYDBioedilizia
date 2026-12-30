@@ -29,7 +29,7 @@ def _analysis(assembly_id: str, conditions: list[str], sources: list[dict] | Non
 
 
 def _sourced(analysis: InsightAnalysis, *, stored: RoomInterventionSpec | None = None, has_photo: bool = True):
-    result = with_sourced_conditions(analysis, LIBRARY, said=SAID, stored=stored, has_photo=has_photo)
+    result, _ = with_sourced_conditions(analysis, LIBRARY, said=SAID, stored=stored, has_photo=has_photo)
     package = result.packages[0]
     return package.conditions, {s.condition: s.source for s in package.condition_sources}
 
