@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Site debris after a change on the quote card**: choosing to lay the new floor over the old one,
+  or restarting a room, now also removes the container and trip lines that are no longer needed, as
+  the chat already did. Lines added or edited by the technician stay.
+
 ### Security
 - **Origin protection (Vercel → Cloud Run)**: added raw-ASGI `EdgeOriginMiddleware` (gated by
   `ENFORCE_EDGE_SECRET`, fail-closed at startup and runtime) to block direct `*.run.app` requests
