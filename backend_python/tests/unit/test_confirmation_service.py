@@ -1240,3 +1240,96 @@ async def test_an_option_of_another_package_is_rejected(update: ConfirmationUpda
     assert (error.value.status_code, error.value.error_code) == (422, "CONFIRMATION_INVALID")
     mocks["store"].update.assert_not_awaited()
     mocks["saved"].assert_not_awaited()
+
+
+# ── Site debris of "Generale" after a recalculation from the card (30 Dec 2026) ──
+
+HOUSE = [ROOMS[0], _room("salotto1", "Salotto", "soggiorno"), _room("camera1", "Camera", "camera")]
+LIVING_FLOOR = _spec(
+    StoredMeasure(name="mq", value=20, source="declared"),
+    StoredMeasure(name="ml_perimetro", value=18, source="declared"),
+    package="ASM-PAVIMENTO",
+)
+LAID_OVER = LIVING_FLOOR.model_copy(update={
+    "packages": [StoredPackage(assembly_id="ASM-PAVIMENTO", conditions=["if_sopra_esistente"])],
+})
+_DEBRIS = [("SMAL-001", Decimal("380.00")), ("SMAL-003", Decimal("160.00"))]
+
+
+async def _floor_chosen(
+    option: str, current: CurrentQuote | None = None, specs: dict[str, RoomInterventionSpec] | None = None
+) -> Any:
+    """The draft after the client picks on the card how the living room's floor is laid."""
+    with _project(specs or {"salotto1": LIVING_FLOOR}, _draft(), current=current, rooms=HOUSE) as mocks:
+        assert (await confirm_section(PID, UID, "salotto1", _chosen(option))).recalculated
+    return _saved_quote(mocks["saved"])
+
+
+def _as_current(quote: Any) -> CurrentQuote:
+    return CurrentQuote(items=quote.items, rooms=quote.rooms, manual_work=[], version=1)
+
+
+def _site_lines(quote: Any) -> list[tuple[str, Decimal]]:
+    return sorted((i.sku, i.total) for i in quote.items if i.room_id == DEFAULT_ROOM_ID)
+
+
+async def test_laying_over_from_the_card_takes_the_site_debris_out() -> None:
+    removed = await _floor_chosen("togliere")
+    assert _site_lines(removed) == _DEBRIS and removed.financials.grand_total == Decimal("3474.56")
+
+    over = await _floor_chosen("sopra", _as_current(removed))
+
+    assert _site_lines(over) == [] and over.financials.grand_total == Decimal("1351.76")
+    assert [r.room_id for r in over.rooms] == ["salotto1"]
+    back = await _floor_chosen("togliere", _as_current(over))
+    assert _site_lines(back) == _DEBRIS and back.financials.grand_total == Decimal("3474.56")
+
+
+async def test_the_team_s_lines_of_generale_stay_when_the_debris_goes() -> None:
+    removed = await _floor_chosen("togliere")
+    items = [_edited(i, unit_price=400.0) if i.sku == "SMAL-001" else i for i in removed.items]
+    added = _edited(items[0], sku="TEAM-1", room_id=DEFAULT_ROOM_ID, qty=1, unit_price=50.0)
+    current = CurrentQuote(items=[*items, added], rooms=removed.rooms, manual_work=[], version=1)
+
+    over = await _floor_chosen("sopra", current)
+
+    assert _site_lines(over) == [("SMAL-001", Decimal("400.00")), ("TEAM-1", Decimal("50.00"))]
+
+
+async def test_a_room_without_a_spec_keeps_its_lines_beside_the_recalculated_one() -> None:
+    """Nobody can tell which share of "Generale" is that room's: it stays as it is, as from the chat."""
+    removed = await _floor_chosen("togliere")
+    current = CurrentQuote(
+        items=[*removed.items, _old_line("OLD-CAM", "camera1")],
+        rooms=[*removed.rooms, QuoteRoom(room_id="camera1", room_label="Camera", room_type="camera")],
+        manual_work=[], version=1,
+    )
+
+    over = await _floor_chosen("sopra", current)
+
+    assert [i.sku for i in over.items if i.room_id == "camera1"] == ["OLD-CAM"]
+    assert _site_lines(over) == _DEBRIS
+
+
+async def test_after_a_clear_the_cleared_room_s_debris_goes() -> None:
+    both = {"salotto1": LIVING_FLOOR, "camera1": LAID_OVER}
+    with _project(both, _draft(), rooms=HOUSE) as mocks:
+        assert await recalculate_after_clear(PID, UID)
+    before = _saved_quote(mocks["saved"])
+    assert _site_lines(before) == _DEBRIS
+    cleared = [HOUSE[0], HOUSE[1].model_copy(update={"cleared_at": utc_now()}), HOUSE[2]]
+
+    with _project({"camera1": LAID_OVER}, _draft(), current=_as_current(before), rooms=cleared) as mocks:
+        assert await recalculate_after_clear(PID, UID)
+
+    quote = _saved_quote(mocks["saved"])
+    assert {i.room_id for i in quote.items} == {"camera1"}
+
+
+@pytest.mark.parametrize("option", ["togliere", "sopra"])
+async def test_confirming_the_same_works_again_keeps_the_totals(option: str) -> None:
+    both = {"salotto1": LIVING_FLOOR, "camera1": LAID_OVER}
+    first = await _floor_chosen(option, specs=both)
+    again = await _floor_chosen(option, _as_current(first), specs=both)
+
+    assert (again.items, again.rooms, again.financials) == (first.items, first.rooms, first.financials)
