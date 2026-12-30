@@ -382,6 +382,49 @@ describe('ConfirmationCard — when there is nothing to do', () => {
   });
 });
 
+describe('ConfirmationCard — windows counted as standard ones', () => {
+  const NOTICE = 'Non mi hai detto quante sono le finestre: per ora ne calcolo 1.';
+  const sendButton = () => screen.findByRole('button', { name: 'Invia richiesta' });
+  // A draft with works: the button can send.
+  beforeEach(() => {
+    (quotesApi.getQuote as jest.Mock).mockResolvedValue({ status: 'draft', items: [{}] });
+  });
+  afterEach(() => {
+    (quotesApi.getQuote as jest.Mock).mockResolvedValue(null);
+  });
+
+  it.each([
+    ['with the sections', [cucina()]],
+    ['with only the button', []],
+  ])('says so above "Invia richiesta", %s, without holding the send', async (_label, sections) => {
+    getState.mockResolvedValue(state({ sections, window_notice: NOTICE }));
+    renderCard();
+
+    const notice = await screen.findByText(NOTICE);
+    const button = await sendButton();
+    expect(notice.compareDocumentPosition(button)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    await waitFor(() => expect(button).not.toHaveAttribute('aria-disabled'));
+  });
+
+  it('says nothing when every window is known', async () => {
+    getState.mockResolvedValue(state({ sections: [cucina()], window_notice: '' }));
+    renderCard();
+
+    await sendButton();
+    expect(screen.queryByText(/per ora/)).not.toBeInTheDocument();
+  });
+
+  it('says nothing of a quote with the team', async () => {
+    getState.mockResolvedValue(
+      state({ editable: false, proposal_pending: true, sections: [], window_notice: NOTICE }),
+    );
+    renderCard();
+
+    await sendButton();
+    expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
+  });
+});
+
 describe('ConfirmationCard — changing one thing of a confirmed section', () => {
   const edit = async (user: ReturnType<typeof userEvent.setup>, voice: string) =>
     user.click(await screen.findByRole('button', { name: `Modifica ${voice}` }));
