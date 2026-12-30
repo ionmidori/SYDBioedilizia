@@ -571,3 +571,28 @@ def test_a_window_the_photo_could_not_size_does_not_hide_the_size_of_the_others(
         ("finestra", 1, "reserve", 1.20, "photo", None)
     ]
 
+
+
+# ── The doubts the photo leaves, as data (1.1-bis) ────────────────────────────
+
+
+def test_more_windows_than_counted_is_a_count_doubt() -> None:
+    reserve = _row(1, size="reserve", number="reserve")
+
+    assert module.window_doubts([reserve], [_row(3, 1.20, 1.40)]) == [
+        module.WindowDoubt("finestra", module.DoubtReason.COUNT, shown=3, counted=1)
+    ]
+
+
+def test_a_kind_not_asked_is_a_kind_doubt() -> None:
+    door = _row(1, kind="porta_finestra")
+
+    assert module.window_doubts([_row(number="declared")], [_row(), door]) == [
+        module.WindowDoubt("porta_finestra", module.DoubtReason.KIND, shown=1, counted=0)
+    ]
+
+
+def test_confirmed_rows_leave_no_doubt() -> None:
+    confirmed = _row(1, size="reserve", number="confirmed")
+
+    assert module.window_doubts([confirmed], [_row(3), _row(1, kind="porta_finestra")]) == []

@@ -7,7 +7,9 @@ Pure but for the regional references, read once from their data file.
 import re
 from collections import Counter
 from collections.abc import Collection, Iterable, Sequence
+from dataclasses import dataclass
 from decimal import Decimal
+from enum import StrEnum
 from functools import cache
 from pathlib import Path
 
@@ -275,22 +277,49 @@ def _matches(entry: WindowSaid, rows: Sequence[StoredWindow]) -> bool:
     return bool(alike) and (entry.count is None or entry.count in counts)
 
 
-def unasked_notes(rows: Sequence[StoredWindow], seen: Sequence[StoredWindow]) -> list[str]:
-    """The team's checks on what the photo shows and the quote does not count: a kind the client
-    did not ask, or more windows than counted when they gave no number. None once the client
-    confirmed the rows on the card: they have decided."""
+class DoubtReason(StrEnum):
+    COUNT = "count"  # more windows than counted, and no number from the client
+    KIND = "kind"  # a kind the client did not ask
+
+
+@dataclass(frozen=True)
+class WindowDoubt:
+    kind: WindowKind
+    reason: DoubtReason
+    shown: int  # how many of the kind the photo shows
+    counted: int  # how many the quote counts
+
+
+def window_doubts(rows: Sequence[StoredWindow], seen: Sequence[StoredWindow]) -> list[WindowDoubt]:
+    """What the photo shows and the quote does not count: a kind the client did not ask, or
+    more windows than counted when they gave no number. None once the client confirmed the
+    rows on the card: they have decided."""
     if confirmed_group(rows):
         return []
-    notes: list[str] = []
+    doubts: list[WindowDoubt] = []
     for kind in _KINDS:
         counted = [row for row in rows if row.kind == kind]
         shown = sum(row.count for row in seen if row.kind == kind)
-        noun = PLURAL[kind].lower()
-        if rows and not counted and shown:
-            notes.append(f"La foto mostra anche {noun} che il cliente non ha chiesto: non calcolate, da chiedere")
         number = sum(row.count for row in counted)
+        if rows and not counted and shown:
+            doubts.append(WindowDoubt(kind, DoubtReason.KIND, shown, number))
         if any(row.count_source == "reserve" for row in counted) and shown > number:
-            notes.append(f"La foto mostra {shown} {noun}, il cliente non ha detto quante: calcolate {number}, da chiedere")
+            doubts.append(WindowDoubt(kind, DoubtReason.COUNT, shown, number))
+    return doubts
+
+
+def unasked_notes(rows: Sequence[StoredWindow], seen: Sequence[StoredWindow]) -> list[str]:
+    """The team's checks on the doubts of `window_doubts`."""
+    notes: list[str] = []
+    for doubt in window_doubts(rows, seen):
+        noun = PLURAL[doubt.kind].lower()
+        if doubt.reason is DoubtReason.KIND:
+            notes.append(f"La foto mostra anche {noun} che il cliente non ha chiesto: non calcolate, da chiedere")
+        else:
+            notes.append(
+                f"La foto mostra {doubt.shown} {noun}, il cliente non ha detto quante: "
+                f"calcolate {doubt.counted}, da chiedere"
+            )
     return notes
 
 
