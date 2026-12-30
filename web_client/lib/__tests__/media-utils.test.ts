@@ -68,9 +68,10 @@ describe('extractMediaFromMessages', () => {
         expect(assets).toEqual([]);
     });
 
-    it('extracts PDF quote links', () => {
+    it('extracts PDF quote links and ignores unsafe schemes', () => {
         const assets = extractMediaFromMessages([
             msg({ content: '[Preventivo.pdf](https://storage.googleapis.com/b/p.pdf)' }),
+            msg({ id: 'm2', content: '[Evil.pdf](javascript:alert(1))' }),
         ]);
         expect(assets).toHaveLength(1);
         expect(assets[0].type).toBe('quote');
@@ -131,16 +132,19 @@ describe('validateVideo', () => {
         });
     });
 
-    it('accepts a video under 50MB', async () => {
-        await expect(validateVideo(makeFile('a.mp4', 'video/mp4', 20 * MB))).resolves.toEqual({
+    it('accepts a video up to 100 MB (including over the old 50 MB cap)', async () => {
+        await expect(validateVideo(makeFile('a.mp4', 'video/mp4', 60 * MB))).resolves.toEqual({
+            valid: true,
+        });
+        await expect(validateVideo(makeFile('b.mp4', 'video/mp4', 100 * MB))).resolves.toEqual({
             valid: true,
         });
     });
 
-    it('rejects a video over 50MB with an Italian message', async () => {
-        const result = await validateVideo(makeFile('a.mp4', 'video/mp4', 51 * MB));
+    it('rejects a video over 100 MB with an Italian message', async () => {
+        const result = await validateVideo(makeFile('a.mp4', 'video/mp4', 101 * MB));
         expect(result.valid).toBe(false);
-        expect(result.error).toContain('50MB');
+        expect(result.error).toContain('100 MB');
     });
 });
 

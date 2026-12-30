@@ -22,6 +22,14 @@ export interface MediaAsset {
     };
 }
 
+export function isSafeHttpsUrl(url: string): boolean {
+    try {
+        return new URL(url).protocol === 'https:';
+    } catch {
+        return false;
+    }
+}
+
 /**
  * Extracts all media assets from conversation messages.
  * Parses images, render URLs, and quote PDFs from message content.
@@ -83,6 +91,7 @@ export function extractMediaFromMessages(messages: Message[]): MediaAsset[] {
             const pdfRegex = /\[([^\]]*\.pdf)\]\(([^)]+)\)/gi;
             while ((match = pdfRegex.exec(msg.content)) !== null) {
                 const [, title, url] = match;
+                if (!isSafeHttpsUrl(url)) continue;
                 assets.push({
                     id: `${msg.id}-pdf-${assets.length}`,
                     type: 'quote',
@@ -138,9 +147,10 @@ export async function compressImage(file: File): Promise<File> {
 }
 
 const AVI_TYPES: ReadonlySet<string> = new Set(['video/x-msvideo', 'video/avi', 'video/msvideo']);
+const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
 
 /**
- * Validates video format and size for mobile uploads
+ * Validates video format and size for uploads (aligned with videoUploadSchema and backend MAX_VIDEO_SIZE).
  */
 export async function validateVideo(file: File): Promise<{ valid: boolean; error?: string }> {
     if (!file.type.startsWith('video/')) return { valid: true };
@@ -150,9 +160,8 @@ export async function validateVideo(file: File): Promise<{ valid: boolean; error
         return { valid: false, error: 'Formato video non supportato. Usa MP4 o MOV.' };
     }
 
-    // Limit to 50MB for mobile uploads to avoid timeout/cost issues
-    if (file.size > 50 * 1024 * 1024) {
-        return { valid: false, error: "Il video supera il limite di 50MB per l'upload mobile." };
+    if (file.size > MAX_VIDEO_BYTES) {
+        return { valid: false, error: 'Il video supera il limite di 100 MB.' };
     }
 
     return { valid: true };
