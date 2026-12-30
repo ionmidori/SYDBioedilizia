@@ -127,8 +127,11 @@ export function ConfirmationCard({
       }}
     />
   );
+  // Which windows the draft counts as standard ones: said again where the client sends it.
+  const windowNotice = data?.editable ? data.window_notice : '';
   const sendBlock = (hint: string | null, enabled: boolean) => (
     <div className="space-y-1.5 border-t border-line pt-3">
+      {windowNotice && <p className="text-xs text-ink-muted">{windowNotice}</p>}
       {/* aria-disabled, not disabled: the button stays focusable and its reason is read with it. */}
       <Button
         type="button"

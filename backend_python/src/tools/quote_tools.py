@@ -57,7 +57,7 @@ from src.services.intervention_expansion import (
     spec_from_analysis,
 )
 from src.services.package_choices import choice_texts, package_choice_checks, settled_analysis, settled_choices
-from src.services.photo_doubts import photo_questions, question_note
+from src.services.photo_doubts import photo_questions, question_note, waiting_card_note
 from src.services.photo_measurement import (
     MeasurementFailedError,
     MeasurementPendingError,
@@ -2465,6 +2465,10 @@ async def suggest_quote_items_wrapper(
             for r in results
         ]
         asked = await settle_photo_questions(db, target_project_id, photo_questions(photo_units, history, words), now=now)
+        closing = _card_note(results) + standard_note()
+        if asked:  # the card waits for the answer: nothing is "below" yet, the question stays last
+            rows = [row for r in results for row in r.expansion.windows]
+            closing = waiting_card_note(any(r.card_to_confirm for r in results), rows) + question_note(asked)
 
         # 10. Return a NEUTRAL Italian summary — the draft (items + prices) is
         # deliberately NOT shown to the client: the admin reviews and adjusts
@@ -2504,7 +2508,7 @@ async def suggest_quote_items_wrapper(
                 f"Ho preparato una nuova versione del preventivo{reference}, non ancora inviata: ho identificato "
                 f"{analysed_lines} lavorazioni{sections}.{still_valid}\n\n"
                 "Quando la invii a SYD Bioedilizia, riceverai il preventivo aggiornato via email.\n\n"
-                + _card_note(results) + standard_note() + question_note(asked)
+                + closing
             )
         response = (
             _measures_block(results)
@@ -2512,7 +2516,7 @@ async def suggest_quote_items_wrapper(
             f"Ho registrato la tua richiesta di preventivo{reference}, non ancora inviata: ho identificato "
             f"{analysed_lines} lavorazioni{sections}.\n\n"
             "Quando la invii a SYD Bioedilizia, riceverai il preventivo dettagliato via email.\n\n"
-            + _card_note(results) + standard_note() + question_note(asked)
+            + closing
         )
 
         # The team is notified only by the "Invia richiesta" button of the card (U1).

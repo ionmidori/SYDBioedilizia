@@ -61,6 +61,8 @@ interface MessageItemProps {
      * reply that prepared the quote. A boolean, so React.memo still skips messages that did not change.
      */
     showConfirmations?: boolean;
+    /** Above the card: the questions about the photo still open (a string, so React.memo compares it by value). */
+    cardReminder?: string;
     /**
      * A signal of the card (the last confirmation saved, or the request sent with "Invia richiesta"):
      * the chat restarts the agent by itself. A stable function (useCallback), so React.memo still
@@ -106,7 +108,7 @@ const WELCOME_QUICK_ACTIONS: readonly WelcomeQuickAction[] = [
  * Handles rendering of one chat message with its avatar, content, and attachments
  * ✅ Memoized to prevent unnecessary re-renders
  */
-export const MessageItem = React.memo<MessageItemProps>(({ message, sessionId, onImageClick, onQuickPrompt, historyMessage, animate = false, showConfirmations = false, onCardSignal }) => {
+export const MessageItem = React.memo<MessageItemProps>(({ message, sessionId, onImageClick, onQuickPrompt, historyMessage, animate = false, showConfirmations = false, cardReminder, onCardSignal }) => {
     const { user } = useAuth();
     const identity = useCompanyIdentity();
     const originalMessage = historyMessage;
@@ -455,6 +457,7 @@ export const MessageItem = React.memo<MessageItemProps>(({ message, sessionId, o
                 )}
 
                 {/* The summary of the request, under the reply that prepared the quote */}
+                {showCard && cardReminder && <p className="text-sm text-ink whitespace-pre-line">{cardReminder}</p>}
                 {showCard && (
                     <ConfirmationCard
                         projectId={sessionId}

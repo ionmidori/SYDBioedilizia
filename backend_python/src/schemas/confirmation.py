@@ -165,6 +165,12 @@ class ConfirmationState(BaseModel):
     # A change asked in the chat while the admin has the quote waits for the card's
     # button (POST /api/quote/{id}/proposal/submit).
     proposal_pending: bool = False
+    # The questions about the photo waiting for an answer, of a draft the client can still
+    # change: the chat holds the card back until they are answered (web_client use-card-hold).
+    # Read by the GET only: the answer to a confirmation leaves it empty.
+    photo_questions: list[str] = Field(default_factory=list)
+    # Which windows are counted as standard ones, shown above "Invia richiesta"; "" for none.
+    window_notice: str = ""
 
 
 class ConfirmationResult(BaseModel):

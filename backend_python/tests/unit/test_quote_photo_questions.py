@@ -82,6 +82,52 @@ async def test_the_draft_is_saved_and_the_question_closes_the_reply() -> None:
     assert reply.endswith(f"\n\n{QUESTION}")
 
 
+WAITS_FOR_YOU = (
+    "Appena mi rispondi trovi qui sotto la scheda con il riepilogo: se è tutto giusto, premi «Invia richiesta». "
+    "La richiesta parte solo allora."
+)
+
+
+# Measures the client gave: nothing to complete on the card.
+ALL_DECLARED = [
+    {"name": name, "value": value, "source": "declared"}
+    for name, value in (("mq", 14), ("mq_pareti", 40), ("ml_perimetro", 15))
+]
+
+
+async def test_with_a_question_the_reply_does_not_point_to_a_card_below() -> None:
+    with _camera(_windows(measures=ALL_DECLARED)):
+        reply = await _quote()
+
+    assert "nella scheda qui sotto" not in reply.lower()
+    assert f"\n\n{WAITS_FOR_YOU}\n\n" in reply and reply.endswith(QUESTION)
+
+
+async def test_without_a_question_the_reply_is_the_one_of_today() -> None:
+    with _camera(_windows(measures=ALL_DECLARED), settle=lambda *_, **__: []):
+        reply = await _quote()
+
+    assert "Appena mi rispondi" not in reply
+    assert reply.endswith(
+        "\n\nTrovi il riepilogo nella scheda qui sotto: controllalo e, se è tutto giusto, premi «Invia richiesta». "
+        "La richiesta parte solo allora."
+        "\n\nNon mi hai detto quante sono le finestre: per ora ne calcolo 1. "
+        "Puoi completare il dato nella scheda qui sotto."
+    )
+
+
+async def test_with_a_question_the_measures_to_complete_are_still_named() -> None:
+    with _camera():  # the room's measures come from the photo: the card asks to confirm them
+        reply = await _quote()
+
+    assert "nella scheda qui sotto" not in reply.lower()
+    assert (
+        "Appena mi rispondi trovi qui sotto la scheda: completa le voci segnate «Da completare», "
+        "poi premi «Invia richiesta» per inviarla." in reply
+    )
+    assert reply.endswith(QUESTION)
+
+
 async def test_the_works_do_not_change_because_of_the_question() -> None:
     with _camera() as asked:
         await _quote()
@@ -287,7 +333,7 @@ async def test_the_reply_says_one_standard_window() -> None:
         "\n\nNon mi hai indicato numero e misure delle finestre: per ora calcolo 1 finestra di misura standard. "
         "Puoi completare il dato nella scheda qui sotto."
     )
-    assert seen.endswith(f"\n\n{ONE_COUNTED} Puoi completare il dato nella scheda qui sotto.\n\n{QUESTION}")
+    assert seen.endswith(f"\n\n{ONE_COUNTED}\n\n{QUESTION}")
 
 
 async def test_a_question_left_open_on_a_sent_quote_still_runs_the_check() -> None:
@@ -309,7 +355,10 @@ async def test_another_message_with_an_open_question_runs_the_check(words: str) 
 
 
 async def test_a_section_the_card_does_not_show_is_asked_in_words() -> None:
+    with _camera(settle=lambda *_, **__: []), patch.object(quote_tools, "_save_spec", AsyncMock(return_value=None)):
+        silent = await _quote()
     with _camera(), patch.object(quote_tools, "_save_spec", AsyncMock(return_value=None)):
-        reply = await _quote()
+        asked = await _quote()
 
-    assert f"{ONE_COUNTED} Se me lo scrivi, aggiorno la richiesta." in reply
+    assert f"{ONE_COUNTED} Se me lo scrivi, aggiorno la richiesta." in silent
+    assert asked.endswith(f"{ONE_COUNTED}\n\n{QUESTION}")  # the question already asks for it

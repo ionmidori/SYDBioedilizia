@@ -33,6 +33,9 @@ jest.mock('@/hooks/useChatContext', () => ({
     }),
 }));
 
+// The card never waits here (ChatMessagesConfirmations.test.tsx).
+jest.mock('@/hooks/use-card-hold', () => ({ useCardHold: () => ({ held: false, reminder: [] }) }));
+
 describe('ChatMessages', () => {
     const mockMessagesContainerRef = {
         current: null,

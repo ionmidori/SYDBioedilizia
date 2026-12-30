@@ -415,9 +415,9 @@ def window_measures(rows: Sequence[StoredWindow]) -> WindowMeasures:
 # ── Number and size never given ───────────────────────────────────────────────
 
 
-def reserve_notice(rows: Sequence[StoredWindow], *, on_card: bool) -> str:
-    """What the client reads after a reply when the quote counts a standard window; "" when
-    every number and size comes from them or from a photo. No amount."""
+def reserve_sentences(rows: Sequence[StoredWindow]) -> str:
+    """Which windows the quote counts as standard ones; "" when every number and size comes
+    from the client or from a photo. It points nowhere (the card shows it too). No amount."""
     sentences: list[str] = []
     for kind in _KINDS:
         of_kind = [row for row in rows if row.kind == kind]
@@ -433,10 +433,17 @@ def reserve_notice(rows: Sequence[StoredWindow], *, on_card: bool) -> str:
             sentences.append(f"Non mi hai detto quante sono le {nouns}: per ora ne calcolo {uncounted}.")
         elif unsized:
             sentences.append(f"Non mi hai indicato le misure delle {nouns}: per ora uso una misura standard.")
+    return " ".join(sentences)
+
+
+def reserve_notice(rows: Sequence[StoredWindow], *, on_card: bool) -> str:
+    """What the client reads after a reply when the quote counts a standard window, with
+    where to give the missing data; "" when there is nothing to say."""
+    sentences = reserve_sentences(rows)
     if not sentences:
         return ""
     then = "Puoi completare il dato nella scheda qui sotto." if on_card else "Se me lo scrivi, aggiorno la richiesta."
-    return "\n\n" + " ".join([*sentences, then])
+    return f"\n\n{sentences} {then}"
 
 
 def asks_window_data(question: str) -> bool:
