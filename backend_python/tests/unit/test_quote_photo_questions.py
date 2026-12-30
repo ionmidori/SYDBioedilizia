@@ -10,7 +10,7 @@ from src.services.insight_engine import InsightAnalysis, InsightEngineError
 from src.services.photo_doubts import PhotoQuestion
 from src.services.photo_question_store import OpenPhotoQuestion, StoredPhotoQuestions
 from src.services.quote_carry_over import CurrentQuote
-from src.services.quote_drafts import DraftSaveOutcome, DraftSaveResult
+from src.services.quote_drafts import DraftSaveOutcome, DraftSaveResult, QuoteStatusView
 from src.tools import quote_tools
 from src.tools.quote_rounds import answer_messages
 from src.vision.measure_room import PhotoWindow, RoomMeasurements
@@ -145,15 +145,20 @@ def _answered(words: str, **fields: Any) -> list[dict[str, Any]]:
 
 @contextmanager
 def _after_the_question(
-    words: str = "tutte", *, waiting: StoredPhotoQuestions = WAITING, verdict: str = "NO_CHANGE", **camera: Any
+    words: str = "tutte", *, waiting: StoredPhotoQuestions = WAITING, verdict: str = "NO_CHANGE",
+    status: str = "draft", **camera: Any,
 ) -> Iterator[dict[str, Any]]:
-    """`verdict`: what the change check would answer."""
+    """`verdict`: what the change check would answer. `status`: of the stored quote."""
     check = AsyncMock(return_value=quote_tools.QuoteChange[verdict])
     scope = AsyncMock()
+    stored = QuoteStatusView(
+        status=status, delivery_status=None, quote_number="PRV-2026-0042", version=1, sent_before=status == "sent",
+    )
     with _camera(history=_answered(words), waiting=waiting, **camera) as mocks, \
          patch.object(quote_tools, "read_current_quote", AsyncMock(return_value=CAMERA_QUOTED)), \
          patch.object(quote_tools, "asks_quote_change", check), \
-         patch.object(quote_tools, "classify_room_scope", scope):
+         patch.object(quote_tools, "classify_room_scope", scope), \
+         patch.object(quote_tools, "read_quote_status", AsyncMock(return_value=stored)):
         yield {**mocks, "check": check, "scope": scope}
 
 
@@ -279,3 +284,12 @@ async def test_the_reply_says_one_standard_window() -> None:
         "Puoi completare il dato nella scheda qui sotto."
     )
     assert seen.endswith(f"\n\n{ONE_COUNTED} Puoi completare il dato nella scheda qui sotto.\n\n{QUESTION}")
+
+
+async def test_a_question_left_open_on_a_sent_quote_still_runs_the_check() -> None:
+    """Sent unanswered: the next message is not the answer, and must not open a revision by itself."""
+    with _after_the_question(status="sent") as mocks:
+        await _quote()
+
+    mocks["check"].assert_awaited_once()
+    mocks["analyze"].assert_not_awaited()

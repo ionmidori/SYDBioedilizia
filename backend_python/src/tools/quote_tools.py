@@ -2063,8 +2063,8 @@ async def suggest_quote_items_wrapper(
             read_current_quote(db, target_project_id), read_photo_questions(db, target_project_id),
         )
         words = _client_words(history)
-        # A question about the photo waiting for its answer (none counts once the team has the quote).
-        waiting_in = set() if relay else {q.section_key for q in photo_asked.open}
+        # A question about the photo waits for its answer only while the quote is a draft.
+        waiting_in = {q.section_key for q in photo_asked.open if current is not None and current.status == "draft"}
         quote_number = current.quote_number if current is not None else None
         # A quote exists: a message that changes nothing ends here, before an analysis that
         # never gives the same lines twice (30 Nov 2026: two proposals for "aggiungi di
