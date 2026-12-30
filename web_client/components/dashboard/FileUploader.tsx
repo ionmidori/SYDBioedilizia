@@ -3,7 +3,7 @@
 /* eslint-disable @next/next/no-img-element */
 
 import { useState, useCallback, useRef, useEffect } from 'react';
-import { Upload, X, FileText, Image as ImageIcon, Video, CheckCircle2, AlertCircle, Camera } from 'lucide-react';
+import { Upload, X, FileText, Image as ImageIcon, Video, CheckCircle2, AlertCircle, Camera, RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
@@ -15,10 +15,11 @@ import {
 } from '@/components/ui/dialog';
 import { validateFileForUpload } from '@/lib/validation/file-upload-schema';
 import { validateVideo } from '@/lib/media-utils';
-import { useFileUpload } from '@/hooks/useFileUpload';
+import { useUpload } from '@/hooks/useUpload';
 import { useAuth } from '@/hooks/useAuth';
 import { useRouter } from 'next/navigation';
 import { SydLoader } from '@/components/ui/SydLoader';
+import type { UploadItem } from '@/types/media';
 
 export interface UploadedFile {
     file: File;
@@ -27,6 +28,7 @@ export interface UploadedFile {
     progress: number;
     status: 'pending' | 'uploading' | 'success' | 'error';
     error?: string;
+    retryable?: boolean;
     url?: string;
 }
 
@@ -38,191 +40,183 @@ interface FileUploaderProps {
     maxFiles?: number;
 }
 
+function toUploadedFile(item: UploadItem): UploadedFile {
+    const status: UploadedFile['status'] =
+        item.status === 'compressing' || item.status === 'uploading'
+            ? 'uploading'
+            : item.status === 'idle'
+                ? 'pending'
+                : item.status;
+    return {
+        id: item.id,
+        file: item.file,
+        preview: item.file.type.startsWith('image/') && item.previewUrl ? item.previewUrl : undefined,
+        progress: item.progress,
+        status,
+        error: item.error,
+        retryable: item.retryable,
+        url: item.serverData?.url,
+    };
+}
+
 export function FileUploader({ projectId, roomId = null, onUploadComplete, maxFiles = 10 }: FileUploaderProps) {
-    const [files, setFiles] = useState<UploadedFile[]>([]);
+    // Staged files waiting for the user to click "Carica N File" (or rejected client-side before upload).
+    const [stagedFiles, setStagedFiles] = useState<UploadedFile[]>([]);
+    const [cameraError, setCameraError] = useState<string | null>(null);
     const [isDragging, setIsDragging] = useState(false);
     const [isUploadDialogOpen, setIsUploadDialogOpen] = useState(false);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const cameraInputRef = useRef<HTMLInputElement>(null);
     const previewUrlsRef = useRef<Set<string>>(new Set());
+    const wasUploadingRef = useRef(false);
     const { user } = useAuth();
     const router = useRouter();
 
-    // 🔧 Cleanup previews on unmount to prevent memory leaks (mobile-camera-capture skill)
+    // Backend-validated upload pipeline (multipart <= 4 MiB, D1-B resumable > 4 MiB)
+    const {
+        uploads,
+        addFiles: startBackendUploads,
+        removeFile: removeBackendUpload,
+        retryUpload: retryBackendUpload,
+        isUploading,
+    } = useUpload({
+        sessionId: projectId,
+        roomId,
+        maxSize: 100 * 1024 * 1024,
+    });
+
+    // Cleanup local staged previews on unmount to prevent memory leaks
     useEffect(() => {
         const urls = previewUrlsRef.current;
         return () => {
-            urls.forEach(url => URL.revokeObjectURL(url));
+            urls.forEach((url) => URL.revokeObjectURL(url));
             urls.clear();
         };
     }, []);
 
-    // 🔧 Tier-3 Integration: Use Firebase Storage hook
-    const { uploadFile: uploadToStorage, uploadProgress } = useFileUpload();
-
-    // Sync hook progress to local file state
+    // Fire onUploadComplete once an active batch finishes cleanly with no errors
     useEffect(() => {
-        uploadProgress.forEach((progress, fileId) => {
-            setFiles(prev => prev.map(f => {
-                // Match by fileId suffix (hook uses timestamp_filename format)
-                if (f.id === fileId || fileId.endsWith(f.file.name)) {
-                    return {
-                        ...f,
-                        progress: progress.progress,
-                        status: progress.status === 'idle' ? 'pending' : progress.status,
-                        url: progress.url,
-                        error: progress.error,
-                    };
+        if (isUploading) {
+            wasUploadingRef.current = true;
+            return;
+        }
+        if (!wasUploadingRef.current) return;
+        wasUploadingRef.current = false;
+
+        const items = Object.values(uploads);
+        const succeeded = items.filter((u) => u.status === 'success').map(toUploadedFile);
+        const hasErrors = items.some((u) => u.status === 'error');
+        if (succeeded.length > 0 && !hasErrors) {
+            onUploadComplete?.(succeeded);
+        }
+    }, [isUploading, uploads, onUploadComplete]);
+
+    const uploadItems = Object.values(uploads);
+    const totalCurrentFiles = stagedFiles.length + uploadItems.length;
+
+    const addFiles = useCallback(
+        async (newFiles: FileList | File[]) => {
+            const fileArray = Array.from(newFiles);
+            const nextStaged: UploadedFile[] = [];
+
+            for (const file of fileArray) {
+                if (file.type.startsWith('video/')) {
+                    const videoValidation = await validateVideo(file);
+                    if (!videoValidation.valid) {
+                        nextStaged.push({
+                            file,
+                            id: crypto.randomUUID(),
+                            progress: 0,
+                            status: 'error',
+                            retryable: false,
+                            error: videoValidation.error ?? 'Video non valido.',
+                        });
+                        continue;
+                    }
                 }
-                return f;
-            }));
-        });
-    }, [uploadProgress]);
 
-    const addFiles = useCallback(async (newFiles: FileList | File[]) => {
-        const fileArray = Array.from(newFiles);
-        const uploadedFiles: UploadedFile[] = [];
-
-        for (const file of fileArray) {
-            // 🛡️ Security & Optimization: Validate video size/duration
-            if (file.type.startsWith('video/')) {
-                const videoValidation = await validateVideo(file);
-                if (!videoValidation.valid) {
-                    alert(videoValidation.error);
+                const validation = validateFileForUpload(file);
+                if (!validation.valid) {
+                    nextStaged.push({
+                        file,
+                        id: crypto.randomUUID(),
+                        progress: 0,
+                        status: 'error',
+                        retryable: false,
+                        error: validation.error,
+                    });
                     continue;
                 }
-            }
 
-            // Validate file
-            const validation = validateFileForUpload(file);
-
-            if (!validation.valid) {
-                uploadedFiles.push({
-                    file,
-                    id: Math.random().toString(36).substring(7),
-                    progress: 0,
-                    status: 'error',
-                    error: validation.error,
-                });
-                continue;
-            }
-
-            // Create preview for images
-            let preview: string | undefined;
-            if (file.type.startsWith('image/')) {
-                preview = URL.createObjectURL(file);
-                previewUrlsRef.current.add(preview);
-            }
-
-            uploadedFiles.push({
-                file,
-                id: Math.random().toString(36).substring(7),
-                preview,
-                progress: 0,
-                status: 'pending',
-            });
-        }
-
-        setFiles(prev => [...prev, ...uploadedFiles].slice(0, maxFiles));
-    }, [maxFiles]);
-
-    /**
-     * Determines file type category for the backend
-     */
-    const getFileType = (file: File): 'image' | 'video' | 'document' => {
-        if (file.type.startsWith('image/')) return 'image';
-        if (file.type.startsWith('video/')) return 'video';
-        return 'document';
-    };
-
-    /**
-     * Upload a single file to Firebase Storage via the useFileUpload hook
-     * Progress is automatically synced via the useEffect above
-     */
-    const uploadFileToStorage = async (fileData: UploadedFile): Promise<void> => {
-        // Mark as uploading immediately for UI feedback
-        setFiles(prev =>
-            prev.map(f => f.id === fileData.id ? { ...f, status: 'uploading' as const } : f)
-        );
-
-        try {
-            const fileType = getFileType(fileData.file);
-            const downloadUrl = await uploadToStorage(fileData.file, projectId, fileType, roomId);
-
-            // Explicitly set success state with URL
-            setFiles(prev =>
-                prev.map(f =>
-                    f.id === fileData.id
-                        ? { ...f, status: 'success' as const, url: downloadUrl, progress: 100 }
-                        : f
-                )
-            );
-        } catch (error: unknown) {
-            console.error('[FileUploader] Upload failed:', error);
-
-            // Map error to user-friendly message
-            let errorMessage = 'Upload fallito. Riprova.';
-            const err = error as { message?: string; code?: string };
-
-            if (err?.message?.includes('not authenticated')) {
-                errorMessage = 'Devi effettuare il login per caricare file.';
-            } else if (err?.code === 'storage/unauthorized') {
-                errorMessage = 'Non hai i permessi per caricare file nella tua casa.';
-            } else if (err?.code === 'storage/quota-exceeded') {
-                errorMessage = 'Quota di storage esaurita.';
-            }
-
-            setFiles(prev =>
-                prev.map(f =>
-                    f.id === fileData.id
-                        ? { ...f, status: 'error' as const, error: errorMessage }
-                        : f
-                )
-            );
-        }
-    };
-
-    /**
-     * Upload all pending files in parallel
-     * Calls onUploadComplete with successful uploads when all finish
-     */
-    const uploadAll = async () => {
-        const pendingFiles = files.filter(f => f.status === 'pending');
-
-        // Upload all in parallel
-        await Promise.allSettled(pendingFiles.map(file => uploadFileToStorage(file)));
-
-        // Wait a tick for state to settle, then call completion handler
-        setTimeout(() => {
-            setFiles(currentFiles => {
-                const successFiles = currentFiles.filter(f => f.status === 'success');
-                if (successFiles.length > 0) {
-                    onUploadComplete?.(successFiles);
+                let preview: string | undefined;
+                if (file.type.startsWith('image/')) {
+                    preview = URL.createObjectURL(file);
+                    previewUrlsRef.current.add(preview);
                 }
-                return currentFiles;
+
+                nextStaged.push({
+                    file,
+                    id: crypto.randomUUID(),
+                    preview,
+                    progress: 0,
+                    status: 'pending',
+                });
+            }
+
+            setStagedFiles((prev) => {
+                const remainingSlots = Math.max(0, maxFiles - uploadItems.length - prev.length);
+                const accepted = nextStaged.slice(0, remainingSlots);
+                const discarded = nextStaged.slice(remainingSlots);
+                for (const item of discarded) {
+                    if (item.preview) {
+                        URL.revokeObjectURL(item.preview);
+                        previewUrlsRef.current.delete(item.preview);
+                    }
+                }
+                return [...prev, ...accepted];
             });
-        }, 100);
+        },
+        [maxFiles, uploadItems.length]
+    );
+
+    const uploadAll = async () => {
+        const pendingFiles = stagedFiles.filter((f) => f.status === 'pending');
+        if (pendingFiles.length === 0) return;
+
+        // Release staged preview URLs (useUpload creates and manages its own)
+        for (const f of pendingFiles) {
+            if (f.preview) {
+                URL.revokeObjectURL(f.preview);
+                previewUrlsRef.current.delete(f.preview);
+            }
+        }
+        setStagedFiles((prev) => prev.filter((f) => f.status !== 'pending'));
+
+        await startBackendUploads(pendingFiles.map((f) => f.file));
     };
 
-    const removeFile = (id: string) => {
-        setFiles(prev => {
-            const file = prev.find(f => f.id === id);
-            if (file?.preview) {
-                URL.revokeObjectURL(file.preview);
-                previewUrlsRef.current.delete(file.preview);
+    const removeStagedFile = (id: string) => {
+        setStagedFiles((prev) => {
+            const target = prev.find((f) => f.id === id);
+            if (target?.preview) {
+                URL.revokeObjectURL(target.preview);
+                previewUrlsRef.current.delete(target.preview);
             }
-            return prev.filter(f => f.id !== id);
+            return prev.filter((f) => f.id !== id);
         });
     };
 
-    const handleDrop = useCallback((e: React.DragEvent<HTMLDivElement>) => {
-        e.preventDefault();
-        setIsDragging(false);
+    const handleDrop = useCallback(
+        (e: React.DragEvent<HTMLDivElement>) => {
+            e.preventDefault();
+            setIsDragging(false);
 
-        if (e.dataTransfer.files) {
-            addFiles(e.dataTransfer.files);
-        }
-    }, [addFiles]);
+            if (e.dataTransfer.files) {
+                void addFiles(e.dataTransfer.files);
+            }
+        },
+        [addFiles]
+    );
 
     const handleDragOver = useCallback((e: React.DragEvent<HTMLDivElement>) => {
         e.preventDefault();
@@ -236,7 +230,8 @@ export function FileUploader({ projectId, roomId = null, onUploadComplete, maxFi
 
     const handleFileInput = (e: React.ChangeEvent<HTMLInputElement>) => {
         if (e.target.files) {
-            addFiles(e.target.files);
+            void addFiles(e.target.files);
+            e.target.value = '';
         }
     };
 
@@ -259,7 +254,12 @@ export function FileUploader({ projectId, roomId = null, onUploadComplete, maxFi
         }
     };
 
-    const pendingCount = files.filter(f => f.status === 'pending').length;
+    const combinedRows: Array<{ data: UploadedFile; source: 'staged' | 'backend' }> = [
+        ...uploadItems.map((item) => ({ data: toUploadedFile(item), source: 'backend' as const })),
+        ...stagedFiles.map((item) => ({ data: item, source: 'staged' as const })),
+    ];
+
+    const pendingCount = stagedFiles.filter((f) => f.status === 'pending').length;
 
     return (
         <div className="space-y-6">
@@ -274,8 +274,9 @@ export function FileUploader({ projectId, roomId = null, onUploadComplete, maxFi
                         Devi essere registrato per caricare file nella tua casa.
                     </p>
                     <button
+                        type="button"
                         onClick={() => router.push('/auth')}
-                        className="px-6 py-2 bg-accent text-on-accent font-bold rounded-xl hover:bg-accent transition-all"
+                        className="px-6 py-2 bg-accent text-on-accent font-bold rounded-xl hover:bg-accent transition-all focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent"
                     >
                         Accedi o Registrati
                     </button>
@@ -319,6 +320,7 @@ export function FileUploader({ projectId, roomId = null, onUploadComplete, maxFi
                             <div className="flex justify-center mb-6">
                                 <Button
                                     variant="primary"
+                                    disabled={totalCurrentFiles >= maxFiles}
                                     className="bg-accent text-on-accent hover:bg-accent w-full sm:w-auto font-bold shadow-lg"
                                 >
                                     <Upload className="w-4 h-4 mr-2" /> Carica File
@@ -338,19 +340,21 @@ export function FileUploader({ projectId, roomId = null, onUploadComplete, maxFi
                                     className="h-16 justify-start px-6 bg-surface border-line hover:border-accent hover:bg-surface-muted text-ink transition-all"
                                     onClick={async (e) => {
                                         e.stopPropagation();
+                                        setCameraError(null);
                                         setIsUploadDialogOpen(false);
 
-                                        // 🔧 Security Best Practice: Check for permission before attempting capture
                                         try {
                                             if (navigator.permissions && navigator.permissions.query) {
                                                 const status = await navigator.permissions.query({ name: 'camera' as PermissionName });
                                                 if (status.state === 'denied') {
-                                                    alert("Permessi fotocamera negati. Per favore, abilita l'accesso nelle impostazioni del browser/dispositivo per usare questa funzione.");
+                                                    setCameraError(
+                                                        "Permessi fotocamera negati. Abilita l'accesso nelle impostazioni del browser o del dispositivo."
+                                                    );
                                                     return;
                                                 }
                                             }
-                                        } catch (e) {
-                                            console.warn("Permission query not supported", e);
+                                        } catch (err) {
+                                            console.warn('Permission query not supported', err);
                                         }
 
                                         setTimeout(() => cameraInputRef.current?.click(), 100);
@@ -367,6 +371,7 @@ export function FileUploader({ projectId, roomId = null, onUploadComplete, maxFi
                                     className="h-16 justify-start px-6 bg-surface border-line hover:border-accent hover:bg-surface-muted text-ink transition-all"
                                     onClick={(e) => {
                                         e.stopPropagation();
+                                        setCameraError(null);
                                         setIsUploadDialogOpen(false);
                                         setTimeout(() => fileInputRef.current?.click(), 100);
                                     }}
@@ -393,10 +398,29 @@ export function FileUploader({ projectId, roomId = null, onUploadComplete, maxFi
                 </div>
             )}
 
+            {/* Inline camera permission notice */}
+            {cameraError && (
+                <div
+                    role="alert"
+                    data-testid="camera-error"
+                    className="rounded-xl border border-danger-ink bg-danger-subtle px-4 py-3 text-sm text-danger-ink flex items-center justify-between gap-3"
+                >
+                    <span>{cameraError}</span>
+                    <button
+                        type="button"
+                        aria-label="Chiudi avviso fotocamera"
+                        onClick={() => setCameraError(null)}
+                        className="p-1 rounded-lg hover:bg-surface focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent"
+                    >
+                        <X className="w-4 h-4" />
+                    </button>
+                </div>
+            )}
+
             {/* File List */}
-            {files.length > 0 && (
+            {combinedRows.length > 0 && (
                 <div className="space-y-3">
-                    {files.map(fileData => (
+                    {combinedRows.map(({ data: fileData, source }) => (
                         <div
                             key={fileData.id}
                             data-testid="file-row"
@@ -439,20 +463,43 @@ export function FileUploader({ projectId, roomId = null, onUploadComplete, maxFi
 
                                 {/* Error Message */}
                                 {fileData.error && (
-                                    <p data-testid="file-error" className="text-xs text-danger-ink mt-1">{fileData.error}</p>
+                                    <p data-testid="file-error" className="text-xs text-danger-ink mt-1">
+                                        {fileData.error}
+                                    </p>
                                 )}
                             </div>
+
+                            {/* Retry Button (only when backend marks error as retryable) */}
+                            {source === 'backend' && fileData.status === 'error' && fileData.retryable && (
+                                <button
+                                    type="button"
+                                    onClick={() => retryBackendUpload(fileData.id)}
+                                    className="flex-shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-surface-muted text-ink border border-line hover:border-accent transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent"
+                                >
+                                    <RotateCcw className="w-3.5 h-3.5" />
+                                    Riprova
+                                </button>
+                            )}
 
                             {/* Status Icon */}
                             <div className="flex-shrink-0">
                                 {getStatusIcon(fileData.status)}
                             </div>
 
-                            {/* Remove Button */}
+                            {/* Remove / Cancel Button */}
                             <button
-                                onClick={() => removeFile(fileData.id)}
-                                className="flex-shrink-0 p-2 hover:bg-danger-subtle rounded-lg transition-colors"
-                                disabled={fileData.status === 'uploading'}
+                                type="button"
+                                aria-label={
+                                    fileData.status === 'uploading'
+                                        ? `Annulla caricamento ${fileData.file.name}`
+                                        : `Rimuovi ${fileData.file.name}`
+                                }
+                                onClick={() =>
+                                    source === 'backend'
+                                        ? removeBackendUpload(fileData.id)
+                                        : removeStagedFile(fileData.id)
+                                }
+                                className="flex-shrink-0 p-2 hover:bg-danger-subtle rounded-lg transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent"
                             >
                                 <X className="w-5 h-5 text-ink-muted hover:text-danger-ink" />
                             </button>
@@ -464,8 +511,9 @@ export function FileUploader({ projectId, roomId = null, onUploadComplete, maxFi
             {/* Upload Button */}
             {pendingCount > 0 && (
                 <button
-                    onClick={uploadAll}
-                    className="w-full px-6 py-4 bg-accent text-on-accent font-bold rounded-xl hover:bg-accent transition-all shadow-lg flex items-center justify-center gap-3"
+                    type="button"
+                    onClick={() => void uploadAll()}
+                    className="w-full px-6 py-4 bg-accent text-on-accent font-bold rounded-xl hover:bg-accent transition-all shadow-lg flex items-center justify-center gap-3 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent"
                 >
                     <Upload className="w-5 h-5" />
                     Carica {pendingCount} {pendingCount === 1 ? 'File' : 'File'}

@@ -90,8 +90,8 @@ CLIENT_WRITES = [
     ("PATCH", f"/api/projects/{PID}/rooms/bagno1", {"json": {"label": "Bagno ospiti"}}),
     ("PATCH", f"/api/projects/{PID}/files/f1", {"json": {"room_id": "bagno1"}}),
     ("DELETE", f"/api/projects/{PID}/files/f1", {}),
-    ("POST", f"/api/projects/{PID}/files", {"json": {
-        "file_id": "f2", "url": "https://x.it/a.jpg", "name": "a.jpg", "type": "image", "size": 1,
+    ("POST", "/api/upload/signed/init", {"json": {
+        "session_id": PID, "media_kind": "video", "filename": "clip.mp4", "mime_type": "video/mp4", "size_bytes": 1024,
     }}),
     ("PATCH", f"/api/projects/{PID}/details", {"json": DETAILS}),
     ("POST", f"/api/chat/{PID}/clear", {"json": {}}),

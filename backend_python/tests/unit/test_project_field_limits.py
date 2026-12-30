@@ -33,8 +33,7 @@ def saved(monkeypatch: pytest.MonkeyPatch) -> Iterator[AsyncMock]:
     monkeypatch.setattr("src.middleware.app_check.ENABLE_APP_CHECK", False)
     app.dependency_overrides[verify_token] = lambda: UserSession(uid="owner", is_authenticated=True)
     write = AsyncMock(return_value=True)
-    with patch.object(projects_router.projects_db, "update_project_details", write), \
-         patch.object(projects_router.projects_db, "save_project_file_metadata", write):
+    with patch.object(projects_router.projects_db, "update_project_details", write):
         yield write
     app.dependency_overrides.pop(verify_token)
 
@@ -95,40 +94,12 @@ async def test_details_saved_over_the_limits_are_still_read() -> None:
     assert details["budget_cap"] == 250_000_000 and len(details["renovation_constraints"]) == 60
 
 
-# ── File metadata ────────────────────────────────────────────────────────────
+# ── File metadata (retired endpoint, PR-4 D3) ────────────────────────────────
 
-@pytest.mark.parametrize("fields", [
-    {"file_id": "1766500000000_Città è più bella, v1.2 (copia).jpg"},
-    {"file_id": "f"},
-    {"file_id": "f" * 300},
-    {"file_id": "..."},
-    {"file_id": "__foto"},
-    {"url": "u" * 4096},
-    {"name": "n" * 255},
-    {"type": "t" * 100},
-    {"size": 0},
-])
-async def test_file_metadata_within_the_limits_is_saved(saved: AsyncMock, fields: dict[str, Any]) -> None:
-    assert await _file(**fields) == 200
-    assert saved.await_args is not None and saved.await_args.kwargs["file_metadata"].items() >= fields.items()
-
-
-@pytest.mark.parametrize("fields", [
-    {"file_id": ""},
-    {"file_id": "f" * 301},
-    {"file_id": "a/b"},
-    {"file_id": "."},
-    {"file_id": ".."},
-    {"file_id": "__foto__"},
-    {"file_id": "____"},
-    {"url": "u" * 4097},
-    {"name": "n" * 256},
-    {"type": "t" * 101},
-    {"size": -1},
-])
-async def test_file_metadata_outside_the_limits_is_refused(saved: AsyncMock, fields: dict[str, Any]) -> None:
-    assert await _file(**fields) == 422
-    saved.assert_not_awaited()
+async def test_legacy_file_metadata_endpoint_is_retired_410() -> None:
+    resp = await _send("POST", f"/api/projects/{PID}/files", FILE)
+    assert resp.status_code == 410
+    assert resp.json()["error_code"] == "ENDPOINT_DEPRECATED"
 
 
 # ── Chat message made of parts ───────────────────────────────────────────────

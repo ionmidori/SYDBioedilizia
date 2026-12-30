@@ -66,9 +66,9 @@ def _test_app(
 
 def test_is_idempotent_path_matches_active_endpoints_and_rejects_legacy() -> None:
     assert is_idempotent_path("/api/content/testimonials") is True
-    assert is_idempotent_path("/api/projects/sess_123/files") is True
     assert is_idempotent_path("/api/projects/proj-abc_9/rooms") is True
 
+    assert is_idempotent_path("/api/projects/sess_123/files") is False
     assert is_idempotent_path("/feedback") is False
     assert is_idempotent_path("/api/submit-lead") is False
     assert is_idempotent_path("/chat/stream") is False
@@ -105,7 +105,7 @@ async def test_idempotency_middleware_replays_cached_response_per_identity() -> 
 
 
 @pytest.mark.asyncio
-async def test_idempotency_middleware_replays_files_and_testimonials() -> None:
+async def test_idempotency_middleware_replays_testimonials_and_skips_retired_files_path() -> None:
     app = _test_app()
     headers = {"Idempotency-Key": "dup-key", "Authorization": "Bearer user-a"}
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -114,8 +114,8 @@ async def test_idempotency_middleware_replays_files_and_testimonials() -> None:
         t1 = await client.post("/api/content/testimonials", headers=headers)
         t2 = await client.post("/api/content/testimonials", headers=headers)
 
-    assert f1.status_code == 200 and f2.json() == f1.json()
-    assert f2.headers.get("x-idempotency-replayed") == "true"
+    assert f1.status_code == 200 and f2.json() != f1.json()
+    assert "x-idempotency-replayed" not in f2.headers
 
     assert t1.status_code == 201 and t2.status_code == 201 and t2.json() == t1.json()
     assert t2.headers.get("x-idempotency-replayed") == "true"

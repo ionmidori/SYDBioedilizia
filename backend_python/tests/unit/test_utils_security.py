@@ -24,7 +24,7 @@ def _upload(content: bytes, content_type: str | None) -> AsyncMock:
     return file
 
 
-MP4_HEADER = bytes.fromhex("00 00 00 18 66 74 79 70") + b"\x00" * 50
+MP4_HEADER = bytes.fromhex("00 00 00 18 66 74 79 70") + b"isom" + b"\x00" * 50
 JPEG_HEADER = bytes.fromhex("FF D8 FF E0") + b"\x00" * 20
 PNG_HEADER = bytes.fromhex("89 50 4E 47 0D 0A 1A 0A") + b"\x00" * 20
 
@@ -82,8 +82,20 @@ class TestValidateVideoMagicBytes:
         assert await validate_video_magic_bytes(_upload(header, "video/webm")) == "video/webm"
 
     async def test_valid_quicktime(self):
-        header = bytes.fromhex("00 00 00 14 66 74 79 70 71 74") + b"\x00" * 50
+        header = bytes.fromhex("00 00 00 14 66 74 79 70") + b"qt  " + b"\x00" * 50
         assert await validate_video_magic_bytes(_upload(header, "video/quicktime")) == "video/quicktime"
+
+    @pytest.mark.parametrize("box_size", [0x14, 0x18, 0x1C, 0x20, 0x24, 0x28])
+    async def test_valid_mp4_variable_ftyp_box_sizes(self, box_size: int):
+        header = box_size.to_bytes(4, "big") + b"ftypmp42" + b"\x00" * 50
+        assert await validate_video_magic_bytes(_upload(header, "video/mp4")) == "video/mp4"
+
+    @pytest.mark.parametrize("brand", [b"heic", b"mif1", b"M4A ", b"\x00\x00\x00\x00"])
+    async def test_rejects_non_video_iso_bmff_brands(self, brand: bytes):
+        header = b"\x00\x00\x00\x18ftyp" + brand + b"\x00" * 50
+        with pytest.raises(HTTPException) as exc:
+            await validate_video_magic_bytes(_upload(header, "video/mp4"))
+        assert exc.value.status_code == 400
 
     async def test_file_too_small(self):
         with pytest.raises(HTTPException) as exc:

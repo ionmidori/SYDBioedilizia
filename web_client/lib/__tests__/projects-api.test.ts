@@ -80,23 +80,9 @@ describe('projectsApi — no project to list, create, rename or delete (Phase 13
     });
 });
 
-describe('projectsApi.addProjectFile', () => {
-    const metadata = { file_id: 'f1', url: 'https://x/f.png', name: 'f.png', type: 'image', size: 1 };
-
-    it('POSTs the file metadata', async () => {
-        mockFetchWithAuth.mockResolvedValue(res({}));
-        await expect(projectsApi.addProjectFile('s1', metadata)).resolves.toBeUndefined();
-        expect(mockFetchWithAuth).toHaveBeenCalledWith(
-            expect.stringContaining('/projects/s1/files'),
-            expect.objectContaining({ method: 'POST', body: JSON.stringify(metadata) })
-        );
-    });
-
-    it('throws on failure', async () => {
-        mockFetchWithAuth.mockResolvedValue(res({}, { ok: false }));
-        await expect(projectsApi.addProjectFile('s1', metadata)).rejects.toThrow(
-            'Impossibile salvare i metadati del file'
-        );
+describe('projectsApi — retired direct-metadata endpoint (PR-4 D3)', () => {
+    it('does not expose addProjectFile: uploads go through /api/py/upload/*', () => {
+        expect(projectsApi).not.toHaveProperty('addProjectFile');
     });
 });
 

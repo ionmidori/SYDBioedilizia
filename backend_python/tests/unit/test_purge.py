@@ -178,6 +178,7 @@ class TestStoragePaths:
             "projects/p1/",
             "renders/p1/",
             "documents/p1/",
+            "upload-staging/p1/",
         )
 
     def test_project_prefixes_are_one_folder_per_root(self):

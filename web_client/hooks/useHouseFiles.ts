@@ -77,6 +77,12 @@ export function extractStoragePath(data: DocumentData): string | null {
                     return decodeURIComponent(parts.slice(1).join('/'));
                 }
             }
+            if (parsed.hostname === 'firebasestorage.googleapis.com') {
+                const parts = parsed.pathname.replace(/^\/+/, '').split('/');
+                if (parts.length >= 5 && parts[0] === 'v0' && parts[1] === 'b' && parts[3] === 'o') {
+                    return decodeURIComponent(parts.slice(4).join('/'));
+                }
+            }
         } catch {
             return null;
         }

@@ -26,6 +26,7 @@ def _repo_with_owner(owner: str | None) -> ConversationRepository:
     db.collection.return_value.document.return_value.get = AsyncMock(return_value=doc)
     repo = ConversationRepository()
     repo._get_async_db = MagicMock(return_value=db)  # type: ignore[method-assign]
+    repo.save_file_metadata = AsyncMock(return_value="video-asset-id")  # type: ignore[method-assign]
     return repo
 
 

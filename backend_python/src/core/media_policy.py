@@ -34,6 +34,21 @@ MAX_HELD_MEDIA_BYTES = 2 * MAX_TURN_MEDIA_BYTES
 VIDEO_MIME_EXTENSIONS = {"video/mp4": "mp4", "video/quicktime": "mov", "video/webm": "webm"}
 VIDEO_EXTENSION_MIMES = {ext: mime for mime, ext in VIDEO_MIME_EXTENSIONS.items()}
 
+# Canonical image and document MIME -> file extension (never trust client filename extension)
+IMAGE_MIME_EXTENSIONS = {
+    "image/jpeg": "jpg",
+    "image/png": "png",
+    "image/gif": "gif",
+    "image/webp": "webp",
+}
+DOCUMENT_MIME_EXTENSIONS = {"application/pdf": "pdf"}
+
+# Direct-to-GCS resumable upload (D1-B): files above this threshold (and all videos)
+# bypass the Vercel/Cloud Run proxy body cap via a quarantined staging session.
+# Golden Sync: SIGNED_UPLOAD_THRESHOLD_BYTES in web_client/lib/compression-utils.ts.
+SIGNED_UPLOAD_THRESHOLD_BYTES = 4 * 1024 * 1024  # 4 MiB
+SIGNED_UPLOAD_TTL_SECONDS = 900                  # 15 minutes
+
 # Canonical audio MIME mapping for voice dictation (MediaRecorder Chrome/Firefox/iOS Safari -> Vertex AI)
 CANONICAL_AUDIO_MIME: dict[str, str] = {
     "audio/webm": "audio/webm",

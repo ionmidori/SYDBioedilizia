@@ -19,14 +19,6 @@ service firebase.storage {
       return request.resource.contentType.matches('image/(jpeg|png|webp|heic)');
     }
     
-    function isValidDocument() {
-      return request.resource.contentType == 'application/pdf';
-    }
-    
-    function isValidVideo() {
-      return request.resource.contentType.matches('video/(mp4|quicktime|x-msvideo)');
-    }
-    
     function isWithinSizeLimit(maxSizeMB) {
       return request.resource.size <= maxSizeMB * 1024 * 1024;
     }
@@ -56,22 +48,14 @@ service firebase.storage {
     }
     
     // ==========================================
-    // PROJECT FILES (Manual Uploads)
+    // PROJECT FILES (Legacy Read-Only)
     // ==========================================
     
     match /projects/{projectId}/uploads/{fileName} {
-      // SECURITY (audit 2026-10-03, H2): owner only — before this, any registered
-      // user with a projectId could read, overwrite and delete these files.
-      allow write: if isAuthenticated()
-        && isNonAnonymous()
-        && ownsProject(projectId)
-        && (
-          (isValidImage() && isWithinSizeLimit(10)) ||
-          (isValidDocument() && request.resource.size <= 15 * 1000 * 1000) || // same as the backend MAX_DOCUMENT_SIZE
-          (isValidVideo() && isWithinSizeLimit(100))
-        );
-
-      allow read, delete: if isAuthenticated() && isNonAnonymous() && ownsProject(projectId);
+      // Legacy read-only compatibility (getDownloadURL in useHouseFiles.ts and
+      // chat_merge copies). All new uploads and deletions go through the backend API.
+      allow get: if isAuthenticated() && isNonAnonymous() && ownsProject(projectId);
+      allow list, write: if false;
     }
     
     // ==========================================

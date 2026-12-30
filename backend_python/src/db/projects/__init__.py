@@ -12,7 +12,7 @@ NOTE: monkeypatching must target the concrete submodules
 from src.db.projects.constants import PROJECTS_COLLECTION
 from src.db.projects.deletion import _delete_collection_batch
 from src.db.projects.media import sync_project_cover
-from src.db.projects.mutations import save_project_file_metadata, update_project_details
+from src.db.projects.mutations import update_project_details
 from src.db.projects.queries import get_project
 
 __all__ = [
@@ -20,7 +20,6 @@ __all__ = [
     # private helper re-exported for scripts/cleanup_zombie_projects.py
     "_delete_collection_batch",
     "get_project",
-    "save_project_file_metadata",
     "sync_project_cover",
     "update_project_details",
 ]

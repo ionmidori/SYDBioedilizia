@@ -14,17 +14,16 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
 from src.auth.jwt_handler import verify_token
 from src.core.context import bind_session
-from src.core.exceptions import PermissionDenied
+from src.core.exceptions import EndpointDeprecatedError, PermissionDenied
 from src.core.rate_limit import limiter
 from src.db import projects as projects_db
 from src.db.firebase_client import get_async_firestore_client
 from src.db.ownership import is_owner
 from src.db.projects.freeze import ensure_not_frozen
-from src.db.projects.mutations import is_dashboard_upload_path
+from src.db.storage_paths import is_safe_id
 from src.models.project import (
     ProjectDetailsUpdate,
     ProjectDocument,
-    ProjectFileMetadata,
 )
 from src.repositories.room_repository import get_room_repository
 from src.schemas.confirmation import ConfirmationResult, ConfirmationState, ConfirmationUpdate
@@ -33,6 +32,7 @@ from src.schemas.room import ROOM_ID_PATTERN, FileRoomUpdate, RoomCreate, RoomSc
 from src.schemas.room_sheet import RoomSheet
 from src.services.audit import AuditAction, AuditResourceType, emit_audit_event
 from src.services.confirmation_service import confirm_section, confirmation_state
+from src.services.project_file_deletion import delete_project_file_and_blob
 from src.services.room_sheet_service import room_sheet
 
 logger = logging.getLogger(__name__)
@@ -138,40 +138,14 @@ async def update_project_details(
 
 
 @router.post("/{session_id}/files", response_model=dict)
-@limiter.limit("30/minute")
+@limiter.limit("10/minute")
 async def add_project_file(
     request: Request,  # pyright: ignore[reportUnusedParameter]  # required by slowapi
-    session_id: str,
-    file_metadata: ProjectFileMetadata,
-    user_session: UserSession = Depends(verify_token)
+    session_id: str,  # pyright: ignore[reportUnusedParameter]
+    user_session: UserSession = Depends(verify_token),  # pyright: ignore[reportUnusedParameter]
 ) -> dict:
-    """
-    Add file metadata to a project after a successful upload.
-    """
-    user_id = user_session.uid
-    logger.info("[API] add_project_file request")
-
-    # An explicit path into another project is a client error (a path only read
-    # from the URL is dropped by save_project_file_metadata with the same rule).
-    if file_metadata.storage_path is not None and not is_dashboard_upload_path(session_id, file_metadata.storage_path):
-        raise HTTPException(status_code=422, detail="storage_path non valido")
-    if file_metadata.room_id is not None:
-        await _require_owned_project(session_id, user_id)
-        await get_room_repository().require_room(session_id, file_metadata.room_id)
-
-    success = await projects_db.save_project_file_metadata(
-        session_id=session_id,
-        user_id=user_id,
-        file_metadata=file_metadata.model_dump()
-    )
-
-    if not success:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Progetto non trovato o non autorizzato"
-        )
-
-    return {"success": True, "message": "Metadati file salvati con successo"}
+    """Retired legacy endpoint (410 Gone). All uploads must go through /api/upload/*."""
+    raise EndpointDeprecatedError()
 
 
 @router.delete("/{session_id}/files/{file_id}", response_model=dict)
@@ -183,24 +157,37 @@ async def delete_project_file(
     user_session: UserSession = Depends(verify_token),
 ) -> dict:
     """
-    Delete a single file from a project's files subcollection.
+    Delete a single project file (verified GCS blob + Firestore document).
     Enforces ownership via JWT — delegates all auth to verify_token.
     """
+    if not is_safe_id(session_id):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid project identifier")
+    is_reserved_id = file_id.startswith("__") and file_id.endswith("__")
+    if not file_id or file_id in (".", "..") or is_reserved_id or "/" in file_id or len(file_id) > 300:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid file identifier")
+
     user_id = user_session.uid
     project_ref = await _require_owned_project(session_id, user_id)
-    await ensure_not_frozen(get_async_firestore_client(), session_id)
+    db = get_async_firestore_client()
+    await ensure_not_frozen(db, session_id)
 
-    # Verify file exists
-    file_ref = project_ref.collection("files").document(file_id)
-    file_doc = await file_ref.get()
-    if not file_doc.exists:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File non trovato")
-
-    await file_ref.delete()
-    logger.info(f"[API] Deleted file {file_id}")
+    result = await delete_project_file_and_blob(
+        db,
+        project_ref,
+        session_id=session_id,
+        file_id=file_id,
+    )
+    logger.info("[API] Deleted project file", extra={"file_id": file_id, "blob_deleted": result.blob_deleted})
     emit_audit_event(
-        AuditAction.FILE_DELETE, AuditResourceType.FILE, file_id,
-        user_id=user_id, metadata={"project_id": session_id},
+        AuditAction.FILE_DELETE,
+        AuditResourceType.FILE,
+        file_id,
+        user_id=user_id,
+        metadata={
+            "project_id": session_id,
+            "blob_deleted": result.blob_deleted,
+            "already_gone": result.already_gone,
+        },
     )
     return {"success": True}
 

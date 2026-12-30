@@ -25,6 +25,7 @@ class AuditAction(StrEnum):
     """Enumeration of auditable actions."""
     PROJECT_HARD_DELETE = "project.hard_delete"
     PROJECT_CLAIM = "project.claim"
+    FILE_UPLOAD = "file.upload"
     FILE_DELETE = "file.delete"
     USER_ERASE = "user.erase"
     QUOTE_APPROVE = "quote.approve"

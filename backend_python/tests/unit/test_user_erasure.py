@@ -82,7 +82,7 @@ def _seed_user(db: FakeDb, uid: str = "u1", pid: str = "p1") -> None:
 def _bucket(*extra: str) -> FakeBucket:
     return FakeBucket([
         "user-uploads/p1/a.jpg", "projects/p1/uploads/b.jpg", "renders/p1/r.png",
-        "documents/p1/old.pdf", "users/u1/avatar.webp",
+        "documents/p1/old.pdf", "upload-staging/p1/temp.mp4", "users/u1/avatar.webp",
         "user-uploads/p2/other.jpg", "users/u2/avatar.webp", *extra,
     ])
 

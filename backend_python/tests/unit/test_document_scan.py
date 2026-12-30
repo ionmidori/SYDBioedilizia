@@ -4,6 +4,7 @@
 The model reads documents, so an injection hidden in one is an indirect prompt
 injection the chat-text scan never sees.
 """
+import io
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -11,6 +12,8 @@ from google.api_core.exceptions import BadRequest, GoogleAPIError, InternalServe
 from google.cloud import modelarmor_v1
 from httpx import ASGITransport, AsyncClient
 from main import app
+from pypdf import PdfWriter
+from pypdf.generic import DictionaryObject, NameObject, TextStringObject
 from src.auth.jwt_handler import verify_token
 from src.core.exceptions import DocumentNotScannableError, DocumentRejectedError, DocumentScanUnavailableError
 from src.schemas.internal import UserSession
@@ -25,7 +28,16 @@ from src.services.model_armor.pdf_splitter import (
     PdfUnreadableError,
 )
 
-_PDF = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n"
+
+def _minimal_pdf() -> bytes:
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    buf = io.BytesIO()
+    writer.write(buf)
+    return buf.getvalue()
+
+
+_PDF = _minimal_pdf()
 MATCH = modelarmor_v1.FilterMatchState.MATCH_FOUND
 NO_MATCH = modelarmor_v1.FilterMatchState.NO_MATCH_FOUND
 
@@ -141,6 +153,40 @@ async def test_a_refused_pdf_is_scanned_again() -> None:
 async def test_model_armor_off_scans_nothing() -> None:
     with patch.object(document_scan, "get_model_armor_service", return_value=None):
         await document_scan.ensure_pdf_is_safe(_PDF)
+
+
+async def test_small_pdf_with_embedded_attachment_is_refused_before_model_armor() -> None:
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    writer.add_attachment("payload.txt", b"hidden payload")
+    buf = io.BytesIO()
+    writer.write(buf)
+
+    service = _service_returning(_CLEAN)
+    with patch.object(document_scan, "get_model_armor_service", return_value=service):
+        with pytest.raises(DocumentNotScannableError) as exc:
+            await document_scan.ensure_pdf_is_safe(buf.getvalue())
+    assert "allegati" in exc.value.message
+    service.sanitize_pdf.assert_not_called()
+
+
+@pytest.mark.parametrize("action_type", ["/JavaScript", "/Launch"])
+async def test_small_pdf_with_active_content_is_rejected_before_model_armor(action_type: str) -> None:
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    action = DictionaryObject({
+        NameObject("/S"): NameObject(action_type),
+        NameObject("/JS"): TextStringObject("app.alert(1)"),
+    })
+    writer._root_object[NameObject("/OpenAction")] = action
+    buf = io.BytesIO()
+    writer.write(buf)
+
+    service = _service_returning(_CLEAN)
+    with patch.object(document_scan, "get_model_armor_service", return_value=service):
+        with pytest.raises(DocumentRejectedError):
+            await document_scan.ensure_pdf_is_safe(buf.getvalue())
+    service.sanitize_pdf.assert_not_called()
 
 
 # ── Large PDFs: part by part ─────────────────────────────────────────────────

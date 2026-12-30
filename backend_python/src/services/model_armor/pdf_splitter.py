@@ -15,7 +15,7 @@ import time
 
 from pypdf import PdfReader, PdfWriter
 from pypdf.errors import PdfReadError
-from pypdf.generic import DictionaryObject
+from pypdf.generic import ArrayObject, DictionaryObject
 
 from src.core.media_policy import MAX_SCANNED_DOCUMENT_SIZE, MAX_SCANNED_IMAGES
 
@@ -27,9 +27,11 @@ PART_TARGET_SIZE = int(MAX_SCANNED_DOCUMENT_SIZE * 0.95)
 MAX_PAGES = 500
 MAX_PARTS = 12
 _MAX_FORM_DEPTH = 4
+_MAX_ACTION_DEPTH = 6
 # XObjects looked at in the whole file: forms that reference each other many
 # times cannot make the image count blow up.
 MAX_XOBJECT_VISITS = 5000
+_ACTIVE_ACTION_KEYS = frozenset({"/JavaScript", "/JS", "/Launch"})
 
 
 class PdfSplitError(Exception):
@@ -42,6 +44,10 @@ class PdfUnreadableError(PdfSplitError):
 
 class PdfHasAttachmentsError(PdfSplitError):
     """Embedded files would not travel with the parts: they would go unscanned."""
+
+
+class PdfActiveContentError(PdfSplitError):
+    """Embedded JavaScript or Launch action inside the PDF."""
 
 
 class PdfTooManyPartsError(PdfSplitError):
@@ -125,6 +131,97 @@ def _open(content: bytes) -> PdfReader:
     except (PdfReadError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
         raise PdfUnreadableError(type(exc).__name__) from exc
     return reader
+
+
+def _deref(obj: object) -> object:
+    getter = getattr(obj, "get_object", None)
+    return getter() if callable(getter) else obj
+
+
+def _inspect_action(obj: object, budget: _Budget, seen: set[int], depth: int = 0) -> None:
+    """Reject PDF action dictionaries containing JavaScript or Launch actions."""
+    if obj is None or depth > _MAX_ACTION_DEPTH:
+        return
+    budget.visit()
+    key = getattr(obj, "idnum", None)
+    if key is not None:
+        if key in seen:
+            return
+        seen.add(key)
+    resolved = _deref(obj)
+    if isinstance(resolved, ArrayObject):
+        for item in resolved:
+            _inspect_action(item, budget, seen, depth + 1)
+        return
+    if not isinstance(resolved, DictionaryObject):
+        return
+
+    subtype = resolved.get("/S")
+    if subtype is not None and str(subtype) in _ACTIVE_ACTION_KEYS:
+        raise PdfActiveContentError(f"active action {subtype}")
+    for dangerous_key in _ACTIVE_ACTION_KEYS:
+        if dangerous_key in resolved:
+            raise PdfActiveContentError(f"active key {dangerous_key}")
+
+    next_action = resolved.get("/Next")
+    if next_action is not None:
+        _inspect_action(next_action, budget, seen, depth + 1)
+
+
+def _inspect_additional_actions(aa: object, budget: _Budget, seen: set[int]) -> None:
+    resolved = _deref(aa)
+    if isinstance(resolved, DictionaryObject):
+        for action in resolved.values():
+            _inspect_action(action, budget, seen)
+
+
+def inspect_pdf_structure(content: bytes, *, timeout: float = 10.0) -> None:
+    """Inspect any PDF (including <= 4 MB) for unreadable/encrypted files,
+    embedded attachments, and active JavaScript/Launch actions.
+
+    Synchronous CPU work — callers run it in a thread.
+    """
+    budget = _Budget(time.monotonic() + timeout)
+    reader = _open(content)
+    page_count = len(reader.pages)
+    if page_count > MAX_PAGES:
+        raise PdfTooManyPartsError(f"{page_count} pages")
+    try:
+        if reader.attachments:
+            raise PdfHasAttachmentsError("embedded files")
+
+        seen: set[int] = set()
+        root = _deref(reader.trailer.get("/Root"))
+        if isinstance(root, DictionaryObject):
+            if "/OpenAction" in root:
+                _inspect_action(root.get("/OpenAction"), budget, seen)
+            if "/AA" in root:
+                _inspect_additional_actions(root.get("/AA"), budget, seen)
+            names = _deref(root.get("/Names"))
+            if isinstance(names, DictionaryObject):
+                if "/JavaScript" in names:
+                    raise PdfActiveContentError("catalog JavaScript names")
+                if "/EmbeddedFiles" in names:
+                    raise PdfHasAttachmentsError("embedded files")
+
+        for page in reader.pages:
+            budget.check_time()
+            if "/AA" in page:
+                _inspect_additional_actions(page.get("/AA"), budget, seen)
+            annots = _deref(page.get("/Annots"))
+            if isinstance(annots, ArrayObject):
+                for annot_ref in annots:
+                    budget.visit()
+                    annot = _deref(annot_ref)
+                    if isinstance(annot, DictionaryObject):
+                        if "/A" in annot:
+                            _inspect_action(annot.get("/A"), budget, seen)
+                        if "/AA" in annot:
+                            _inspect_additional_actions(annot.get("/AA"), budget, seen)
+    except PdfSplitError:
+        raise
+    except (PdfReadError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
+        raise PdfUnreadableError(type(exc).__name__) from exc
 
 
 def split_for_scan(content: bytes, *, timeout: float = 20.0) -> list[bytes]:

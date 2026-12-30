@@ -95,6 +95,28 @@ describe('parseUploadError', () => {
         expect(failure).toEqual({ message, code: 'IMAGE_TOO_LARGE', retryable: false });
     });
 
+    it('maps 409 CHAT_FROZEN, 410 UPLOAD_SESSION_EXPIRED, and 502 FILE_METADATA_SAVE_FAILED', () => {
+        const frozen = parseUploadError(
+            409,
+            body({ error_code: 'CHAT_FROZEN', message: 'Questa chat è in pausa.' })
+        );
+        expect(frozen).toEqual({ message: 'Questa chat è in pausa.', code: 'CHAT_FROZEN', retryable: false });
+        expect(parseUploadError(409, '').retryable).toBe(false);
+
+        const expired = parseUploadError(
+            410,
+            body({ error_code: 'UPLOAD_SESSION_EXPIRED', message: 'Sessione scaduta.' })
+        );
+        expect(expired).toEqual({ message: 'Sessione scaduta.', code: 'UPLOAD_SESSION_EXPIRED', retryable: true });
+        expect(parseUploadError(410, '').retryable).toBe(true);
+
+        const saveFail = parseUploadError(
+            502,
+            body({ error_code: 'FILE_METADATA_SAVE_FAILED', message: 'Salvataggio fallito.' })
+        );
+        expect(saveFail).toEqual({ message: 'Salvataggio fallito.', code: 'FILE_METADATA_SAVE_FAILED', retryable: true });
+    });
+
     describe('other statuses', () => {
         it('429 without a quota code is a rate limit, retryable', () => {
             const failure = parseUploadError(429, body({ error: 'Rate limit exceeded: 20 per 1 minute' }));
