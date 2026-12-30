@@ -323,9 +323,14 @@ def unasked_notes(rows: Sequence[StoredWindow], seen: Sequence[StoredWindow]) ->
     return notes
 
 
+def window_noun(kind: WindowKind, number: int | None) -> str:
+    """"finestra" or "finestre", as a sentence writes it."""
+    return (_SINGULAR if number == 1 else PLURAL)[kind].lower()
+
+
 def window_text(entry: WindowSaid | WindowRow) -> str:
     """A group of windows as the team reads it, with what is known of it."""
-    noun = (_SINGULAR if entry.count == 1 else PLURAL)[entry.kind].lower()
+    noun = window_noun(entry.kind, entry.count)
     text = f"{entry.count} {noun}" if entry.count is not None else noun
     if sides := [metres(side) for side in (entry.width_m, entry.height_m) if side is not None]:
         text += f" {' × '.join(sides)} m"

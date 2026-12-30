@@ -39,6 +39,17 @@ def is_acknowledgement(text: str) -> bool:
     return bool(_ACKNOWLEDGEMENT.match(text))
 
 
+# What may answer a question SYD asked ("tutte", "no, una sola", "non lo so"): short, no
+# question of its own and no new work ("aggiungi il bagno").
+_SHORT_ANSWER_CHARS = 60
+_ADDS = re.compile(r"\baggiung", re.IGNORECASE)
+
+
+def short_answer(text: str) -> bool:
+    text = text.strip()
+    return 0 < len(text) <= _SHORT_ANSWER_CHARS and "?" not in text and not _ADDS.search(text)
+
+
 # "Togli la cucina", "elimina il bagno dal preventivo", "leva il paraschizzi", "senza
 # paraschizzi", "la cucina non la voglio più", "il top non mi interessa". Not "non togliere
 # la cucina" nor "non voglio più cambiare nulla" (a verb after "più") nor "levigatura".
