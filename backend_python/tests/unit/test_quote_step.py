@@ -579,3 +579,28 @@ def test_a_wish_after_the_gate_goes_back_to_the_tool():
     assert _step(quote_status="draft", card_pending=True, client_words="fammi il preventivo", **GATED) is (
         QuoteStep.REGISTRA
     )
+
+
+# ── A question about the photo waiting for its answer (1.1-bis) ───────────────
+
+
+@pytest.mark.parametrize("words", ["cambiale tutte", "no", "non lo so"])
+def test_the_answer_to_a_photo_question_registers(words: str) -> None:
+    assert _step(quote_status="draft", question_open=True, client_words=words) is QuoteStep.REGISTRA
+
+
+def test_another_message_leaves_the_step_as_it_is() -> None:
+    draft = {"quote_status": "draft", "client_words": "quanto durano i lavori?"}
+
+    assert _step(**draft, question_open=True) is _step(**draft)
+
+
+@pytest.mark.parametrize(("words", "step"), [("cambiale tutte", QuoteStep.INOLTRO), ("non lo so", QuoteStep.AL_TEAM)])
+def test_with_the_team_an_open_question_changes_nothing(words: str, step: QuoteStep) -> None:
+    assert _step(quote_status="in_review", question_open=True, client_words=words) is step
+
+
+def test_the_facts_read_an_open_question_from_the_house_quote() -> None:
+    facts = quote_facts([], "inv", None, {HOUSE_QUOTE_STATE_KEY: {"status": "draft", "question_open": True}})
+
+    assert facts.question_open is True

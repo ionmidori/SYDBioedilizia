@@ -240,3 +240,13 @@ def test_the_house_quote_says_when_the_draft_has_no_lines():
     view = QuoteStatusView(status="draft", delivery_status=None, quote_number="PRV-1", version=2,
                            sent_before=False, empty=True)
     assert house_quote_entry(view)["empty"] is True
+
+
+def test_an_open_photo_question_is_in_the_state_and_not_in_the_prompt() -> None:
+    view = QuoteStatusView(status="draft", delivery_status=None, quote_number="PRV-1", version=2, sent_before=False)
+    waiting = house_quote_entry(view, question_open=True)
+
+    assert waiting["question_open"] is True and house_quote_entry(view)["question_open"] is False
+    assert session_context_instruction(_with_quote(waiting)) == session_context_instruction(
+        _with_quote(house_quote_entry(view))
+    )
