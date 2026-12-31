@@ -150,7 +150,7 @@ export function AttachmentMenu({
         {
             icon: <Video className="w-4 h-4" aria-hidden="true" />,
             label: 'Registra video',
-            description: 'Fino a 100 MB',
+            description: 'Fino a 60 secondi',
             onClick: () => {
                 onClose();
                 onVideoClick();

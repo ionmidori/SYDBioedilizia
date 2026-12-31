@@ -50,6 +50,7 @@
     "firebase": "^13.5.1",
     "framer-motion": "^15.0.3",
     "lucide-react": "1.96.0",
+    "mediabunny": "^1.66.8",
     "next": "^16.5.3",
     "postcss": "^8.5.35",
     "react": "19.3.1",

@@ -18,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   once. The card also says which windows are counted as standard ones.
 
 ### Changed
+- **Videos are prepared on the device before the upload**: where the browser can, a video is cut to
+  the chosen part and converted to 720p MP4, so a phone video of up to 1 GB can be picked (100 MB
+  elsewhere). The dashboard now asks which part to keep, up to 60 seconds, as the chat does.
+- **Files uploaded from the dashboard reach the chat**: once a batch of photos, videos or PDFs is
+  uploaded, the chat opens and the assistant looks at them.
 - **Dashboard & large-file uploads**: Route dashboard uploads through the backend API, support
   resumable uploads for large videos and PDFs, align App Check headers in upload hooks, remove
   underlying Storage objects on file deletion, and tighten Storage write rules.

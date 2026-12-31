@@ -2,7 +2,7 @@
 
 /* eslint-disable @next/next/no-img-element */
 
-import { useState, useCallback, useRef, useEffect } from 'react';
+import { useState, useCallback, useContext, useRef, useEffect } from 'react';
 import { Upload, X, FileText, Image as ImageIcon, Video, CheckCircle2, AlertCircle, Camera, RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -19,7 +19,12 @@ import { useUpload } from '@/hooks/useUpload';
 import { useAuth } from '@/hooks/useAuth';
 import { useRouter } from 'next/navigation';
 import { SydLoader } from '@/components/ui/SydLoader';
-import type { UploadItem } from '@/types/media';
+import { VideoTrimmer } from '@/components/chat/VideoTrimmer';
+import { useVideoTrimQueue } from '@/hooks/useVideoTrimQueue';
+import { ChatContext } from '@/hooks/useChatContext';
+import { openChat } from '@/lib/chat-events';
+import { buildMediaPayload, hasTurnMedia } from '@/lib/chat/message-media';
+import type { UploadItem, VideoRange } from '@/types/media';
 
 export interface UploadedFile {
     file: File;
@@ -30,6 +35,10 @@ export interface UploadedFile {
     error?: string;
     retryable?: boolean;
     url?: string;
+    /** Part of a video the user chose. */
+    clip?: VideoRange;
+    /** A video being made smaller before the upload. */
+    preparing?: boolean;
 }
 
 interface FileUploaderProps {
@@ -56,6 +65,7 @@ function toUploadedFile(item: UploadItem): UploadedFile {
         error: item.error,
         retryable: item.retryable,
         url: item.serverData?.url,
+        preparing: item.status === 'compressing' && item.file.type.startsWith('video/'),
     };
 }
 
@@ -69,6 +79,12 @@ export function FileUploader({ projectId, roomId = null, onUploadComplete, maxFi
     const cameraInputRef = useRef<HTMLInputElement>(null);
     const previewUrlsRef = useRef<Set<string>>(new Set());
     const wasUploadingRef = useRef(false);
+    /** Uploads already handed over: a later batch does not send them again. */
+    const handledIdsRef = useRef<Set<string>>(new Set());
+    /** Project the running batch is being uploaded to. */
+    const batchProjectRef = useRef<string | null>(null);
+    // Read directly, not through useChatContext: the uploader also works without a chat.
+    const chat = useContext(ChatContext);
     const { user } = useAuth();
     const router = useRouter();
 
@@ -79,6 +95,7 @@ export function FileUploader({ projectId, roomId = null, onUploadComplete, maxFi
         removeFile: removeBackendUpload,
         retryUpload: retryBackendUpload,
         isUploading,
+        settled,
     } = useUpload({
         sessionId: projectId,
         roomId,
@@ -94,30 +111,89 @@ export function FileUploader({ projectId, roomId = null, onUploadComplete, maxFi
         };
     }, []);
 
-    // Fire onUploadComplete once an active batch finishes cleanly with no errors
+    /** Shows SYD the files not handed over yet, only in the chat of the project they went to. */
+    const sendToChat = useCallback((items: UploadItem[]) => {
+        const batch = items.filter((u) => !handledIdsRef.current.has(u.id));
+        if (batch.length === 0) return batch;
+        batch.forEach((u) => handledIdsRef.current.add(u.id));
+
+        const payload = buildMediaPayload(batch, roomId);
+        const sameChat = chat?.sessionId === (batchProjectRef.current ?? projectId);
+        if (chat && sameChat && hasTurnMedia(payload.mediaUrls, payload)) {
+            openChat();
+            chat.sendUploadedMedia(payload.mediaUrls, payload);
+        }
+        return batch;
+    }, [chat, projectId, roomId]);
+
+    // Once a batch is complete: fire onUploadComplete and show the files to SYD in the chat
     useEffect(() => {
         if (isUploading) {
+            if (!wasUploadingRef.current) batchProjectRef.current = projectId;
             wasUploadingRef.current = true;
             return;
         }
         if (!wasUploadingRef.current) return;
-        wasUploadingRef.current = false;
 
         const items = Object.values(uploads);
-        const succeeded = items.filter((u) => u.status === 'success').map(toUploadedFile);
-        const hasErrors = items.some((u) => u.status === 'error');
-        if (succeeded.length > 0 && !hasErrors) {
-            onUploadComplete?.(succeeded);
-        }
-    }, [isUploading, uploads, onUploadComplete]);
+        // A failed file (to retry or remove) or one not started yet: the batch is not complete.
+        if (items.some((u) => u.status !== 'success')) return;
+        wasUploadingRef.current = false;
+
+        const batch = sendToChat(items);
+        if (batch.length > 0) onUploadComplete?.(batch.map(toUploadedFile));
+    }, [isUploading, uploads, onUploadComplete, projectId, sendToChat]);
+
+    // The drawer can be closed while the files are still on their way: the uploads go on, so what
+    // succeeds is still sent. Nothing left to close: onUploadComplete stays quiet.
+    const sendToChatRef = useRef(sendToChat);
+    useEffect(() => {
+        sendToChatRef.current = sendToChat;
+    }, [sendToChat]);
+    useEffect(() => () => {
+        void settled().then((items) => sendToChatRef.current(items));
+    }, [settled]);
 
     const uploadItems = Object.values(uploads);
     const totalCurrentFiles = stagedFiles.length + uploadItems.length;
+
+    /** Stages as many as there is room for. */
+    const stage = useCallback(
+        (nextStaged: UploadedFile[]) => {
+            setStagedFiles((prev) => {
+                const remainingSlots = Math.max(0, maxFiles - uploadItems.length - prev.length);
+                const accepted = nextStaged.slice(0, remainingSlots);
+                const discarded = nextStaged.slice(remainingSlots);
+                for (const item of discarded) {
+                    if (item.preview) {
+                        URL.revokeObjectURL(item.preview);
+                        previewUrlsRef.current.delete(item.preview);
+                    }
+                }
+                return [...prev, ...accepted];
+            });
+        },
+        [maxFiles, uploadItems.length]
+    );
+
+    // Videos are staged once their part to keep has been chosen.
+    const { trimVideos, trimmerKey, trimmerProps } = useVideoTrimQueue((videos, clips) => {
+        stage(
+            videos.map((file) => ({
+                file,
+                id: crypto.randomUUID(),
+                progress: 0,
+                status: 'pending',
+                clip: clips.get(file),
+            }))
+        );
+    });
 
     const addFiles = useCallback(
         async (newFiles: FileList | File[]) => {
             const fileArray = Array.from(newFiles);
             const nextStaged: UploadedFile[] = [];
+            const videos: File[] = [];
 
             for (const file of fileArray) {
                 if (file.type.startsWith('video/')) {
@@ -148,6 +224,11 @@ export function FileUploader({ projectId, roomId = null, onUploadComplete, maxFi
                     continue;
                 }
 
+                if (file.type.startsWith('video/')) {
+                    videos.push(file);
+                    continue;
+                }
+
                 let preview: string | undefined;
                 if (file.type.startsWith('image/')) {
                     preview = URL.createObjectURL(file);
@@ -163,20 +244,14 @@ export function FileUploader({ projectId, roomId = null, onUploadComplete, maxFi
                 });
             }
 
-            setStagedFiles((prev) => {
-                const remainingSlots = Math.max(0, maxFiles - uploadItems.length - prev.length);
-                const accepted = nextStaged.slice(0, remainingSlots);
-                const discarded = nextStaged.slice(remainingSlots);
-                for (const item of discarded) {
-                    if (item.preview) {
-                        URL.revokeObjectURL(item.preview);
-                        previewUrlsRef.current.delete(item.preview);
-                    }
-                }
-                return [...prev, ...accepted];
-            });
+            stage(nextStaged);
+
+            // No trimming of a video there is no room for.
+            const room = maxFiles - uploadItems.length - stagedFiles.length - nextStaged.length;
+            const toTrim = videos.slice(0, Math.max(0, room));
+            if (toTrim.length > 0) trimVideos(toTrim);
         },
-        [maxFiles, uploadItems.length]
+        [maxFiles, uploadItems.length, stagedFiles.length, stage, trimVideos]
     );
 
     const uploadAll = async () => {
@@ -192,7 +267,8 @@ export function FileUploader({ projectId, roomId = null, onUploadComplete, maxFi
         }
         setStagedFiles((prev) => prev.filter((f) => f.status !== 'pending'));
 
-        await startBackendUploads(pendingFiles.map((f) => f.file));
+        const clips = new Map(pendingFiles.flatMap((f) => (f.clip ? [[f.file, f.clip] as const] : [])));
+        await startBackendUploads(pendingFiles.map((f) => f.file), clips);
     };
 
     const removeStagedFile = (id: string) => {
@@ -393,7 +469,7 @@ export function FileUploader({ projectId, roomId = null, onUploadComplete, maxFi
                         Immagini (JPG, PNG, WEBP) • PDF • Video (MP4, MOV)
                     </p>
                     <p className="text-xs text-ink-muted mt-2">
-                        Max {maxFiles} file • Immagini: 10MB • PDF: 15MB • Video: 100MB
+                        Max {maxFiles} file • Immagini: 10MB • PDF: 15MB • Video: fino a 60 s
                     </p>
                 </div>
             )}
@@ -450,6 +526,10 @@ export function FileUploader({ projectId, roomId = null, onUploadComplete, maxFi
                                 <p className="text-sm text-ink-muted">
                                     {(fileData.file.size / 1024 / 1024).toFixed(2)} MB
                                 </p>
+
+                                {fileData.preparing && (
+                                    <p className="text-xs text-ink-muted mt-1">Preparo il video…</p>
+                                )}
 
                                 {/* Progress Bar */}
                                 {fileData.status === 'uploading' && (
@@ -519,6 +599,8 @@ export function FileUploader({ projectId, roomId = null, onUploadComplete, maxFi
                     Carica {pendingCount} {pendingCount === 1 ? 'File' : 'File'}
                 </button>
             )}
+
+            <VideoTrimmer key={trimmerKey} {...trimmerProps} />
         </div>
     );
 }

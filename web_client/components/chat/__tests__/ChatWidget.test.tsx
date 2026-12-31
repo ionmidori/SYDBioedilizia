@@ -51,6 +51,7 @@ const mockOpenUserChat = jest.fn();
 const mockSetUploadsInProgress = jest.fn();
 const mockError: { current: Error | undefined } = { current: undefined };
 const mockSendSignal = jest.fn();
+const mockUploadTurnRoomId: { current: string | null } = { current: null };
 jest.mock('@/hooks/useChatContext', () => ({
     useChatContext: () => ({
         sessionId: mockSessionId.current,
@@ -76,6 +77,8 @@ jest.mock('@/hooks/useChatContext', () => ({
         submitMessage: jest.fn(),
         sendMessage: jest.fn(),
         sendSignal: mockSendSignal,
+        uploadTurnRoomId: mockUploadTurnRoomId.current,
+        sendUploadedMedia: jest.fn(),
         reload: jest.fn(),
         stop: jest.fn(),
         setInput: jest.fn(),
@@ -518,6 +521,27 @@ describe('ChatWidget', () => {
         await user.click(screen.getByRole('button', { name: 'Tutte' }));
         expect(MockChatMessages.mock.calls.at(-1)?.[0].messages?.map((m) => m.id)).toEqual(['m1', 'm2', 'm3']);
         expect(MockChatMessages.mock.calls.at(-1)?.[0].activeRoomLabel).toBeNull();
+    });
+
+    test('under a room filter, shows the turn that files uploaded from the dashboard started', async () => {
+        const user = userEvent.setup();
+        mockUserChatId.current = 'proj-1';
+        mockRooms.current = [{ room_id: 'r_bagno', label: 'Bagno', room_type: 'bagno' }];
+        mockActiveRoomId.current = 'r_bagno';
+        mockMessages.current = [];
+        mockHistoryMessages.current = [];
+        const view = render(<ChatWidget variant="inline" />);
+        await user.click(screen.getByTestId('rooms-launcher'));
+        await user.click(screen.getByRole('button', { name: /^Bagno/ }));
+
+        mockMessages.current = [{ id: 'new-user', role: 'user', parts: [{ type: 'file' }] }];
+        mockUploadTurnRoomId.current = 'r_bagno';
+        try {
+            view.rerender(<ChatWidget variant="inline" />);
+            expect(MockChatMessages.mock.calls.at(-1)?.[0].messages?.map((m) => m.id)).toEqual(['new-user']);
+        } finally {
+            mockUploadTurnRoomId.current = null;
+        }
     });
 
     describe('room sheet (card-recap PR C)', () => {

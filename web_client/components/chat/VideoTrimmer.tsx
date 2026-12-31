@@ -14,7 +14,27 @@ import {
     selectedRange,
     type Selection,
 } from '@/lib/chat/video-clip';
+import { canCompressVideoInBrowser } from '@/lib/video/compress-video';
 import type { VideoRange } from '@/types/media';
+
+/**
+ * What the chosen part is for. Where the browser can cut the video before the upload only the part
+ * is uploaded, unless this video cannot be converted; elsewhere the whole video always is, and the
+ * part is what SYD watches in the chat. The notice says which, so nobody is told that what they cut
+ * out stays on the device when it may not.
+ */
+function partNotice(unreadable: boolean): string {
+    const cut = canCompressVideoInBrowser();
+    if (unreadable) {
+        const watched = `SYD guarderà i primi ${MAX_VIDEO_SECONDS} secondi.`;
+        return cut
+            ? `Non riusciamo a mostrare l’anteprima: ${watched} Se questo dispositivo non riesce a tagliare il video, lo caricheremo intero tra i file del progetto.`
+            : `Non riusciamo a mostrare l’anteprima: nella chat ${watched} Per il preventivo può usare il video intero, che resta tra i file del progetto.`;
+    }
+    return cut
+        ? `Caricheremo solo la parte scelta, al massimo ${MAX_VIDEO_SECONDS} secondi. Se questo dispositivo non riesce a tagliarla, caricheremo il video intero, che resta tra i file del progetto.`
+        : `Nella chat SYD guarda solo la parte scelta, al massimo ${MAX_VIDEO_SECONDS} secondi. Per il preventivo può usare il video intero, che resta tra i file del progetto.`;
+}
 
 const THUMB_LABELS = ['Inizio della parte da guardare', 'Fine della parte da guardare'] as const;
 const SLIDER_STEP_SECONDS = 0.1;
@@ -158,7 +178,8 @@ export function VideoTrimmer({ file, isOpen, onConfirm, onCancel }: VideoTrimmer
     return (
         <Dialog open={isOpen} onOpenChange={(open) => !open && onCancel()}>
             <DialogOverlay className="bg-shade/80 backdrop-blur-sm" />
-            <DialogContent className="sm:max-w-[425px] p-0 overflow-hidden bg-canvas border-line shadow-2xl">
+            {/* The dialog may open over a drawer: dragging the slider must not drag it. */}
+            <DialogContent data-vaul-no-drag className="sm:max-w-[425px] p-0 overflow-hidden bg-canvas border-line shadow-2xl">
                 <DialogTitle className="sr-only">Ritaglio Video</DialogTitle>
                 <DialogDescription className="sr-only">Seleziona la parte di video da inviare.</DialogDescription>
 
@@ -232,12 +253,7 @@ export function VideoTrimmer({ file, isOpen, onConfirm, onCancel }: VideoTrimmer
                         </div>
                     )}
 
-                    <p className="text-sm text-ink-muted">
-                        {videoState.unreadable
-                            ? `Non riusciamo a mostrare l’anteprima: nella chat SYD guarderà i primi ${MAX_VIDEO_SECONDS} secondi.`
-                            : `Nella chat SYD guarda solo la parte scelta, al massimo ${MAX_VIDEO_SECONDS} secondi.`}{' '}
-                        Per il preventivo può usare il video intero, che resta tra i file del progetto.
-                    </p>
+                    <p className="text-sm text-ink-muted">{partNotice(videoState.unreadable)}</p>
 
                     {/* Action Buttons */}
                     <div className="flex justify-between items-center mt-2">

@@ -146,6 +146,27 @@ describe('validateVideo', () => {
         expect(result.valid).toBe(false);
         expect(result.error).toContain('100 MB');
     });
+
+    describe('when the browser can compress videos', () => {
+        beforeEach(() => Object.assign(globalThis, { VideoEncoder: class {}, VideoDecoder: class {} }));
+        afterEach(() => {
+            Reflect.deleteProperty(globalThis, 'VideoEncoder');
+            Reflect.deleteProperty(globalThis, 'VideoDecoder');
+        });
+
+        it('accepts a raw video up to 1 GB', async () => {
+            await expect(validateVideo(makeFile('a.mp4', 'video/mp4', 1024 * MB))).resolves.toEqual({
+                valid: true,
+            });
+            const result = await validateVideo(makeFile('b.mp4', 'video/mp4', 1025 * MB));
+            expect(result.error).toContain('1 GB');
+        });
+
+        it('still rejects AVI', async () => {
+            const result = await validateVideo(makeFile('a.avi', 'video/x-msvideo', MB));
+            expect(result.valid).toBe(false);
+        });
+    });
 });
 
 describe('groupAssetsByType', () => {

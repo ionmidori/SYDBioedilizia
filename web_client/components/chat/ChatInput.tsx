@@ -37,6 +37,7 @@ import { triggerHaptic } from '@/lib/haptics';
 import { validateVideo } from "@/lib/media-utils";
 import { AttachmentMenu } from '@/components/chat/AttachmentMenu';
 import { VideoTrimmer } from '@/components/chat/VideoTrimmer';
+import { useVideoTrimQueue } from '@/hooks/useVideoTrimQueue';
 
 interface ChatInputProps {
     /** Current text input value */
@@ -74,15 +75,6 @@ export const MAX_MESSAGE_CHARS = 8_000;
  * Chat input component with unified composer card, auto-growing textarea,
  * file upload, voice dictation, and send button.
  */
-/** The videos of a selection, whose part is asked one at a time. */
-interface TrimSession {
-    /** The first one is on screen. */
-    queue: readonly File[];
-    /** Files to attach after the last video. */
-    ready: File[];
-    clips: ReadonlyMap<File, VideoRange>;
-}
-
 export function ChatInput({
     inputValue,
     setInputValue,
@@ -100,7 +92,7 @@ export function ChatInput({
     const [isAttachMenuOpen, setIsAttachMenuOpen] = useState(false);
     const [isDraggingOver, setIsDraggingOver] = useState(false);
     const [fileError, setFileError] = useState<string | null>(null);
-    const [trimSession, setTrimSession] = useState<TrimSession | null>(null);
+    const { trimVideos, trimmerKey, trimmerProps } = useVideoTrimQueue(onFileSelect);
     const reduceMotion = useReducedMotion() ?? false;
 
     const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -254,12 +246,12 @@ export function ChatInput({
             }
 
             if (videosToTrim.length > 0) {
-                setTrimSession({ queue: videosToTrim, ready: filesToUpload, clips: new Map() });
+                trimVideos(videosToTrim, filesToUpload);
             } else if (filesToUpload.length > 0) {
                 onFileSelect(filesToUpload);
             }
         },
-        [freeSlots, isAttachmentDisabled, onFileSelect],
+        [freeSlots, isAttachmentDisabled, onFileSelect, trimVideos],
     );
 
     const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -326,27 +318,6 @@ export function ChatInput({
         if (dropped.length > 0) {
             void processSelectedFiles(dropped);
         }
-    };
-
-    /** To the next video, or attach everything after the last one. */
-    const continueTrimming = (session: TrimSession) => {
-        const queue = session.queue.slice(1);
-        if (queue.length > 0) {
-            setTrimSession({ ...session, queue });
-            return;
-        }
-        setTrimSession(null);
-        if (session.ready.length > 0) onFileSelect(session.ready, session.clips);
-    };
-
-    const handleTrimConfirm = (file: File, range?: VideoRange) => {
-        if (!trimSession) return;
-        const clips = range ? new Map(trimSession.clips).set(file, range) : trimSession.clips;
-        continueTrimming({ ...trimSession, ready: [...trimSession.ready, file], clips });
-    };
-
-    const handleTrimCancel = () => {
-        if (trimSession) continueTrimming(trimSession);
     };
 
     const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -709,13 +680,7 @@ export function ChatInput({
                 </Link>
             </p>
 
-            <VideoTrimmer
-                key={trimSession?.queue.length ?? 0}
-                file={trimSession?.queue[0] ?? null}
-                isOpen={trimSession !== null}
-                onConfirm={handleTrimConfirm}
-                onCancel={handleTrimCancel}
-            />
+            <VideoTrimmer key={trimmerKey} {...trimmerProps} />
         </div>
     );
 }
