@@ -123,6 +123,10 @@ export function useUpload(options: UseUploadOptions = {}) {
         onItemSuccessRef.current = onItemSuccess;
     }, [onItemSuccess]);
 
+    // What is running and what succeeded, in refs: they outlive the component, the state does not.
+    const runningRef = useRef<Set<Promise<void>>>(new Set());
+    const succeededRef = useRef<Map<string, UploadItem>>(new Map());
+
     // Wake Lock reference
     const wakeLockRef = useRef<WakeLockSentinel | null>(null);
     const activeUploadsRef = useRef<number>(0);
@@ -375,6 +379,7 @@ export function useUpload(options: UseUploadOptions = {}) {
                 let fileToUpload: File | Blob = item.file;
                 let effectiveMime = item.file.type;
                 let isCut = false;
+                let mayWorkNextTime = false;
 
                 // COMPRESSION STRATEGY: Compress images (and transcode HEIC -> JPEG when supported)
                 if (shouldCompress(item.file.type)) {
@@ -407,6 +412,9 @@ export function useUpload(options: UseUploadOptions = {}) {
                     const prepared = await compressVideo(item.file, {
                         clip: item.clip,
                         signal: controller.signal,
+                        onTemporaryFailure: () => {
+                            mayWorkNextTime = true;
+                        },
                         onProgress: (done) =>
                             updateItem(item.id, { progress: Math.round(done * VIDEO_PREPARE_PROGRESS) }),
                     });
@@ -425,8 +433,10 @@ export function useUpload(options: UseUploadOptions = {}) {
                 ) {
                     updateItem(item.id, {
                         status: 'error',
-                        retryable: false,
-                        error: 'Non riusciamo a ridurre questo video sotto i 100 MB. Scegline uno più breve o registrato a qualità più bassa.',
+                        retryable: mayWorkNextTime,
+                        error: mayWorkNextTime
+                            ? 'Non siamo riusciti a preparare il video. Tieni aperta questa pagina e riprova.'
+                            : 'Non riusciamo a ridurre questo video sotto i 100 MB. Scegline uno più breve o registrato a qualità più bassa.',
                     });
                     return;
                 }
@@ -542,6 +552,7 @@ export function useUpload(options: UseUploadOptions = {}) {
                 };
                 const completedItem: UploadItem = { ...item, ...done };
                 updateItem(item.id, done);
+                succeededRef.current.set(item.id, completedItem);
                 onItemSuccessRef.current?.(completedItem, result);
                 logger.debug(`[useUpload] Upload complete: ${item.file.name}`);
 
@@ -576,6 +587,20 @@ export function useUpload(options: UseUploadOptions = {}) {
             user,
         ]
     );
+
+    const run = useCallback(
+        (item: UploadItem) => {
+            const task: Promise<void> = processUpload(item).finally(() => runningRef.current.delete(task));
+            runningRef.current.add(task);
+        },
+        [processUpload]
+    );
+
+    /** Once nothing is running: everything that succeeded. Also answers after the component is gone. */
+    const settled = useCallback(async (): Promise<UploadItem[]> => {
+        while (runningRef.current.size > 0) await Promise.allSettled([...runningRef.current]);
+        return [...succeededRef.current.values()];
+    }, []);
 
     // ==========================================================================
     // ADD FILES
@@ -640,9 +665,9 @@ export function useUpload(options: UseUploadOptions = {}) {
                 return next;
             });
 
-            validFiles.forEach((item) => processUpload(item));
+            validFiles.forEach(run);
         },
-        [allowedTypes, maxSize, processUpload]
+        [allowedTypes, maxSize, run]
     );
 
     // ==========================================================================
@@ -650,6 +675,7 @@ export function useUpload(options: UseUploadOptions = {}) {
     // ==========================================================================
 
     const removeFile = useCallback((id: string) => {
+        succeededRef.current.delete(id);
         setUploads((prev) => {
             const item = prev[id];
             if (!item) return prev;
@@ -689,9 +715,9 @@ export function useUpload(options: UseUploadOptions = {}) {
 
             uploadsRef.current = { ...uploadsRef.current, [id]: resetItem };
             setUploads((prev) => (prev[id] ? { ...prev, [id]: resetItem } : prev));
-            void processUpload(resetItem);
+            run(resetItem);
         },
-        [processUpload]
+        [run]
     );
 
     // ==========================================================================
@@ -704,6 +730,7 @@ export function useUpload(options: UseUploadOptions = {}) {
             if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
         });
         uploadsRef.current = {};
+        succeededRef.current.clear();
         setUploads({});
     }, []);
 
@@ -723,6 +750,7 @@ export function useUpload(options: UseUploadOptions = {}) {
         removeFile,
         retryUpload,
         clearAll,
+        settled,
         isUploading,
         successfulUploads,
     };

@@ -43,6 +43,12 @@ interface PausedTurn {
     waitsReopening: boolean;
 }
 
+/** The room a turn is filed in, as the transport reads it: a `roomId` key in the data wins. */
+function turnRoom(data: Record<string, unknown> | undefined, activeRoomId: string | null | undefined) {
+    if (!data || !('roomId' in data)) return activeRoomId ?? null;
+    return typeof data.roomId === 'string' ? data.roomId : null;
+}
+
 /** Files uploaded outside the chat (dashboard), waiting to be sent to it. */
 interface UploadedMediaTurn {
     chatId: string;
@@ -230,8 +236,6 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         content: string,
         attachments?: string[],
         data?: Record<string, unknown>,
-        // A turn not typed in the chat (uploads from the dashboard) leaves the draft where it is.
-        options?: { keepDraft?: boolean },
     ) => {
         const trimmed = content.trim();
         const hasAttachments = attachments && attachments.length > 0;
@@ -252,7 +256,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         if (switchingRef.current) throw new ChatSwitchError('Stai cambiando chat: scrivi tra un attimo.');
         lastTurnRef.current = { content: trimmed, attachments, data };
         lastSignalRef.current = null;
-        lastRoomRef.current = typeof data?.roomId === 'string' ? data.roomId : activeRoomId;
+        lastRoomRef.current = turnRoom(data, activeRoomId);
         setChatNotice(null);
 
         markChatSend();
@@ -279,7 +283,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
             }
 
             // Optimistic UI: Clear input immediately
-            if (!options?.keepDraft) setInput('');
+            // A turn with no text (files only, or uploaded from the dashboard) leaves the draft.
+            if (content) setInput('');
 
             // Build FileUIPart[] for AI SDK v7 — these populate message.parts with type:'file'
             // which MessageItem reads to render image thumbnails and PDF document links in the user bubble.
@@ -371,7 +376,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     }, [sendMessage]);
     const dismissChatNotice = useCallback(() => setChatNotice(null), []);
     const restoreTurn = useCallback((turn: SentTurn) => {
-        setInput(turn.content);
+        if (turn.content) setInput(turn.content);
         setChatNotice('La tua chat è stata aggiornata: allega di nuovo le foto o i video e invia il messaggio.');
     }, []);
     // -- CHAT IN PAUSE: the user opened another chat (tab, device) and wrote in this one. The turn
@@ -565,8 +570,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
             const next = mediaQueueRef.current.shift();
             if (!next) return;
             sendingMediaRef.current = true;
-            setUploadTurnRoomId(typeof next.data.roomId === 'string' ? next.data.roomId : activeRoomId);
-            sendMessage('', next.attachments, next.data, { keepDraft: true })
+            setUploadTurnRoomId(turnRoom(next.data, activeRoomId));
+            sendMessage('', next.attachments, next.data)
                 .catch((err: unknown) => {
                     console.error('[ChatProvider] Uploaded files not sent:', err);
                 })

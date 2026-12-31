@@ -108,6 +108,8 @@ export interface CompressVideoOptions {
     signal?: AbortSignal;
     /** 0 to 1. */
     onProgress?: (progress: number) => void;
+    /** The original is kept for a reason that may not repeat: a time limit, a failed load or run. */
+    onTemporaryFailure?: () => void;
     /** Replaces the time limit, which otherwise grows with the seconds to convert. */
     timeoutMs?: number;
 }
@@ -147,7 +149,13 @@ async function convertWithLimit(file: File, options: CompressVideoOptions): Prom
     const hasFallback = file.size <= MAX_UPLOAD_VIDEO_BYTES;
     const arm = (ms: number) => {
         clearTimeout(timer);
-        timer = setTimeout(() => stop('timeout'), timeoutMs ?? ms);
+        timer = setTimeout(() => {
+            failed();
+            stop('timeout');
+        }, timeoutMs ?? ms);
+    };
+    const failed = () => {
+        if (!signal?.aborted) options.onTemporaryFailure?.();
     };
     job.limit = (seconds) =>
         arm(hasFallback ? BASE_TIMEOUT_MS + TIMEOUT_MS_PER_SECOND * seconds : STALL_TIMEOUT_MS);
@@ -161,6 +169,8 @@ async function convertWithLimit(file: File, options: CompressVideoOptions): Prom
     try {
         return await Promise.race([
             convert(file, options, job).catch((err: unknown) => {
+                // Stopped on purpose: the cancellation it throws is not a failure of its own.
+                if (!job.stopped) failed();
                 logger.debug(`[compressVideo] Original kept: ${err instanceof Error ? err.name : 'error'}`);
                 return null;
             }),

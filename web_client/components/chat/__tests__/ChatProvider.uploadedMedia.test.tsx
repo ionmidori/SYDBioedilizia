@@ -5,6 +5,9 @@ import { useChatContext } from '@/hooks/useChatContext';
 import type { ChatContextType } from '@/types/chat-context';
 
 const mockSdkSendMessage = jest.fn();
+const mockRegenerate = jest.fn();
+type Recovery = { resend: (turn: unknown) => void; restore: (turn: unknown) => void };
+const mockRecovery: { current: Recovery | null } = { current: null };
 const mockStatus: { current: string } = { current: 'ready' };
 const mockSession: { current: string } = { current: 'sess-1' };
 // The history of the chat on screen has been synced: the SDK holds at least the welcome.
@@ -38,14 +41,19 @@ jest.mock('@ai-sdk/react', () => ({
         messages: mockMessages,
         status: mockStatus.current,
         sendMessage: mockSdkSendMessage,
-        regenerate: jest.fn(),
+        regenerate: mockRegenerate,
         stop: jest.fn(),
         setMessages: jest.fn(),
         error: undefined,
     }),
 }));
 jest.mock('@/hooks/useChatSync', () => ({ useChatSync: jest.fn() }));
-jest.mock('@/hooks/useChatMoveRecovery', () => ({ useChatMoveRecovery: () => ({ visibleError: undefined }) }));
+jest.mock('@/hooks/useChatMoveRecovery', () => ({
+    useChatMoveRecovery: (options: Recovery) => {
+        mockRecovery.current = options;
+        return { visibleError: undefined };
+    },
+}));
 jest.mock('@/components/auth/GlobalAuthListener', () => ({ GlobalAuthListener: () => null }));
 jest.mock('@/lib/firebase', () => ({ auth: { currentUser: null } }));
 
@@ -133,6 +141,29 @@ describe('ChatProvider.sendUploadedMedia (files uploaded outside the chat)', () 
 
         await act(async () => finish());
         expect(getCtx().uploadTurnRoomId).toBeNull();
+    });
+
+    it('files no room for an upload filed in none, whatever room is selected', async () => {
+        let finish: () => void = () => {};
+        mockSdkSendMessage.mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
+        const getCtx = mount();
+
+        act(() => getCtx().sendUploadedMedia([photo], { mediaUrls: [photo], roomId: undefined }));
+        await settle();
+        expect(getCtx().uploadTurnRoomId).toBeNull();
+        await act(async () => finish());
+
+        await act(() => getCtx().reload());
+        expect(mockRegenerate.mock.calls[0][0].body.roomId).toBeUndefined();
+    });
+
+    it.each(['restore', 'resend'] as const)('keeps the draft when the chat moved and the turn is given to %s', async (path) => {
+        const getCtx = mount();
+        act(() => getCtx().setInput('bozza non inviata'));
+
+        await act(async () => mockRecovery.current![path]({ content: '', attachments: [photo], data: payload }));
+
+        expect(getCtx().input).toBe('bozza non inviata');
     });
 
     it('never sends to another chat than the one the files were uploaded to', async () => {

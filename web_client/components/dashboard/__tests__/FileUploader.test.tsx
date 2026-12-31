@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { FileUploader } from '../FileUploader';
 import { ChatContext } from '@/hooks/useChatContext';
 import { openChat } from '@/lib/chat-events';
@@ -39,6 +39,7 @@ jest.mock('@/lib/media-utils', () => ({
 const mockAddFiles = jest.fn();
 const mockRemoveFile = jest.fn();
 const mockRetryUpload = jest.fn();
+const mockSettled = jest.fn();
 let mockUseUploadState: {
     uploads: Record<string, UploadItem>;
     isUploading: boolean;
@@ -56,6 +57,7 @@ jest.mock('@/hooks/useUpload', () => ({
         removeFile: mockRemoveFile,
         retryUpload: mockRetryUpload,
         clearAll: jest.fn(),
+        settled: mockSettled,
     }),
 }));
 
@@ -64,6 +66,7 @@ describe('FileUploader (backend-validated pipeline)', () => {
         jest.clearAllMocks();
         mockAuthState.user = { uid: 'u1', isAnonymous: false };
         mockUseUploadState = { uploads: {}, isUploading: false, successfulUploads: [] };
+        mockSettled.mockResolvedValue([]);
         mockValidateVideo.mockResolvedValue({ valid: true });
         global.URL.createObjectURL = jest.fn(() => 'blob:preview-1');
         global.URL.revokeObjectURL = jest.fn();
@@ -332,6 +335,40 @@ describe('FileUploader (backend-validated pipeline)', () => {
         }
 
         const uploading = [item('a', 'image', 'uploading')];
+
+        it('sends what was still uploading when the drawer was closed, without closing anything else', async () => {
+            const set = { isUploading: true, successfulUploads: [], uploads: { a: uploading[0]! } };
+            mockUseUploadState = set;
+            mockSettled.mockResolvedValue([item('a', 'image', 'success')]);
+            const view = render(
+                <ChatContext.Provider value={chat('p1')}>
+                    <FileUploader projectId="p1" roomId="bagno" onUploadComplete={onUploadComplete} />
+                </ChatContext.Provider>,
+            );
+
+            await act(async () => view.unmount());
+
+            expect(openChat).toHaveBeenCalledTimes(1);
+            expect(sendUploadedMedia).toHaveBeenCalledTimes(1);
+            expect(onUploadComplete).not.toHaveBeenCalled();
+        });
+
+        it('never sends files to the chat of another project than the one they were uploaded to', () => {
+            mockUseUploadState = { uploads: {}, isUploading: false, successfulUploads: [] };
+            const tree = (projectId: string) => (
+                <ChatContext.Provider value={chat(projectId)}>
+                    <FileUploader projectId={projectId} onUploadComplete={onUploadComplete} />
+                </ChatContext.Provider>
+            );
+            const view = render(tree('p1'));
+            mockUseUploadState = { uploads: { a: uploading[0]! }, isUploading: true, successfulUploads: [] };
+            view.rerender(tree('p1'));
+            view.rerender(tree('p2'));
+            mockUseUploadState = { uploads: { a: item('a', 'image', 'success') }, isUploading: false, successfulUploads: [] };
+            view.rerender(tree('p2'));
+
+            expect(sendUploadedMedia).not.toHaveBeenCalled();
+        });
 
         it('closes the drawer, opens the chat and sends photos, videos and PDFs together', () => {
             run(chat('p1'), uploading, [

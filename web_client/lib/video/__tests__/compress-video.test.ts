@@ -298,6 +298,20 @@ describe('compressVideo', () => {
         });
     });
 
+    it('says when a failure may not repeat', async () => {
+        const onTemporaryFailure = jest.fn();
+        mockInit.mockRejectedValue(new Error('chunk load'));
+        await expect(compressVideo(videoFile(300 * MB), { onTemporaryFailure })).resolves.toBeNull();
+        expect(onTemporaryFailure).toHaveBeenCalledTimes(1);
+    });
+
+    it('says nothing of the sort about a video that cannot be converted', async () => {
+        const onTemporaryFailure = jest.fn();
+        mockConversion.discardedTracks = [{ reason: 'undecodable_source_codec' }];
+        await expect(compressVideo(videoFile(300 * MB), { onTemporaryFailure })).resolves.toBeNull();
+        expect(onTemporaryFailure).not.toHaveBeenCalled();
+    });
+
     it('cancels the conversion when the upload is removed', async () => {
         const controller = new AbortController();
         mockInit.mockImplementation(async () => {

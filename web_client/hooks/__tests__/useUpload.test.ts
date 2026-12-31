@@ -801,6 +801,39 @@ describe('useUpload', () => {
             expect(mockCompressVideo.mock.calls[1][1]).toMatchObject({ clip });
         });
 
+        it('offers a retry when a video too big to upload was not prepared for a passing reason', async () => {
+            mockCompressVideo.mockImplementation(async (_file, { onTemporaryFailure }) => {
+                onTemporaryFailure();
+                return null;
+            });
+            const view = await upload(rawVideo(500 * MB));
+
+            await waitFor(() => expect(onlyItem(view)).toMatchObject({ status: 'error', retryable: true }));
+            expect(onlyItem(view).error).toContain('riprova');
+        });
+
+        it('hands over what succeeded even when the component is gone', async () => {
+            let finish!: (value: null) => void;
+            mockCompressVideo.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+            const view = await upload(rawVideo(2 * MB));
+            await waitFor(() => expect(mockCompressVideo).toHaveBeenCalled());
+            const { settled } = view.result.current;
+            const handedOver = jest.fn();
+
+            view.unmount();
+            void settled().then(handedOver);
+            expect(handedOver).not.toHaveBeenCalled();
+
+            await act(async () => finish(null));
+            await waitFor(() => expect(MockXHR.instances).toHaveLength(1));
+            await act(async () => MockXHR.instances[0].simulateSuccess({ id: 'v1', asset_type: 'video' }));
+
+            await waitFor(() => expect(handedOver).toHaveBeenCalled());
+            expect(handedOver.mock.calls[0][0]).toEqual([
+                expect.objectContaining({ status: 'success', serverData: { id: 'v1', asset_type: 'video' } }),
+            ]);
+        });
+
         it('shows the preparation and its progress', async () => {
             let finish!: (value: null) => void;
             mockCompressVideo.mockImplementation((_file, { onProgress }) => {

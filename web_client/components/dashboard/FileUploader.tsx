@@ -81,6 +81,8 @@ export function FileUploader({ projectId, roomId = null, onUploadComplete, maxFi
     const wasUploadingRef = useRef(false);
     /** Uploads already handed over: a later batch does not send them again. */
     const handledIdsRef = useRef<Set<string>>(new Set());
+    /** Project the running batch is being uploaded to. */
+    const batchProjectRef = useRef<string | null>(null);
     // Read directly, not through useChatContext: the uploader also works without a chat.
     const chat = useContext(ChatContext);
     const { user } = useAuth();
@@ -93,6 +95,7 @@ export function FileUploader({ projectId, roomId = null, onUploadComplete, maxFi
         removeFile: removeBackendUpload,
         retryUpload: retryBackendUpload,
         isUploading,
+        settled,
     } = useUpload({
         sessionId: projectId,
         roomId,
@@ -108,9 +111,25 @@ export function FileUploader({ projectId, roomId = null, onUploadComplete, maxFi
         };
     }, []);
 
+    /** Shows SYD the files not handed over yet, only in the chat of the project they went to. */
+    const sendToChat = useCallback((items: UploadItem[]) => {
+        const batch = items.filter((u) => !handledIdsRef.current.has(u.id));
+        if (batch.length === 0) return batch;
+        batch.forEach((u) => handledIdsRef.current.add(u.id));
+
+        const payload = buildMediaPayload(batch, roomId);
+        const sameChat = chat?.sessionId === (batchProjectRef.current ?? projectId);
+        if (chat && sameChat && hasTurnMedia(payload.mediaUrls, payload)) {
+            openChat();
+            chat.sendUploadedMedia(payload.mediaUrls, payload);
+        }
+        return batch;
+    }, [chat, projectId, roomId]);
+
     // Once a batch is complete: fire onUploadComplete and show the files to SYD in the chat
     useEffect(() => {
         if (isUploading) {
+            if (!wasUploadingRef.current) batchProjectRef.current = projectId;
             wasUploadingRef.current = true;
             return;
         }
@@ -121,18 +140,19 @@ export function FileUploader({ projectId, roomId = null, onUploadComplete, maxFi
         if (items.some((u) => u.status !== 'success')) return;
         wasUploadingRef.current = false;
 
-        const batch = items.filter((u) => !handledIdsRef.current.has(u.id));
-        if (batch.length === 0) return;
-        batch.forEach((u) => handledIdsRef.current.add(u.id));
-        onUploadComplete?.(batch.map(toUploadedFile));
+        const batch = sendToChat(items);
+        if (batch.length > 0) onUploadComplete?.(batch.map(toUploadedFile));
+    }, [isUploading, uploads, onUploadComplete, projectId, sendToChat]);
 
-        // Only to the chat of this project: never into another one.
-        const payload = buildMediaPayload(batch, roomId);
-        if (chat?.sessionId === projectId && hasTurnMedia(payload.mediaUrls, payload)) {
-            openChat();
-            chat.sendUploadedMedia(payload.mediaUrls, payload);
-        }
-    }, [isUploading, uploads, onUploadComplete, chat, projectId, roomId]);
+    // The drawer can be closed while the files are still on their way: the uploads go on, so what
+    // succeeds is still sent. Nothing left to close: onUploadComplete stays quiet.
+    const sendToChatRef = useRef(sendToChat);
+    useEffect(() => {
+        sendToChatRef.current = sendToChat;
+    }, [sendToChat]);
+    useEffect(() => () => {
+        void settled().then((items) => sendToChatRef.current(items));
+    }, [settled]);
 
     const uploadItems = Object.values(uploads);
     const totalCurrentFiles = stagedFiles.length + uploadItems.length;
