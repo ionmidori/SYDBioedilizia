@@ -255,6 +255,49 @@ describe('compressVideo', () => {
         expect(mockConversion.cancel).toHaveBeenCalled();
     });
 
+    describe('a slow conversion that keeps advancing', () => {
+        /** Reports progress every 20 s and ends after `seconds`. */
+        function slowConversion(seconds: number) {
+            mockInit.mockImplementation(async ({ output }) => {
+                mockConversion.execute.mockImplementationOnce(async () => {
+                    for (let t = 20; t <= seconds; t += 20) {
+                        await new Promise((resolve) => setTimeout(resolve, 20_000));
+                        mockConversion.onProgress?.(t / seconds);
+                    }
+                    output.target.buffer = new ArrayBuffer(mockOutputBytes);
+                });
+                return mockConversion;
+            });
+        }
+
+        beforeEach(() => jest.useFakeTimers());
+        afterEach(() => jest.useRealTimers());
+
+        it('is awaited when the original is too big to upload', async () => {
+            slowConversion(600);
+            const run = compressVideo(videoFile(300 * MB), {});
+            await jest.advanceTimersByTimeAsync(600_000);
+            await expect(run).resolves.not.toBeNull();
+        });
+
+        it('is given up after the time limit when the original can be uploaded', async () => {
+            slowConversion(600);
+            const run = compressVideo(videoFile(90 * MB), {});
+            await jest.advanceTimersByTimeAsync(600_000);
+            await expect(run).resolves.toBeNull();
+        });
+
+        it('is given up when it stops advancing', async () => {
+            mockInit.mockImplementation(async () => {
+                mockConversion.execute.mockImplementationOnce(() => new Promise<void>(() => {}));
+                return mockConversion;
+            });
+            const run = compressVideo(videoFile(300 * MB), {});
+            await jest.advanceTimersByTimeAsync(60_000);
+            await expect(run).resolves.toBeNull();
+        });
+    });
+
     it('cancels the conversion when the upload is removed', async () => {
         const controller = new AbortController();
         mockInit.mockImplementation(async () => {

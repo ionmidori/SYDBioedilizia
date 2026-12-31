@@ -28,6 +28,8 @@ const SKIP_BYTES = 8 * MB;
 const TRIM_TOLERANCE_SECONDS = 0.25;
 const BASE_TIMEOUT_MS = 20_000;
 const TIMEOUT_MS_PER_SECOND = 1_500;
+/** With nothing to fall back on, only a conversion that stops advancing this long is given up. */
+const STALL_TIMEOUT_MS = 30_000;
 
 export function canCompressVideoInBrowser(): boolean {
     return (
@@ -140,12 +142,17 @@ async function convertWithLimit(file: File, options: CompressVideoOptions): Prom
             resolve(null);
         };
     });
-    job.limit = (seconds) => {
+    // Giving up only helps if the original can be uploaded instead. A slow device needs minutes for
+    // a 4K video: over the upload cap, what ends the wait is a conversion that stops advancing.
+    const hasFallback = file.size <= MAX_UPLOAD_VIDEO_BYTES;
+    const arm = (ms: number) => {
         clearTimeout(timer);
-        timer = setTimeout(
-            () => stop('timeout'),
-            timeoutMs ?? BASE_TIMEOUT_MS + TIMEOUT_MS_PER_SECOND * seconds,
-        );
+        timer = setTimeout(() => stop('timeout'), timeoutMs ?? ms);
+    };
+    job.limit = (seconds) =>
+        arm(hasFallback ? BASE_TIMEOUT_MS + TIMEOUT_MS_PER_SECOND * seconds : STALL_TIMEOUT_MS);
+    job.advanced = () => {
+        if (!hasFallback) arm(STALL_TIMEOUT_MS);
     };
     const onAbort = () => stop('cancelled');
     signal?.addEventListener('abort', onAbort, { once: true });
@@ -168,6 +175,7 @@ async function convertWithLimit(file: File, options: CompressVideoOptions): Prom
 interface Job {
     stopped: boolean;
     limit?: (seconds: number) => void;
+    advanced?: () => void;
     cancel?: () => Promise<void>;
 }
 
@@ -239,7 +247,10 @@ async function convert(file: File, options: CompressVideoOptions, job: Job): Pro
 
         job.cancel = () => conversion.cancel();
         job.limit?.(plan.outputSeconds);
-        conversion.onProgress = (progress) => options.onProgress?.(progress);
+        conversion.onProgress = (progress) => {
+            job.advanced?.();
+            options.onProgress?.(progress);
+        };
         await conversion.execute();
 
         const { buffer } = target;
