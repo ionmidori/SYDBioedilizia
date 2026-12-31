@@ -158,11 +158,12 @@ class ModelArmorService:
             error_class=error_class,
         )
 
-    def sanitize_prompt(self, text: str) -> SanitizationVerdict:
+    def sanitize_prompt(self, text: str, *, phase: ArmorPhase = "input") -> SanitizationVerdict:
         """Sanitize a user prompt via Model Armor API.
 
         Args:
             text: The raw user prompt text to scan.
+            phase: Where the scan happens, for the event of a failure.
 
         Returns:
             SanitizationVerdict with is_blocked=True if any filter matched.
@@ -185,10 +186,10 @@ class ModelArmorService:
             )
             return self._parse_result(response.sanitization_result)
         except _SERVICE_ERRORS as exc:
-            return self._failed(exc, "input")
+            return self._failed(exc, phase)
         except Exception as exc:
             logger.error("[ModelArmor] Unexpected error on sanitize_prompt", exc_info=True)
-            return self._failed(exc, "input", "UNEXPECTED_ERROR")
+            return self._failed(exc, phase, "UNEXPECTED_ERROR")
 
     def sanitize_pdf(self, content: bytes) -> SanitizationVerdict:
         """Scan an uploaded PDF as user input (SYD-SEC-08).
@@ -225,10 +226,13 @@ class ModelArmorService:
             logger.error("[ModelArmor] Unexpected error on sanitize_pdf", exc_info=True)
             return self._failed(exc, "pdf", "UNEXPECTED_ERROR")
 
-    def warm_up(self) -> None:
+    def warm_up(self) -> SanitizationVerdict:
         """One throwaway scan at startup: fetches the OAuth token and opens the
-        TLS connection, which otherwise cost ~0.8s on a user's first message."""
-        self.sanitize_prompt("ciao")
+        TLS connection, which otherwise cost ~0.8s on a user's first message.
+
+        It proves the connection and the permissions, not the filters: Model Armor
+        gives no prompt-injection result for a text this short."""
+        return self.sanitize_prompt("ciao", phase="warm_up")
 
     def sanitize_response(self, text: str) -> SanitizationVerdict:
         """Sanitize a model response via Model Armor API.

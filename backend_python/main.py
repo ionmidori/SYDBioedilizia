@@ -47,6 +47,7 @@ from src.services.base_orchestrator import BaseOrchestrator
 from src.services.card_event import CardEvent
 from src.services.chat_attachments import chat_attachments
 from src.services.company_info_service import CompanyInfoService
+from src.services.model_armor.armor_events import log_armor_event
 from src.services.model_armor.model_armor_client import get_model_armor_service
 from src.services.orchestrator_factory import get_orchestrator, warm_up_orchestrator
 from src.services.pricing_service import PricingService
@@ -67,9 +68,12 @@ logger = get_logger(__name__)
 
 
 def _warm_model_armor() -> None:
+    """Never holds the startup: a failure is logged as an event by the client."""
     service = get_model_armor_service()
     if service is not None:
         service.warm_up()
+    elif settings.ENV == "production":
+        log_armor_event("model_armor_off", phase="warm_up")
 
 
 async def background_warmup(state: State) -> None:
