@@ -69,16 +69,16 @@ describe('VideoTrimmer', () => {
             Reflect.deleteProperty(globalThis, 'VideoDecoder');
         });
 
-        it('says that only the chosen part is uploaded', () => {
+        it('says that the chosen part is uploaded, and the whole video when it cannot be cut', () => {
             open(20);
-            expect(screen.getByText('Caricheremo solo la parte scelta, al massimo 60 secondi.')).toBeInTheDocument();
-            expect(screen.queryByText(/video intero/i)).not.toBeInTheDocument();
+            expect(screen.getByText(/caricheremo solo la parte scelta, al massimo 60 secondi/i)).toBeInTheDocument();
+            expect(screen.getByText(/non riesce a tagliarla, caricheremo il video intero/i)).toBeInTheDocument();
         });
 
         it('promises only what SYD watches when the preview cannot be shown', () => {
             open(null);
             expect(screen.getByText(/SYD guarderà i primi 60 secondi/i)).toBeInTheDocument();
-            expect(screen.queryByText(/video intero/i)).not.toBeInTheDocument();
+            expect(screen.getByText(/non riesce a tagliare il video, lo caricheremo intero/i)).toBeInTheDocument();
         });
     });
 
