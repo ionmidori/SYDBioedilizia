@@ -92,6 +92,15 @@ export interface ChatContextType {
     sendSignal: (event: ChatEvent) => Promise<void>;
 
     /**
+     * Send files uploaded outside the chat (dashboard) as a turn of their own: after the reply in
+     * progress, only to the chat they were uploaded to, leaving the draft in the composer.
+     */
+    sendUploadedMedia: (attachments: string[], data: Record<string, unknown>) => void;
+
+    /** Room of the turn `sendUploadedMedia` is running, for the chat's room filter. */
+    uploadTurnRoomId: string | null;
+
+    /**
      * Retry: the last message (`regenerate`), or asking for the user's chat
      * again when that is what failed.
      */

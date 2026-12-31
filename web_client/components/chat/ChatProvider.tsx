@@ -43,6 +43,13 @@ interface PausedTurn {
     waitsReopening: boolean;
 }
 
+/** Files uploaded outside the chat (dashboard), waiting to be sent to it. */
+interface UploadedMediaTurn {
+    chatId: string;
+    attachments: string[];
+    data: Record<string, unknown>;
+}
+
 /**
  * ChatProvider
  *
@@ -219,7 +226,13 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     const pausedTurnRef = useRef<PausedTurn | null>(null);
     // A notice about the chat, e.g. a refused turn given back to the user.
     const [chatNotice, setChatNotice] = useState<string | null>(null);
-    const sendMessage = useCallback(async (content: string, attachments?: string[], data?: Record<string, unknown>) => {
+    const sendMessage = useCallback(async (
+        content: string,
+        attachments?: string[],
+        data?: Record<string, unknown>,
+        // A turn not typed in the chat (uploads from the dashboard) leaves the draft where it is.
+        options?: { keepDraft?: boolean },
+    ) => {
         const trimmed = content.trim();
         const hasAttachments = attachments && attachments.length > 0;
 
@@ -266,7 +279,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
             }
 
             // Optimistic UI: Clear input immediately
-            setInput('');
+            if (!options?.keepDraft) setInput('');
 
             // Build FileUIPart[] for AI SDK v7 — these populate message.parts with type:'file'
             // which MessageItem reads to render image thumbnails and PDF document links in the user bubble.
@@ -530,6 +543,42 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         });
     }, [isSwitchingChat, status, sessionId, historyReady, sendSignalNow]);
 
+    // -- FILES UPLOADED OUTSIDE THE CHAT: a turn of their own, after the one in progress --
+    const mediaQueueRef = useRef<UploadedMediaTurn[]>([]);
+    const sendingMediaRef = useRef(false);
+    // Bumped to look at the queue again.
+    const [mediaQueueTick, setMediaQueueTick] = useState(0);
+    const [uploadTurnRoomId, setUploadTurnRoomId] = useState<string | null>(null);
+    const sendUploadedMedia = useCallback((attachments: string[], data: Record<string, unknown>) => {
+        if (!sessionId) return;
+        mediaQueueRef.current.push({ chatId: sessionId, attachments, data });
+        setMediaQueueTick((tick) => tick + 1);
+    }, [sessionId]);
+    useEffect(() => {
+        if (sendingMediaRef.current || isSwitchingChat || !historyReady) return;
+        if (status === 'streaming' || status === 'submitted') return;
+        // One tick later: a signal that waited for the same reply starts first, and this one is
+        // called off by the status it brings.
+        const timer = setTimeout(() => {
+            // Uploaded to another chat than the one on screen: the files stay in the project.
+            mediaQueueRef.current = mediaQueueRef.current.filter((turn) => turn.chatId === sessionId);
+            const next = mediaQueueRef.current.shift();
+            if (!next) return;
+            sendingMediaRef.current = true;
+            setUploadTurnRoomId(typeof next.data.roomId === 'string' ? next.data.roomId : activeRoomId);
+            sendMessage('', next.attachments, next.data, { keepDraft: true })
+                .catch((err: unknown) => {
+                    console.error('[ChatProvider] Uploaded files not sent:', err);
+                })
+                .finally(() => {
+                    sendingMediaRef.current = false;
+                    setUploadTurnRoomId(null);
+                    setMediaQueueTick((tick) => tick + 1);
+                });
+        }, 0);
+        return () => clearTimeout(timer);
+    }, [mediaQueueTick, status, isSwitchingChat, historyReady, sessionId, activeRoomId, sendMessage]);
+
     // -- CONTEXT VALUE --
     const value = useMemo<ChatContextType>(() => ({
         sessionId,
@@ -543,6 +592,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         submitMessage,
         sendMessage,
         sendSignal,
+        sendUploadedMedia,
+        uploadTurnRoomId,
         error: visibleError ?? chatIdError,
         chatNotice,
         dismissChatNotice,
@@ -571,6 +622,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         submitMessage,
         sendMessage,
         sendSignal,
+        sendUploadedMedia,
+        uploadTurnRoomId,
         visibleError,
         chatIdError,
         chatNotice,

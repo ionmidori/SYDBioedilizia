@@ -92,6 +92,7 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
         setInput,
         sendMessage,
         sendSignal,
+        uploadTurnRoomId,
         isLoading,
         error,
         reload,
@@ -165,9 +166,12 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
         [historyMessages],
     );
 
+    // A turn the dashboard started (uploaded files) is in flight too, though not sent from here.
+    const turnRoomId = inFlightRoomId ?? uploadTurnRoomId;
+
     // Attribute all trailing unattributed messages (user + batched streaming assistant)
     // during an active in-flight turn in the same session.
-    if (!sessionChanged && inFlightRoomId) {
+    if (!sessionChanged && turnRoomId) {
         let nextMap: Map<string, string> | null = null;
         for (let i = messages.length - 1; i >= 0; i--) {
             const msg = messages[i];
@@ -175,7 +179,7 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
             if (historyById.has(msg.id) || optimisticRoomById.has(msg.id)) break;
             if (msg.role === 'user' || msg.role === 'assistant') {
                 if (!nextMap) nextMap = new Map(optimisticRoomById);
-                nextMap.set(msg.id, inFlightRoomId);
+                nextMap.set(msg.id, turnRoomId);
             }
         }
         if (nextMap) {
@@ -190,9 +194,9 @@ function ChatWidgetContent({ variant = 'floating', showWelcomeBadge = true }: Ch
                 historyById,
                 optimisticRoomById,
                 isLoading,
-                inFlightRoomId,
+                inFlightRoomId: turnRoomId,
             }),
-        [messages, roomFilter, historyById, optimisticRoomById, isLoading, inFlightRoomId],
+        [messages, roomFilter, historyById, optimisticRoomById, isLoading, turnRoomId],
     );
 
     const roomMessageCounts = useMemo(
