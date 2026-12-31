@@ -324,9 +324,10 @@ class TurnTiming:
     def _count_scans(self, result: ScanResult) -> int:
         return sum(1 for _, r in self.scans if r == result)
 
-    def _warn_if_unprotected(self, output_tokens: int) -> None:
+    def _warn_if_unprotected(self) -> None:
         """Report a reply the client got without one content check that worked."""
-        if output_tokens <= 0 or self._count_scans("ok") or self._count_scans("blocked"):
+        # The agents' calls only: a helper model writes nothing to the client.
+        if not any(c.output_tokens for c in self.llm_calls) or self._count_scans("ok") or self._count_scans("blocked"):
             return
         if self._count_scans("off"):
             reason = "off"
@@ -432,7 +433,7 @@ class TurnTiming:
                 "marks": self.marks,
             },
         )
-        self._warn_if_unprotected(output_total)
+        self._warn_if_unprotected()
 
 
 _current_turn: ContextVar[TurnTiming | None] = ContextVar("chat_turn_timing", default=None)

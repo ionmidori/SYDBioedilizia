@@ -126,6 +126,14 @@ async def test_turn_without_output_emits_nothing(turn, caplog):
     assert _reasons(caplog) == []
 
 
+def test_the_tokens_of_a_helper_model_are_not_a_reply(caplog):
+    # A helper call (e.g. reading a photo) sends nothing to the client and has no callback.
+    timing = start_turn("s1")
+    timing.add_internal_llm(service="vision", model="model-x", duration_ms=1, output_tokens=12)
+    timing.emit()
+    assert _reasons(caplog) == []
+
+
 async def test_a_photo_without_text_cut_before_the_reply_emits_nothing(turn, caplog):
     # The input check ran and had no text to scan: it is not a detached callback.
     await turn(OK, None, text="")
