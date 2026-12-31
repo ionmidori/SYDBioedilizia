@@ -62,6 +62,26 @@ describe('VideoTrimmer', () => {
         expect(screen.getByText(/per il preventivo può usare il video intero, che resta tra i file/i)).toBeInTheDocument();
     });
 
+    describe('when the part is cut before the upload', () => {
+        beforeEach(() => Object.assign(globalThis, { VideoEncoder: class {}, VideoDecoder: class {} }));
+        afterEach(() => {
+            Reflect.deleteProperty(globalThis, 'VideoEncoder');
+            Reflect.deleteProperty(globalThis, 'VideoDecoder');
+        });
+
+        it('says that only the chosen part is uploaded', () => {
+            open(20);
+            expect(screen.getByText('Caricheremo solo la parte scelta, al massimo 60 secondi.')).toBeInTheDocument();
+            expect(screen.queryByText(/video intero/i)).not.toBeInTheDocument();
+        });
+
+        it('promises only what SYD watches when the preview cannot be shown', () => {
+            open(null);
+            expect(screen.getByText(/SYD guarderà i primi 60 secondi/i)).toBeInTheDocument();
+            expect(screen.queryByText(/video intero/i)).not.toBeInTheDocument();
+        });
+    });
+
     it('cannot be confirmed until the video is read', () => {
         render(<VideoTrimmer file={file} isOpen onConfirm={jest.fn()} onCancel={jest.fn()} />);
         act(() => {

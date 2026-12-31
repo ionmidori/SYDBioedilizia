@@ -1,6 +1,18 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { FileUploader } from '../FileUploader';
 import type { UploadItem } from '@/types/media';
+import type { VideoTrimmerProps } from '@/components/chat/VideoTrimmer';
+
+jest.mock('@/components/chat/VideoTrimmer', () => ({
+    VideoTrimmer: ({ file, isOpen, onConfirm, onCancel }: VideoTrimmerProps) =>
+        isOpen && file ? (
+            <div>
+                <p>Ritaglio di {file.name}</p>
+                <button onClick={() => onConfirm(file, { startSeconds: 1, endSeconds: 5 })}>conferma</button>
+                <button onClick={onCancel}>annulla ritaglio</button>
+            </div>
+        ) : null,
+}));
 
 const mockPush = jest.fn();
 jest.mock('next/navigation', () => ({
@@ -92,7 +104,7 @@ describe('FileUploader (backend-validated pipeline)', () => {
         fireEvent.click(submitBtn);
 
         await waitFor(() => {
-            expect(mockAddFiles).toHaveBeenCalledWith([photo]);
+            expect(mockAddFiles).toHaveBeenCalledWith([photo], new Map());
         });
     });
 
@@ -198,4 +210,68 @@ describe('FileUploader (backend-validated pipeline)', () => {
             url: 'https://storage.googleapis.com/b/user-uploads/p1/asset-1.jpg',
         });
     });
+
+    describe('videos', () => {
+        const video = (name: string) => new File(['v'], name, { type: 'video/mp4' });
+
+        function pick(files: File[], props: { maxFiles?: number } = {}) {
+            const { container } = render(<FileUploader projectId="p1" {...props} />);
+            const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+            fireEvent.change(input, { target: { files } });
+        }
+
+        beforeEach(() => {
+            let id = 0;
+            global.crypto.randomUUID = jest.fn(
+                () => `00000000-0000-0000-0000-${String(id++).padStart(12, '0')}` as const,
+            ) as unknown as typeof crypto.randomUUID;
+        });
+
+        it('asks which part of each video to keep, one at a time, and uploads it with that part', async () => {
+            const first = video('cucina.mp4');
+            const second = video('bagno.mp4');
+            pick([first, second]);
+
+            expect(await screen.findByText('Ritaglio di cucina.mp4')).toBeInTheDocument();
+            expect(screen.queryByTestId('file-row')).not.toBeInTheDocument();
+            fireEvent.click(screen.getByRole('button', { name: 'conferma' }));
+            expect(screen.getByText('Ritaglio di bagno.mp4')).toBeInTheDocument();
+            fireEvent.click(screen.getByRole('button', { name: 'conferma' }));
+
+            fireEvent.click(screen.getByRole('button', { name: /Carica 2 File/i }));
+
+            const clip = { startSeconds: 1, endSeconds: 5 };
+            expect(mockAddFiles).toHaveBeenCalledWith([first, second], new Map([[first, clip], [second, clip]]));
+        });
+
+        it('does not stage a video whose trim is cancelled', async () => {
+            pick([video('cucina.mp4'), new File(['i'], 'foto.jpg', { type: 'image/jpeg' })]);
+
+            fireEvent.click(await screen.findByRole('button', { name: 'annulla ritaglio' }));
+
+            expect(screen.queryByText('cucina.mp4')).not.toBeInTheDocument();
+            expect(screen.getByText('foto.jpg')).toBeInTheDocument();
+        });
+
+        it('does not ask to trim a video there is no room for', async () => {
+            pick([new File(['i'], 'foto.jpg', { type: 'image/jpeg' }), video('cucina.mp4')], { maxFiles: 1 });
+
+            expect(await screen.findByText('foto.jpg')).toBeInTheDocument();
+            expect(screen.queryByText('Ritaglio di cucina.mp4')).not.toBeInTheDocument();
+        });
+
+        it('says that a video is being prepared', () => {
+            mockUseUploadState = {
+                isUploading: true,
+                successfulUploads: [],
+                uploads: {
+                    v: { id: 'v', file: video('cucina.mp4'), previewUrl: '', progress: 5, status: 'compressing' },
+                },
+            };
+            render(<FileUploader projectId="p1" />);
+
+            expect(screen.getByText('Preparo il video…')).toBeInTheDocument();
+        });
+    });
 });
+

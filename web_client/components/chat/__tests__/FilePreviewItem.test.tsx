@@ -68,6 +68,12 @@ describe('FilePreviewItem — failed upload', () => {
         expect(screen.queryByText('Non riuscito')).not.toBeInTheDocument();
     });
 
+    it('names the preparation of a video, which is not the compression of a photo', () => {
+        const video = new File(['v'], 'cucina.mp4', { type: 'video/mp4' });
+        render(<FilePreviewItem item={item({ file: video, status: 'compressing', error: undefined })} onRemove={jest.fn()} />);
+        expect(screen.getByText('Preparo il video…')).toBeInTheDocument();
+    });
+
     it('renders PDF document indicator and filename for application/pdf uploads', () => {
         const pdfItem = item({
             status: 'success',

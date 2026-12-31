@@ -196,7 +196,7 @@ export function FilePreviewItem({
                     {/* Compressing label */}
                     {item.status === 'compressing' && (
                         <span className="text-[11px] text-primary-ink font-medium">
-                            Compressione...
+                            {item.file.type.startsWith('video/') ? 'Preparo il video…' : 'Compressione...'}
                         </span>
                     )}
 
