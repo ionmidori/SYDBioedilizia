@@ -1,0 +1,22 @@
+# Log-based counter over content checks that gave no verdict
+# (src/services/model_armor/armor_events.py). Applied by apply.sh.
+name: model_armor_scan_failed
+description: "Content checks that failed, by phase and class of the failure."
+filter: >-
+  resource.type="cloud_run_revision"
+  AND resource.labels.service_name="syd-brain"
+  AND jsonPayload.event="model_armor_scan_failed"
+labelExtractors:
+  phase: "EXTRACT(jsonPayload.phase)"
+  error_class: "EXTRACT(jsonPayload.error_class)"
+metricDescriptor:
+  metricKind: DELTA
+  valueType: INT64
+  unit: "1"
+  labels:
+  - key: phase
+    valueType: STRING
+    description: "Where the check ran (input, output, pdf, warm_up)."
+  - key: error_class
+    valueType: STRING
+    description: "Class of the failure (quota, permission, not_found, invalid_input, timeout, unavailable, unexpected)."

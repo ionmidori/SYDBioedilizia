@@ -1,0 +1,65 @@
+# Alert: unusual volume of reCAPTCHA assessments.
+# Created by hand on 31 December 2026: same displayName, so apply.sh updates it.
+# The placeholders are filled by apply.sh with the thresholds of THRESHOLDS_FILE (not in the repo).
+# If the daily quota changes, change RECAPTCHA_DAY too.
+displayName: "Attacco: uso anomalo di reCAPTCHA"
+combiner: OR
+alertStrategy:
+  autoClose: 1800s
+conditions:
+- displayName: "verifiche in 1 ora"
+  conditionThreshold:
+    filter: >-
+      metric.type="recaptchaenterprise.googleapis.com/assessment_count"
+      AND resource.type="recaptchaenterprise.googleapis.com/Key"
+    aggregations:
+    - alignmentPeriod: 3600s
+      perSeriesAligner: ALIGN_SUM
+      crossSeriesReducer: REDUCE_SUM
+    comparison: COMPARISON_GT
+    thresholdValue: __RECAPTCHA_HOUR__
+    duration: 0s
+- displayName: "token non validi in 1 ora"
+  conditionThreshold:
+    filter: >-
+      metric.type="recaptchaenterprise.googleapis.com/assessment_count"
+      AND resource.type="recaptchaenterprise.googleapis.com/Key"
+      AND metric.labels.token_status!="valid"
+    aggregations:
+    - alignmentPeriod: 3600s
+      perSeriesAligner: ALIGN_SUM
+      crossSeriesReducer: REDUCE_SUM
+    comparison: COMPARISON_GT
+    thresholdValue: __RECAPTCHA_INVALID_HOUR__
+    duration: 0s
+- displayName: "verifiche in 24 ore"
+  conditionThreshold:
+    filter: >-
+      metric.type="recaptchaenterprise.googleapis.com/assessment_count"
+      AND resource.type="recaptchaenterprise.googleapis.com/Key"
+    aggregations:
+    - alignmentPeriod: 86400s
+      perSeriesAligner: ALIGN_SUM
+      crossSeriesReducer: REDUCE_SUM
+    comparison: COMPARISON_GT
+    thresholdValue: __RECAPTCHA_DAY__
+    duration: 0s
+- displayName: "quota reCAPTCHA superata"
+  conditionThreshold:
+    filter: >-
+      metric.type="serviceruntime.googleapis.com/quota/exceeded"
+      AND resource.type="consumer_quota"
+      AND resource.labels.service="recaptchaenterprise.googleapis.com"
+    aggregations:
+    - alignmentPeriod: 300s
+      perSeriesAligner: ALIGN_COUNT_TRUE
+      crossSeriesReducer: REDUCE_SUM
+    comparison: COMPARISON_GT
+    thresholdValue: 0
+    duration: 0s
+documentation:
+  content: >-
+    Molte verifiche reCAPTCHA in poco tempo. Cosa fare: Google Cloud > Fraud Defense, guarda il
+    traffico della chiave; le quote sono in IAM > Quotas > reCAPTCHA Enterprise API. Con la quota a
+    zero i nuovi ospiti non possono usare la chat finché non si riapre.
+  mimeType: text/markdown

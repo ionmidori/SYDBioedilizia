@@ -1,0 +1,30 @@
+# Alert: a Firebase service refuses many requests for App Check.
+# Applied by apply.sh only for the services listed in ENFORCED_SERVICES.
+# The placeholders are filled by apply.sh with the thresholds of THRESHOLDS_FILE (not in the repo).
+displayName: "Service checks refusing"
+combiner: OR
+alertStrategy:
+  autoClose: 1800s
+conditions:
+- displayName: "refused in 10 min"
+  conditionThreshold:
+    filter: >-
+      metric.type="firebaseappcheck.googleapis.com/services/verification_count"
+      AND resource.type="firebaseappcheck.googleapis.com/Service"
+      AND metric.labels.result="DENY"
+      AND resource.labels.service_id=one_of(__ENFORCED_SERVICES__)
+    aggregations:
+    - alignmentPeriod: 600s
+      perSeriesAligner: ALIGN_SUM
+      crossSeriesReducer: REDUCE_SUM
+      groupByFields:
+      - resource.labels.service_id
+    comparison: COMPARISON_GT
+    thresholdValue: __DENY__
+    duration: 0s
+documentation:
+  content: >-
+    A Firebase service is refusing many requests for App Check: clients may not see their data.
+    Firebase > App Check > APIs: compare verified and refused requests, then decide whether to go back
+    to monitoring for that service.
+  mimeType: text/markdown

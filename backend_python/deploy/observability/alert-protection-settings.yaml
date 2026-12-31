@@ -1,0 +1,30 @@
+# Alert: App Check, reCAPTCHA, Model Armor or reCAPTCHA quota settings changed (audit log).
+# Created by hand on 31 December 2026: same displayName, so apply.sh updates it.
+displayName: "Impostazioni di protezione cambiate"
+combiner: OR
+alertStrategy:
+  autoClose: 1800s
+  notificationRateLimit:
+    period: 300s
+conditions:
+- displayName: "App Check, reCAPTCHA, Model Armor o quote"
+  conditionMatchedLog:
+    filter: >-
+      logName:"cloudaudit.googleapis.com%2Factivity"
+      AND (
+      (protoPayload.serviceName="firebaseappcheck.googleapis.com"
+      AND protoPayload.methodName=~"ConfigService\.(Create|Update|Delete|BatchUpdate|Generate)")
+      OR (protoPayload.serviceName="recaptchaenterprise.googleapis.com"
+      AND protoPayload.methodName=~"\.(Create|Update|Delete|Migrate)(Key|FirewallPolicy)")
+      OR (protoPayload.serviceName="modelarmor.googleapis.com"
+      AND protoPayload.methodName=~"\.(Create|Update|Delete)")
+      OR (protoPayload.serviceName="serviceusage.googleapis.com"
+      AND protoPayload.methodName=~"Override"
+      AND protoPayload.resourceName:"recaptchaenterprise")
+      )
+documentation:
+  content: >-
+    Qualcuno ha cambiato App Check, le chiavi reCAPTCHA, Model Armor o le quote reCAPTCHA. Se non sei
+    stato tu o qualcuno per te: controlla subito autore e modifica in Logging > Logs Explorer (log di
+    audit), poi annullala e cambia la password dell'account Google.
+  mimeType: text/markdown

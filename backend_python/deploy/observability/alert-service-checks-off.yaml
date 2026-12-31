@@ -1,0 +1,29 @@
+# Alert: a Firebase service accepts requests without a valid App Check token.
+# Applied by apply.sh only for the services listed in ENFORCED_SERVICES.
+displayName: "Service checks off"
+combiner: OR
+alertStrategy:
+  autoClose: 1800s
+conditions:
+- displayName: "accepted without a valid token > 0 in 5 min"
+  conditionThreshold:
+    filter: >-
+      metric.type="firebaseappcheck.googleapis.com/services/verification_count"
+      AND resource.type="firebaseappcheck.googleapis.com/Service"
+      AND metric.labels.result="ALLOW"
+      AND metric.labels.security!="VALID"
+      AND resource.labels.service_id=one_of(__ENFORCED_SERVICES__)
+    aggregations:
+    - alignmentPeriod: 300s
+      perSeriesAligner: ALIGN_SUM
+      crossSeriesReducer: REDUCE_SUM
+      groupByFields:
+      - resource.labels.service_id
+    comparison: COMPARISON_GT
+    thresholdValue: 0
+    duration: 0s
+documentation:
+  content: >-
+    A Firebase service expected to require App Check accepted requests without it. Firebase > App Check >
+    APIs: check the state of the service, and the alert on changed protection settings.
+  mimeType: text/markdown

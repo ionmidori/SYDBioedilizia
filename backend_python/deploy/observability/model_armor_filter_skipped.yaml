@@ -1,0 +1,18 @@
+# Log-based counter over content checks in which a required filter did not run
+# (src/services/model_armor/armor_events.py). Applied by apply.sh.
+name: model_armor_filter_skipped
+description: "Content checks answered without one of the required filters."
+filter: >-
+  resource.type="cloud_run_revision"
+  AND resource.labels.service_name="syd-brain"
+  AND jsonPayload.event="model_armor_filter_skipped"
+labelExtractors:
+  phase: "EXTRACT(jsonPayload.phase)"
+metricDescriptor:
+  metricKind: DELTA
+  valueType: INT64
+  unit: "1"
+  labels:
+  - key: phase
+    valueType: STRING
+    description: "Where the check ran (input, output, pdf, warm_up)."
