@@ -292,6 +292,11 @@ class Settings(BaseSettings):
 
     # Feature Flags (App Check enabled by default for production safety)
     ENABLE_APP_CHECK: bool = Field(default=True, description="Enable Firebase App Check (set to false for local dev)")
+    APP_CHECK_ALLOWED_APP_IDS: list[str] = Field(
+        default=[],
+        description="Firebase app IDs whose App Check tokens are accepted, as a JSON list "
+                    '(["1:123:web:abc"]). Empty: any app of the project.',
+    )
     APP_CHECK_FALLBACK_ADMIN_MAX_AUTH_AGE_SECONDS: int = Field(
         default=900, ge=60, le=86400,
         description="Admin routes without an App Check token (iPhone: reCAPTCHA failing) need a "
