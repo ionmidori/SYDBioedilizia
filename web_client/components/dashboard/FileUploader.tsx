@@ -2,7 +2,7 @@
 
 /* eslint-disable @next/next/no-img-element */
 
-import { useState, useCallback, useRef, useEffect } from 'react';
+import { useState, useCallback, useContext, useRef, useEffect } from 'react';
 import { Upload, X, FileText, Image as ImageIcon, Video, CheckCircle2, AlertCircle, Camera, RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -21,6 +21,9 @@ import { useRouter } from 'next/navigation';
 import { SydLoader } from '@/components/ui/SydLoader';
 import { VideoTrimmer } from '@/components/chat/VideoTrimmer';
 import { useVideoTrimQueue } from '@/hooks/useVideoTrimQueue';
+import { ChatContext } from '@/hooks/useChatContext';
+import { openChat } from '@/lib/chat-events';
+import { buildMediaPayload, hasTurnMedia } from '@/lib/chat/message-media';
 import type { UploadItem, VideoRange } from '@/types/media';
 
 export interface UploadedFile {
@@ -76,6 +79,10 @@ export function FileUploader({ projectId, roomId = null, onUploadComplete, maxFi
     const cameraInputRef = useRef<HTMLInputElement>(null);
     const previewUrlsRef = useRef<Set<string>>(new Set());
     const wasUploadingRef = useRef(false);
+    /** Uploads already handed over: a later batch does not send them again. */
+    const handledIdsRef = useRef<Set<string>>(new Set());
+    // Read directly, not through useChatContext: the uploader also works without a chat.
+    const chat = useContext(ChatContext);
     const { user } = useAuth();
     const router = useRouter();
 
@@ -101,22 +108,31 @@ export function FileUploader({ projectId, roomId = null, onUploadComplete, maxFi
         };
     }, []);
 
-    // Fire onUploadComplete once an active batch finishes cleanly with no errors
+    // Once a batch is complete: fire onUploadComplete and show the files to SYD in the chat
     useEffect(() => {
         if (isUploading) {
             wasUploadingRef.current = true;
             return;
         }
         if (!wasUploadingRef.current) return;
-        wasUploadingRef.current = false;
 
         const items = Object.values(uploads);
-        const succeeded = items.filter((u) => u.status === 'success').map(toUploadedFile);
-        const hasErrors = items.some((u) => u.status === 'error');
-        if (succeeded.length > 0 && !hasErrors) {
-            onUploadComplete?.(succeeded);
+        // A failed file (to retry or remove) or one not started yet: the batch is not complete.
+        if (items.some((u) => u.status !== 'success')) return;
+        wasUploadingRef.current = false;
+
+        const batch = items.filter((u) => !handledIdsRef.current.has(u.id));
+        if (batch.length === 0) return;
+        batch.forEach((u) => handledIdsRef.current.add(u.id));
+        onUploadComplete?.(batch.map(toUploadedFile));
+
+        // Only to the chat of this project: never into another one.
+        const payload = buildMediaPayload(batch, roomId);
+        if (chat?.sessionId === projectId && hasTurnMedia(payload.mediaUrls, payload)) {
+            openChat();
+            chat.sendUploadedMedia(payload.mediaUrls, payload);
         }
-    }, [isUploading, uploads, onUploadComplete]);
+    }, [isUploading, uploads, onUploadComplete, chat, projectId, roomId]);
 
     const uploadItems = Object.values(uploads);
     const totalCurrentFiles = stagedFiles.length + uploadItems.length;

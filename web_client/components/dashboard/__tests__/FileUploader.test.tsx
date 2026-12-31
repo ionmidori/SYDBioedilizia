@@ -1,5 +1,8 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { FileUploader } from '../FileUploader';
+import { ChatContext } from '@/hooks/useChatContext';
+import { openChat } from '@/lib/chat-events';
+import type { ChatContextType } from '@/types/chat-context';
 import type { UploadItem } from '@/types/media';
 import type { VideoTrimmerProps } from '@/components/chat/VideoTrimmer';
 
@@ -13,6 +16,8 @@ jest.mock('@/components/chat/VideoTrimmer', () => ({
             </div>
         ) : null,
 }));
+
+jest.mock('@/lib/chat-events', () => ({ openChat: jest.fn() }));
 
 const mockPush = jest.fn();
 jest.mock('next/navigation', () => ({
@@ -271,6 +276,105 @@ describe('FileUploader (backend-validated pipeline)', () => {
             render(<FileUploader projectId="p1" />);
 
             expect(screen.getByText('Preparo il video…')).toBeInTheDocument();
+        });
+    });
+
+    describe('sending the uploaded files to the chat', () => {
+        const sendUploadedMedia = jest.fn();
+        const onUploadComplete = jest.fn();
+        const chat = (sessionId: string) => ({ sessionId, sendUploadedMedia }) as unknown as ChatContextType;
+
+        function item(id: string, type: 'image' | 'video' | 'document', status: UploadItem['status']): UploadItem {
+            const url = `https://cdn.example.com/${id}`;
+            return {
+                id,
+                file: new File(['x'], id),
+                previewUrl: '',
+                progress: 100,
+                status,
+                roomId: 'bagno',
+                ...(status === 'success'
+                    ? {
+                          serverData: {
+                              id,
+                              url,
+                              filename: id,
+                              mime_type: 'x/y',
+                              size_bytes: 1,
+                              asset_type: type,
+                              file_uri: `gs://b/${id}`,
+                          } as unknown as UploadItem['serverData'],
+                      }
+                    : {}),
+            };
+        }
+
+        /** Renders the uploader, then moves the upload through the given states. */
+        function run(context: ChatContextType | undefined, ...states: UploadItem[][]) {
+            const set = (items: UploadItem[]) => {
+                mockUseUploadState = {
+                    isUploading: items.some((i) => i.status === 'uploading' || i.status === 'compressing'),
+                    successfulUploads: [],
+                    uploads: Object.fromEntries(items.map((i) => [i.id, i])),
+                };
+            };
+            const tree = () => (
+                <ChatContext.Provider value={context}>
+                    <FileUploader projectId="p1" roomId="bagno" onUploadComplete={onUploadComplete} />
+                </ChatContext.Provider>
+            );
+            set([]);
+            const view = render(tree());
+            for (const items of states) {
+                set(items);
+                view.rerender(tree());
+            }
+        }
+
+        const uploading = [item('a', 'image', 'uploading')];
+
+        it('closes the drawer, opens the chat and sends photos, videos and PDFs together', () => {
+            run(chat('p1'), uploading, [
+                item('a', 'image', 'success'),
+                item('b', 'video', 'success'),
+                item('c', 'document', 'success'),
+            ]);
+
+            expect(onUploadComplete).toHaveBeenCalledTimes(1);
+            expect(openChat).toHaveBeenCalledTimes(1);
+            expect(sendUploadedMedia).toHaveBeenCalledTimes(1);
+            const [urls, data] = sendUploadedMedia.mock.calls[0]!;
+            expect(urls).toEqual(['https://cdn.example.com/a', 'https://cdn.example.com/c']);
+            expect(data).toMatchObject({ videoFileUris: ['gs://b/b'], roomId: 'bagno' });
+        });
+
+        it('waits for a failed file to be retried or removed, then sends the batch once', () => {
+            const done = item('a', 'image', 'success');
+            run(chat('p1'), uploading, [done, item('b', 'image', 'error')]);
+            expect(sendUploadedMedia).not.toHaveBeenCalled();
+
+            jest.clearAllMocks();
+            run(chat('p1'), uploading, [done, item('b', 'image', 'error')], [done], [done]);
+            expect(sendUploadedMedia).toHaveBeenCalledTimes(1);
+        });
+
+        it('never sends again the files of an earlier batch', () => {
+            const first = item('a', 'image', 'success');
+            run(chat('p1'), uploading, [first], [first, item('b', 'image', 'uploading')], [first, item('b', 'image', 'success')]);
+
+            expect(sendUploadedMedia).toHaveBeenCalledTimes(2);
+            expect(sendUploadedMedia.mock.calls[1]![0]).toEqual(['https://cdn.example.com/b']);
+        });
+
+        it.each([
+            ['the chat on screen is another one', chat('altra')],
+            ['there is no chat', undefined],
+        ])('only finishes the upload when %s', (_when, context) => {
+            run(context, uploading, [item('a', 'image', 'success')]);
+
+            expect(onUploadComplete).toHaveBeenCalledTimes(1);
+            expect(openChat).not.toHaveBeenCalled();
+            expect(sendUploadedMedia).not.toHaveBeenCalled();
         });
     });
 });
