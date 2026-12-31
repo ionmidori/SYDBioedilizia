@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MAX_UPLOAD_VIDEO_BYTES, maxRawVideoBytes } from "@/lib/video/compress-video";
 
 /**
  * File Upload Schema
@@ -46,7 +47,11 @@ export const documentUploadSchema = fileUploadSchema.extend({
  */
 export const videoUploadSchema = fileUploadSchema.extend({
     type: z.literal("video"),
-    size: z.number().max(100 * 1024 * 1024, "I video non possono superare i 100MB"),
+    // Read at each validation: it depends on the browser.
+    size: z.number().refine((size) => size <= maxRawVideoBytes(), {
+        error: () =>
+            `I video non possono superare ${maxRawVideoBytes() > MAX_UPLOAD_VIDEO_BYTES ? "1 GB" : "i 100MB"}`,
+    }),
     mimeType: z.enum([
         "video/mp4",
         "video/quicktime"

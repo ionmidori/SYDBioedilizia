@@ -100,6 +100,22 @@ describe('per-type schemas', () => {
         ).toBe(true);
     });
 
+    it('videoUploadSchema caps the raw video at 100 MB, 1 GB when it can be compressed', () => {
+        const file = makeFile('a.mp4', 'video/mp4', MB);
+        const parse = (size: number) =>
+            videoUploadSchema.safeParse({ file, type: 'video', size, mimeType: 'video/mp4' }).success;
+
+        expect(parse(200 * MB)).toBe(false);
+        Object.assign(globalThis, { VideoEncoder: class {}, VideoDecoder: class {} });
+        try {
+            expect(parse(200 * MB)).toBe(true);
+            expect(parse(1025 * MB)).toBe(false);
+        } finally {
+            Reflect.deleteProperty(globalThis, 'VideoEncoder');
+            Reflect.deleteProperty(globalThis, 'VideoDecoder');
+        }
+    });
+
     it('rejects a non-File value for the file field', () => {
         expect(
             imageUploadSchema.safeParse({

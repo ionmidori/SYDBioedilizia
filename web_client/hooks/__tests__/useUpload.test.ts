@@ -30,6 +30,13 @@ jest.mock('@/lib/compression-utils', () => {
     };
 });
 
+// Video compression: the real feature detection, a fake conversion
+const mockCompressVideo = jest.fn();
+jest.mock('@/lib/video/compress-video', () => ({
+    ...jest.requireActual('@/lib/video/compress-video'),
+    compressVideo: (...args: unknown[]) => mockCompressVideo(...args),
+}));
+
 // Mock crypto.randomUUID
 const mockUUID = 'test-uuid-123';
 global.crypto = {
@@ -728,5 +735,152 @@ describe('useUpload', () => {
 
         await waitFor(() => expect(MockXHR.instances).toHaveLength(2));
         expect(MockXHR.instances).toHaveLength(2);
+    });
+
+    describe('video compression', () => {
+        const MB = 1024 * 1024;
+        const clip = { startSeconds: 3, endSeconds: 12 };
+
+        function rawVideo(bytes: number): File {
+            const video = new File(['x'], 'IMG_0042.MOV', { type: 'video/quicktime' });
+            Object.defineProperty(video, 'size', { value: bytes });
+            return video;
+        }
+
+        const prepared = (trimmed: boolean) => ({
+            file: new File(['mp4'], 'IMG_0042.mp4', { type: 'video/mp4' }),
+            trimmed,
+        });
+
+        async function upload(video: File) {
+            const view = renderHook(() => useUpload({ sessionId: 's1' }));
+            await act(async () => {
+                await view.result.current.addFiles([video], new Map([[video, clip]]));
+            });
+            return view;
+        }
+
+        const onlyItem = (view: Awaited<ReturnType<typeof upload>>) =>
+            Object.values(view.result.current.uploads)[0]!;
+
+        beforeEach(() => {
+            Object.assign(globalThis, { VideoEncoder: class {}, VideoDecoder: class {} });
+            mockCompressVideo.mockReset();
+        });
+
+        afterEach(() => {
+            Reflect.deleteProperty(globalThis, 'VideoEncoder');
+            Reflect.deleteProperty(globalThis, 'VideoDecoder');
+            delete process.env.NEXT_PUBLIC_VIDEO_COMPRESSION;
+        });
+
+        it('uploads the prepared MP4 and drops the offsets of a cut video', async () => {
+            mockCompressVideo.mockResolvedValue(prepared(true));
+            const video = rawVideo(500 * MB);
+            const view = await upload(video);
+
+            await waitFor(() => expect(MockXHR.instances).toHaveLength(1));
+            expect(mockCompressVideo).toHaveBeenCalledWith(video, expect.objectContaining({ clip }));
+            const form = MockXHR.instances[0].send.mock.calls[0][0] as FormData;
+            expect(form.get('file')).toMatchObject({ name: 'IMG_0042.mp4', type: 'video/mp4' });
+
+            await act(async () => MockXHR.instances[0].simulateSuccess({ id: 'v1', asset_type: 'video' }));
+            expect(onlyItem(view)).toMatchObject({ status: 'success' });
+            expect(onlyItem(view).clip).toBeUndefined();
+        });
+
+        it('keeps the chosen part when the video is prepared again after a failed upload', async () => {
+            mockCompressVideo.mockResolvedValue(prepared(true));
+            const view = await upload(rawVideo(500 * MB));
+            await waitFor(() => expect(MockXHR.instances).toHaveLength(1));
+            await act(async () => MockXHR.instances[0].simulateError());
+
+            act(() => view.result.current.retryUpload(onlyItem(view).id));
+
+            await waitFor(() => expect(mockCompressVideo).toHaveBeenCalledTimes(2));
+            expect(mockCompressVideo.mock.calls[1][1]).toMatchObject({ clip });
+        });
+
+        it('shows the preparation and its progress', async () => {
+            let finish!: (value: null) => void;
+            mockCompressVideo.mockImplementation((_file, { onProgress }) => {
+                onProgress(0.5);
+                return new Promise((resolve) => { finish = resolve; });
+            });
+            const view = await upload(rawVideo(50 * MB));
+
+            await waitFor(() => expect(onlyItem(view)).toMatchObject({ status: 'compressing', progress: 8 }));
+            await act(async () => finish(null));
+        });
+
+        it('uploads the original, with its chosen part, when it cannot be prepared', async () => {
+            mockCompressVideo.mockResolvedValue(null);
+            const view = await upload(rawVideo(1 * MB));
+
+            await waitFor(() => expect(MockXHR.instances).toHaveLength(1));
+            const form = MockXHR.instances[0].send.mock.calls[0][0] as FormData;
+            expect(form.get('file')).toMatchObject({ name: 'IMG_0042.MOV' });
+            await act(async () => MockXHR.instances[0].simulateSuccess({ id: 'v1', asset_type: 'video' }));
+            expect(onlyItem(view).clip).toEqual(clip);
+        });
+
+        it('refuses, without a retry, an original over 100 MB that cannot be prepared', async () => {
+            mockCompressVideo.mockResolvedValue(null);
+            const view = await upload(rawVideo(200 * MB));
+
+            await waitFor(() => expect(onlyItem(view)).toMatchObject({ status: 'error', retryable: false }));
+            expect(onlyItem(view).error).toMatch(/100 MB/);
+            expect(MockXHR.instances).toHaveLength(0);
+        });
+
+        it('refuses a raw video over 1 GB before preparing it', async () => {
+            const view = await upload(rawVideo(1025 * MB));
+
+            expect(onlyItem(view)).toMatchObject({ status: 'error', retryable: false });
+            expect(mockCompressVideo).not.toHaveBeenCalled();
+        });
+
+        it("caps the picked video at 100 MB and prepares nothing when the switch is 'off'", async () => {
+            process.env.NEXT_PUBLIC_VIDEO_COMPRESSION = 'off';
+            const view = await upload(rawVideo(200 * MB));
+
+            expect(onlyItem(view)).toMatchObject({ status: 'error', retryable: false });
+            expect(mockCompressVideo).not.toHaveBeenCalled();
+            expect(MockXHR.instances).toHaveLength(0);
+        });
+
+        it('does not upload a video removed while it is being prepared', async () => {
+            let finish!: (value: null) => void;
+            mockCompressVideo.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+            const view = await upload(rawVideo(50 * MB));
+            await waitFor(() => expect(mockCompressVideo).toHaveBeenCalled());
+
+            act(() => view.result.current.clearAll());
+            await act(async () => finish(null));
+
+            expect(mockCompressVideo.mock.calls[0][1].signal.aborted).toBe(true);
+            expect(MockXHR.instances).toHaveLength(0);
+        });
+
+        it('reserves a resumable upload with the name and type of the prepared file', async () => {
+            const origFetch = global.fetch;
+            const mockFetch = jest.fn().mockResolvedValue({ ok: false, status: 503, text: async () => '' });
+            global.fetch = mockFetch;
+            const big = new File(['mp4'], 'IMG_0042.mp4', { type: 'video/mp4' });
+            Object.defineProperty(big, 'size', { value: 20 * MB });
+            mockCompressVideo.mockResolvedValue({ file: big, trimmed: false });
+
+            try {
+                await upload(rawVideo(500 * MB));
+                await waitFor(() => expect(mockFetch).toHaveBeenCalled());
+                expect(JSON.parse(mockFetch.mock.calls[0][1].body)).toMatchObject({
+                    filename: 'IMG_0042.mp4',
+                    mime_type: 'video/mp4',
+                    size_bytes: 20 * MB,
+                });
+            } finally {
+                global.fetch = origFetch;
+            }
+        });
     });
 });

@@ -9,6 +9,7 @@
  * - AbortController for request cancellation (including best-effort staging abort)
  * - Wake Lock to prevent screen sleep during uploads
  * - Automatic compression for large images
+ * - Videos prepared in the browser (720p MP4, chosen part only) when it can
  */
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { getAppCheckHeader } from '@/lib/api-client';
@@ -37,6 +38,12 @@ import {
     isAllowedType,
 } from '@/lib/compression-utils';
 import { logger } from '@/lib/logger';
+import {
+    MAX_UPLOAD_VIDEO_BYTES,
+    canCompressVideoInBrowser,
+    compressVideo,
+    maxRawVideoBytes,
+} from '@/lib/video/compress-video';
 
 // =============================================================================
 // CONFIGURATION
@@ -58,6 +65,8 @@ interface UseUploadOptions {
 const MAX_IMAGE_SIZE = 10 * 1024 * 1024; // 10MB (matches backend MAX_IMAGE_SIZE)
 const MAX_DOCUMENT_SIZE = 15 * 1000 * 1000; // 15MB (matches backend MAX_DOCUMENT_SIZE)
 const HEIC_MIMES = new Set(['image/heic', 'image/heif']);
+/** Share of the progress bar taken by the preparation of a video. */
+const VIDEO_PREPARE_PROGRESS = 15;
 
 const DEFAULT_OPTIONS = {
     maxSize: 100 * 1024 * 1024, // 100MB
@@ -198,7 +207,8 @@ export function useUpload(options: UseUploadOptions = {}) {
                 session_id: sessionId,
                 room_id: roomId ?? null,
                 media_kind: mediaKind,
-                filename: item.file.name || 'upload',
+                // A prepared video is another file (.mp4) than the picked one.
+                filename: (fileToUpload instanceof File ? fileToUpload.name : item.file.name) || 'upload',
                 mime_type: effectiveMime,
                 size_bytes: fileToUpload.size,
             };
@@ -364,6 +374,7 @@ export function useUpload(options: UseUploadOptions = {}) {
 
                 let fileToUpload: File | Blob = item.file;
                 let effectiveMime = item.file.type;
+                let isCut = false;
 
                 // COMPRESSION STRATEGY: Compress images (and transcode HEIC -> JPEG when supported)
                 if (shouldCompress(item.file.type)) {
@@ -390,7 +401,35 @@ export function useUpload(options: UseUploadOptions = {}) {
                     }
                 }
 
+                // Videos: smaller, and only the chosen part. `null` leaves the original.
+                if (item.file.type.startsWith('video/') && canCompressVideoInBrowser()) {
+                    updateItem(item.id, { status: 'compressing', progress: 0 });
+                    const prepared = await compressVideo(item.file, {
+                        clip: item.clip,
+                        signal: controller.signal,
+                        onProgress: (done) =>
+                            updateItem(item.id, { progress: Math.round(done * VIDEO_PREPARE_PROGRESS) }),
+                    });
+                    if (prepared) {
+                        fileToUpload = prepared.file;
+                        effectiveMime = prepared.file.type;
+                        isCut = prepared.trimmed;
+                    }
+                }
+
                 if (controller.signal.aborted) return;
+
+                if (
+                    effectiveMime.startsWith('video/') &&
+                    fileToUpload.size > Math.min(maxSize, MAX_UPLOAD_VIDEO_BYTES)
+                ) {
+                    updateItem(item.id, {
+                        status: 'error',
+                        retryable: false,
+                        error: 'Non riusciamo a ridurre questo video sotto i 100 MB. Scegline uno più breve o registrato a qualità più bassa.',
+                    });
+                    return;
+                }
 
                 // Enforce the backend image size limit after client-side compression.
                 if (
@@ -492,19 +531,17 @@ export function useUpload(options: UseUploadOptions = {}) {
                 }
 
                 // SUCCESS
-                const completedItem: UploadItem = {
-                    ...item,
+                const done: Partial<UploadItem> = {
                     status: 'success',
                     progress: 100,
                     serverData: result,
                     roomId,
+                    // The uploaded file is the chosen part: its offsets would cut it again. Cleared
+                    // only now, so that a retry still prepares the same part.
+                    ...(isCut ? { clip: undefined } : {}),
                 };
-                updateItem(item.id, {
-                    status: 'success',
-                    progress: 100,
-                    serverData: result,
-                    roomId,
-                });
+                const completedItem: UploadItem = { ...item, ...done };
+                updateItem(item.id, done);
                 onItemSuccessRef.current?.(completedItem, result);
                 logger.debug(`[useUpload] Upload complete: ${item.file.name}`);
 
@@ -558,10 +595,13 @@ export function useUpload(options: UseUploadOptions = {}) {
                     continue;
                 }
 
+                // A video that will be prepared may be heavier than the upload cap, checked after.
                 const effectiveMaxSize =
                     file.type === 'application/pdf'
                         ? Math.min(maxSize, MAX_DOCUMENT_SIZE)
-                        : maxSize;
+                        : file.type.startsWith('video/') && canCompressVideoInBrowser()
+                          ? maxRawVideoBytes()
+                          : maxSize;
                 if (file.size > effectiveMaxSize) {
                     console.warn(`[useUpload] Rejecting oversized file: ${file.name} (${(file.size / 1024 / 1024).toFixed(2)}MB)`);
                     rejectedFiles.push(

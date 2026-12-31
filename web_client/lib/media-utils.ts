@@ -2,6 +2,7 @@ import { Message } from '@/types/chat';
 import imageCompression from 'browser-image-compression';
 import { logger } from '@/lib/logger';
 import { isProjectMediaUrl } from '@/lib/security/media-sources';
+import { MAX_UPLOAD_VIDEO_BYTES, maxRawVideoBytes } from '@/lib/video/compress-video';
 
 export interface MediaAsset {
     id: string;
@@ -147,10 +148,10 @@ export async function compressImage(file: File): Promise<File> {
 }
 
 const AVI_TYPES: ReadonlySet<string> = new Set(['video/x-msvideo', 'video/avi', 'video/msvideo']);
-const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
 
 /**
- * Validates video format and size for uploads (aligned with videoUploadSchema and backend MAX_VIDEO_SIZE).
+ * Validates the format and size of a picked video (aligned with videoUploadSchema). The size cap is
+ * 100 MB (backend MAX_VIDEO_SIZE), 1 GB when the browser makes the video smaller before the upload.
  */
 export async function validateVideo(file: File): Promise<{ valid: boolean; error?: string }> {
     if (!file.type.startsWith('video/')) return { valid: true };
@@ -160,8 +161,10 @@ export async function validateVideo(file: File): Promise<{ valid: boolean; error
         return { valid: false, error: 'Formato video non supportato. Usa MP4 o MOV.' };
     }
 
-    if (file.size > MAX_VIDEO_BYTES) {
-        return { valid: false, error: 'Il video supera il limite di 100 MB.' };
+    const maxBytes = maxRawVideoBytes();
+    if (file.size > maxBytes) {
+        const limit = maxBytes > MAX_UPLOAD_VIDEO_BYTES ? '1 GB' : '100 MB';
+        return { valid: false, error: `Il video supera il limite di ${limit}.` };
     }
 
     return { valid: true };
