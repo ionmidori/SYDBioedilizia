@@ -15,7 +15,8 @@ No verdict, no document, whatever MODEL_ARMOR_FAIL_CLOSED (which keeps applying
 to chat text): a file Model Armor does not scan (more than 5 embedded images, or
 one it refuses as input), an error, a timeout and an incomplete scan that missed one
 of those filters all refuse it, since a crafted PDF could cause any of them on
-purpose. Only PDF attachments wait for an outage to end; the chat goes on.
+purpose. In production, Model Armor turned off refuses it too. Only PDF attachments
+wait for an outage to end; the chat goes on.
 
 Large PDFs (up to MAX_DOCUMENT_SIZE): Model Armor scans at most 4 MB and 5
 embedded images, so a PDF over either is split by page (`pdf_splitter`) and
@@ -35,6 +36,7 @@ import time
 from collections import OrderedDict
 from enum import IntEnum
 
+from src.core.config import settings
 from src.core.exceptions import DocumentNotScannableError, DocumentRejectedError, DocumentScanUnavailableError
 from src.core.media_policy import MAX_SCANNED_DOCUMENT_SIZE
 from src.services.model_armor.armor_events import log_armor_event
@@ -144,6 +146,14 @@ def _split_refusal(exc: PdfSplitError) -> DocumentNotScannableError:
     return DocumentNotScannableError(message=with_contact(reason))
 
 
+def _scan_unavailable() -> DocumentScanUnavailableError:
+    return DocumentScanUnavailableError(
+        message=with_contact(
+            "Il controllo dei documenti non è disponibile in questo momento. Riprova tra qualche minuto."
+        )
+    )
+
+
 async def _scan_parts(service: ModelArmorService, content: bytes) -> tuple[list[bytes], _Outcome]:
     try:
         async with _splits:
@@ -185,7 +195,9 @@ async def ensure_pdf_is_safe(content: bytes) -> list[bytes]:
 
     service = get_model_armor_service()
     if service is None:
-        return [content]
+        if settings.ENV == "production":
+            raise _scan_unavailable()
+        return [content]  # local development: the structural check only
 
     started = time.perf_counter()
     scanned = [content]
@@ -209,11 +221,7 @@ async def ensure_pdf_is_safe(content: bytes) -> list[bytes]:
             message=with_contact("Non riusciamo a controllare questo PDF. Prova con un PDF più semplice o salvalo di nuovo.")
         )
     if outcome is _Outcome.ERROR:
-        raise DocumentScanUnavailableError(
-            message=with_contact(
-                "Il controllo dei documenti non è disponibile in questo momento. Riprova tra qualche minuto."
-            )
-        )
+        raise _scan_unavailable()
 
     if len(scanned) == 1 and scanned[0] is content:
         _remember_clean(digest)

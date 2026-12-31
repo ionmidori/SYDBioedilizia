@@ -100,9 +100,13 @@ def _reset_genai_client_cache():
 @pytest.fixture(autouse=True)
 def _document_scan_without_model_armor():
     """The PDF scan must never reach the real Model Armor API: a developer's .env
-    can carry a template id (tests/unit/test_document_scan.py drives the scan
-    with its own fake service)."""
-    with patch("src.services.model_armor.document_scan.get_model_armor_service", return_value=None):
+    can carry a template id. Every scan answers "clean" (tests/unit/test_document_scan.py
+    drives the scan with its own fake service)."""
+    from src.services.model_armor.model_armor_client import SanitizationVerdict
+
+    service = MagicMock()
+    service.sanitize_pdf.return_value = SanitizationVerdict(False, "NO_MATCH_FOUND", {}, None)
+    with patch("src.services.model_armor.document_scan.get_model_armor_service", return_value=service):
         yield
 
 
