@@ -29,8 +29,9 @@ from google.genai import types
 
 from src.adk.latency_plugin import llm_call_key
 from src.adk.media_model_plugin import turn_user_message
-from src.core.chat_timing import current_turn
+from src.core.chat_timing import ScanResult, current_turn
 from src.core.config import settings
+from src.services.model_armor.armor_events import ArmorPhase, log_armor_event
 from src.services.model_armor.model_armor_client import (
     THREAT_FILTERS,
     SanitizationVerdict,
@@ -64,12 +65,34 @@ _OUTPUT_BLOCKED_MESSAGE = (
 _CLEAN_INPUT_KEY = "temp:model_armor_clean_input"
 
 
-def _record_scan(callback_context: CallbackContext, phase: str, started: float) -> None:
-    """Attribute a Model Armor scan's duration to the current chat turn."""
+def _count_scan(phase: ArmorPhase, result: ScanResult) -> None:
+    """Count a content check on the current chat turn."""
+    turn = current_turn()
+    if turn is not None:
+        turn.add_scan(phase, result)
+
+
+def _record_scan(
+    callback_context: CallbackContext,
+    phase: ArmorPhase,
+    started: float,
+    verdict: SanitizationVerdict,
+    required: frozenset[str],
+) -> None:
+    """Attribute a Model Armor scan's duration and result to the current chat turn."""
     turn = current_turn()
     if turn is not None:
         ms = (time.perf_counter() - started) * 1000
         turn.add_guardrail(llm_call_key(callback_context), phase, ms)
+    if verdict.error_class is None and verdict.is_blocked:
+        log_armor_event("model_armor_blocked", phase=phase)
+        _count_scan(phase, "blocked")
+    elif verdict.error_class is None and not verdict.not_run(required):
+        _count_scan(phase, "ok")
+    else:
+        _count_scan(phase, "failed")
+        if settings.MODEL_ARMOR_FAIL_CLOSED:  # the text is refused: nothing went out unchecked
+            _count_scan(phase, "blocked")
 
 
 def _extract_last_user_text(llm_request: LlmRequest, callback_context: object = None) -> str:
@@ -104,7 +127,7 @@ def _make_blocked_response(message: str) -> LlmResponse:
 
 
 def _refused_for_skipped_filters(
-    verdict: SanitizationVerdict, agent_name: str, phase: str, required: frozenset[str]
+    verdict: SanitizationVerdict, agent_name: str, phase: ArmorPhase, required: frozenset[str]
 ) -> bool:
     """True if a required filter did not run and MODEL_ARMOR_FAIL_CLOSED is on.
 
@@ -113,6 +136,7 @@ def _refused_for_skipped_filters(
     not_run = verdict.not_run(required)
     if not not_run:
         return False
+    log_armor_event("model_armor_filter_skipped", phase=phase)
     logger.warning(
         "[ModelArmor] Filters did not run for agent=%s phase=%s filters=%s invocation=%s",
         agent_name,
@@ -143,11 +167,13 @@ async def model_armor_before_model(
     service = get_model_armor_service()
     if service is None:
         # Model Armor disabled or misconfigured — pass through
+        _count_scan("input", "off")
         return None
 
     user_text = _extract_last_user_text(llm_request, callback_context)
     if not user_text:
         # No text to scan (e.g., image-only input)
+        _count_scan("input", "skipped")
         return None
 
     digest = hashlib.sha256(user_text.encode("utf-8")).hexdigest()
@@ -165,7 +191,7 @@ async def model_armor_before_model(
     # The Model Armor client is synchronous: run it off the event loop so a scan
     # never stalls the other chat streams served by this instance.
     verdict = await asyncio.to_thread(service.sanitize_prompt, user_text)
-    _record_scan(callback_context, "input", started)
+    _record_scan(callback_context, "input", started, verdict, THREAT_FILTERS)
 
     if verdict.is_blocked:
         logger.warning(
@@ -214,11 +240,13 @@ async def model_armor_after_model(
     service = get_model_armor_service()
     if service is None:
         # Model Armor disabled or misconfigured — pass through
+        _count_scan("output", "off")
         return None
 
     response_text = _extract_response_text(llm_response)
     if not response_text:
         # No text to scan (e.g., tool call response)
+        _count_scan("output", "skipped")
         return None
 
     agent_name = callback_context.agent_name
@@ -230,7 +258,7 @@ async def model_armor_after_model(
 
     started = time.perf_counter()
     verdict = await asyncio.to_thread(service.sanitize_response, response_text)
-    _record_scan(callback_context, "output", started)
+    _record_scan(callback_context, "output", started, verdict, _OUTPUT_FILTERS)
 
     if verdict.is_blocked:
         logger.warning(

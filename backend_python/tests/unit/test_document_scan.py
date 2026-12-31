@@ -15,6 +15,7 @@ from main import app
 from pypdf import PdfWriter
 from pypdf.generic import DictionaryObject, NameObject, TextStringObject
 from src.auth.jwt_handler import verify_token
+from src.core.config import settings
 from src.core.exceptions import DocumentNotScannableError, DocumentRejectedError, DocumentScanUnavailableError
 from src.schemas.internal import UserSession
 from src.services.company_info_service import CompanyInfoService
@@ -150,9 +151,23 @@ async def test_a_refused_pdf_is_scanned_again() -> None:
     assert service.sanitize_pdf.call_count == 2
 
 
-async def test_model_armor_off_scans_nothing() -> None:
+async def test_pdf_refused_in_production_when_service_is_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "ENV", "production")
     with patch.object(document_scan, "get_model_armor_service", return_value=None):
-        await document_scan.ensure_pdf_is_safe(_PDF)
+        with pytest.raises(DocumentScanUnavailableError) as refused:
+            await document_scan.ensure_pdf_is_safe(_PDF)
+    # The same words as a scan that failed.
+    with pytest.raises(DocumentScanUnavailableError) as failed:
+        await _scan(_verdict(state="API_ERROR"))
+    assert refused.value.message == failed.value.message
+
+
+async def test_pdf_structural_check_only_outside_production(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "ENV", "development")
+    with patch.object(document_scan, "get_model_armor_service", return_value=None):
+        assert await document_scan.ensure_pdf_is_safe(_PDF) == [_PDF]
+        with pytest.raises(DocumentNotScannableError):
+            await document_scan.ensure_pdf_is_safe(b"not a pdf")
 
 
 async def test_small_pdf_with_embedded_attachment_is_refused_before_model_armor() -> None:

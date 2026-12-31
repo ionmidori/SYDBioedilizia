@@ -18,6 +18,8 @@ emitted, with every phase expressed in milliseconds from request arrival:
                      and status: ok, error, unfinished (the turn ended first) or
                      not_sent (refused or cut before a request left)
     guardrail_ms     time spent in Model Armor scans
+    scans_ok, scans_failed, scans_off
+                     content checks that answered, gave no verdict, or are turned off
     persist_ms       time spent persisting messages inside the stream
 
 These fields land in `jsonPayload` on Cloud Logging, so log-based metrics and
@@ -81,6 +83,8 @@ def _span_trace_id(span: Span | None) -> str | None:
 
 
 type LlmCallStatus = Literal["ok", "error", "unfinished", "not_sent"]
+# "failed": no verdict. "skipped": the check ran and had no text to scan.
+type ScanResult = Literal["ok", "blocked", "failed", "skipped", "off"]
 
 
 @dataclass
@@ -139,6 +143,7 @@ class TurnTiming:
     tool_calls: list[ToolCallTiming] = field(default_factory=list)
     _open_llm_calls: dict[str, LlmCallTiming] = field(default_factory=dict)
     guardrail_ms: float = 0.0
+    scans: list[tuple[str, ScanResult]] = field(default_factory=list)
     persist_ms: float = 0.0
     tool_total_ms: float = 0.0
     trace_id: str | None = None
@@ -312,6 +317,31 @@ class TurnTiming:
             if call is not None:
                 call.guardrail_in_ms += ms
 
+    def add_scan(self, phase: str, result: ScanResult) -> None:
+        """Record how one content check of this turn ended."""
+        self.scans.append((phase, result))
+
+    def _count_scans(self, result: ScanResult) -> int:
+        return sum(1 for _, r in self.scans if r == result)
+
+    def _warn_if_unprotected(self) -> None:
+        """Report a reply the client got without one content check that worked."""
+        # The agents' calls only: a helper model writes nothing to the client.
+        if not any(c.output_tokens for c in self.llm_calls) or self._count_scans("ok") or self._count_scans("blocked"):
+            return
+        if self._count_scans("off"):
+            reason = "off"
+        elif self._count_scans("failed"):
+            reason = "failed"
+        elif not self.scans:
+            reason = "missing"  # no callback ran: detached from the agents by mistake
+        else:
+            return
+        logger.warning(
+            "model_armor_unprotected_turn",
+            extra={"event": "model_armor_unprotected_turn", "reason": reason, "trace_id": self.trace_id},
+        )
+
     def add_persist(self, ms: float) -> None:
         self.persist_ms += ms
 
@@ -396,10 +426,14 @@ class TurnTiming:
                 "tool_calls": [t.as_log() for t in self.tool_calls],
                 "llm_calls": [c.as_log() for c in self.llm_calls],
                 "guardrail_ms": round(self.guardrail_ms, 1),
+                "scans_ok": self._count_scans("ok"),
+                "scans_failed": self._count_scans("failed"),
+                "scans_off": self._count_scans("off"),
                 "persist_ms": round(self.persist_ms, 1),
                 "marks": self.marks,
             },
         )
+        self._warn_if_unprotected()
 
 
 _current_turn: ContextVar[TurnTiming | None] = ContextVar("chat_turn_timing", default=None)

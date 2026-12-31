@@ -1,0 +1,18 @@
+# Log-based counter over chat turns answered without one content check that worked
+# (src/core/chat_timing.py). Applied by apply.sh.
+name: model_armor_unprotected_turn
+description: "Chat turns answered without a completed content check."
+filter: >-
+  resource.type="cloud_run_revision"
+  AND resource.labels.service_name="syd-brain"
+  AND jsonPayload.event="model_armor_unprotected_turn"
+labelExtractors:
+  reason: "EXTRACT(jsonPayload.reason)"
+metricDescriptor:
+  metricKind: DELTA
+  valueType: INT64
+  unit: "1"
+  labels:
+  - key: reason
+    valueType: STRING
+    description: "Why (off, failed, missing)."

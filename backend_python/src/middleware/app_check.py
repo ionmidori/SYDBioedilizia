@@ -11,13 +11,16 @@ Security Features:
 - Logs telemetry for monitoring
 """
 
+import asyncio
 import logging
 import re
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import Request
 from firebase_admin import app_check
 from firebase_admin.exceptions import FirebaseError
+from google.auth.exceptions import GoogleAuthError
+from jwt.exceptions import PyJWKClientConnectionError, PyJWKSetError, PyJWTError
 from src.auth.jwt_handler import _verify_id_token_cached
 from src.core.config import settings
 from src.core.exceptions import AppCheckError
@@ -30,6 +33,10 @@ logger = logging.getLogger(__name__)
 
 # Feature flag - Set to "true" in production after monitoring phase
 ENABLE_APP_CHECK = settings.ENABLE_APP_CHECK
+
+# Events of a token that did not pass, counted by the metrics in `deploy/observability/`.
+AppCheckEvent = Literal["app_check_invalid", "app_check_keys_unavailable"]
+AppCheckInvalidReason = Literal["invalid", "wrong_app"]
 
 # ── Trust tiers ──────────────────────────────────────────────────────────────
 # Device attestation (App Check) is a layer ON TOP of identity, not a
@@ -126,6 +133,34 @@ def _fallback_tier(decoded: dict[str, Any], method: str, path: str) -> str | Non
     return TIER_WEAK_ACCOUNT if _matches(_WEAK_ACCOUNT_ROUTES, method, path) else None
 
 
+def _log_event(event: AppCheckEvent, reason: AppCheckInvalidReason | None = None) -> None:
+    logger.warning(event, extra={"event": event} if reason is None else {"event": event, "reason": reason})
+
+
+def _verify_token_sync(token: str) -> dict[str, Any]:
+    init_firebase()
+    return app_check.verify_token(token)
+
+
+async def _verified_claims(token: str) -> dict[str, Any] | None:
+    """Claims of a valid App Check token of an accepted app, or None (logged as an event)."""
+    try:
+        # Off the event loop: the SDK is synchronous and downloads Google's keys when its copy expires.
+        claims = await asyncio.to_thread(_verify_token_sync, token)
+    except (PyJWKClientConnectionError, PyJWKSetError, GoogleAuthError, FirebaseError, OSError, RuntimeError):
+        # The check could not run: nothing is known about the token.
+        _log_event("app_check_keys_unavailable")
+        return None
+    except (ValueError, PyJWTError):  # expired, malformed, unknown key, another project
+        _log_event("app_check_invalid", "invalid")
+        return None
+    allowed = settings.APP_CHECK_ALLOWED_APP_IDS
+    if allowed and claims.get("sub") not in allowed:
+        _log_event("app_check_invalid", "wrong_app")
+        return None
+    return claims
+
+
 async def validate_app_check_token(request: Request) -> dict | None:
     """
     Validate App Check token from request headers.
@@ -136,21 +171,11 @@ async def validate_app_check_token(request: Request) -> dict | None:
     The tier is left on `request.state.app_check_tier` for the routes (chat rate).
     """
     app_check_token = request.headers.get("X-Firebase-AppCheck")
-    # request.client is Optional (None for some ASGI/test transports); resolve once.
-    client_host = request.client.host if request.client else "unknown"
 
-    # Telemetry logic (Runs always if token is present)
-    decoded_token = None
-    if app_check_token:
-        try:
-            init_firebase()
-            decoded_token = app_check.verify_token(app_check_token)
-            request.state.app_check_tier = TIER_ATTESTED
-            logger.info(f"[App Check] ✅ Valid token from {client_host}")
-        except Exception as e:  # noqa: BLE001
-            # Handles: InvalidTokenError, ExpiredSignatureError, InvalidAudienceError, etc.
-            # None of these are fatal in monitoring mode — they just mean decoded_token remains None.
-            logger.warning(f"[App Check] ⚠️ Token verification failed from {client_host}: {type(e).__name__}: {str(e)[:100]}")
+    # Runs whenever a token is present, also in monitoring mode (telemetry)
+    decoded_token = await _verified_claims(app_check_token) if app_check_token else None
+    if decoded_token:
+        request.state.app_check_tier = TIER_ATTESTED
 
     # Enforcement Logic
     if ENABLE_APP_CHECK:
@@ -175,14 +200,13 @@ async def validate_app_check_token(request: Request) -> dict | None:
                 )
                 return None
             logger.warning(
-                f"[App Check] [STRICT] Missing token from {client_host}",
+                "[App Check] [STRICT] Missing token",
                 extra={"event": "app_check_missing", **diagnosis},
             )
             raise AppCheckError("Missing App Check token", detail={"reason": "missing_header"})
 
         if not decoded_token:
-            # If we reach here and ENABLE_APP_CHECK is true, it means the token was invalid or verification crashed
-            logger.error(f"[App Check] [STRICT] Blocking request from {client_host} - Invalid token")
+            # The token did not pass, or could not be checked: the event is already logged.
             raise AppCheckError("Invalid App Check token", detail={"reason": "verification_failed"})
 
     return decoded_token

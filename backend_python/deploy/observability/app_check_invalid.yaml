@@ -1,0 +1,18 @@
+# Log-based counter over request tokens that did not pass the verification
+# (src/middleware/app_check.py). Applied by apply.sh.
+name: app_check_invalid
+description: "App Check tokens refused."
+filter: >-
+  resource.type="cloud_run_revision"
+  AND resource.labels.service_name="syd-brain"
+  AND jsonPayload.event="app_check_invalid"
+labelExtractors:
+  reason: "EXTRACT(jsonPayload.reason)"
+metricDescriptor:
+  metricKind: DELTA
+  valueType: INT64
+  unit: "1"
+  labels:
+  - key: reason
+    valueType: STRING
+    description: "Why (invalid, wrong_app)."

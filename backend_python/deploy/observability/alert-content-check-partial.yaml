@@ -1,0 +1,24 @@
+# Alert: a content check answered without one of the required filters.
+displayName: "Content check partial (syd-brain)"
+combiner: OR
+alertStrategy:
+  autoClose: 1800s
+conditions:
+- displayName: "model_armor_filter_skipped > 0 in 1 h"
+  conditionThreshold:
+    filter: >-
+      metric.type="logging.googleapis.com/user/model_armor_filter_skipped"
+      AND resource.type="cloud_run_revision"
+    aggregations:
+    - alignmentPeriod: 3600s
+      perSeriesAligner: ALIGN_SUM
+      crossSeriesReducer: REDUCE_SUM
+    comparison: COMPARISON_GT
+    thresholdValue: 0
+    duration: 0s
+documentation:
+  content: >-
+    A content check (Model Armor) answered, but a required filter did not run. The log line next to
+    `jsonPayload.event="model_armor_filter_skipped"` names the filters. Check the template and the
+    Google Cloud status page.
+  mimeType: text/markdown

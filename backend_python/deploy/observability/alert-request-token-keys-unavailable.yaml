@@ -1,0 +1,23 @@
+# Alert: App Check tokens could not be verified (Google's public keys or the SDK did not answer).
+displayName: "Request token keys unavailable (syd-brain)"
+combiner: OR
+alertStrategy:
+  autoClose: 1800s
+conditions:
+- displayName: "app_check_keys_unavailable > 0 in 5 min"
+  conditionThreshold:
+    filter: >-
+      metric.type="logging.googleapis.com/user/app_check_keys_unavailable"
+      AND resource.type="cloud_run_revision"
+    aggregations:
+    - alignmentPeriod: 300s
+      perSeriesAligner: ALIGN_SUM
+      crossSeriesReducer: REDUCE_SUM
+    comparison: COMPARISON_GT
+    thresholdValue: 0
+    duration: 0s
+documentation:
+  content: >-
+    syd-brain could not verify App Check tokens: clients may be refused with 403. Check the Google Cloud
+    and Firebase status pages and the outgoing network of the revision.
+  mimeType: text/markdown

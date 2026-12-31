@@ -231,11 +231,11 @@ class TestSkippedFilters:
     async def test_skipped_threat_filter_passes_with_a_warning_when_fail_open(self, scan, caplog, name):
         assert await scan(self._verdict(name), fail_closed=False) is None
 
-        [record] = caplog.records
+        [record] = [r for r in caplog.records if r.name == "src.adk.guardrails"]
         message = record.getMessage()
         assert record.levelno == logging.WARNING
         assert "syd_orchestrator" in message and "output" in message and name in message
-        assert "testo privato" not in str(record.__dict__)
+        assert all("testo privato" not in str(r.__dict__) for r in caplog.records)
 
     async def test_skipped_threat_filter_is_blocked_when_fail_closed(self, scan, caplog):
         result = await scan(self._verdict("pi_and_jailbreak"), fail_closed=True)
@@ -248,7 +248,7 @@ class TestSkippedFilters:
         result = await scan(self._verdict("sdp"), fail_closed=fail_closed)
 
         assert (result is not None) is fail_closed
-        [record] = caplog.records
+        [record] = [r for r in caplog.records if r.name == "src.adk.guardrails"]
         assert "sdp" in record.getMessage() and "testo privato" not in str(record.__dict__)
 
     async def test_other_skipped_filter_passes_silently(self, scan, caplog):
@@ -264,9 +264,9 @@ class TestSkippedFilters:
         result = await scan(verdict, fail_closed=fail_closed)
 
         assert (result is not None) is fail_closed
-        [record] = caplog.records
+        [record] = [r for r in caplog.records if r.name == "src.adk.guardrails"]
         assert "PARTIAL" in record.getMessage() and "pi_and_jailbreak" in record.getMessage()
-        assert "testo privato" not in str(record.__dict__)
+        assert all("testo privato" not in str(r.__dict__) for r in caplog.records)
 
     async def test_a_match_blocks_whatever_was_skipped(self, scan):
         assert await scan(self._verdict("csam", blocked=True), fail_closed=False) is not None

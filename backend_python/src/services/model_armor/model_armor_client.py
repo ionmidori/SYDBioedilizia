@@ -16,18 +16,24 @@ References:
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 
 from google.api_core import retry as api_retry
 from google.api_core.client_options import ClientOptions
 from google.api_core.exceptions import BadRequest, GoogleAPIError
+from google.auth.exceptions import GoogleAuthError
+
+from src.services.model_armor.armor_events import ArmorErrorClass, ArmorPhase, classify_error, log_armor_event
 
 logger = logging.getLogger(__name__)
 
 # Filters that mean an attack or abuse (not sensitive data nor RAI): one of these
 # that did not run leaves the content unchecked.
 THREAT_FILTERS = frozenset({"pi_and_jailbreak", "malicious_uris", "csam"})
+
+# The API, the credentials or the network (requests' errors are OSError).
+_SERVICE_ERRORS = (GoogleAPIError, GoogleAuthError, OSError)
 
 # The sensitive-data result holds its state one level deeper, in the one of these that is set.
 _SDP_RESULTS = ("inspect_result", "deidentify_result", "redact_result")
@@ -60,6 +66,8 @@ class SanitizationVerdict:
     executed_filters: tuple[str, ...] = ()
     # "SUCCESS" | "PARTIAL" (some filters did not run) | "FAILURE" (none did); "" without an answer.
     invocation_result: str = ""
+    # Why there is no verdict; None when the scan answered.
+    error_class: ArmorErrorClass | None = None
 
     def not_run(self, required: frozenset[str]) -> list[str]:
         """Which of these filters did not run. In an incomplete scan one that failed can
@@ -132,26 +140,30 @@ class ModelArmorService:
         )
 
     @staticmethod
-    def _error_verdict(state: str) -> SanitizationVerdict:
-        """Verdict returned when a Model Armor call fails (F-02).
+    def _failed(exc: Exception, phase: ArmorPhase, state: str = "API_ERROR") -> SanitizationVerdict:
+        """Log the failed call and return its verdict (F-02).
 
         Fail-open (is_blocked=False) by default to preserve availability; set
         MODEL_ARMOR_FAIL_CLOSED=True to block on error/timeout instead.
         """
         from src.core.config import settings
 
+        error_class = classify_error(exc)
+        log_armor_event("model_armor_scan_failed", phase=phase, error_class=error_class)
         return SanitizationVerdict(
             is_blocked=settings.MODEL_ARMOR_FAIL_CLOSED,
             filter_match_state=state,
             matched_filters={},
             raw_response=None,
+            error_class=error_class,
         )
 
-    def sanitize_prompt(self, text: str) -> SanitizationVerdict:
+    def sanitize_prompt(self, text: str, *, phase: ArmorPhase = "input") -> SanitizationVerdict:
         """Sanitize a user prompt via Model Armor API.
 
         Args:
             text: The raw user prompt text to scan.
+            phase: Where the scan happens, for the event of a failure.
 
         Returns:
             SanitizationVerdict with is_blocked=True if any filter matched.
@@ -173,20 +185,11 @@ class ModelArmorService:
                 request=request, timeout=self._timeout, retry=self._retry
             )
             return self._parse_result(response.sanitization_result)
-        except GoogleAPIError as exc:
-            logger.warning(
-                "[ModelArmor] API error on sanitize_prompt: %s",
-                exc,
-                exc_info=True,
-            )
-            return self._error_verdict("API_ERROR")
+        except _SERVICE_ERRORS as exc:
+            return self._failed(exc, phase)
         except Exception as exc:
-            logger.error(
-                "[ModelArmor] Unexpected error on sanitize_prompt: %s",
-                exc,
-                exc_info=True,
-            )
-            return self._error_verdict("UNEXPECTED_ERROR")
+            logger.error("[ModelArmor] Unexpected error on sanitize_prompt", exc_info=True)
+            return self._failed(exc, phase, "UNEXPECTED_ERROR")
 
     def sanitize_pdf(self, content: bytes) -> SanitizationVerdict:
         """Scan an uploaded PDF as user input (SYD-SEC-08).
@@ -216,21 +219,20 @@ class ModelArmorService:
             # The file itself was refused (400, e.g. INVALID_DOCUMENT_INPUT: the
             # REST transport raises BadRequest, InvalidArgument is its gRPC
             # subclass), not an outage: it cannot be scanned.
-            logger.warning("[ModelArmor] PDF refused as input: %s", exc)
-            return SanitizationVerdict(
-                is_blocked=True, filter_match_state="INVALID_INPUT", matched_filters={}, raw_response=None
-            )
-        except GoogleAPIError as exc:
-            logger.warning("[ModelArmor] API error on sanitize_pdf: %s", exc, exc_info=True)
-            return self._error_verdict("API_ERROR")
+            return replace(self._failed(exc, "pdf", "INVALID_INPUT"), is_blocked=True)
+        except _SERVICE_ERRORS as exc:
+            return self._failed(exc, "pdf")
         except Exception as exc:
-            logger.error("[ModelArmor] Unexpected error on sanitize_pdf: %s", exc, exc_info=True)
-            return self._error_verdict("UNEXPECTED_ERROR")
+            logger.error("[ModelArmor] Unexpected error on sanitize_pdf", exc_info=True)
+            return self._failed(exc, "pdf", "UNEXPECTED_ERROR")
 
-    def warm_up(self) -> None:
+    def warm_up(self) -> SanitizationVerdict:
         """One throwaway scan at startup: fetches the OAuth token and opens the
-        TLS connection, which otherwise cost ~0.8s on a user's first message."""
-        self.sanitize_prompt("ciao")
+        TLS connection, which otherwise cost ~0.8s on a user's first message.
+
+        It proves the connection and the permissions, not the filters: Model Armor
+        gives no prompt-injection result for a text this short."""
+        return self.sanitize_prompt("ciao", phase="warm_up")
 
     def sanitize_response(self, text: str) -> SanitizationVerdict:
         """Sanitize a model response via Model Armor API.
@@ -255,20 +257,11 @@ class ModelArmorService:
                 request=request, timeout=self._timeout, retry=self._retry
             )
             return self._parse_result(response.sanitization_result)
-        except GoogleAPIError as exc:
-            logger.warning(
-                "[ModelArmor] API error on sanitize_response: %s",
-                exc,
-                exc_info=True,
-            )
-            return self._error_verdict("API_ERROR")
+        except _SERVICE_ERRORS as exc:
+            return self._failed(exc, "output")
         except Exception as exc:
-            logger.error(
-                "[ModelArmor] Unexpected error on sanitize_response: %s",
-                exc,
-                exc_info=True,
-            )
-            return self._error_verdict("UNEXPECTED_ERROR")
+            logger.error("[ModelArmor] Unexpected error on sanitize_response", exc_info=True)
+            return self._failed(exc, "output", "UNEXPECTED_ERROR")
 
     @staticmethod
     def _parse_result(sanitization_result) -> SanitizationVerdict:

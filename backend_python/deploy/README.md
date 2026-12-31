@@ -29,7 +29,7 @@ The frontend deploys separately on Vercel.
 | `cloud-run-config.sh` | Runtime settings of the service: scale to zero, 1 GiB memory, startup CPU boost, startup probe on `/health/startup`, session affinity, concurrency 40. `DRY_RUN=1` prints the command. |
 | `email-outbox.sh` | Infrastructure of the email outbox: Firestore indexes, Cloud Tasks queue, the invoker service account and its IAM, the environment variables, and the Brevo secrets. Subcommands: `indexes`, `tasks`, `sweep`, `status`, `brevo`. |
 | `gemini-vertex-eu.sh` | Switches Gemini from AI Studio to Vertex AI on the `eu` multi-region. Subcommands: `stage`, `promote`, `rollback`. |
-| `observability/apply.sh` | Log-based metrics and alert policies: chat latency (`chat_ttft_ms`, `chat_total_ms`, `chat_llm_ms`, `chat_queued_ms`) with the "Chat TTFT p95 > 3s" alert (PromQL: 6 h window, at least 20 turns), `email_dead_letter` with the "Email dead-letter" alert, `app_check_auth_fallback` (metric), `chat_turn_failed` with the "Chat turn failed" alert, the "Cloud Run 5xx" alert and an uptime check on `/health` with its alert. |
+| `observability/apply.sh` | Log-based metrics, alert policies and the uptime check on `/health`: chat latency and failed turns, email dead-letters, edge origin, Cloud Run 5xx, content checks, App Check tokens, reCAPTCHA volume, changes of protection settings. `--dry-run` shows what it would do. |
 | `../../infra/monitoring/setup_telemetry.ps1` | Agent token, tool and cost telemetry: BigQuery dataset (`syd_telemetry`), Cloud Logging sink (`syd-agent-telemetry-bq` for `chat_turn_timing`, `llm_call_timing` and `tool_call_timing`), deduplicated view `v_events_dedup`, 11 distribution metrics and the Cloud Monitoring dashboard (`infra/monitoring/syd-agents-dashboard.json`). |
 
 > **Warning:** `gemini-vertex-eu.sh rollback` returns to the revision saved by
@@ -47,14 +47,21 @@ NOTIFICATION_CHANNEL=projects/<project>/notificationChannels/<id> \
   bash backend_python/deploy/observability/apply.sh
 ```
 
-List the channels with
-`gcloud beta monitoring channels list --format="value(name,displayName)"`.
+Run it with `--dry-run` first: it reads the project and changes nothing. List the
+channels with `gcloud beta monitoring channels list --format="value(name,displayName)"`.
 
-Metrics are created or updated on every run. A policy is created only if no
-policy has the same display name, and the notification channel is attached only
-to the policies the run creates; edit the channels of an existing policy in the
-console. A new metric can take a minute to become visible to Monitoring, so the
-script retries the policy creation a few times.
+Metrics and policies are created or updated on every run. An existing policy (same
+display name) is replaced by its file and keeps its notification channels, so change
+a policy in its file, not in the console. `NOTIFICATION_CHANNEL` goes only to the
+policies that have no channel yet. The script stops before any change if a policy
+would have no channel, if two policies have the same name or if a threshold is
+missing. A new metric can take a minute to become visible to Monitoring, so the
+script retries a policy a few times.
+
+Some thresholds are not in the repo: `__NAME__` in a policy file is replaced by the
+`NAME=<number>` line of `docs/security/soglie-avvisi.conf` (ignored by git; another
+path with `THRESHOLDS_FILE`). `ENFORCED_SERVICES` in the same file lists the Firebase
+services that require App Check: the two "Service checks" policies exist only for those.
 
 The metrics read structured log lines from the `syd-brain` revisions:
 
@@ -69,6 +76,13 @@ The metrics read structured log lines from the `syd-brain` revisions:
   and then stays open until 30 minutes pass without a new dead-letter, so later
   failures in that window don't send another email. The logs list all of them:
   filter on `jsonPayload.event="email_dead_letter"`.
+
+- `model_armor_*`, one line per content check that failed, ran without a required filter,
+  refused a content or was off (`src/services/model_armor/armor_events.py`), and one per chat
+  turn answered without a completed check (`src/core/chat_timing.py`). Fields: `phase`,
+  `error_class`, `reason`, always from a closed set.
+- `app_check_invalid` and `app_check_keys_unavailable`, for a request token refused or not
+  verifiable (`src/middleware/app_check.py`).
 
 To test the dead-letter alert, either wait for a real dead-letter or force one
 in a staging revision, for example with `EMAIL_MAX_ATTEMPTS=1` and an

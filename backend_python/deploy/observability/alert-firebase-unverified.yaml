@@ -1,0 +1,43 @@
+# Alert: unusual volume of Firebase requests without a valid App Check token.
+# Created by hand on 31 December 2026: same displayName, so apply.sh updates it.
+# The placeholders are filled by apply.sh with the thresholds of THRESHOLDS_FILE (not in the repo).
+displayName: "Attacco: richieste Firebase non verificate"
+combiner: OR
+alertStrategy:
+  autoClose: 1800s
+conditions:
+- displayName: "Firestore o Storage in 1 ora"
+  conditionThreshold:
+    filter: >-
+      metric.type="firebaseappcheck.googleapis.com/services/verification_count"
+      AND resource.type="firebaseappcheck.googleapis.com/Service"
+      AND metric.labels.security!="VALID"
+      AND resource.labels.service_id=one_of("firestore.googleapis.com","firebasestorage.googleapis.com")
+    aggregations:
+    - alignmentPeriod: 3600s
+      perSeriesAligner: ALIGN_SUM
+      crossSeriesReducer: REDUCE_SUM
+      groupByFields:
+      - resource.labels.service_id
+    comparison: COMPARISON_GT
+    thresholdValue: __FIREBASE_DATA_HOUR__
+    duration: 0s
+- displayName: "Accessi in 1 ora"
+  conditionThreshold:
+    filter: >-
+      metric.type="firebaseappcheck.googleapis.com/services/verification_count"
+      AND resource.type="firebaseappcheck.googleapis.com/Service"
+      AND metric.labels.security!="VALID"
+      AND resource.labels.service_id="identitytoolkit.googleapis.com"
+    aggregations:
+    - alignmentPeriod: 3600s
+      perSeriesAligner: ALIGN_SUM
+      crossSeriesReducer: REDUCE_SUM
+    comparison: COMPARISON_GT
+    thresholdValue: __FIREBASE_SIGN_IN_HOUR__
+    duration: 0s
+documentation:
+  content: >-
+    Molte richieste a database, foto o accessi senza una verifica valida.
+    Cosa fare: Firebase > Security > App Check > APIs, guarda quale servizio e da quando.
+  mimeType: text/markdown

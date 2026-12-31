@@ -7,14 +7,6 @@
 # Under 20 turns the p95 is still the slowest one; from 20 on, a single slow
 # turn is not enough. The count is checked in the same query, which a threshold
 # condition cannot do.
-#
-# apply.sh creates this policy only when missing. To change the existing one:
-#   gcloud alpha monitoring policies list --filter='displayName="Chat TTFT p95 > 3s (syd-brain)"' --format='value(name)'
-#   gcloud alpha monitoring policies describe <name> --format='value(notificationChannels)'
-#   gcloud alpha monitoring policies update <name> --policy-from-file=alert-ttft.yaml \
-#     --set-notification-channels=<channels printed above, comma separated>
-# The update replaces the whole policy: without the last flag the alert loses its
-# channels and fires without notifying. Run `describe` again to check them.
 displayName: "Chat TTFT p95 > 3s (syd-brain)"
 combiner: OR
 conditions:

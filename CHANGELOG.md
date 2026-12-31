@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   card with "Invia richiesta" appears only after the reply, or after two minutes of silence with the
   question repeated above it. Reloading the page, or leaving it while the card waits, shows it at
   once. The card also says which windows are counted as standard ones.
+- **Structured events for request checks**: content checks and App Check tokens now log one event per
+  failure with a closed set of fields, each chat turn counts its content checks, and
+  `deploy/observability/apply.sh` creates the matching metrics and alerts. The script also updates
+  the existing alerts, keeps their notification channels and has a `--dry-run`.
 
 ### Changed
 - **Videos are prepared on the device before the upload**: where the browser can, a video is cut to
@@ -32,8 +36,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   chat message length and window limits with matching frontend guards, and set explicit
   `max_output_tokens` caps with uniform `llm_output_truncated` telemetry across all non-chat
   model helpers.
+- **PDFs need a completed check in production**: when the document check is not available, the client
+  is asked to try again later.
 
 ### Fixed
+- **App Check verification off the event loop**: a slow download of the public keys no longer holds
+  the other requests of the same instance. `APP_CHECK_ALLOWED_APP_IDS` can list the accepted
+  Firebase apps.
 - **Video-only messages in chat**: sending a video without text now goes through instead of being
   silently blocked after clearing the composer preview.
 - **Videos and PDFs in the gallery viewer**: videos now play in a native player with inline mobile
