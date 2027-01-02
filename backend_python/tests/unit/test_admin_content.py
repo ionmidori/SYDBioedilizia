@@ -117,6 +117,7 @@ def test_every_route_needs_the_admin_role(db, method, path):
         (f"https://firebasestorage.googleapis.com/v0/b/{BUCKET}/o/portfolio%2Fx{chr(233)}.webp", None),  # non-ASCII
         (f"https://storage.googleapis.com/{BUCKET}/portfolio/x.jpg?token=abc", None),
         (f"https://storage.googleapis.com/{BUCKET}/portfolio/", None),
+        (f"https://storage.googleapis.com/{BUCKET}/portfolio/x.webp%0A", None),  # trailing line break
     ],
 )
 def test_only_images_in_our_portfolio_folder_are_accepted(url, expected):
@@ -212,6 +213,22 @@ def test_a_storage_failure_does_not_fail_the_delete(db, monkeypatch):
     client = _client()
     pid = client.post("/api/admin/portfolio", json=_project()).json()["id"]
     assert client.delete(f"/api/admin/portfolio/{pid}").status_code == 204
+
+
+def test_a_photo_that_could_not_be_withdrawn_is_an_error_in_the_log_without_its_link(db, monkeypatch, caplog):
+    from google.api_core.exceptions import NotFound, ServiceUnavailable
+
+    def _delete(error: Exception) -> list:
+        caplog.clear()
+        pid = _client().post("/api/admin/portfolio", json=_project()).json()["id"]
+        monkeypatch.setattr(admin_content, "_delete_blob_sync", MagicMock(side_effect=error))
+        assert _client().delete(f"/api/admin/portfolio/{pid}").status_code == 204
+        return [r for r in caplog.records if r.name == admin_content.logger.name]
+
+    [record] = _delete(ServiceUnavailable("DELETE https://storage.googleapis.com/b/o/portfolio%2F1700_bagno.webp"))
+    assert record.levelname == "ERROR" and "still public" in record.getMessage()
+    assert record.exc_info is None and "1700_bagno" not in record.getMessage()
+    assert not [r for r in _delete(NotFound("gone")) if r.levelname == "ERROR"]  # already gone: nothing to do
 
 
 @pytest.mark.parametrize("field", ["title", "description", "stats", "image_url", "active", "category", "location"])

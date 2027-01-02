@@ -39,6 +39,9 @@ describe('images.remotePatterns', () => {
         expect(allows('https://images.unsplash.com/photo-1554224155-8d04cb21cd6c')).toBe(true);
         expect(allows('https://lh3.googleusercontent.com/a/ACg8ocJ_x-y=s96-c')).toBe(true);
         expect(allows('https://lh3.googleusercontent.com/a-/AOh14Gh=s96-c')).toBe(true);
+        // Portfolio photos: public objects of our bucket, no token.
+        expect(allows('https://storage.googleapis.com/chatbotluca-a8a73.firebasestorage.app/portfolio/1700_ab.webp')).toBe(true);
+        expect(allows('https://storage.googleapis.com/another-bucket/portfolio/1700_ab.webp')).toBe(false);
         // Anything else on those domains stays out.
         expect(allows('https://images.unsplash.com/profile-123/large.jpg')).toBe(false);
         expect(allows('https://lh3.googleusercontent.com/d/someone-elses-drive-file')).toBe(false);

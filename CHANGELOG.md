@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   each with a fresh link, and the latest chat messages. The site does not use them yet.
 
 ### Changed
+- **Portfolio photos use static links**: new gallery photos are published and served from static public
+  links, in the console and in `scripts/add_portfolio_project.py`; `scripts/migrate_portfolio_links.py`
+  moves the existing ones and can go back. Links already saved stay valid.
+- **Clearer error when the profile photo cannot be uploaded**: if the security check fails, the message
+  says what to do instead of a generic "try again".
 - **Videos are prepared on the device before the upload**: where the browser can, a video is cut to
   the chosen part and converted to 720p MP4, so a phone video of up to 1 GB can be picked (100 MB
   elsewhere). The dashboard now asks which part to keep, up to 60 seconds, as the chat does.

@@ -3,7 +3,7 @@ model before any upload, the image URL is only ever one of our portfolio folder,
 and the same project is not added twice."""
 import importlib.util
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from src.schemas.admin_content import PORTFOLIO_CATEGORIES, PortfolioProject
@@ -122,3 +122,19 @@ async def test_failed_create_removes_the_uploaded_photo(publish_mocks: dict[str,
 
     publish_mocks["delete"].assert_awaited_once()
     publish_mocks["audit"].assert_not_awaited()
+
+
+async def test_the_photo_is_published_and_linked_like_in_the_console(monkeypatch: pytest.MonkeyPatch):
+    """The script shares the admin upload: same public object, same static link."""
+    blob = MagicMock()
+    monkeypatch.setattr(script.portfolio_images.storage, "bucket", lambda: MagicMock(blob=MagicMock(return_value=blob)))
+    create = AsyncMock(return_value=_project("Bagno", "Roma"))
+    monkeypatch.setattr(script, "get_async_firestore_client", lambda: object())
+    monkeypatch.setattr(script.svc, "create_project", create)
+    monkeypatch.setattr(script, "write_audit_event", AsyncMock())
+
+    await script._publish(script.parse_manifest(MANIFEST), b"webp", "cli")
+
+    assert blob.upload_from_string.call_args.kwargs["predefined_acl"] == "publicRead"
+    assert create.await_args is not None
+    assert create.await_args.args[1]["image_url"].startswith(f"https://storage.googleapis.com/{BUCKET}/portfolio/")

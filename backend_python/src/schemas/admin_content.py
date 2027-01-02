@@ -30,9 +30,15 @@ PORTFOLIO_FOLDER = "portfolio"
 
 # Characters that never belong in one of our image URLs (a backslash is a slash to a browser).
 _FORBIDDEN_CHARS = frozenset(chr(c) for c in (92, 34, 60, 62, 39, 96, 94, 124, 123, 125))
-_FILE_PATH = re.compile(r"^portfolio/[A-Za-z0-9][A-Za-z0-9._-]{0,150}$")
+_FILE_PATH = re.compile(r"portfolio/[A-Za-z0-9][A-Za-z0-9._-]{0,150}")
 _RAW_OBJECT = re.compile(r"^[A-Za-z0-9._%/-]+$")
 _ALLOWED_QUERIES = frozenset({"", "alt=media"})
+
+
+def is_portfolio_path(path: object) -> bool:
+    """Is this exactly `portfolio/<file>`, in plain ASCII, with no subfolder? The
+    whole value must match: `$` would also accept a trailing line break."""
+    return isinstance(path, str) and _FILE_PATH.fullmatch(path) is not None
 
 
 def portfolio_blob_path(url: str, bucket: str) -> str | None:
@@ -77,7 +83,7 @@ def portfolio_blob_path(url: str, bucket: str) -> str | None:
         return None
     path = unquote(raw)
     # One level of decoding only: a '%' left over means double encoding.
-    return path if "%" not in path and _FILE_PATH.match(path) else None
+    return path if "%" not in path and is_portfolio_path(path) else None
 
 
 class PortfolioStats(BaseModel):

@@ -2,8 +2,9 @@
 Admin portfolio API — /api/admin/portfolio (Phase 128, Fase 6.1b).
 
 Manages the "I Nostri Capolavori" gallery of the landing page. Images are
-uploaded through `/api/admin/portfolio/upload` into our `portfolio/` Storage
-folder; the project stores that image's URL, which is rendered on the public site.
+uploaded through `/api/admin/portfolio/image` into our `portfolio/` Storage
+folder as public objects; the project stores that image's static link, which is
+rendered on the public site.
 """
 from __future__ import annotations
 
@@ -59,7 +60,7 @@ async def upload_portfolio_image(
     file: UploadFile = File(...),
     admin: UserSession = Depends(require_admin),
 ) -> PortfolioImageUploaded:
-    """Check, clean and store a gallery photo; the response carries the URL to save on the project.
+    """Check, clean and publish a gallery photo; the response carries the URL to save on the project.
 
     The picture is re-encoded (WebP, max 1920 px) and stripped of all metadata,
     GPS position included. A photo that is uploaded but never attached to a
