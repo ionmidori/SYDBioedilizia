@@ -64,6 +64,7 @@ AppCheckInvalidReason = Literal["invalid", "wrong_app"]
 # of its own, so the one of a lost phone can be removed; it needs a recent sign-in.
 _WEAK_ACCOUNT_ROUTES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("GET", re.compile(r"/api/projects/[^/]+")),
+    ("GET", re.compile(r"/api/projects/[^/]+/(rooms|files|messages)")),
     ("GET", re.compile(r"/api/quote/user/[^/]+")),
     ("GET", re.compile(r"/api/quote/[^/]+")),
     ("GET", re.compile(r"/api/quote/[^/]+/pdf")),

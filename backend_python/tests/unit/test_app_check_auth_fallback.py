@@ -186,3 +186,59 @@ async def test_invalid_app_check_token_is_not_rescued():
     with _verified(GOOGLE), patch.object(app_check.app_check, "verify_token", side_effect=ValueError), \
             patch.object(app_check, "init_firebase"), pytest.raises(AppCheckError):
         await app_check.validate_app_check_token(req)
+
+
+OWN_DATA_READS = ["/api/projects/abc/rooms", "/api/projects/abc/files", "/api/projects/abc/messages"]
+
+
+def _request_with_app_check(path: str) -> Request:
+    return Request({
+        "type": "http", "method": "GET", "path": path, "state": {},
+        "headers": [(b"authorization", b"Bearer tok"), (b"x-firebase-appcheck", b"token")],
+    })
+
+
+@pytest.mark.parametrize("path", OWN_DATA_READS)
+@pytest.mark.parametrize(
+    ("decoded", "tier"),
+    [(GOOGLE, app_check.TIER_ACCOUNT), (UNVERIFIED_PASSWORD, app_check.TIER_WEAK_ACCOUNT)],
+    ids=["strong", "weak"],
+)
+async def test_an_account_reads_its_own_data_without_app_check(decoded, tier, path):
+    req = _request("GET", path)
+    with _verified(decoded):
+        assert await app_check.validate_app_check_token(req) is None
+    assert req.state.app_check_tier == tier
+
+
+@pytest.mark.parametrize("path", OWN_DATA_READS)
+async def test_a_guest_does_not_read_its_data_without_app_check(path):
+    with _verified(ANONYMOUS), pytest.raises(AppCheckError):
+        await app_check.validate_app_check_token(_request("GET", path))
+
+
+@pytest.mark.parametrize("path", OWN_DATA_READS)
+@pytest.mark.parametrize("decoded", [GOOGLE, UNVERIFIED_PASSWORD], ids=["strong", "weak"])
+async def test_an_invalid_token_is_refused_on_own_data_too(decoded, path):
+    with _verified(decoded), patch.object(app_check.app_check, "verify_token", side_effect=ValueError), \
+            pytest.raises(AppCheckError):
+        await app_check.validate_app_check_token(_request_with_app_check(path))
+
+
+@pytest.mark.parametrize("path", OWN_DATA_READS)
+async def test_a_guest_with_a_valid_token_reads_its_data(path):
+    """The site tells a new chat (404) from a refused listener (200) with this read."""
+    req = _request_with_app_check(path)
+    with _verified(ANONYMOUS), patch.object(app_check.app_check, "verify_token", return_value={"sub": "app"}):
+        assert await app_check.validate_app_check_token(req) == {"sub": "app"}
+    assert req.state.app_check_tier == app_check.TIER_ATTESTED
+
+
+@pytest.mark.parametrize(("method", "path"), [
+    *(("POST", path) for path in OWN_DATA_READS),
+    ("PATCH", "/api/projects/abc/files/f1"), ("DELETE", "/api/projects/abc/files/f1"),
+    ("PATCH", "/api/projects/abc/rooms/r1"), ("GET", "/api/projects/abc/rooms/r1/sheet"),
+])
+async def test_a_weak_account_gets_only_those_reads_of_a_project(method, path):
+    with _verified(UNVERIFIED_PASSWORD), pytest.raises(AppCheckError):
+        await app_check.validate_app_check_token(_request(method, path))
