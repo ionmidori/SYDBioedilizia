@@ -1,5 +1,6 @@
 import { updateProfile } from 'firebase/auth';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
+import { APP_CHECK_FAILED_MESSAGE } from '@/lib/app-check-message';
 import { auth, storage } from '@/lib/firebase';
 import { updateProfileDisplayName, uploadProfileAvatar } from '../profile-client';
 
@@ -146,6 +147,32 @@ describe('lib/auth/profile-client', () => {
                 message: 'Foto profilo aggiornata con successo!',
                 photoURL: 'https://firebasestorage.googleapis.com/v0/b/test/o/avatar.webp',
             });
+        });
+
+        // `storage/unauthenticated` is what the browser gets when Storage refuses the security check;
+        // `storage/unauthorized-app` is the code the SDK means to give.
+        it.each(['storage/unauthenticated', 'storage/unauthorized-app'])(
+            'explains the failed security check on %s and keeps the current photo',
+            async (code) => {
+                mockUploadBytes.mockRejectedValue({ code });
+
+                const result = await uploadProfileAvatar(createTestFile(64, 'a.webp', 'image/webp'));
+
+                expect(result).toEqual({ success: false, message: APP_CHECK_FAILED_MESSAGE });
+                expect(mockUpdateProfile).not.toHaveBeenCalled();
+            },
+        );
+
+        it('keeps the generic message when the rules refuse the file', async () => {
+            mockUploadBytes.mockRejectedValue({ code: 'storage/unauthorized' });
+
+            const result = await uploadProfileAvatar(createTestFile(64, 'a.webp', 'image/webp'));
+
+            expect(result).toEqual({
+                success: false,
+                message: 'Errore durante il caricamento della foto. Riprova.',
+            });
+            expect(mockUpdateProfile).not.toHaveBeenCalled();
         });
     });
 });
