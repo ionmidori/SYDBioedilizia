@@ -28,7 +28,7 @@ _ARCHIVE_SCAN_MULTIPLIER = 4
 _ARCHIVE_SCAN_FLOOR = 250
 
 
-def _is_archived(data: dict[str, Any] | None) -> bool:
+def is_archived(data: dict[str, Any] | None) -> bool:
     """True only when explicitly soft-archived; legacy docs omit the field."""
     return (data or {}).get(ARCHIVED_FIELD) is True
 
@@ -62,7 +62,7 @@ def _is_same_user_message(saved: dict[str, Any], message: dict[str, Any]) -> boo
     attachments = saved.get('attachments'), message.get('attachments')
     return (
         saved.get('role') == 'user'
-        and not _is_archived(saved)
+        and not is_archived(saved)
         and saved.get('content') == message['content']
         and (None in attachments or attachments[0] == attachments[1])
     )
@@ -297,7 +297,7 @@ class ConversationRepository:
             messages_reversed: list[dict[str, Any]] = []
             async for doc in messages_ref.stream():
                 data = doc.to_dict() or {}
-                if _is_archived(data):
+                if is_archived(data):
                     continue
 
                 messages_reversed.append(_context_message(doc.id, data))
@@ -334,11 +334,12 @@ class ConversationRepository:
         if len(docs) > limit:
             return None
         rows = [(doc.id, doc.to_dict() or {}) for doc in docs]
-        return [_context_message(doc_id, data) for doc_id, data in rows if not _is_archived(data)]
+        return [_context_message(doc_id, data) for doc_id, data in rows if not is_archived(data)]
 
     async def list_for_admin(self, session_id: str, limit: int) -> list[dict[str, Any]]:
         """The newest `limit` stored rows of the session, oldest first, each with
-        its document `id` (admin dossier, src/services/admin_chat.py). Whole rows,
+        its document `id` (admin dossier, src/services/admin_chat.py; the client's
+        history, src/services/project_reads.py, which filters them). Whole rows,
         `timestamp` included; errors propagate: the admin must see a failed read,
         not an empty chat.
 
@@ -377,7 +378,7 @@ class ConversationRepository:
         )
         async for doc in messages_ref.stream():
             data = doc.to_dict() or {}
-            if _is_archived(data):
+            if is_archived(data):
                 continue
             if data.get('role') == 'assistant':
                 return doc.id
@@ -405,7 +406,7 @@ class ConversationRepository:
 
         async with BatchWriter(db) as writer:
             async for doc in messages_ref.stream():
-                if _is_archived(doc.to_dict()):
+                if is_archived(doc.to_dict()):
                     continue
                 if soft_archive:
                     await writer.update(doc.reference, {ARCHIVED_FIELD: True, ARCHIVED_AT: archived_at})
@@ -677,7 +678,7 @@ class ConversationRepository:
             messages_reversed = []
             for doc in docs:
                 data = doc.to_dict() or {}
-                if _is_archived(data):
+                if is_archived(data):
                     continue
                 messages_reversed.append({
                     'role': data.get('role', 'user'),

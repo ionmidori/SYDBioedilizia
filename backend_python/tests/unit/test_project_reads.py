@@ -1,5 +1,5 @@
 """Read-only routes of the owner's data: the files of a project with fresh links
-(GET /api/projects/{id}/files)."""
+(GET /api/projects/{id}/files) and the chat history (GET /api/projects/{id}/messages)."""
 from __future__ import annotations
 
 import logging
@@ -10,11 +10,13 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
+from google.api_core.exceptions import ServiceUnavailable
 from google.auth.exceptions import TransportError
 from httpx import ASGITransport, AsyncClient, Response
 from main import app
 from src.auth.jwt_handler import verify_token
 from src.core.config import settings
+from src.repositories.conversation_repository import ConversationRepository
 from src.schemas.internal import UserSession
 from src.services import project_reads
 from src.tools import project_storage
@@ -73,6 +75,9 @@ def db(monkeypatch: pytest.MonkeyPatch, bucket: SigningBucket) -> Iterator[FakeD
     app.dependency_overrides[verify_token] = lambda: UserSession(uid=UID, is_authenticated=True)
     fake.put("projects", PID, {"userId": UID})
     fake.put("projects", "foreign", {"userId": "someone-else"})
+    monkeypatch.setattr(ConversationRepository, "_get_async_db", lambda self: fake)
+    fake.put("sessions", PID, {"userId": UID})
+    fake.put("sessions", "foreign", {"userId": "someone-else"})
     yield fake
     app.dependency_overrides.clear()
 
@@ -235,4 +240,133 @@ async def test_no_url_in_logs(db: FakeDb, bucket: SigningBucket, caplog: pytest.
     logged = _logged(caplog)
     assert "could not be signed" in logged
     for private in ("X-Goog-Signature", "storage.googleapis.com", bad, UID):
+        assert private not in logged
+
+
+# ── Chat history ─────────────────────────────────────────────────────────────
+
+
+def _put_message(db: FakeDb, message_id: str, *, minutes: int = 0, chat: str = PID, **fields: Any) -> None:
+    db.put("sessions", chat, "messages", message_id, {
+        "role": "user", "content": message_id, "timestamp": T0 + timedelta(minutes=minutes), **fields,
+    })
+
+
+async def _ids(query: str) -> list[str]:
+    resp = await _get(f"/api/projects/{PID}/messages{query}")
+    assert resp.status_code == 200
+    return [m["id"] for m in resp.json()["messages"]]
+
+
+async def test_the_newest_messages_oldest_first(db: FakeDb) -> None:
+    for n in range(60):
+        _put_message(db, f"m{n:02}", minutes=n)
+
+    assert await _ids("") == [f"m{n:02}" for n in range(10, 60)]  # 50 by default
+    assert await _ids("?limit=2") == ["m58", "m59"]
+
+
+async def test_same_window_as_the_client(db: FakeDb) -> None:
+    """useChatHistory reads max(limit * 4, 200) rows, then leaves out the archived ones."""
+    _put_message(db, "active")
+    for n in range(200):
+        _put_message(db, f"gone{n:03}", minutes=n + 1, archived=True)
+
+    assert await _ids("?limit=50") == []  # row 201, out of the 200 read
+    assert await _ids("?limit=51") == ["active"]  # 204 read
+
+
+async def test_other_user_gets_404(db: FakeDb) -> None:
+    _put_message(db, "m1", chat="foreign")
+
+    foreign = await _get("/api/projects/foreign/messages")
+
+    assert foreign.status_code == 404
+    assert _answer(foreign) == _answer(await _get("/api/projects/missing/messages"))
+
+
+async def test_missing_session_gets_404(db: FakeDb) -> None:
+    """The chat belongs to `sessions/{id}`, as in the Firestore rules: its project is not enough."""
+    db.put("projects", "orphan", {"userId": UID})
+    _put_message(db, "m1", chat="orphan")
+
+    assert (await _get("/api/projects/orphan/messages")).status_code == 404
+
+
+async def test_only_the_field_of_the_rules_names_the_owner_of_a_chat(db: FakeDb) -> None:
+    db.put("sessions", "legacy", {"userId": "someone-else", "uid": UID})
+
+    assert (await _get("/api/projects/legacy/messages")).status_code == 404
+
+
+async def test_unlisted_fields_are_dropped(db: FakeDb) -> None:
+    call = {"id": "c1", "name": "show_project_gallery", "args": {"room": "bagno"}}
+    _put_message(db, "m1", role="assistant", tool_calls=[call], expireAt=T0, merged_from="other",
+                 metadata={"room_id": "bagno", "is_tool_call": True})
+    _put_message(db, "m2", minutes=1, role="tool", tool_call_id="c1")
+
+    body = (await _get(f"/api/projects/{PID}/messages")).json()
+
+    assert body == {"messages": [
+        {"id": "m1", "role": "assistant", "content": "m1", "timestamp": "2026-12-01T00:00:00Z",
+         "tool_calls": [call], "tool_call_id": None, "attachments": None, "metadata": {"room_id": "bagno"}},
+        {"id": "m2", "role": "tool", "content": "m2", "timestamp": "2026-12-01T00:01:00Z",
+         "tool_calls": None, "tool_call_id": "c1", "attachments": None, "metadata": {"room_id": None}},
+    ]}
+
+
+async def test_attachments_of_this_chat_are_signed_again(db: FakeDb, bucket: SigningBucket) -> None:
+    photo, video = f"user-uploads/{PID}/a.jpg", f"user-uploads/{PID}/v.mp4"
+    stale = f"https://storage.googleapis.com/test-bucket/{photo}?{STALE}"
+    _put_message(db, "m1", attachments={"images": [stale], "videos": [f"gs://test-bucket/{video}"]})
+    # Older rows: a list of objects.
+    _put_message(db, "m2", minutes=1, attachments=[{"url": stale, "type": "image"}, {"type": "document"}])
+
+    first, second = (await _get(f"/api/projects/{PID}/messages")).json()["messages"]
+
+    assert first["attachments"] == {
+        "images": [signed_url_of(photo)], "videos": [signed_url_of(video)], "documents": [],
+    }
+    assert second["attachments"] == {"images": [signed_url_of(photo)], "videos": [], "documents": []}
+    assert sorted(bucket.signed) == [photo, video]  # the same file once
+
+
+async def test_foreign_attachment_is_left_unsigned(db: FakeDb, bucket: SigningBucket) -> None:
+    foreign = f"https://storage.googleapis.com/test-bucket/user-uploads/foreign/a.jpg?{STALE}"
+    _put_message(db, "m1", attachments={"images": [foreign]})
+
+    message = (await _get(f"/api/projects/{PID}/messages")).json()["messages"][0]
+
+    assert message["attachments"]["images"] == [foreign]  # as stored
+    assert bucket.signed == []
+
+
+@pytest.mark.parametrize("limit", ["0", "101", "x"])
+async def test_limit_is_bounded(db: FakeDb, limit: str) -> None:
+    assert (await _get(f"/api/projects/{PID}/messages?limit={limit}")).status_code == 422
+
+
+async def test_a_failed_read_is_not_an_empty_chat(db: FakeDb, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fail(*_: object) -> None:
+        raise ServiceUnavailable("down")
+
+    monkeypatch.setattr(ConversationRepository, "list_for_admin", fail)
+
+    assert (await _get(f"/api/projects/{PID}/messages")).status_code >= 500
+
+
+async def test_no_text_or_url_of_the_chat_in_logs(
+    db: FakeDb, bucket: SigningBucket, caplog: pytest.LogCaptureFixture
+) -> None:
+    bad = f"user-uploads/{PID}/bad.jpg"
+    _put_message(db, "m1", content="il mio bagno", attachments={"images": [bad]})
+    bucket.refuse.add(bad)
+
+    with caplog.at_level(logging.DEBUG, logger="src"):
+        await _get(f"/api/projects/{PID}/messages")
+        await _get("/api/projects/foreign/messages")
+
+    logged = _logged(caplog)
+    assert "could not be signed" in logged
+    for private in ("il mio bagno", "X-Goog-Signature", "storage.googleapis.com", bad, UID):
         assert private not in logged

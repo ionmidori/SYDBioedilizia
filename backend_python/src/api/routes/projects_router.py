@@ -4,6 +4,7 @@ Projects API Router for Dashboard.
 Provides REST endpoints for the user's chat seen as a project (Phase 139: one chat
 per user, chosen by the backend; it is not created, renamed or deleted here):
 - Get project details, construction details, files
+- The chat history of a project, read only
 - Rooms of a project and the room of each file (Phase 138)
 - The confirmation card: measures and works the client confirms (Phase 140 step 3)
 - The sheet of one room: brief, section of the card, works without prices (card-recap PR C)
@@ -11,7 +12,7 @@ per user, chosen by the backend; it is not created, renamed or deleted here):
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
 from src.auth.jwt_handler import verify_token
 from src.core.context import bind_session
 from src.core.exceptions import EndpointDeprecatedError, PermissionDenied
@@ -28,13 +29,18 @@ from src.models.project import (
 from src.repositories.room_repository import get_room_repository
 from src.schemas.confirmation import ConfirmationResult, ConfirmationState, ConfirmationUpdate
 from src.schemas.internal import UserSession
-from src.schemas.project_reads import ProjectFilesResponse
+from src.schemas.project_reads import ChatHistoryResponse, ProjectFilesResponse
 from src.schemas.room import ROOM_ID_PATTERN, FileRoomUpdate, RoomCreate, RoomSchema, RoomUpdate
 from src.schemas.room_sheet import RoomSheet
 from src.services.audit import AuditAction, AuditResourceType, emit_audit_event
 from src.services.confirmation_service import confirm_section, confirmation_state
 from src.services.project_file_deletion import delete_project_file_and_blob
-from src.services.project_reads import read_project_files, require_readable_project
+from src.services.project_reads import (
+    read_chat_history,
+    read_project_files,
+    require_readable_chat,
+    require_readable_project,
+)
 from src.services.room_sheet_service import room_sheet
 
 logger = logging.getLogger(__name__)
@@ -150,6 +156,20 @@ async def list_project_files(
     is missing or not the caller's)."""
     await require_readable_project(session_id, user_session.uid)
     return await read_project_files(session_id)
+
+
+@router.get("/{session_id}/messages", response_model=ChatHistoryResponse)
+@limiter.limit("30/minute")
+async def list_chat_messages(
+    request: Request,  # pyright: ignore[reportUnusedParameter]  # required by slowapi
+    session_id: str,
+    limit: int = Query(default=50, ge=1, le=100),
+    user_session: UserSession = Depends(verify_token),
+) -> ChatHistoryResponse:
+    """The newest messages of the chat, oldest first (404 if the chat is missing or not
+    the caller's)."""
+    await require_readable_chat(session_id, user_session.uid)
+    return await read_chat_history(session_id, limit)
 
 
 @router.post("/{session_id}/files", response_model=dict)
