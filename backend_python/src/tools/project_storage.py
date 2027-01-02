@@ -19,6 +19,9 @@ logger = logging.getLogger(__name__)
 # `user_id` / `uid` are legacy spellings, accepted only if they match too.
 _OWNER_FIELDS = ("userId", "user_id", "uid")
 
+# How long a link of `signed_url` works.
+SIGNED_URL_TTL = timedelta(hours=1)
+
 
 class ProjectAccessError(Exception):
     """The project does not exist or is not owned by the caller."""
@@ -70,4 +73,4 @@ def signed_url(session_id: str, path: str) -> str | None:
     own = session_media_path(path, session_id)
     if own is None:
         return None
-    return storage.bucket().blob(own).generate_signed_url(expiration=timedelta(hours=1), version="v4")
+    return storage.bucket().blob(own).generate_signed_url(expiration=SIGNED_URL_TTL, version="v4")

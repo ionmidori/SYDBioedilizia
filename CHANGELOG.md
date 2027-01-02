@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failure with a closed set of fields, each chat turn counts its content checks, and
   `deploy/observability/apply.sh` creates the matching metrics and alerts. The script also updates
   the existing alerts, keeps their notification channels and has a `--dry-run`.
+- **Project files and chat history reads**: two read-only routes return the owner's project files,
+  each with a fresh link, and the latest chat messages. The site does not use them yet.
 
 ### Changed
 - **Videos are prepared on the device before the upload**: where the browser can, a video is cut to
