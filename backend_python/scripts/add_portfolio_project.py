@@ -4,7 +4,7 @@ Add a project to the public portfolio from a photo and a JSON manifest.
 The same pipeline as the Console admin (/admin/portfolio), for when the photo is
 on this machine: the picture is checked and cleaned by
 `src/services/portfolio_images.py` (WebP, max 1920 px, EXIF orientation applied,
-ALL metadata dropped — GPS included), stored under `portfolio/`, and the project
+ALL metadata dropped — GPS included), published under `portfolio/`, and the project
 is created in `portfolio_projects` with the admin service, so it appears at the
 end of the gallery. Firestore stays the only source of truth: later edits go
 through the Console.

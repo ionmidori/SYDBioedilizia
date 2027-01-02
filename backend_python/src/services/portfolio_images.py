@@ -9,8 +9,13 @@ decides what is stored:
 * it is re-encoded as WebP, scaled down to 1920 px on the long side, with the
   EXIF orientation applied and ALL metadata dropped — a phone photo carries the
   GPS position of the building, which must never reach a public website;
-* it is stored as `portfolio/<ms>_<random>.webp` with a long immutable cache
-  (the name changes whenever the picture does).
+* it is stored as `portfolio/<ms>_<random>.webp` (the name changes whenever the
+  picture does) with a one-hour cache, so a deleted photo leaves the web soon.
+
+The gallery is public, so each of its objects is readable by anyone and served from
+`storage.googleapis.com` without a token. The same bucket holds the clients' files:
+only a single object named exactly `portfolio/<file>` can be made public here, never
+the bucket, a folder or a default permission.
 """
 from __future__ import annotations
 
@@ -18,13 +23,16 @@ import io
 import logging
 import secrets
 import time
-from urllib.parse import quote
 
 from firebase_admin import storage
+from google.api_core.exceptions import GoogleAPIError, NotFound
+from google.cloud.storage import Blob
+from google.cloud.storage.retry import DEFAULT_RETRY
 from PIL import Image, ImageCms, ImageOps, UnidentifiedImageError
 
 from src.core.exceptions import AppException
 from src.core.media_policy import MAX_IMAGE_PIXELS
+from src.schemas.admin_content import is_portfolio_path
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +41,9 @@ MAX_PIXELS = MAX_IMAGE_PIXELS
 MAX_SIDE = 1920
 WEBP_QUALITY = 85
 FOLDER = "portfolio"
+# Also how long a deleted photo can stay in Google's cache for public objects, which has
+# no purge (docs.cloud.google.com/storage/docs/caching): one hour (owner, 2 Jan 2027).
+CACHE_CONTROL = "public, max-age=3600"
 
 
 class InvalidImageError(AppException):
@@ -97,12 +108,60 @@ def new_blob_path() -> str:
     return f"{FOLDER}/{int(time.time() * 1000)}_{secrets.token_hex(4)}.webp"
 
 
+def _require_portfolio_path(blob_path: str) -> None:
+    """Refuse anything but `portfolio/<file>`, before Storage is called. The value is
+    neither cleaned nor repeated in the error."""
+    if not is_portfolio_path(blob_path):
+        raise ValueError("Only a portfolio/<file> object can be public.")
+
+
+def _portfolio_blob(blob_path: str) -> Blob:
+    _require_portfolio_path(blob_path)
+    return storage.bucket().blob(blob_path)
+
+
 def public_url(bucket_name: str, blob_path: str) -> str:
-    """The Firebase download URL; readable by anyone thanks to the `portfolio/` storage rule."""
-    return f"https://firebasestorage.googleapis.com/v0/b/{bucket_name}/o/{quote(blob_path, safe='')}?alt=media"
+    """The static link of a published photo: no token, no Firebase service."""
+    _require_portfolio_path(blob_path)
+    return f"https://storage.googleapis.com/{bucket_name}/{blob_path}"
 
 
 def upload_sync(blob_path: str, data: bytes) -> None:
-    blob = storage.bucket().blob(blob_path)
-    blob.cache_control = "public, max-age=31536000, immutable"
-    blob.upload_from_string(data, content_type="image/webp")
+    """Store a photo that is public from the start. Writing and publishing are one
+    request, so no photo is stored without being public. When it fails the answer may
+    only have been lost: the photo is removed, or named in the log if it cannot be."""
+    blob = _portfolio_blob(blob_path)
+    blob.cache_control = CACHE_CONTROL
+    try:
+        blob.upload_from_string(data, content_type="image/webp", predefined_acl="publicRead")
+    except (GoogleAPIError, OSError):
+        try:
+            blob.delete(timeout=10, retry=DEFAULT_RETRY.with_timeout(10))  # the caller is waiting
+        except NotFound:
+            pass
+        except (GoogleAPIError, OSError) as exc:
+            logger.error("[Portfolio] A failed upload may still be public: %s [%s].", blob_path, type(exc).__name__)
+        raise
+
+
+def is_public_sync(blob_path: str) -> bool:
+    """Can anyone read this photo? Raises NotFound when it does not exist."""
+    acl = _portfolio_blob(blob_path).acl
+    acl.reload()
+    return any(entry["entity"] == "allUsers" for entry in acl)
+
+
+def publish_sync(blob_path: str) -> None:
+    """Let anyone read a photo that is already stored; its other permissions stay. The
+    cache time is set first: the photo is never public with the longer one it may have."""
+    blob = _portfolio_blob(blob_path)
+    blob.cache_control = CACHE_CONTROL
+    blob.patch()
+    blob.make_public()
+
+
+def withdraw_sync(blob_path: str) -> None:
+    """Undo `publish_sync`, to go back to the Firebase links, which stay open to anyone.
+    To take a photo off the web delete it (`admin_content.delete_image_quietly`); either
+    way caches may still serve it until `CACHE_CONTROL` expires."""
+    _portfolio_blob(blob_path).make_private()

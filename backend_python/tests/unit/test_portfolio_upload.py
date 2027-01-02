@@ -1,12 +1,20 @@
 """Portfolio image upload (Phase 128, Fase 6.2b): what the server accepts, how it
 cleans the picture (re-encode, metadata and GPS removed) and what it stores."""
 import io
+import json
 import re
+import struct
+import zlib
+from unittest.mock import MagicMock
 
 import pytest
+import requests
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
+from google.api_core.exceptions import GoogleAPIError, PreconditionFailed
+from google.auth.credentials import AnonymousCredentials
+from google.cloud import storage as gcs
 from PIL import Image, ImageCms
 from src.api.routes import admin_portfolio, upload
 from src.auth.jwt_handler import verify_token
@@ -87,8 +95,176 @@ def test_blob_paths_and_urls_pass_the_public_site_validation():
     assert re.fullmatch(r"portfolio/\d{13}_[0-9a-f]{8}\.webp", path)
     assert path != portfolio_images.new_blob_path()
     url = portfolio_images.public_url(BUCKET, path)
-    assert url.startswith(f"https://firebasestorage.googleapis.com/v0/b/{BUCKET}/o/portfolio%2F")
+    assert url == f"https://storage.googleapis.com/{BUCKET}/{path}"  # no token, no Firebase service
     assert portfolio_blob_path(url, BUCKET) == path
+
+
+_HTML = b"<html><script>alert(1)</script></html>"
+_XMP_GPS = b"<x:xmpmeta><exif:GPSLatitude>41,53N</exif:GPSLatitude></x:xmpmeta>"
+
+
+@pytest.mark.parametrize("extra", [{"comment": _HTML}, {"xmp": _XMP_GPS}, {}])
+def test_only_pixels_come_out_of_a_file_that_hides_something_else(extra):
+    out = io.BytesIO()
+    Image.new("RGB", (80, 60), (9, 120, 200)).save(out, format="JPEG", **extra)
+    raw = out.getvalue() + _HTML  # also appended after the picture
+    data, _, _ = portfolio_images.process_image(raw)
+    assert data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+    assert b"script" not in data and b"GPS" not in data
+    assert not any(chunk in data for chunk in (b"EXIF", b"XMP ", b"ICCP"))
+
+
+@pytest.mark.parametrize("side", [9_000, 60_000])
+def test_a_tiny_file_that_declares_a_huge_picture_is_refused(side):
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+
+    header = struct.pack(">IIBBBBB", side, side, 8, 2, 0, 0, 0)
+    raw = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(b"\0" * 99)) + chunk(b"IEND", b"")
+    with pytest.raises(portfolio_images.InvalidImageError):
+        portfolio_images.process_image(raw)
+
+
+# ── Publishing ────────────────────────────────────────────────────────────────
+
+# Everything that is not exactly `portfolio/<file>`: the value is refused as it is, never cleaned.
+NOT_PORTFOLIO = [
+    "", "portfolio", "portfolio/", "/portfolio/a.webp", "portfolio//a.webp", "portfolio/a/b.webp",
+    "projects/x/uploads/a.webp", "user-uploads/x/a.jpg", "renders/x/a.png", "users/x/avatar.webp",
+    "portfolio/../users/a", "portfolio/..", "portfolio/.", "portfolio/.hidden", "../portfolio/a.webp",
+    "portfolio%2Fa.webp", "portfolio%252Fa.webp", "portfolio/%2e%2e%2fusers", "portfolio/a%2Fb.webp",
+    "portfolio\\a.webp", "portfolio/a\\b.webp", "Portfolio/a.webp", "PORTFOLIO/a.webp", "portfolio2/a.webp",
+    "portf\u043elio/a.webp", "portfolio\u2215a.webp", "portfolio/\uff41.webp", "portfolio/a\u0301.webp",
+    "portfolio/a.webp\n", "portfolio/a.webp\r\n", "portfolio/a\x00.webp", "portfolio/a.webp\x00", " portfolio/a.webp",
+    "portfolio/a.webp ", "portfolio/a b.webp", "portfolio/a.webp?x=1", "portfolio/a.webp#x", "portfolio/*",
+    "portfolio/" + "a" * 152, f"gs://{BUCKET}/portfolio/a.webp", f"https://storage.googleapis.com/{BUCKET}/portfolio/a.webp",
+    None, b"portfolio/a.webp", ["portfolio/a.webp"],
+]
+
+
+@pytest.fixture
+def no_storage(monkeypatch):
+    bucket = MagicMock(side_effect=AssertionError("Storage must not be reached"))
+    monkeypatch.setattr(portfolio_images.storage, "bucket", bucket)
+    return bucket
+
+
+@pytest.mark.parametrize("path", NOT_PORTFOLIO, ids=repr)
+def test_publish_refuses_paths_outside_portfolio(no_storage, path):
+    for call in (
+        lambda: portfolio_images.publish_sync(path),
+        lambda: portfolio_images.withdraw_sync(path),
+        lambda: portfolio_images.is_public_sync(path),
+        lambda: portfolio_images.upload_sync(path, b"webp"),
+        lambda: portfolio_images.public_url(BUCKET, path),
+    ):
+        with pytest.raises(ValueError, match="portfolio/<file>") as refused:
+            call()
+        if path:
+            assert str(path) not in str(refused.value).replace("portfolio/<file>", "")  # the value is not echoed
+    no_storage.assert_not_called()
+
+
+class _Gcs:
+    """The real Storage client on a fake wire: records every request it sends."""
+
+    def __init__(self, monkeypatch, **statuses: int) -> None:
+        self.calls: list[tuple[str, str, bytes]] = []
+        self.statuses = statuses  # by method; 200 when not given
+        self.acl: list[dict] = [{"entity": "project-owners-1", "role": "OWNER"}]
+        session = requests.Session()
+        session.is_mtls = False  # as google's AuthorizedSession
+        monkeypatch.setattr(session, "request", self._request)
+        client = gcs.Client(project="demo", credentials=AnonymousCredentials(), _http=session)
+        monkeypatch.setattr(portfolio_images.storage, "bucket", lambda: client.bucket(BUCKET))
+
+    @property
+    def writes(self) -> list[tuple[str, str, bytes]]:
+        """Without reads: the library also fetches the bucket in the background, for tracing."""
+        return [call for call in self.calls if call[0] != "GET"]
+
+    def _request(self, method, url, data=None, **_kwargs):
+        body = data if isinstance(data, bytes) else (data or "").encode()
+        self.calls.append((method, url, body))
+        response = requests.Response()
+        response.status_code = self.statuses.get(method, 200)
+        response.headers["Content-Type"] = "application/json"
+        payload: dict = {"name": "x"}
+        if method == "PATCH":
+            payload = json.loads(body)
+            self.acl = payload.get("acl", self.acl)
+        elif url.split("?")[0].endswith("/acl"):
+            payload = {"items": self.acl}
+        response._content = json.dumps(payload if response.status_code < 400 else {"error": {"message": "no"}}).encode()
+        response.request = requests.Request(method, url).prepare()
+        return response
+
+
+def test_upload_writes_and_publishes_in_one_request(monkeypatch):
+    wire = _Gcs(monkeypatch)
+    portfolio_images.upload_sync("portfolio/1700_ab.webp", b"webp")
+    [(method, url, body)] = wire.writes  # one request: the object never exists without being public
+    assert method == "POST" and f"/b/{BUCKET}/o" in url and "predefinedAcl=publicRead" in url
+    assert b'"name": "portfolio/1700_ab.webp"' in body and b"image/webp" in body
+    assert b'"metadata"' not in body  # nothing about who uploaded it
+    assert b'"cacheControl": "public, max-age=3600"' in body
+
+
+def test_a_refused_publication_is_an_error_not_a_link(monkeypatch):
+    wire = _Gcs(monkeypatch, POST=412, DELETE=404)  # public access forbidden on the bucket
+    monkeypatch.setattr(settings, "FIREBASE_STORAGE_BUCKET", BUCKET)
+    audited: list[tuple] = []
+    monkeypatch.setattr(admin_portfolio, "emit_audit_event", lambda *a, **k: audited.append(a))
+    limiter.reset()
+    resp = _post(_client(), _png())
+    assert resp.status_code == 502 and "image_url" not in resp.json()
+    # The answer could also have been lost after the write: no unlinked public copy is left behind.
+    assert [method for method, _, _ in wire.writes] == ["POST", "DELETE"] and audited == []
+
+
+@pytest.mark.parametrize(("delete_status", "logged"), [(200, 0), (404, 0), (403, 1)])
+def test_a_failed_upload_names_the_photo_it_may_have_left(monkeypatch, caplog, delete_status, logged):
+    _Gcs(monkeypatch, POST=412, DELETE=delete_status)
+    with pytest.raises(PreconditionFailed):
+        portfolio_images.upload_sync("portfolio/1700_ab.webp", b"webp")
+    errors = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    assert len(errors) == logged
+    assert all("portfolio/1700_ab.webp" in e and "http" not in e for e in errors)
+
+
+def test_publish_and_withdraw_touch_one_object_and_keep_its_owners(monkeypatch):
+    wire = _Gcs(monkeypatch)
+    path = "portfolio/1700_ab.webp"
+    assert portfolio_images.is_public_sync(path) is False
+    portfolio_images.publish_sync(path)
+    assert {(e["entity"], e["role"]) for e in wire.acl} == {("project-owners-1", "OWNER"), ("allUsers", "READER")}
+    assert portfolio_images.is_public_sync(path) is True
+    portfolio_images.withdraw_sync(path)
+    assert [e["entity"] for e in wire.acl] == ["project-owners-1"]
+    assert all("/o/portfolio%2F1700_ab.webp" in url for _, url, _ in wire.writes)  # never the bucket or a default ACL
+
+
+def test_publish_shortens_the_cache_before_anyone_can_read_the_photo(monkeypatch):
+    """Google's cache for public objects has no purge: a photo stored with a longer
+    lifetime must never be public with it."""
+    wire = _Gcs(monkeypatch)
+    portfolio_images.publish_sync("portfolio/1700_ab.webp")
+    first, second = [json.loads(body) for _, _, body in wire.writes]
+    assert first == {"cacheControl": "public, max-age=3600"}
+    assert {"entity": "allUsers", "role": "READER"} in second["acl"]
+
+
+def test_a_photo_whose_cache_cannot_be_shortened_stays_private(monkeypatch):
+    wire = _Gcs(monkeypatch, PATCH=403)
+    with pytest.raises(GoogleAPIError):
+        portfolio_images.publish_sync("portfolio/1700_ab.webp")
+    assert all(b"allUsers" not in body for _, _, body in wire.writes)
+
+
+def test_publish_reports_a_missing_or_forbidden_object(monkeypatch):
+    _Gcs(monkeypatch, GET=404, PATCH=412)
+    with pytest.raises(GoogleAPIError):
+        portfolio_images.publish_sync("portfolio/1700_ab.webp")
 
 
 # ── Route ─────────────────────────────────────────────────────────────────────

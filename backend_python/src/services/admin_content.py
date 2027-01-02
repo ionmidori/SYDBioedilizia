@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import Any
 
 from firebase_admin import storage
-from google.api_core.exceptions import GoogleAPIError
+from google.api_core.exceptions import GoogleAPIError, NotFound
 from google.cloud.firestore_v1 import Query
 from google.cloud.firestore_v1.base_query import FieldFilter
 
@@ -153,14 +153,17 @@ def _delete_blob_sync(blob_path: str) -> None:
 
 async def delete_image_quietly(image_url: str | None) -> None:
     """Remove an image we own from Storage. A missing file or a Storage hiccup
-    must not fail the content change (the file is merely orphaned): logged."""
+    must not fail the content change; a photo left behind is still public, and
+    nothing links it any more: the log names it, so it can be removed by hand."""
     path = portfolio_blob_path(image_url, bucket_name()) if image_url else None
     if not path:
         return
     try:
         await asyncio.to_thread(_delete_blob_sync, path)
-    except (GoogleAPIError, OSError, RuntimeError):
-        logger.warning("[Portfolio] Could not delete an image from Storage.", exc_info=True)
+    except NotFound:
+        logger.info("[Portfolio] The image was already gone from Storage.")
+    except (GoogleAPIError, OSError, RuntimeError) as exc:
+        logger.error("[Portfolio] Not deleted, still public: %s [%s].", path, type(exc).__name__)
 
 
 # ── Testimonials ──────────────────────────────────────────────────────────────

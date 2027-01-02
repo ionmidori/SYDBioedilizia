@@ -1,5 +1,6 @@
 import { updateProfile } from 'firebase/auth';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
+import { APP_CHECK_FAILED_MESSAGE } from '@/lib/app-check-message';
 import { auth, storage } from '@/lib/firebase';
 import { profileUpdateSchema } from '@/lib/validation/profile-schema';
 import { mapAuthError } from '@/utils/auth-utils';
@@ -57,10 +58,17 @@ function sniffImageMimeType(bytes: Uint8Array): string | null {
     return null;
 }
 
+// Storage refused the request before its rules: the security check failed or the session
+// expired. The browser gets `unauthenticated`; `unauthorized-app` is the code the SDK means to give.
+const STORAGE_CHECK_CODES = new Set(['storage/unauthenticated', 'storage/unauthorized-app']);
+
 function getFirebaseErrorMessage(error: unknown, fallback: string): string {
     const code = (error as { code?: unknown } | null)?.code;
     if (typeof code === 'string' && code.startsWith('auth/')) {
         return mapAuthError(code);
+    }
+    if (typeof code === 'string' && STORAGE_CHECK_CODES.has(code)) {
+        return APP_CHECK_FAILED_MESSAGE;
     }
     return fallback;
 }
