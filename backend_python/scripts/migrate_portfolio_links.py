@@ -2,9 +2,9 @@
 Move the portfolio photos to static public links (storage.googleapis.com), or back.
 
 For each project in `portfolio_projects`: the photo is made readable by anyone, then
-its link is changed. With --revert the previous Firebase link is saved back first,
-then the photo is made private again (not while another project still uses the static
-link). Only links the site itself accepts as `portfolio/<file>` of the named bucket
+its link is changed. --revert takes two runs: the first saves the previous Firebase
+links back, the second, at least 15 minutes later, makes the photos private again. In
+between the site still has the static links in its cached pages. Only links the site itself accepts as `portfolio/<file>` of the named bucket
 are touched; any other value is listed and left alone.
 
 It writes nothing without --apply. --project and --bucket are required and must be
@@ -38,6 +38,7 @@ from dotenv import load_dotenv  # noqa: E402
 load_dotenv()
 
 from google.api_core.exceptions import GoogleAPIError  # noqa: E402
+from google.auth.exceptions import GoogleAuthError  # noqa: E402
 from src.db.firebase_client import get_async_firestore_client  # noqa: E402
 from src.schemas.admin_content import portfolio_blob_path  # noqa: E402
 from src.services import admin_content as svc  # noqa: E402
@@ -67,6 +68,7 @@ class Report:
     unchanged: int = 0
     skipped: int = 0
     failed: int = 0
+    still_public: int = 0  # revert only: photos left for the next run
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -107,7 +109,7 @@ async def migrate(
 ) -> Report:
     report = Report()
     would = "" if apply else "would be "
-    linked: dict[str, int] = {}  # photo -> projects that still have its static link
+    in_use: set[str] = set()  # photos a project had the static link of when the run began
     photos: list[Photo] = []
     async for snap in db.collection(svc.PORTFOLIO).stream():
         url = (snap.to_dict() or {}).get("image_url")
@@ -117,14 +119,17 @@ async def migrate(
             print(f"  {snap.id}: no portfolio link, left alone")
             continue
         photos.append(Photo(snap.id, url, path, snap.update_time))
-        linked[path] = linked.get(path, 0) + (url == portfolio_images.public_url(bucket, path))
+        if not url.startswith("https://firebasestorage.googleapis.com/"):
+            in_use.add(path)
 
     for photo in photos:
         path = photo.path
         target = firebase_url(bucket, path) if revert else portfolio_images.public_url(bucket, path)
         try:
             public = await asyncio.to_thread(portfolio_images.is_public_sync, path)
-            if photo.url == target and public != revert:
+            waiting = revert and public and path in in_use
+            report.still_public += waiting
+            if photo.url == target and (public != revert or waiting):
                 report.unchanged += 1
                 print(f"  {photo.project_id}: already done")
                 continue
@@ -134,13 +139,13 @@ async def migrate(
                     await asyncio.to_thread(portfolio_images.publish_sync, path)
                 if photo.url != target:
                     await _save_link(db, photo, target)
-                    linked[path] -= revert
-                if revert and public and linked[path] <= 0:
+                if revert and public and not waiting:
                     await asyncio.to_thread(portfolio_images.withdraw_sync, path)
                 await _audit(photo.project_id, operator, revert)
             report.changed += 1
-            print(f"  {photo.project_id}: {would}{'given the previous link' if revert else 'moved to the static link'}")
-        except (GoogleAPIError, OSError) as exc:
+            done = "moved to the static link" if not revert else "given the previous link" if waiting else "made private"
+            print(f"  {photo.project_id}: {would}{done}")
+        except (GoogleAPIError, GoogleAuthError, OSError) as exc:
             report.failed += 1
             print(f"  {photo.project_id}: FAILED [{type(exc).__name__}], run it again")
     return report
@@ -159,6 +164,8 @@ async def _run(args: argparse.Namespace) -> int:
         f"{'Changed' if args.apply else 'To change'}: {report.changed} · already done: {report.unchanged}"
         f" · left alone: {report.skipped} · failed: {report.failed}"
     )
+    if report.still_public:
+        print(f"Still public: {report.still_public}. Wait 15 minutes, then run --revert again to make them private.")
     return 1 if report.failed else 0
 
 

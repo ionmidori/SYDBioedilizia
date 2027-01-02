@@ -153,8 +153,8 @@ def _delete_blob_sync(blob_path: str) -> None:
 
 async def delete_image_quietly(image_url: str | None) -> None:
     """Remove an image we own from Storage. A missing file or a Storage hiccup
-    must not fail the content change; a photo left behind is still public, so it
-    is logged as an error (without its link)."""
+    must not fail the content change; a photo left behind is still public, and
+    nothing links it any more: the log names it, so it can be removed by hand."""
     path = portfolio_blob_path(image_url, bucket_name()) if image_url else None
     if not path:
         return
@@ -163,7 +163,7 @@ async def delete_image_quietly(image_url: str | None) -> None:
     except NotFound:
         logger.info("[Portfolio] The image was already gone from Storage.")
     except (GoogleAPIError, OSError, RuntimeError) as exc:
-        logger.error("[Portfolio] An image could not be deleted and is still public [%s].", type(exc).__name__)
+        logger.error("[Portfolio] Not deleted, still public: %s [%s].", path, type(exc).__name__)
 
 
 # ── Testimonials ──────────────────────────────────────────────────────────────

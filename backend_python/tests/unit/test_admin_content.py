@@ -215,7 +215,7 @@ def test_a_storage_failure_does_not_fail_the_delete(db, monkeypatch):
     assert client.delete(f"/api/admin/portfolio/{pid}").status_code == 204
 
 
-def test_a_photo_that_could_not_be_withdrawn_is_an_error_in_the_log_without_its_link(db, monkeypatch, caplog):
+def test_a_photo_that_could_not_be_deleted_is_named_in_the_log_without_its_link(db, monkeypatch, caplog):
     from google.api_core.exceptions import NotFound, ServiceUnavailable
 
     def _delete(error: Exception) -> list:
@@ -227,7 +227,8 @@ def test_a_photo_that_could_not_be_withdrawn_is_an_error_in_the_log_without_its_
 
     [record] = _delete(ServiceUnavailable("DELETE https://storage.googleapis.com/b/o/portfolio%2F1700_bagno.webp"))
     assert record.levelname == "ERROR" and "still public" in record.getMessage()
-    assert record.exc_info is None and "1700_bagno" not in record.getMessage()
+    assert "portfolio/1700_bagno.webp" in record.getMessage()  # the project is gone: nothing else names it
+    assert record.exc_info is None and "http" not in record.getMessage()
     assert not [r for r in _delete(NotFound("gone")) if r.levelname == "ERROR"]  # already gone: nothing to do
 
 

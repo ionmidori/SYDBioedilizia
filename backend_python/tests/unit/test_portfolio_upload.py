@@ -12,7 +12,7 @@ import requests
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
-from google.api_core.exceptions import PreconditionFailed
+from google.api_core.exceptions import GoogleAPIError, PreconditionFailed
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import storage as gcs
 from PIL import Image, ImageCms
@@ -168,10 +168,10 @@ def test_publish_refuses_paths_outside_portfolio(no_storage, path):
 class _Gcs:
     """The real Storage client on a fake wire: records every request it sends."""
 
-    def __init__(self, monkeypatch, status: int = 200, acl: list[dict] | None = None) -> None:
+    def __init__(self, monkeypatch, **statuses: int) -> None:
         self.calls: list[tuple[str, str, bytes]] = []
-        self.status = status
-        self.acl = acl if acl is not None else [{"entity": "project-owners-1", "role": "OWNER"}]
+        self.statuses = statuses  # by method; 200 when not given
+        self.acl: list[dict] = [{"entity": "project-owners-1", "role": "OWNER"}]
         session = requests.Session()
         session.is_mtls = False  # as google's AuthorizedSession
         monkeypatch.setattr(session, "request", self._request)
@@ -187,7 +187,7 @@ class _Gcs:
         body = data if isinstance(data, bytes) else (data or "").encode()
         self.calls.append((method, url, body))
         response = requests.Response()
-        response.status_code = self.status
+        response.status_code = self.statuses.get(method, 200)
         response.headers["Content-Type"] = "application/json"
         payload: dict = {"name": "x"}
         if method == "PATCH":
@@ -195,7 +195,7 @@ class _Gcs:
             payload = {"acl": self.acl}
         elif url.split("?")[0].endswith("/acl"):
             payload = {"items": self.acl}
-        response._content = json.dumps(payload if self.status < 400 else {"error": {"message": "no"}}).encode()
+        response._content = json.dumps(payload if response.status_code < 400 else {"error": {"message": "no"}}).encode()
         response.request = requests.Request(method, url).prepare()
         return response
 
@@ -210,14 +210,25 @@ def test_upload_writes_and_publishes_in_one_request(monkeypatch):
 
 
 def test_a_refused_publication_is_an_error_not_a_link(monkeypatch):
-    wire = _Gcs(monkeypatch, status=412)  # public access forbidden on the bucket
+    wire = _Gcs(monkeypatch, POST=412, DELETE=404)  # public access forbidden on the bucket
     monkeypatch.setattr(settings, "FIREBASE_STORAGE_BUCKET", BUCKET)
     audited: list[tuple] = []
     monkeypatch.setattr(admin_portfolio, "emit_audit_event", lambda *a, **k: audited.append(a))
     limiter.reset()
     resp = _post(_client(), _png())
     assert resp.status_code == 502 and "image_url" not in resp.json()
-    assert len(wire.writes) == 1 and audited == []
+    # The answer could also have been lost after the write: no unlinked public copy is left behind.
+    assert [method for method, _, _ in wire.writes] == ["POST", "DELETE"] and audited == []
+
+
+@pytest.mark.parametrize(("delete_status", "logged"), [(200, 0), (404, 0), (403, 1)])
+def test_a_failed_upload_names_the_photo_it_may_have_left(monkeypatch, caplog, delete_status, logged):
+    _Gcs(monkeypatch, POST=412, DELETE=delete_status)
+    with pytest.raises(PreconditionFailed):
+        portfolio_images.upload_sync("portfolio/1700_ab.webp", b"webp")
+    errors = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    assert len(errors) == logged
+    assert all("portfolio/1700_ab.webp" in e and "http" not in e for e in errors)
 
 
 def test_publish_and_withdraw_touch_one_object_and_keep_its_owners(monkeypatch):
@@ -233,8 +244,8 @@ def test_publish_and_withdraw_touch_one_object_and_keep_its_owners(monkeypatch):
 
 
 def test_publish_reports_a_missing_or_forbidden_object(monkeypatch):
-    _Gcs(monkeypatch, status=412)
-    with pytest.raises(PreconditionFailed):
+    _Gcs(monkeypatch, GET=404, PATCH=412)
+    with pytest.raises(GoogleAPIError):
         portfolio_images.publish_sync("portfolio/1700_ab.webp")
 
 

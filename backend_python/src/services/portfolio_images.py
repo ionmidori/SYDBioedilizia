@@ -25,7 +25,9 @@ import secrets
 import time
 
 from firebase_admin import storage
+from google.api_core.exceptions import GoogleAPIError, NotFound
 from google.cloud.storage import Blob
+from google.cloud.storage.retry import DEFAULT_RETRY
 from PIL import Image, ImageCms, ImageOps, UnidentifiedImageError
 
 from src.core.exceptions import AppException
@@ -126,10 +128,20 @@ def public_url(bucket_name: str, blob_path: str) -> str:
 
 def upload_sync(blob_path: str, data: bytes) -> None:
     """Store a photo that is public from the start. Writing and publishing are one
-    request: if the publication is refused, nothing is stored and this raises."""
+    request, so no photo is stored without being public. When it fails the answer may
+    only have been lost: the photo is removed, or named in the log if it cannot be."""
     blob = _portfolio_blob(blob_path)
     blob.cache_control = CACHE_CONTROL
-    blob.upload_from_string(data, content_type="image/webp", predefined_acl="publicRead")
+    try:
+        blob.upload_from_string(data, content_type="image/webp", predefined_acl="publicRead")
+    except (GoogleAPIError, OSError):
+        try:
+            blob.delete(timeout=10, retry=DEFAULT_RETRY.with_timeout(10))  # the caller is waiting
+        except NotFound:
+            pass
+        except (GoogleAPIError, OSError) as exc:
+            logger.error("[Portfolio] A failed upload may still be public: %s [%s].", blob_path, type(exc).__name__)
+        raise
 
 
 def is_public_sync(blob_path: str) -> bool:
@@ -145,5 +157,7 @@ def publish_sync(blob_path: str) -> None:
 
 
 def withdraw_sync(blob_path: str) -> None:
-    """Undo `publish_sync`. Caches may still serve the photo until `CACHE_CONTROL` expires."""
+    """Undo `publish_sync`, to go back to the Firebase links, which stay open to anyone.
+    To take a photo off the web delete it (`admin_content.delete_image_quietly`); either
+    way caches may still serve it until `CACHE_CONTROL` expires."""
     _portfolio_blob(blob_path).make_private()

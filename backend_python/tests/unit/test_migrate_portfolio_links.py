@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from google.api_core.exceptions import NotFound, ServiceUnavailable
+from google.auth.exceptions import RefreshError
 from tests.unit.firestore_fakes import LONG_AGO, FakeDb
 
 _SPEC = importlib.util.spec_from_file_location(
@@ -155,9 +156,17 @@ async def test_only_known_portfolio_links_change(storage: FakeStorage, audit: As
 async def test_revert_restores_the_old_link(db: FakeDb, storage: FakeStorage):
     before = links(db)
     await script.migrate(db, BUCKET, apply=True)
+    storage.changes.clear()
     report = await script.migrate(db, BUCKET, apply=True, revert=True)
     assert links(db) == before and report.changed == 2
+    # The site keeps the static links in its cached pages for some minutes: the photos stay public...
+    assert storage.changes == [] and report.still_public == 2
+    # ...until a later run finds no project that links them.
+    report = await script.migrate(db, BUCKET, apply=True, revert=True)
     assert storage.public == {"portfolio/a.webp": False, "portfolio/b.webp": False}
+    assert links(db) == before and report.still_public == 0
+    report = await script.migrate(db, BUCKET, apply=True, revert=True)
+    assert report.changed == 0 and report.unchanged == 2
 
 
 async def test_revert_is_also_a_dry_run_by_default(db: FakeDb, storage: FakeStorage):
@@ -176,6 +185,16 @@ async def test_a_photo_that_cannot_be_published_keeps_its_link_and_the_rest_goes
     storage.fail.clear()  # the next run finishes the job
     assert (await script.migrate(db, BUCKET, apply=True)).changed == 1
     assert links(db) == {"p1": new("a.webp"), "p2": new("b.webp")}
+
+
+async def test_a_login_error_on_one_photo_is_counted_like_the_others(
+    db: FakeDb, storage: FakeStorage, monkeypatch: pytest.MonkeyPatch
+):
+    def expired(path: str) -> bool:
+        raise RefreshError("token")
+
+    monkeypatch.setattr(script.portfolio_images, "is_public_sync", expired)
+    assert (await script.migrate(db, BUCKET, apply=True)).failed == 2
 
 
 async def test_a_missing_photo_is_reported_also_by_the_dry_run(db: FakeDb, storage: FakeStorage):
@@ -208,7 +227,8 @@ async def test_an_edit_made_meanwhile_in_the_console_wins(
 async def test_revert_keeps_a_photo_public_while_a_project_still_links_it(
     db: FakeDb, storage: FakeStorage, monkeypatch: pytest.MonkeyPatch
 ):
-    db.put(COLLECTION, "p3", {"image_url": old("a.webp"), "order": 3})
+    alias = old("a.webp").removesuffix("?alt=media")  # the same photo, spelled another way
+    db.put(COLLECTION, "p3", {"image_url": alias, "order": 3})
     await script.migrate(db, BUCKET, apply=True)
     save = script._save_link
 
@@ -218,8 +238,10 @@ async def test_revert_keeps_a_photo_public_while_a_project_still_links_it(
         await save(db_, photo, url)
 
     monkeypatch.setattr(script, "_save_link", fails_on_p3)
-    await script.migrate(db, BUCKET, apply=True, revert=True)
+    for _ in range(3):
+        await script.migrate(db, BUCKET, apply=True, revert=True)
     assert links(db)["p3"] == new("a.webp") and storage.public["portfolio/a.webp"] is True
+    assert storage.public["portfolio/b.webp"] is False
 
 
 async def test_output_has_no_links(db: FakeDb, capsys: pytest.CaptureFixture[str]):
