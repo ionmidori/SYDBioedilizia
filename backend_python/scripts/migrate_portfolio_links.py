@@ -1,8 +1,8 @@
 """
 Move the portfolio photos to static public links (storage.googleapis.com), or back.
 
-For each project in `portfolio_projects`: the photo is made readable by anyone, then
-its link is changed. --revert takes two runs: the first saves the previous Firebase
+For each project in `portfolio_projects`: the photo gets the one-hour cache of the new
+ones and is made readable by anyone, then its link is changed. --revert takes two runs: the first saves the previous Firebase
 links back, the second, at least 15 minutes later, makes the photos private again. In
 between the site still has the static links in its cached pages. Only links the site itself accepts as `portfolio/<file>` of the named bucket
 are touched; any other value is listed and left alone.

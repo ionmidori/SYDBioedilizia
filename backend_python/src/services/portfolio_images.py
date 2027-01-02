@@ -9,8 +9,8 @@ decides what is stored:
 * it is re-encoded as WebP, scaled down to 1920 px on the long side, with the
   EXIF orientation applied and ALL metadata dropped — a phone photo carries the
   GPS position of the building, which must never reach a public website;
-* it is stored as `portfolio/<ms>_<random>.webp` with a long immutable cache
-  (the name changes whenever the picture does).
+* it is stored as `portfolio/<ms>_<random>.webp` (the name changes whenever the
+  picture does) with a one-hour cache, so a deleted photo leaves the web soon.
 
 The gallery is public, so each of its objects is readable by anyone and served from
 `storage.googleapis.com` without a token. The same bucket holds the clients' files:
@@ -42,8 +42,8 @@ MAX_SIDE = 1920
 WEBP_QUALITY = 85
 FOLDER = "portfolio"
 # Also how long a deleted photo can stay in Google's cache for public objects, which has
-# no purge (docs.cloud.google.com/storage/docs/caching).
-CACHE_CONTROL = "public, max-age=31536000, immutable"
+# no purge (docs.cloud.google.com/storage/docs/caching): one hour (owner, 2 Jan 2027).
+CACHE_CONTROL = "public, max-age=3600"
 
 
 class InvalidImageError(AppException):
@@ -152,8 +152,12 @@ def is_public_sync(blob_path: str) -> bool:
 
 
 def publish_sync(blob_path: str) -> None:
-    """Let anyone read a photo that is already stored; its other permissions stay."""
-    _portfolio_blob(blob_path).make_public()
+    """Let anyone read a photo that is already stored; its other permissions stay. The
+    cache time is set first: the photo is never public with the longer one it may have."""
+    blob = _portfolio_blob(blob_path)
+    blob.cache_control = CACHE_CONTROL
+    blob.patch()
+    blob.make_public()
 
 
 def withdraw_sync(blob_path: str) -> None:

@@ -26,7 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - **Portfolio photos use static links**: new gallery photos are published and served from static public
   links, in the console and in `scripts/add_portfolio_project.py`; `scripts/migrate_portfolio_links.py`
-  moves the existing ones and can go back. Links already saved stay valid.
+  moves the existing ones and can go back. Links already saved stay valid. The photos are now
+  cached for one hour instead of one year.
 - **Clearer error when the profile photo cannot be uploaded**: if the security check fails, the message
   says what to do instead of a generic "try again".
 - **Videos are prepared on the device before the upload**: where the browser can, a video is cut to

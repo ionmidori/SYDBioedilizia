@@ -191,8 +191,8 @@ class _Gcs:
         response.headers["Content-Type"] = "application/json"
         payload: dict = {"name": "x"}
         if method == "PATCH":
-            self.acl = json.loads(body)["acl"]
-            payload = {"acl": self.acl}
+            payload = json.loads(body)
+            self.acl = payload.get("acl", self.acl)
         elif url.split("?")[0].endswith("/acl"):
             payload = {"items": self.acl}
         response._content = json.dumps(payload if response.status_code < 400 else {"error": {"message": "no"}}).encode()
@@ -207,6 +207,7 @@ def test_upload_writes_and_publishes_in_one_request(monkeypatch):
     assert method == "POST" and f"/b/{BUCKET}/o" in url and "predefinedAcl=publicRead" in url
     assert b'"name": "portfolio/1700_ab.webp"' in body and b"image/webp" in body
     assert b'"metadata"' not in body  # nothing about who uploaded it
+    assert b'"cacheControl": "public, max-age=3600"' in body
 
 
 def test_a_refused_publication_is_an_error_not_a_link(monkeypatch):
@@ -241,6 +242,23 @@ def test_publish_and_withdraw_touch_one_object_and_keep_its_owners(monkeypatch):
     portfolio_images.withdraw_sync(path)
     assert [e["entity"] for e in wire.acl] == ["project-owners-1"]
     assert all("/o/portfolio%2F1700_ab.webp" in url for _, url, _ in wire.writes)  # never the bucket or a default ACL
+
+
+def test_publish_shortens_the_cache_before_anyone_can_read_the_photo(monkeypatch):
+    """Google's cache for public objects has no purge: a photo stored with a longer
+    lifetime must never be public with it."""
+    wire = _Gcs(monkeypatch)
+    portfolio_images.publish_sync("portfolio/1700_ab.webp")
+    first, second = [json.loads(body) for _, _, body in wire.writes]
+    assert first == {"cacheControl": "public, max-age=3600"}
+    assert {"entity": "allUsers", "role": "READER"} in second["acl"]
+
+
+def test_a_photo_whose_cache_cannot_be_shortened_stays_private(monkeypatch):
+    wire = _Gcs(monkeypatch, PATCH=403)
+    with pytest.raises(GoogleAPIError):
+        portfolio_images.publish_sync("portfolio/1700_ab.webp")
+    assert all(b"allUsers" not in body for _, _, body in wire.writes)
 
 
 def test_publish_reports_a_missing_or_forbidden_object(monkeypatch):
