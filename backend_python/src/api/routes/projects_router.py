@@ -28,11 +28,13 @@ from src.models.project import (
 from src.repositories.room_repository import get_room_repository
 from src.schemas.confirmation import ConfirmationResult, ConfirmationState, ConfirmationUpdate
 from src.schemas.internal import UserSession
+from src.schemas.project_reads import ProjectFilesResponse
 from src.schemas.room import ROOM_ID_PATTERN, FileRoomUpdate, RoomCreate, RoomSchema, RoomUpdate
 from src.schemas.room_sheet import RoomSheet
 from src.services.audit import AuditAction, AuditResourceType, emit_audit_event
 from src.services.confirmation_service import confirm_section, confirmation_state
 from src.services.project_file_deletion import delete_project_file_and_blob
+from src.services.project_reads import read_project_files, require_readable_project
 from src.services.room_sheet_service import room_sheet
 
 logger = logging.getLogger(__name__)
@@ -135,6 +137,19 @@ async def update_project_details(
 
     logger.info("[API] Successfully updated construction details")
     return {"success": True, "message": "Dettagli del cantiere aggiornati con successo"}
+
+
+@router.get("/{session_id}/files", response_model=ProjectFilesResponse)
+@limiter.limit("30/minute")
+async def list_project_files(
+    request: Request,  # pyright: ignore[reportUnusedParameter]  # required by slowapi
+    session_id: str,
+    user_session: UserSession = Depends(verify_token),
+) -> ProjectFilesResponse:
+    """The newest files of the project, each with a link signed now (404 if the project
+    is missing or not the caller's)."""
+    await require_readable_project(session_id, user_session.uid)
+    return await read_project_files(session_id)
 
 
 @router.post("/{session_id}/files", response_model=dict)
